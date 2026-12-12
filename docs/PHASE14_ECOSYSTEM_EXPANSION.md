@@ -68,18 +68,28 @@ Phase 14 is the final integration phase. It unifies the existing Windows desktop
 - Use the existing account-scoped memory store and user controls.
 - Preserve provenance, consent, retention, correction, and deletion behavior across clients.
 - Do not silently promote arbitrary conversation text into persistent memory.
+- Added per-memory retention controls (1–365 days) to manual create/correction operations; expiry remains enforced by the existing memory listing/recall path.
+- Added an explicit-confirmation account-scoped clear-all endpoint; it deletes only the authenticated account's memory records and reports the number deleted.
+- Added regressions for retention expiry metadata, correction refresh, bounded retention, confirmation, and cross-account deletion isolation.
 
 ## 14.8 — Connector ecosystem
 
 - Integrate supported connectors through the existing OAuth/token store and connector dispatch APIs.
 - Enforce least-privilege scopes, account isolation, disconnect/revocation, and confirmation for consequential writes.
 - Never expose connector tokens to clients or logs.
+- Added an authenticated /connectors/capabilities contract showing each supported operation as read or write and whether explicit confirmation is required, with account-safe connection status.
+- OAuth callback now fails closed unless the provider returns exactly the scopes requested for that connector; missing, unverifiable, or extra scopes are rejected before credentials are saved.
+- Added capability-policy and OAuth grant mismatch regressions. No new third-party providers are claimed; the currently implemented Google Gmail, Calendar, and Drive adapters remain the supported catalog.
 
 ## 14.9 — Workflow automation
 
 - Compose existing planner, decomposition, durable task runtime, checkpoints, retry/recovery, and receipts.
 - Add bounded scheduling and cancellation semantics.
 - Keep irreversible actions approval-gated and never retry ambiguous outcomes automatically.
+- New and rescheduled tasks are limited to a one-minute minimum lead time and a 30-day maximum horizon.
+- Added authenticated scheduled-task listing and origin-device-only rescheduling for tasks that have not started; schedule changes are written to the task audit ledger.
+- Existing cancellation semantics remain authoritative, including explicit indeterminate outcomes for actions already running at cancellation time.
+- Added regressions for due-time gating, account isolation, reschedule audit events, invalid horizons, started-task protection, and cancellation.
 
 ## 14.10 — Autonomous task intelligence
 
