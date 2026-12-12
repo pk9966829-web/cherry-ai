@@ -31,9 +31,11 @@ Phase 14 is the final integration phase. It unifies the existing Windows desktop
 
 ## 14.3 — Cross-device synchronization
 
-- Synchronize only explicitly account-owned data.
-- Define revision/conflict behavior, offline queues, replay protection, and deletion propagation.
-- Avoid syncing raw credentials, device bearer tokens, screenshots, or unconsented personal data.
+- Use the existing opaque encrypted-profile endpoint as the initial account-owned sync primitive; the server stores ciphertext only and uses optimistic revisions.
+- Validate two concurrent client sessions: stale writes must receive a conflict, fetch the latest revision, and retry only after reconciliation.
+- Verify one account cannot read another account's profile.
+- Keep offline queueing, replay-safe task event sync, and deletion propagation as explicit follow-on work; do not claim them implemented by profile revisioning alone.
+- Never sync raw credentials, device bearer tokens, screenshots, or unconsented personal data.
 
 ## 14.4 — Unified interface and conversation continuity
 
