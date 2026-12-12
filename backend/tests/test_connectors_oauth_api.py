@@ -131,3 +131,27 @@ def test_disconnect_preserves_credentials_when_provider_revocation_fails(monkeyp
     with pytest.raises(RuntimeError, match="stored credentials were retained"):
         oauth.revoke_connector("acct-a", "google_gmail")
     assert disconnected == []
+
+
+def test_oauth_scope_validation_rejects_missing_or_unrequested_permissions(oauth_environment):
+    expected = oauth._CONNECTOR_SCOPES["google_gmail"]
+    assert oauth.validate_granted_scopes("google_gmail", list(reversed(expected))) == sorted(expected)
+    with pytest.raises(HTTPException) as missing:
+        oauth.validate_granted_scopes("google_gmail", [expected[0]])
+    assert missing.value.status_code == 403
+    with pytest.raises(HTTPException) as excessive:
+        oauth.validate_granted_scopes("google_gmail", expected + ["https://www.googleapis.com/auth/gmail.modify"])
+    assert excessive.value.status_code == 403
+    with pytest.raises(HTTPException) as unverifiable:
+        oauth.validate_granted_scopes("google_gmail", None)
+    assert unverifiable.value.status_code == 403
+
+
+def test_oauth_callback_does_not_persist_credentials_when_granted_scopes_differ(oauth_environment, fake_flow):
+    started = oauth.start_oauth("google_gmail", authorization="session")
+    state = parse_qs(urlparse(started["authorization_url"]).query)["state"][0]
+    fake_flow[0].credentials.scopes = ["https://www.googleapis.com/auth/gmail.readonly"]
+    with pytest.raises(HTTPException) as error:
+        oauth.oauth_callback(code="authorization-code", state=state, error=None)
+    assert error.value.status_code == 403
+    assert store.load_credentials("account-1", "google_gmail") is None
