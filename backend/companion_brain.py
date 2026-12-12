@@ -141,11 +141,17 @@ def get_companion_memories(limit: int = 50, user_id: str | None = None) -> list[
     safe_limit = max(1, min(int(limit), MAX_MEMORIES))
     with _connect() as db:
         if user_id:
+            now = datetime.now(timezone.utc).isoformat()
+            # Retention is deletion, not merely hiding expired rows from recall.
+            db.execute(
+                "DELETE FROM account_companion_memories WHERE user_id = ? AND expires_at IS NOT NULL AND expires_at <= ?",
+                (user_id, now),
+            )
             rows = db.execute(
                 "SELECT id, memory_key, category, content, created_at, updated_at, source, confidence, expires_at "
                 "FROM account_companion_memories WHERE user_id = ? "
                 "AND (expires_at IS NULL OR expires_at > ?) ORDER BY updated_at DESC, id DESC LIMIT ?",
-                (user_id, datetime.now(timezone.utc).isoformat(), safe_limit),
+                (user_id, now, safe_limit),
             ).fetchall()
         else:
             rows = db.execute(
