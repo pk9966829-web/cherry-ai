@@ -44,19 +44,24 @@ Phase 14 is the final integration phase. It unifies the existing Windows desktop
 - Canonical states distinguish queued, scheduled, running, pending approval, awaiting verification, partially completed, failed, cancelled, completed-but-unverified, and verified-complete.
 - A terminal runtime state is not promoted to verified-complete unless the runtime explicitly sets verified: true; partial failure remains distinct from total failure.
 - Added pure-function and authenticated paired-device API contract tests.
-- Client UI rendering and conversation transcript continuity across the actual web, desktop, and Android applications remain follow-up work; the API contract alone does not complete the entire interface subphase.
+- The Android cross-device task dashboard now prefers canonical backend display_status and status_label, with a backward-compatible raw-state fallback; unknown states fail closed to a neutral label.
+- Android unit tests cover approval priority, unverified completion, legacy backend compatibility, and unknown-state handling.
+- Web/desktop task surfaces and end-to-end conversation transcript continuity remain follow-up work; this subphase is not fully complete until those clients consume the contract.
 
 ## 14.5 — Cross-device task execution
 
 - Route steps only to eligible, paired devices with matching platform and granted capabilities.
 - Preserve dependency ordering, idempotency, cancellation, stale-claim recovery, and signed receipts.
 - Prevent two devices from executing the same non-idempotent step concurrently.
+- Added a concurrent two-device claim regression proving one active step claim is exclusive across paired Android devices. Existing runtime dependency, idempotency, cancellation, stale-claim recovery, and signed-receipt enforcement remain the execution authority.
 
 ## 14.6 — Unified voice experience
 
 - Connect voice input and output to the same identity, conversation, task, approval, and receipt pipeline.
 - Provide clear listening/processing/speaking states and cancellation.
 - Require explicit confirmation for consequential voice-originated actions.
+- Added an account-scoped voice pipeline regression proving paired-device identity, account-owned history, task context, paired-device context, and persisted transcript all use the same authenticated account boundary.
+- Desktop voice already exposes tap-to-talk, listening/processing/speaking feedback, and speech cancellation; full Android voice parity and end-to-end approval interaction remain follow-up acceptance work.
 
 ## 14.7 — Unified personal memory
 
