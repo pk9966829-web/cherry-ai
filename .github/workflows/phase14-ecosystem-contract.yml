@@ -1,0 +1,42 @@
+name: Phase 14 ecosystem contract
+
+on:
+  push:
+    branches:
+      - feature/phase14-ecosystem-expansion
+  pull_request:
+    branches:
+      - feature/phase13-production-infrastructure-reliability
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ecosystem-contract:
+    name: Ecosystem manifest and integration contract tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements-test-lock.txt
+      - name: Install locked backend test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r backend/requirements-test-lock.txt
+      - name: Compile backend modules
+        run: python -m compileall -q backend
+      - name: Run ecosystem contract and adjacent isolation tests
+        env:
+          PYTHONPATH: backend
+        run: |
+          python -m pytest -q \
+            backend/tests/test_ecosystem_api.py \
+            backend/tests/test_account_companion_isolation.py \
+            backend/tests/test_connectors_api.py \
+            backend/tests/test_personal_memory_api.py \
+            backend/tests/test_device_registry_capabilities.py
