@@ -67,3 +67,41 @@ def test_scheduled_task_can_be_cancelled_without_becoming_executable(tmp_path):
     cancelled = runtime.cancel_task(task["task_id"])
     assert cancelled["state"] == "cancelled"
     assert runtime.claim_next_step(task["task_id"], "phone-a", "android", {"device.volume.set"}) is None
+
+
+def test_schedule_api_is_origin_device_and_account_bound(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    import agent_api
+
+    runtime = AgentRuntime(tmp_path / "schedule_api.db")
+    task = runtime.create_task(
+        "Account-bound scheduled task", [_step()], origin_device_id="phone-a",
+        owner_user_id="account-a", scheduled_at=_future(5),
+    )
+    monkeypatch.setattr(agent_api, "runtime", runtime)
+    actor = {"device_id": "phone-a", "user_id": "account-a", "platform": "android"}
+    monkeypatch.setattr(agent_api, "_authorize_device", lambda _authorization: dict(actor))
+    app = FastAPI()
+    app.include_router(agent_api.router)
+    client = TestClient(app)
+    headers = {"Authorization": "Bearer paired-device"}
+
+    listed = client.get("/agent/tasks/scheduled", headers=headers)
+    assert listed.status_code == 200
+    assert [item["task_id"] for item in listed.json()["tasks"]] == [task["task_id"]]
+
+    updated = client.post(
+        f"/agent/tasks/{task['task_id']}/schedule",
+        headers=headers,
+        json={"scheduled_at": _future(12)},
+    )
+    assert updated.status_code == 200
+
+    actor["device_id"] = "phone-b"
+    denied = client.post(
+        f"/agent/tasks/{task['task_id']}/schedule",
+        headers=headers,
+        json={"scheduled_at": _future(15)},
+    )
+    assert denied.status_code == 403
