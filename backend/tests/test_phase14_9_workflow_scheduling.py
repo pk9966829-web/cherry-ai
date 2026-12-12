@@ -105,3 +105,15 @@ def test_schedule_api_is_origin_device_and_account_bound(tmp_path, monkeypatch):
         json={"scheduled_at": _future(15)},
     )
     assert denied.status_code == 403
+
+
+def test_reschedule_cannot_move_task_past_its_expiry(tmp_path):
+    runtime = AgentRuntime(tmp_path / "schedule_expiry.db")
+    start = datetime.now(timezone.utc) + timedelta(minutes=5)
+    expiry = datetime.now(timezone.utc) + timedelta(minutes=30)
+    task = runtime.create_task(
+        "Respect task retention expiry", [_step()],
+        scheduled_at=start.isoformat(), expires_at=expiry.isoformat(),
+    )
+    with pytest.raises(AgentRuntimeError, match="before the task expiry"):
+        runtime.reschedule_task(task["task_id"], (datetime.now(timezone.utc) + timedelta(minutes=45)).isoformat())
