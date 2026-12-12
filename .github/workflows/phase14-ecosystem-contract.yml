@@ -39,6 +39,8 @@ jobs:
             backend/tests/test_phase14_2_identity_sessions.py \
             backend/tests/test_phase14_3_profile_sync.py \
             backend/tests/test_phase14_4_task_presentation.py \
+            backend/tests/test_phase14_5_cross_device_claims.py \
+            backend/tests/test_phase14_6_voice_pipeline.py \
             backend/tests/test_account_companion_isolation.py \
             backend/tests/test_connectors_api.py \
             backend/tests/test_personal_memory_api.py \
