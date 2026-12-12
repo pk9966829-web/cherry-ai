@@ -205,17 +205,6 @@ def update_personal_memory(
     )}
 
 
-@router.delete("/{memory_id}")
-def remove_personal_memory(
-    memory_id: int,
-    authorization: str | None = Header(default=None),
-):
-    account = _account(authorization)
-    if not delete_companion_memory(memory_id, user_id=account["user_id"]):
-        raise HTTPException(status_code=404, detail="Memory not found.")
-    return {"success": True, "deleted": True, "memory_id": memory_id}
-
-
 
 @router.delete("/all")
 def clear_all_personal_memories(
@@ -228,3 +217,15 @@ def clear_all_personal_memories(
         raise HTTPException(status_code=422, detail="Explicit confirmation is required to clear personal memory.")
     deleted_count = delete_all_companion_memories(account["user_id"])
     return {"success": True, "deleted": True, "deleted_count": deleted_count}
+
+
+@router.delete("/{memory_id}")
+def remove_personal_memory(
+    memory_id: int,
+    authorization: str | None = Header(default=None),
+):
+    account = _account(authorization)
+    if not delete_companion_memory(memory_id, user_id=account["user_id"]):
+        raise HTTPException(status_code=404, detail="Memory not found.")
+    return {"success": True, "deleted": True, "memory_id": memory_id}
+
