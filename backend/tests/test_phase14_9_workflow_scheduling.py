@@ -87,7 +87,7 @@ def test_schedule_api_is_origin_device_and_account_bound(tmp_path, monkeypatch):
     client = TestClient(app)
     headers = {"Authorization": "Bearer paired-device"}
 
-    listed = client.get("/agent/tasks/scheduled", headers=headers)
+    listed = client.get("/agent/scheduled-tasks", headers=headers)
     assert listed.status_code == 200
     assert [item["task_id"] for item in listed.json()["tasks"]] == [task["task_id"]]
 
