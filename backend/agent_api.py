@@ -625,7 +625,7 @@ def resume_agent_task_checkpoint(task_id: str, authorization: str | None = Heade
 
 
 
-@router.get("/tasks/scheduled")
+@router.get("/scheduled-tasks")
 def list_scheduled_agent_tasks(
     limit: int = 50,
     authorization: str | None = Header(default=None),
