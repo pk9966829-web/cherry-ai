@@ -85,6 +85,48 @@ def get_connector_status(authorization: str | None = Header(default=None)):
     }
 
 
+
+
+
+_CONNECTOR_OPERATION_POLICY = {
+    "google_gmail": {
+        "search": {"access": "read", "confirmation_required": False},
+        "read_message": {"access": "read", "confirmation_required": False},
+        "send": {"access": "write", "confirmation_required": True},
+    },
+    "google_calendar": {
+        "list_events": {"access": "read", "confirmation_required": False},
+        "create_event": {"access": "write", "confirmation_required": True},
+        "update_event": {"access": "write", "confirmation_required": True},
+    },
+    "google_drive": {
+        "search": {"access": "read", "confirmation_required": False},
+        "read_metadata": {"access": "read", "confirmation_required": False},
+    },
+}
+
+
+@router.get("/capabilities")
+def get_connector_capabilities(authorization: str | None = Header(default=None)):
+    """Expose only the supported operation/policy matrix for the signed-in account."""
+    account = _account(authorization)
+    connected = connection_metadata(account["user_id"])
+    return {
+        "success": True,
+        "connectors": [
+            {
+                "connector_id": connector["id"],
+                "status": connected.get(connector["id"], {}).get("status", "not_connected"),
+                "operations": [
+                    {"name": operation, **policy}
+                    for operation, policy in _CONNECTOR_OPERATION_POLICY[connector["id"]].items()
+                ],
+            }
+            for connector in connector_catalog()
+        ],
+    }
+
+
 @router.delete("/connections/{connector_id}")
 def disconnect_connector(connector_id: str, authorization: str | None = Header(default=None)):
     """Disconnect only the authenticated account's credential record."""
