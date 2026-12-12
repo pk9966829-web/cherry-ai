@@ -647,12 +647,12 @@ class AgentRuntime:
                 if parsed_schedule.tzinfo is None:
                     raise ValueError("timezone required")
                 schedule_datetime = parsed_schedule.astimezone(timezone.utc)
-                schedule_now = datetime.now(timezone.utc)
-                if schedule_datetime < schedule_now + timedelta(minutes=1) or schedule_datetime > schedule_now + timedelta(days=30):
-                    raise ValueError("scheduled_at must be at least one minute and no more than 30 days in the future")
-                scheduled_at = schedule_datetime.isoformat()
             except (TypeError, ValueError) as exc:
                 raise AgentRuntimeError("scheduled_at must be an ISO-8601 timestamp with a timezone.") from exc
+            schedule_now = datetime.now(timezone.utc)
+            if schedule_datetime < schedule_now + timedelta(minutes=1) or schedule_datetime > schedule_now + timedelta(days=30):
+                raise AgentRuntimeError("Scheduled tasks must be at least one minute and no more than 30 days in the future.")
+            scheduled_at = schedule_datetime.isoformat()
         has_approval = any(step["approval_required"] for step in normalized)
         has_sensitive_arguments = any(step["capability"] in SENSITIVE_ARGUMENT_CAPABILITIES for step in normalized)
         expiry_base = schedule_datetime or datetime.now(timezone.utc)
