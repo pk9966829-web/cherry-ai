@@ -147,10 +147,10 @@ def test_oauth_scope_validation_rejects_missing_or_unrequested_permissions(oauth
     assert unverifiable.value.status_code == 403
 
 
-def test_oauth_callback_does_not_persist_credentials_when_granted_scopes_differ(oauth_environment, fake_flow):
+def test_oauth_callback_does_not_persist_credentials_when_granted_scopes_differ(oauth_environment, fake_flow, monkeypatch):
     started = oauth.start_oauth("google_gmail", authorization="session")
     state = parse_qs(urlparse(started["authorization_url"]).query)["state"][0]
-    fake_flow[0].credentials.scopes = ["https://www.googleapis.com/auth/gmail.readonly"]
+    monkeypatch.setattr(FakeCredentials, "scopes", ["https://www.googleapis.com/auth/gmail.readonly"])
     with pytest.raises(HTTPException) as error:
         oauth.oauth_callback(code="authorization-code", state=state, error=None)
     assert error.value.status_code == 403
