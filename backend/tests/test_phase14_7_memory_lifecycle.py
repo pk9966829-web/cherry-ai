@@ -66,3 +66,25 @@ def test_retention_days_are_bounded(tmp_path, monkeypatch):
         "content": "A valid preference memory", "retention_days": 366
     })
     assert response.status_code == 422
+
+
+def test_expired_memory_is_physically_purged_on_account_recall(tmp_path, monkeypatch):
+    monkeypatch.setattr(brain, "MEMORY_DB", tmp_path / "memory.db")
+    _auth(monkeypatch, "account-a")
+    client = _client()
+    created = client.post("/personal-memory", headers={"Authorization": "Bearer x"}, json={
+        "content": "A short lived preference", "retention_days": 1
+    })
+    assert created.status_code == 200
+    with brain._connect() as db:
+        db.execute(
+            "UPDATE account_companion_memories SET expires_at = ? WHERE user_id = ?",
+            ((datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat(), "account-a"),
+        )
+    assert client.get("/personal-memory", headers={"Authorization": "Bearer x"}).json()["memories"] == []
+    with brain._connect() as db:
+        remaining = db.execute(
+            "SELECT COUNT(*) FROM account_companion_memories WHERE user_id = ?",
+            ("account-a",),
+        ).fetchone()[0]
+    assert remaining == 0
