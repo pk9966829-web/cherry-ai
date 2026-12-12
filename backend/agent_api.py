@@ -103,6 +103,10 @@ class StepApprovalRequest(BaseModel):
     confirmation_digest: str = Field(min_length=64, max_length=64)
 
 
+class TaskScheduleRequest(BaseModel):
+    scheduled_at: str = Field(min_length=20, max_length=64)
+
+
 @router.get("/capabilities")
 def get_agent_capabilities(authorization: str | None = Header(default=None)):
     _authorize(authorization)
@@ -619,6 +623,32 @@ def resume_agent_task_checkpoint(task_id: str, authorization: str | None = Heade
         raise HTTPException(status_code=403, detail="Only the originating device may resume this checkpoint.")
     return {"success": True, "task": _runtime_call(runtime.resume_task, task_id, device.get("device_id"))}
 
+
+
+@router.get("/tasks/scheduled")
+def list_scheduled_agent_tasks(
+    limit: int = 50,
+    authorization: str | None = Header(default=None),
+):
+    device = _authorize_device(authorization)
+    if not device.get("user_id"):
+        raise HTTPException(status_code=403, detail="An account-linked paired device is required.")
+    tasks = _runtime_call(runtime.list_scheduled_tasks, device["user_id"], limit)
+    return {"success": True, "tasks": tasks}
+
+
+@router.post("/tasks/{task_id}/schedule")
+def reschedule_agent_task(
+    task_id: str,
+    request: TaskScheduleRequest,
+    authorization: str | None = Header(default=None),
+):
+    device = _authorize_device(authorization)
+    task = _runtime_call(runtime.get_task, task_id)
+    if task.get("owner_user_id") != device.get("user_id") or task.get("origin_device_id") != device.get("device_id"):
+        raise HTTPException(status_code=403, detail="Only the originating paired device in this account may reschedule this task.")
+    updated = _runtime_call(runtime.reschedule_task, task_id, request.scheduled_at, device.get("device_id"))
+    return {"success": True, "task": updated}
 
 @router.post("/tasks/{task_id}/cancel")
 def cancel_agent_task(task_id: str, authorization: str | None = Header(default=None)):
