@@ -23,9 +23,11 @@ Phase 14 is the final integration phase. It unifies the existing Windows desktop
 
 ## 14.2 — Unified identity and account session lifecycle
 
-- Align desktop, Android, web, voice, and connector flows around the existing identity API.
-- Verify login/logout, session expiry, account switching, linked-device ownership, and revocation behavior.
-- Do not introduce a second user/session store.
+- Keep the existing identity API and IdentityStore as the sole account/session authority; do not introduce a parallel session database.
+- Define the shared client contract: bearer account session for account APIs, device credential only for paired-device APIs, and both credentials where an operation binds a device to an account.
+- Verify independent sessions for multiple clients, single-session logout, session expiry, hashed-at-rest tokens, account switching, linked-device ownership, and revocation behavior.
+- Keep account credentials separate from device credentials and connector credentials; never copy bearer tokens into logs or the ecosystem manifest.
+- Add backend lifecycle regressions before changing client persistence or login UI.
 
 ## 14.3 — Cross-device synchronization
 
