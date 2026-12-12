@@ -1285,7 +1285,7 @@ class AgentRuntime:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             task = db.execute(
-                "SELECT state, scheduled_at, origin_device_id FROM agent_tasks WHERE task_id = ?",
+                "SELECT state, scheduled_at, expires_at, origin_device_id FROM agent_tasks WHERE task_id = ?",
                 (task_id,),
             ).fetchone()
             if not task:
@@ -1299,6 +1299,15 @@ class AgentRuntime:
             if started:
                 raise AgentRuntimeError("A task with started or settled steps cannot be rescheduled.")
             previous = task["scheduled_at"]
+            if task["expires_at"]:
+                try:
+                    expiry = datetime.fromisoformat(str(task["expires_at"]).replace("Z", "+00:00"))
+                    if expiry.tzinfo is None:
+                        expiry = expiry.replace(tzinfo=timezone.utc)
+                except ValueError as exc:
+                    raise AgentRuntimeError("Task expiry is invalid; create a new task.") from exc
+                if expiry.astimezone(timezone.utc) <= target:
+                    raise AgentRuntimeError("The new scheduled time must be before the task expiry; create a new task with a suitable expiry window.")
             db.execute(
                 "UPDATE agent_tasks SET scheduled_at = ?, state = 'scheduled', updated_at = ? WHERE task_id = ?",
                 (normalized, _now(), task_id),
