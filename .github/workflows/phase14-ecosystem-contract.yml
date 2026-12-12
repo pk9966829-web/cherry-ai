@@ -36,6 +36,7 @@ jobs:
         run: |
           python -m pytest -q \
             backend/tests/test_ecosystem_api.py \
+            backend/tests/test_phase14_2_identity_sessions.py \
             backend/tests/test_account_companion_isolation.py \
             backend/tests/test_connectors_api.py \
             backend/tests/test_personal_memory_api.py \
