@@ -1,0 +1,105 @@
+# CHERRY AI Phase 14 — Ecosystem and Expansion
+
+Phase 14 is the final integration phase. It unifies the existing Windows desktop, Android companion, web/browser, voice, personal-memory, connector, and task-automation foundations into one coherent assistant. It must integrate existing capabilities rather than duplicate their identity, permission, task, or receipt systems.
+
+## Phase 14 architecture contract
+
+- **One account identity:** authenticated account identity is the owner boundary for linked devices, memory, connector credentials, task history, and synchronization.
+- **One task lifecycle:** planning, decomposition, scheduling, approval, execution, verification, retry/recovery, and reporting must preserve the durable task and step identifiers already provided by the agent runtime.
+- **Capability-based execution:** platform adapters may execute only server-registered capabilities granted to the paired device. Native platform permissions remain mandatory.
+- **Approval before consequential actions:** high-risk or externally visible actions require an approval bound to the exact task step and arguments. A voice request or connector call cannot bypass approval.
+- **Evidence-backed completion:** success is reported only when an executor returns a valid receipt and the required outcome verification succeeds. A planned, dispatched, or accepted task is not a completed task.
+- **Account-scoped state:** memory, connector status, device links, and task data must never cross account boundaries.
+- **Graceful degradation:** provider, connector, or device unavailability must produce an explicit partial/failure state; the assistant must not invent successful outcomes.
+- **Incremental compatibility:** new ecosystem contracts must preserve existing API behavior and installed Android package compatibility.
+
+## 14.1 — Ecosystem architecture and integration manifest
+
+- Define the canonical ecosystem surfaces and their current maturity.
+- Publish an authenticated, read-only /ecosystem/manifest endpoint.
+- Keep the manifest free of account identifiers, credentials, tokens, and live connection state.
+- Document the ownership and trust boundary of each surface.
+- Add contract tests for authentication, surface coverage, defensive copies, and secret exclusion.
+
+## 14.2 — Unified identity and account session lifecycle
+
+- Align desktop, Android, web, voice, and connector flows around the existing identity API.
+- Verify login/logout, session expiry, account switching, linked-device ownership, and revocation behavior.
+- Do not introduce a second user/session store.
+
+## 14.3 — Cross-device synchronization
+
+- Synchronize only explicitly account-owned data.
+- Define revision/conflict behavior, offline queues, replay protection, and deletion propagation.
+- Avoid syncing raw credentials, device bearer tokens, screenshots, or unconsented personal data.
+
+## 14.4 — Unified interface and conversation continuity
+
+- Align conversation/task status across web, desktop, and Android.
+- Preserve a consistent task identifier and truthful state labels.
+- Provide clear pending approval, running, partial, failed, and verified-complete states.
+
+## 14.5 — Cross-device task execution
+
+- Route steps only to eligible, paired devices with matching platform and granted capabilities.
+- Preserve dependency ordering, idempotency, cancellation, stale-claim recovery, and signed receipts.
+- Prevent two devices from executing the same non-idempotent step concurrently.
+
+## 14.6 — Unified voice experience
+
+- Connect voice input and output to the same identity, conversation, task, approval, and receipt pipeline.
+- Provide clear listening/processing/speaking states and cancellation.
+- Require explicit confirmation for consequential voice-originated actions.
+
+## 14.7 — Unified personal memory
+
+- Use the existing account-scoped memory store and user controls.
+- Preserve provenance, consent, retention, correction, and deletion behavior across clients.
+- Do not silently promote arbitrary conversation text into persistent memory.
+
+## 14.8 — Connector ecosystem
+
+- Integrate supported connectors through the existing OAuth/token store and connector dispatch APIs.
+- Enforce least-privilege scopes, account isolation, disconnect/revocation, and confirmation for consequential writes.
+- Never expose connector tokens to clients or logs.
+
+## 14.9 — Workflow automation
+
+- Compose existing planner, decomposition, durable task runtime, checkpoints, retry/recovery, and receipts.
+- Add bounded scheduling and cancellation semantics.
+- Keep irreversible actions approval-gated and never retry ambiguous outcomes automatically.
+
+## 14.10 — Autonomous task intelligence
+
+- Improve multi-step goal interpretation, plan validation, tool selection, and recovery.
+- Separate model proposals from policy decisions and execution authority.
+- Require evidence before declaring a task complete.
+
+## 14.11 — Verification and user trust
+
+- Provide a consistent task ledger, approval history, evidence summary, and failure explanation.
+- Make partial completion and uncertain outcomes explicit.
+- Keep receipts tamper-evident and scoped to the originating account/task/device.
+
+## 14.12 — Performance and reliability
+
+- Bound concurrency, provider calls, payload sizes, retries, and background work.
+- Test degraded network/provider/device states and recovery.
+- Preserve a responsive local experience when cloud services are unavailable.
+
+## 14.13 — Security and ecosystem audit
+
+- Review all cross-surface trust boundaries, account isolation, token handling, permission enforcement, approval replay, receipt verification, and audit privacy.
+- Add adversarial regression tests for cross-account and cross-device access.
+- Document residual risks and required physical-device checks.
+
+## 14.14 — Release and acceptance testing
+
+- Run full backend, desktop, frontend, Android build/unit/instrumentation, security, and integration suites on the exact release candidate.
+- Perform supported Windows and Android physical-device workflows.
+- Validate account linking, task handoff, approval, execution receipt, memory, connector lifecycle, voice, and recovery end to end.
+- Publish a release checklist and distinguish automated evidence from manual/environment-dependent verification.
+
+## Completion rule
+
+Phase 14 is complete only when each subphase has reviewed implementation, targeted regression tests, full relevant CI, and documented acceptance evidence. No production readiness or real-device success may be claimed without performing that verification. Phase 14 is not merged until the user explicitly requests the merge process.
