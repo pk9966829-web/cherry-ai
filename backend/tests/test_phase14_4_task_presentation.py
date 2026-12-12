@@ -55,3 +55,53 @@ def test_cancellation_is_not_reported_as_success():
     result = task_presentation({"state": "cancelled"})
     assert result["display_status"] == "cancelled"
     assert result["verified"] is False
+
+
+
+def test_device_task_updates_include_the_same_canonical_status(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    import agent_api
+
+    class RuntimeStub:
+        def list_tasks(self, limit, user_id=None):
+            return [{
+                "task_id": "task-123",
+                "owner_user_id": "account-123",
+                "origin_device_id": "phone-123",
+                "goal": "Send an email",
+                "state": "awaiting_approval",
+                "updated_at": "2026-12-13T00:00:00+00:00",
+                "error": None,
+                "progress": {"completed": 0, "total": 1},
+                "current_step": None,
+                "next_step": None,
+                "waiting_for_approval": True,
+                "steps": [{
+                    "step_id": "send",
+                    "title": "Send email",
+                    "capability": "email.send",
+                    "state": "awaiting_approval",
+                    "receipt": None,
+                    "error": None,
+                }],
+            }]
+
+    monkeypatch.setattr(agent_api, "runtime", RuntimeStub())
+    monkeypatch.setattr(agent_api, "_authorize_device", lambda _authorization: {
+        "device_id": "phone-123", "user_id": "account-123"
+    })
+    app = FastAPI()
+    app.include_router(agent_api.router)
+    response = TestClient(app).get(
+        "/agent/tasks/updates",
+        headers={"Authorization": "Bearer paired-device-token"},
+    )
+
+    assert response.status_code == 200
+    update = response.json()["updates"][0]
+    assert update["task_id"] == "task-123"
+    assert update["display_status"] == "pending_approval"
+    assert update["status_label"] == "Waiting for your approval"
+    assert update["terminal"] is False
+    assert update["verified"] is False
