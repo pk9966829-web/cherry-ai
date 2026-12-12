@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from agent_runtime import AgentRuntime, AgentRuntimeError
 from device_registry import DeviceRegistry
 from receipt_security import ReceiptVerificationError, arguments_sha256, verify_receipt
+from task_presentation import task_presentation
 
 router = APIRouter(prefix="/agent", tags=["VOSI Agent"])
 
@@ -402,6 +403,7 @@ def get_origin_device_task_updates(authorization: str | None = Header(default=No
                 if task.get("next_step") else None
             ),
             "waiting_for_approval": task.get("waiting_for_approval", False),
+            **task_presentation(task),
             "steps": [{
                 "step_id": step["step_id"],
                 "title": step["title"],
