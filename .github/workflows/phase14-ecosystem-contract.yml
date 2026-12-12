@@ -41,7 +41,12 @@ jobs:
             backend/tests/test_phase14_4_task_presentation.py \
             backend/tests/test_phase14_5_cross_device_claims.py \
             backend/tests/test_phase14_6_voice_pipeline.py \
+            backend/tests/test_phase14_7_memory_lifecycle.py \
+            backend/tests/test_phase14_8_connector_policy.py \
+            backend/tests/test_phase14_9_workflow_scheduling.py \
             backend/tests/test_account_companion_isolation.py \
             backend/tests/test_connectors_api.py \
+            backend/tests/test_connectors_oauth_api.py \
+            backend/tests/test_connectors_dispatch_api.py \
             backend/tests/test_personal_memory_api.py \
             backend/tests/test_device_registry_capabilities.py
