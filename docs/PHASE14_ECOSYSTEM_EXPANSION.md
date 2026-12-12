@@ -39,9 +39,12 @@ Phase 14 is the final integration phase. It unifies the existing Windows desktop
 
 ## 14.4 — Unified interface and conversation continuity
 
-- Align conversation/task status across web, desktop, and Android.
-- Preserve a consistent task identifier and truthful state labels.
-- Provide clear pending approval, running, partial, failed, and verified-complete states.
+- Added a shared, side-effect-free task presentation contract for paired-client task updates.
+- The /agent/tasks/updates response now includes canonical display_status, status_label, terminal, and verified fields while preserving existing raw state, task ID, progress, step, receipt, and error fields for backward compatibility.
+- Canonical states distinguish queued, scheduled, running, pending approval, awaiting verification, partially completed, failed, cancelled, completed-but-unverified, and verified-complete.
+- A terminal runtime state is not promoted to verified-complete unless the runtime explicitly sets verified: true; partial failure remains distinct from total failure.
+- Added pure-function and authenticated paired-device API contract tests.
+- Client UI rendering and conversation transcript continuity across the actual web, desktop, and Android applications remain follow-up work; the API contract alone does not complete the entire interface subphase.
 
 ## 14.5 — Cross-device task execution
 
