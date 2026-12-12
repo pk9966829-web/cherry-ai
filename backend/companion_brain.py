@@ -173,6 +173,19 @@ def delete_companion_memory(memory_id: int, user_id: str | None = None) -> bool:
         return cursor.rowcount > 0
 
 
+def delete_all_companion_memories(user_id: str) -> int:
+    """Delete every memory in one authenticated account partition."""
+    if not user_id:
+        raise ValueError("An authenticated account is required.")
+    initialize_companion_memory()
+    with _connect() as db:
+        cursor = db.execute(
+            "DELETE FROM account_companion_memories WHERE user_id = ?",
+            (user_id,),
+        )
+        return cursor.rowcount
+
+
 def _save_memory_candidates(candidates: Any, user_id: str | None = None) -> int:
     if not isinstance(candidates, list):
         return 0
