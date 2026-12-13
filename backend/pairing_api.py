@@ -584,6 +584,10 @@ def _consume_code_attempt(request: Request) -> None:
     limits = ((ip_bucket, 8), ("global", 120))
     with closing(_db()) as db:
         db.execute("BEGIN IMMEDIATE")
+        db.execute(
+            "DELETE FROM identity_pairing_code_attempts WHERE window_started_at < ?",
+            (_iso(now - timedelta(days=1)),),
+        )
         for bucket, limit in limits:
             row = db.execute(
                 "SELECT window_started_at, attempts FROM identity_pairing_code_attempts WHERE bucket = ?",
