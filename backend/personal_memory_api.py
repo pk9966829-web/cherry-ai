@@ -13,6 +13,7 @@ from identity_store import IdentityError
 from companion_brain import (
     _save_memory_candidates,
     delete_companion_memory,
+    delete_all_companion_memories,
     get_companion_memories,
     get_memory_settings,
     set_memory_enabled,
@@ -28,10 +29,15 @@ class MemorySettingsRequest(BaseModel):
 class MemoryWriteRequest(BaseModel):
     content: str = Field(min_length=3, max_length=300)
     category: Literal["preference", "goal", "project", "workflow", "other"] = "other"
+    retention_days: int | None = Field(default=None, ge=1, le=365)
 
 
 class MemoryCommandRequest(BaseModel):
     command: str = Field(min_length=3, max_length=500)
+
+
+class ClearMemoryRequest(BaseModel):
+    confirm: bool
 
 
 def _account(authorization: str | None) -> dict[str, Any]:
@@ -51,6 +57,13 @@ def _memory_key(content: str) -> str:
 
 def _normalized(content: str) -> str:
     return " ".join(content.split()).casefold().strip()
+
+
+def _memory_expiry(retention_days: int | None) -> str | None:
+    if retention_days is None:
+        return None
+    from datetime import datetime, timedelta, timezone
+    return (datetime.now(timezone.utc) + timedelta(days=retention_days)).isoformat()
 
 
 @router.get("/settings")
@@ -93,7 +106,7 @@ def create_personal_memory(
     account = _account(authorization)
     content = " ".join(request.content.split()).strip()
     saved = _save_memory_candidates(
-        [{"key": _memory_key(content), "category": request.category, "content": content, "source": "manual", "confidence": 1.0}],
+        [{"key": _memory_key(content), "category": request.category, "content": content, "source": "manual", "confidence": 1.0, "expires_at": _memory_expiry(request.retention_days)}],
         user_id=account["user_id"],
     )
     if saved != 1:
@@ -179,7 +192,7 @@ def update_personal_memory(
         raise HTTPException(status_code=404, detail="Memory not found.")
     content = " ".join(request.content.split()).strip()
     saved = _save_memory_candidates(
-        [{"key": current["memory_key"], "category": request.category, "content": content, "source": "manual", "confidence": 1.0}],
+        [{"key": current["memory_key"], "category": request.category, "content": content, "source": "manual", "confidence": 1.0, "expires_at": _memory_expiry(request.retention_days)}],
         user_id=user_id,
     )
     if saved != 1:
@@ -192,6 +205,20 @@ def update_personal_memory(
     )}
 
 
+
+@router.delete("/all")
+def clear_all_personal_memories(
+    request: ClearMemoryRequest,
+    authorization: str | None = Header(default=None),
+):
+    """Require an explicit confirmation before clearing only this account's memories."""
+    account = _account(authorization)
+    if request.confirm is not True:
+        raise HTTPException(status_code=422, detail="Explicit confirmation is required to clear personal memory.")
+    deleted_count = delete_all_companion_memories(account["user_id"])
+    return {"success": True, "deleted": True, "deleted_count": deleted_count}
+
+
 @router.delete("/{memory_id}")
 def remove_personal_memory(
     memory_id: int,
@@ -201,3 +228,4 @@ def remove_personal_memory(
     if not delete_companion_memory(memory_id, user_id=account["user_id"]):
         raise HTTPException(status_code=404, detail="Memory not found.")
     return {"success": True, "deleted": True, "memory_id": memory_id}
+

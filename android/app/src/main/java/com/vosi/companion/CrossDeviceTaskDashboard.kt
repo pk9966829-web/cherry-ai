@@ -55,7 +55,7 @@ internal object CrossDeviceTaskDashboard {
                         return@runOnUiThread
                     }
                     val labels = tasks.map { task ->
-                        val state = safeState(task.optString("state"))
+                        val state = TaskStatusPresentation.label(task)
                         val progress = task.optJSONObject("progress")
                         val completed = progress?.optInt("completed", 0) ?: 0
                         val total = progress?.optInt("total", 0) ?: 0
@@ -81,7 +81,7 @@ internal object CrossDeviceTaskDashboard {
 
     private fun showTaskDetails(activity: Activity, task: JSONObject) {
         val taskId = task.optString("task_id")
-        val state = safeState(task.optString("state"))
+        val state = TaskStatusPresentation.label(task)
         val goal = task.optString("goal", "CHERRY AI task").take(300)
         val progress = task.optJSONObject("progress")
         val completed = progress?.optInt("completed", 0) ?: 0
@@ -97,7 +97,7 @@ internal object CrossDeviceTaskDashboard {
             val step = steps.optJSONObject(index) ?: continue
             text.append("\n\nStep ").append(index + 1).append(": ")
                 .append(step.optString("title", step.optString("capability", "Task step")).take(180))
-                .append("\nState: ").append(safeState(step.optString("state")))
+                .append("\nState: ").append(TaskStatusPresentation.label(JSONObject().put("state", step.optString("state"))))
             val receipt = step.optJSONObject("receipt")
             val confirmation = receipt?.optString("confirmation").orEmpty()
             if (confirmation.isNotBlank()) text.append("\nReceipt: ").append(confirmation.take(600))
@@ -108,5 +108,4 @@ internal object CrossDeviceTaskDashboard {
             .setPositiveButton("OK", null).show()
     }
 
-    private fun safeState(raw: String): String = raw.trim().lowercase().take(40).ifBlank { "unknown" }
 }
