@@ -159,7 +159,7 @@ class VosiAppActivity : ComponentActivity() {
                 val scan = pairingHttpRequest(
                     base, "/identity/pairing/scan", "POST",
                     JSONObject().put("request_id", requestId).put("qr_token", qrToken)
-                        .put("platform", "android").put("label", "Android phone")
+                        .put("platform", "android").put("label", (android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL).trim().take(80))
                 )
                 val pollToken = scan.getString("poll_token")
                 val deadline = System.currentTimeMillis() + 300_000L
