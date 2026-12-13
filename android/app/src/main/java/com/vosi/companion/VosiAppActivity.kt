@@ -1073,7 +1073,7 @@ private fun DevicesScreen(onOpenCompanion: () -> Unit, onScanQr: () -> Unit, onS
         InfoTile(Icons.Outlined.PhoneAndroid, "Primary method · six-digit code", "Generate a code on your signed-in CHERRY AI website, enter it below, then wait for the account owner to accept this phone.")
         OutlinedTextField(
             value = pairingCode,
-            onValueChange = { pairingCode = it.filter { character -> character.isDigit() }.take(6) },
+            onValueChange = { pairingCode = it.filter { character -> character in '0'..'9' }.take(6) },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
             label = { Text("Six-digit pairing code") },
