@@ -637,8 +637,7 @@ def create_code_pairing_request(
         db.execute("BEGIN IMMEDIATE")
         db.execute(
             """UPDATE identity_qr_pairings
-               SET state = 'expired', pairing_code_hash = NULL,
-                   approval_token_hash = NULL
+               SET state = 'expired', approval_token_hash = NULL
                WHERE user_id = ? AND state IN ('pending_code', 'pending_approval', 'approved')
                AND ((state = 'pending_code' AND code_expires_at IS NOT NULL AND code_expires_at <= ?)
                  OR (state IN ('pending_approval', 'approved') AND approval_expires_at IS NOT NULL AND approval_expires_at <= ?))""",
@@ -647,7 +646,7 @@ def create_code_pairing_request(
         # Only the newest unclaimed code remains usable for this account.
         db.execute(
             """UPDATE identity_qr_pairings
-               SET state = 'expired', pairing_code_hash = NULL
+               SET state = 'expired'
                WHERE user_id = ? AND pairing_method = 'code' AND state = 'pending_code'""",
             (account["user_id"],),
         )
@@ -666,8 +665,8 @@ def create_code_pairing_request(
             candidate = f"{secrets.randbelow(1_000_000):06d}"
             candidate_hash = _pairing_code_digest(candidate)
             exists = db.execute(
-                "SELECT 1 FROM identity_qr_pairings WHERE pairing_code_hash = ? AND state = 'pending_code'",
-                (candidate_hash,),
+                "SELECT 1 FROM identity_qr_pairings WHERE pairing_code_hash = ? AND created_at > ?",
+                (candidate_hash, _iso(now - timedelta(days=30))),
             ).fetchone()
             if not exists:
                 code, code_hash = candidate, candidate_hash
@@ -725,7 +724,7 @@ def claim_code_pairing_request(payload: ClaimCodePairingRequest, request: Reques
             raise HTTPException(status_code=410, detail="The pairing code expired. Generate a new code on the CHERRY AI website.")
         updated = db.execute(
             """UPDATE identity_qr_pairings SET state = 'pending_approval',
-               pairing_code_hash = NULL, device_label = ?, approval_expires_at = ?,
+               device_label = ?, approval_expires_at = ?,
                poll_token_hash = ?, scanned_at = ?
                WHERE request_id = ? AND state = 'pending_code' AND pairing_code_hash = ?""",
             (label, _iso(approval_expires), _digest(poll_token), _iso(now), row["request_id"], code_hash),
