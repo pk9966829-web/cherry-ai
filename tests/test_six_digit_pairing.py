@@ -149,6 +149,16 @@ class SixDigitPairingTests(unittest.TestCase):
             )
         self.assertEqual(pairing_api.store.list_devices(self.account["user_id"]), [])
 
+    def test_generating_a_new_code_invalidates_the_previous_unclaimed_code(self):
+        first = self.create_code()
+        second = self.create_code()
+        self.assertNotEqual(first["code"], second["code"])
+        with self.assertRaises(HTTPException) as invalidated:
+            self.claim(first)
+        self.assertEqual(invalidated.exception.status_code, 404)
+        claimed = self.claim(second)
+        self.assertEqual(claimed["request_id"], second["request_id"])
+
     def test_invalid_and_reused_codes_are_rejected(self):
         created = self.create_code()
         invalid_code = "000000" if created["code"] != "000000" else "000001"
