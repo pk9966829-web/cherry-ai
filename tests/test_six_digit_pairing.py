@@ -15,6 +15,7 @@ from starlette.requests import Request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 import pairing_api
+import identity_api
 from device_registry import DeviceRegistry
 from identity_store import IdentityStore
 
@@ -277,6 +278,50 @@ class SixDigitPairingTests(unittest.TestCase):
         self.assertEqual(len(successes), 1, outcomes)
         self.assertEqual(len(rejected), 1, outcomes)
         self.assertEqual(rejected[0][1], 404)
+
+    def test_owner_can_revoke_and_reconnect_device(self):
+        created = self.create_code()
+        claimed = self.claim(created, "Redmi A7 Pro")
+        self.decide(created, "approve")
+        exchanged = pairing_api.exchange_approved_pairing(
+            pairing_api.PairingExchangeRequest(
+                request_id=created["request_id"], poll_token=claimed["poll_token"]
+            )
+        )
+        old_device_id = exchanged["device"]["device_id"]
+
+        app = FastAPI()
+        app.include_router(identity_api.router)
+        with patch.object(identity_api, "store", pairing_api.store):
+            client = TestClient(app)
+            listed = client.get("/identity/devices", headers={"Authorization": self.authorization})
+            self.assertEqual(listed.status_code, 200, listed.text)
+            self.assertEqual(listed.json()["devices"][0]["device_id"], old_device_id)
+
+            revoked = client.delete(
+                f"/identity/devices/{old_device_id}",
+                headers={"Authorization": self.authorization},
+            )
+            self.assertEqual(revoked.status_code, 200, revoked.text)
+            self.assertTrue(revoked.json()["revoked"])
+            self.assertEqual(pairing_api.store.list_devices(self.account["user_id"]), [])
+            revoked_record = next(
+                item for item in pairing_api.devices.list_devices()
+                if item["device_id"] == old_device_id
+            )
+            self.assertEqual(revoked_record["status"], "revoked")
+
+        replacement = self.create_code()
+        replacement_claim = self.claim(replacement, "Redmi A7 Pro")
+        self.decide(replacement, "approve")
+        replacement_exchange = pairing_api.exchange_approved_pairing(
+            pairing_api.PairingExchangeRequest(
+                request_id=replacement["request_id"],
+                poll_token=replacement_claim["poll_token"],
+            )
+        )
+        self.assertNotEqual(replacement_exchange["device"]["device_id"], old_device_id)
+        self.assertEqual(len(pairing_api.store.list_devices(self.account["user_id"])), 1)
 
     def test_owner_sees_pending_request_and_connection_history(self):
         created = self.create_code()
