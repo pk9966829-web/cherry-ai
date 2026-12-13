@@ -550,7 +550,7 @@ class CreateCodePairingRequest(BaseModel):
 
 
 class ClaimCodePairingRequest(BaseModel):
-    code: str = Field(pattern=r"^\d{6}$")
+    code: str = Field(pattern=r"^[0-9]{6}$")
     platform: str = Field(default="android", min_length=1, max_length=20)
     label: str = Field(default="Android phone", min_length=1, max_length=80)
 
