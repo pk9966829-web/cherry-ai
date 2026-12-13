@@ -200,7 +200,7 @@ def create_pairing_request(
         )
         active = db.execute(
             """SELECT COUNT(*) AS n FROM identity_qr_pairings
-               WHERE user_id = ? AND state IN ('pending_scan', 'pending_approval', 'approved', 'exchanging')
+               WHERE user_id = ? AND state IN ('pending_code', 'pending_scan', 'pending_approval', 'approved', 'exchanging')
                AND created_at > ?""",
             (account["user_id"], _iso(now - timedelta(minutes=10))),
         ).fetchone()["n"]
