@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from agent_runtime import AgentRuntime, AgentRuntimeError
 from device_registry import DeviceRegistry
 from receipt_security import ReceiptVerificationError, arguments_sha256, verify_receipt
+from execution_limits import claim_slot
 from task_presentation import task_presentation
 
 router = APIRouter(prefix="/agent", tags=["VOSI Agent"])
@@ -594,6 +595,46 @@ def verify_agent_task_event_ledger(
     return {"success": True, "integrity": integrity}
 
 
+@router.get("/tasks/{task_id}/trust-summary")
+def get_agent_task_trust_summary(task_id: str, authorization: str | None = Header(default=None)):
+    """Account-scoped task ledger summary with integrity and evidence state, not raw receipts."""
+    device = _authorize_device(authorization)
+    task = _runtime_call(runtime.get_task, task_id)
+    if (
+        task.get("owner_user_id") != device.get("user_id")
+        or (not device.get("user_id") and task.get("origin_device_id") != device.get("device_id"))
+    ):
+        raise HTTPException(status_code=403, detail="This task belongs to another account or device.")
+    events = _runtime_call(runtime.list_audit_events, task_id, 100, None, user_id=device.get("user_id"))
+    integrity = _runtime_call(runtime.verify_audit_chain, task_id)
+    approvals = [
+        {"event_id": item["event_id"], "event_type": item["event_type"],
+         "step_id": item["step_id"], "occurred_at": item["occurred_at"]}
+        for item in events["events"] if item["event_type"] in {"step_approved", "step_rejected"}
+    ]
+    evidence = []
+    for step in task.get("steps", []):
+        receipt = step.get("receipt") if isinstance(step.get("receipt"), dict) else {}
+        verification = receipt.get("verification") if isinstance(receipt.get("verification"), dict) else {}
+        evidence.append({
+            "step_id": step.get("step_id"),
+            "execution_success": receipt.get("execution_success") is True,
+            "outcome_verified": receipt.get("outcome_verified") is True,
+            "verification_method": verification.get("method"),
+            "verified_at": verification.get("observed_at"),
+            "receipt_present": bool(receipt),
+        })
+    return {
+        "success": True,
+        "task_id": task_id,
+        "state": task.get("state"),
+        "approval_history": approvals,
+        "evidence_summary": evidence,
+        "ledger_integrity": integrity,
+        "events_page": {"total": events["total"], "has_more": events["has_more"]},
+    }
+
+
 @router.get("/tasks/{task_id}")
 def get_agent_task(task_id: str, authorization: str | None = Header(default=None)):
     _authorize(authorization)
@@ -780,13 +821,20 @@ def claim_agent_task_step(
                 status_code=409,
                 detail="The originating device was revoked; this task has been cancelled and cannot be claimed.",
             )
-    step = _runtime_call(
-        runtime.claim_next_step,
-        task_id,
-        device["device_id"],
-        device["platform"],
-        set(device["capabilities"]),
-    )
+    with claim_slot() as slot_available:
+        if not slot_available:
+            raise HTTPException(
+                status_code=503,
+                detail="Execution claim capacity is temporarily full; retry after a short delay.",
+                headers={"Retry-After": "1"},
+            )
+        step = _runtime_call(
+            runtime.claim_next_step,
+            task_id,
+            device["device_id"],
+            device["platform"],
+            set(device["capabilities"]),
+        )
     if step is not None:
         step = {
             **step,
