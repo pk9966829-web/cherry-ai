@@ -1,0 +1,197 @@
+"""Security tests for the primary six-digit device-pairing flow."""
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi import HTTPException
+from starlette.requests import Request
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+import pairing_api
+from device_registry import DeviceRegistry
+from identity_store import IdentityStore
+
+
+class SixDigitPairingTests(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.original_store = pairing_api.store
+        self.original_devices = pairing_api.devices
+        self.db_path_patch = patch.object(pairing_api, "DB_PATH", Path(self.temp_dir.name) / "pairing.sqlite3")
+        self.db_path_patch.start()
+        self.env_patch = patch.dict(os.environ, {"VOSI_IDENTITY_CHALLENGE_SECRET": "test-only-secret-with-at-least-32-characters"})
+        self.env_patch.start()
+        pairing_api.store = IdentityStore(str(pairing_api.DB_PATH))
+        pairing_api.devices = DeviceRegistry(pairing_api.DB_PATH)
+        pairing_api._init_schema()
+        pairing_api._init_code_pairing_schema()
+        self.account, verify_code = pairing_api.store.create_account(
+            "owner@example.test", "a-secure-test-password", "test-challenge-secret"
+        )
+        pairing_api.store.verify_email("owner@example.test", verify_code, "test-challenge-secret")
+        _, self.token = pairing_api.store.login("owner@example.test", "a-secure-test-password")
+        self.authorization = "Bearer " + self.token
+        self.request = Request({
+            "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
+            "method": "POST", "scheme": "https", "path": "/identity/pairing/code-claims",
+            "raw_path": b"/identity/pairing/code-claims", "query_string": b"",
+            "headers": [(b"host", b"api.example.test")],
+            "client": ("198.51.100.22", 12345), "server": ("api.example.test", 443),
+        })
+
+    def tearDown(self):
+        pairing_api.store = self.original_store
+        pairing_api.devices = self.original_devices
+        self.env_patch.stop()
+        self.db_path_patch.stop()
+        self.temp_dir.cleanup()
+
+    def create_code(self):
+        return pairing_api.create_code_pairing_request(
+            pairing_api.CreateCodePairingRequest(label="Owner's phone"),
+            self.authorization,
+        )
+
+    def claim(self, created, label="Redmi A7 Pro"):
+        return pairing_api.claim_code_pairing_request(
+            pairing_api.ClaimCodePairingRequest(
+                code=created["code"], platform="android", label=label
+            ),
+            self.request,
+        )
+
+    def decide(self, created, decision):
+        return pairing_api.decide_code_pairing_request(
+            created["request_id"],
+            pairing_api.CodePairingDecisionRequest(decision=decision),
+            self.authorization,
+        )
+
+    def test_code_is_six_digits_hashed_and_only_owner_can_approve(self):
+        created = self.create_code()
+        self.assertRegex(created["code"], r"^\d{6}$")
+        with pairing_api._db() as db:
+            row = db.execute(
+                "SELECT pairing_code_hash, state FROM identity_qr_pairings WHERE request_id = ?",
+                (created["request_id"],),
+            ).fetchone()
+        self.assertNotEqual(row["pairing_code_hash"], created["code"])
+        self.assertEqual(row["state"], "pending_code")
+        claimed = self.claim(created)
+        self.assertEqual(claimed["request_id"], created["request_id"])
+        self.assertEqual(pairing_api.get_mobile_pairing_status(
+            created["request_id"], claimed["poll_token"]
+        )["state"], "pending_approval")
+        self.assertEqual(pairing_api.store.list_devices(self.account["user_id"]), [])
+
+        other, verify = pairing_api.store.create_account(
+            "other@example.test", "another-secure-password", "test-challenge-secret"
+        )
+        pairing_api.store.verify_email("other@example.test", verify, "test-challenge-secret")
+        _, other_token = pairing_api.store.login("other@example.test", "another-secure-password")
+        with self.assertRaises(HTTPException) as error:
+            pairing_api.decide_code_pairing_request(
+                created["request_id"],
+                pairing_api.CodePairingDecisionRequest(decision="approve"),
+                "Bearer " + other_token,
+            )
+        self.assertEqual(error.exception.status_code, 404)
+
+    def test_acceptance_exchanges_device_and_records_name(self):
+        created = self.create_code()
+        claimed = self.claim(created, "Redmi A7 Pro")
+        decision = self.decide(created, "approve")
+        self.assertEqual(decision["state"], "approved")
+        self.assertEqual(decision["device_name"], "Redmi A7 Pro")
+        exchanged = pairing_api.exchange_approved_pairing(
+            pairing_api.PairingExchangeRequest(
+                request_id=created["request_id"], poll_token=claimed["poll_token"]
+            )
+        )
+        self.assertEqual(exchanged["device"]["label"], "Redmi A7 Pro")
+        linked = pairing_api.store.list_devices(self.account["user_id"])
+        self.assertEqual(len(linked), 1)
+        self.assertEqual(linked[0]["device_id"], exchanged["device"]["device_id"])
+        with self.assertRaises(HTTPException) as replay:
+            pairing_api.exchange_approved_pairing(
+                pairing_api.PairingExchangeRequest(
+                    request_id=created["request_id"], poll_token=claimed["poll_token"]
+                )
+            )
+        self.assertEqual(replay.exception.status_code, 409)
+
+    def test_decline_never_links_a_device(self):
+        created = self.create_code()
+        claimed = self.claim(created)
+        self.assertEqual(self.decide(created, "deny")["state"], "denied")
+        self.assertEqual(pairing_api.get_mobile_pairing_status(
+            created["request_id"], claimed["poll_token"]
+        )["state"], "denied")
+        with self.assertRaises(HTTPException):
+            pairing_api.exchange_approved_pairing(
+                pairing_api.PairingExchangeRequest(
+                    request_id=created["request_id"], poll_token=claimed["poll_token"]
+                )
+            )
+        self.assertEqual(pairing_api.store.list_devices(self.account["user_id"]), [])
+
+    def test_invalid_and_reused_codes_are_rejected(self):
+        created = self.create_code()
+        with self.assertRaises(HTTPException) as invalid:
+            pairing_api.claim_code_pairing_request(
+                pairing_api.ClaimCodePairingRequest(code="999999"),
+                self.request,
+            )
+        self.assertEqual(invalid.exception.status_code, 404)
+        self.claim(created)
+        with self.assertRaises(HTTPException) as reused:
+            self.claim(created)
+        self.assertEqual(reused.exception.status_code, 404)
+
+    def test_code_expiry_and_pending_approval_expiry(self):
+        created = self.create_code()
+        future = datetime.now(timezone.utc) + timedelta(seconds=301)
+        with patch.object(pairing_api, "_now", return_value=future):
+            with self.assertRaises(HTTPException) as expired:
+                self.claim(created)
+        self.assertEqual(expired.exception.status_code, 410)
+
+        second = self.create_code()
+        self.claim(second)
+        with patch.object(pairing_api, "_now", return_value=future):
+            with self.assertRaises(HTTPException) as approval_expired:
+                self.decide(second, "approve")
+        self.assertEqual(approval_expired.exception.status_code, 410)
+
+    def test_claim_attempts_are_rate_limited(self):
+        for _ in range(8):
+            with self.assertRaises(HTTPException):
+                pairing_api.claim_code_pairing_request(
+                    pairing_api.ClaimCodePairingRequest(code="000000"),
+                    self.request,
+                )
+        with self.assertRaises(HTTPException) as limited:
+            pairing_api.claim_code_pairing_request(
+                pairing_api.ClaimCodePairingRequest(code="000000"),
+                self.request,
+            )
+        self.assertEqual(limited.exception.status_code, 429)
+
+    def test_owner_sees_pending_request_and_connection_history(self):
+        created = self.create_code()
+        self.claim(created, "Redmi A7 Pro")
+        result = pairing_api.list_pairing_requests(self.authorization)
+        item = next(x for x in result["requests"] if x["request_id"] == created["request_id"])
+        self.assertEqual(item["state"], "pending_approval")
+        self.assertEqual(item["method"], "code")
+        self.assertEqual(item["device_name"], "Redmi A7 Pro")
+
+
+if __name__ == "__main__":
+    unittest.main()
