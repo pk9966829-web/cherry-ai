@@ -149,6 +149,20 @@ class SixDigitPairingTests(unittest.TestCase):
             )
         self.assertEqual(pairing_api.store.list_devices(self.account["user_id"]), [])
 
+    def test_qr_and_six_digit_pairing_methods_remain_independent(self):
+        code_request = self.create_code()
+        qr_request = pairing_api.create_pairing_request(
+            pairing_api.CreatePairingRequest(label="QR Android"),
+            self.request,
+            self.authorization,
+        )
+        claimed = self.claim(code_request, "Redmi A7 Pro")
+        self.assertEqual(claimed["request_id"], code_request["request_id"])
+        history = pairing_api.list_pairing_requests(self.authorization)["requests"]
+        methods = {item["request_id"]: item["method"] for item in history}
+        self.assertEqual(methods[code_request["request_id"]], "code")
+        self.assertEqual(methods[qr_request["request_id"]], "qr")
+
     def test_generating_a_new_code_invalidates_the_previous_unclaimed_code(self):
         first = self.create_code()
         second = self.create_code()
