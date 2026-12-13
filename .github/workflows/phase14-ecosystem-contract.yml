@@ -45,6 +45,7 @@ jobs:
             backend/tests/test_phase14_8_connector_policy.py \
             backend/tests/test_phase14_9_workflow_scheduling.py \
             backend/tests/test_phase14_10_12_intelligence_trust_reliability.py \
+            backend/tests/test_phase14_13_security_audit.py \
             backend/tests/test_account_companion_isolation.py \
             backend/tests/test_connectors_api.py \
             backend/tests/test_connectors_oauth_api.py \
