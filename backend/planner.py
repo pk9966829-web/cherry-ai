@@ -6,6 +6,8 @@ from typing import Any, List, Mapping, Optional
 from companion_brain import _provider_candidates, _decode_model_json, _safe_task_plan
 from goal_planner_contract import GoalPlanValidationError, validate_goal_plan
 from task_decomposition import DecompositionValidationError, decompose_goal_plan
+from autonomous_task_intelligence import assess_plan
+from agent_runtime import CAPABILITIES
 
 
 class PlannerResult:
@@ -140,7 +142,15 @@ def plan_from_nl(request: str, runtime: Any, devices: List[dict[str, Any]],
     except DecompositionValidationError as exc:
         return PlannerResult(error=f"Task decomposition validation failed: {exc}",
                              model_response=model_output, intent=normalized.intent)
-    # The runtime still owns capability, argument, account/device and approval checks.
+    # Deterministic policy assessment is a proposal gate only. The runtime retains
+    # final argument validation, live device grants, approvals, and dispatch authority.
+    assessment = assess_plan(decomposed, CAPABILITIES)
+    if assessment["decision"] == "blocked":
+        return PlannerResult(
+            error="Plan policy assessment blocked unsupported capabilities or platform targets.",
+            model_response=model_output, intent=normalized.intent,
+            decomposition=decomposed,
+        )
     # Dependencies are validated here; the ordered list is passed unchanged in sequence.
     safe_plan = {
         "goal": normalized.goal,
