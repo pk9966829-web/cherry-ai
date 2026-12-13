@@ -83,6 +83,11 @@
             if (previous !== value) {
                 sessionStorage.removeItem("cherry_pairing_session");
                 sessionStorage.removeItem("cherry_pairing_email");
+                stopTimers();
+                if (codeArea) codeArea.classList.add("hidden");
+                if (qrArea) qrArea.classList.add("hidden");
+                if (codeValue) codeValue.textContent = "------";
+                if (requestsList) requestsList.replaceChildren();
                 renderAccount();
             }
             setStatus("Backend URL saved. Sign in to the selected backend.");
@@ -139,6 +144,9 @@
         sessionStorage.removeItem("cherry_pairing_email");
         stopTimers();
         if (qrArea) qrArea.classList.add("hidden");
+        if (codeArea) codeArea.classList.add("hidden");
+        if (codeValue) codeValue.textContent = "------";
+        if (requestsList) requestsList.replaceChildren();
         renderAccount();
     });
 
