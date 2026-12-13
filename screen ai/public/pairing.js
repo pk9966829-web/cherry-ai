@@ -289,7 +289,7 @@
                 } else if (item.state === "exchanged") {
                     const connected = document.createElement("p");
                     connected.className = "mt-2 text-xs text-emerald-300";
-                    connected.textContent = "Connected · device ID " + (item.device_id || "recorded");
+                    connected.textContent = "Paired successfully · current access is shown under Linked devices.";
                     card.appendChild(connected);
                 } else if (item.state === "pending_code") {
                     const waiting = document.createElement("p");
