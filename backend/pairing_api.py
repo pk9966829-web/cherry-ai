@@ -724,11 +724,13 @@ def list_pairing_requests(authorization: str | None = Header(default=None)):
     now = _now()
     with closing(_db()) as db:
         db.execute(
-            """UPDATE identity_qr_pairings SET state = 'expired', pairing_code_hash = NULL
+            """UPDATE identity_qr_pairings
+               SET state = 'expired', pairing_code_hash = NULL,
+                   poll_token_hash = NULL, approval_token_hash = NULL
                WHERE user_id = ? AND state IN ('pending_code', 'pending_scan', 'pending_approval', 'approved')
-               AND ((code_expires_at IS NOT NULL AND code_expires_at <= ?)
+               AND ((state = 'pending_code' AND code_expires_at IS NOT NULL AND code_expires_at <= ?)
                  OR (state = 'pending_scan' AND qr_expires_at <= ?)
-                 OR (approval_expires_at IS NOT NULL AND approval_expires_at <= ?))""",
+                 OR (state IN ('pending_approval', 'approved') AND approval_expires_at IS NOT NULL AND approval_expires_at <= ?))""",
             (account["user_id"], _iso(now), _iso(now), _iso(now)),
         )
         rows = db.execute(
