@@ -164,9 +164,11 @@ class SixDigitPairingTests(unittest.TestCase):
         self.assertEqual(methods[qr_request["request_id"]], "qr")
 
     def test_generating_a_new_code_invalidates_the_previous_unclaimed_code(self):
-        first = self.create_code()
-        second = self.create_code()
-        self.assertNotEqual(first["code"], second["code"])
+        with patch.object(pairing_api.secrets, "randbelow", side_effect=[123456, 123456, 654321]):
+            first = self.create_code()
+            second = self.create_code()
+        self.assertEqual(first["code"], "123456")
+        self.assertEqual(second["code"], "654321")
         with self.assertRaises(HTTPException) as invalidated:
             self.claim(first)
         self.assertEqual(invalidated.exception.status_code, 404)
