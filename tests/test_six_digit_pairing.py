@@ -217,6 +217,12 @@ class SixDigitPairingTests(unittest.TestCase):
         code_data = created.json()
         self.assertRegex(code_data["code"], r"^\d{6}$")
 
+        non_ascii = client.post(
+            "/identity/pairing/code-claims",
+            json={"code": "１２３４５６", "platform": "android", "label": "Test phone"},
+        )
+        self.assertEqual(non_ascii.status_code, 422)
+
         claimed = client.post(
             "/identity/pairing/code-claims",
             json={"code": code_data["code"], "platform": "android", "label": "Redmi A7 Pro"},
