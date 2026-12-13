@@ -709,7 +709,7 @@ def claim_code_pairing_request(payload: ClaimCodePairingRequest, request: Reques
         db.execute("BEGIN IMMEDIATE")
         row = db.execute(
             """SELECT request_id, state, code_expires_at FROM identity_qr_pairings
-               WHERE pairing_code_hash = ? AND pairing_method = 'code'""",
+               WHERE pairing_code_hash = ? AND pairing_method = 'code' AND state = 'pending_code'""",
             (code_hash,),
         ).fetchone()
         if not row or row["state"] != "pending_code":
