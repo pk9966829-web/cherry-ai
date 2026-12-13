@@ -198,13 +198,6 @@ def create_pairing_request(
                AND (qr_expires_at <= ? OR (approval_expires_at IS NOT NULL AND approval_expires_at <= ?))""",
             (account["user_id"], _iso(now), _iso(now)),
         )
-        # Only the newest unclaimed code remains usable for this account.
-        db.execute(
-            """UPDATE identity_qr_pairings
-               SET state = 'expired', pairing_code_hash = NULL
-               WHERE user_id = ? AND pairing_method = 'code' AND state = 'pending_code'""",
-            (account["user_id"],),
-        )
         active = db.execute(
             """SELECT COUNT(*) AS n FROM identity_qr_pairings
                WHERE user_id = ? AND state IN ('pending_scan', 'pending_approval', 'approved', 'exchanging')
@@ -650,6 +643,13 @@ def create_code_pairing_request(
                AND ((state = 'pending_code' AND code_expires_at IS NOT NULL AND code_expires_at <= ?)
                  OR (state IN ('pending_approval', 'approved') AND approval_expires_at IS NOT NULL AND approval_expires_at <= ?))""",
             (account["user_id"], _iso(now), _iso(now)),
+        )
+        # Only the newest unclaimed code remains usable for this account.
+        db.execute(
+            """UPDATE identity_qr_pairings
+               SET state = 'expired', pairing_code_hash = NULL
+               WHERE user_id = ? AND pairing_method = 'code' AND state = 'pending_code'""",
+            (account["user_id"],),
         )
         active = db.execute(
             """SELECT COUNT(*) AS n FROM identity_qr_pairings
