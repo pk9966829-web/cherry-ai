@@ -196,5 +196,45 @@ class QrPairingTests(unittest.TestCase):
         self.assertEqual(error.exception.status_code, 410)
 
 
+    def test_concurrent_exchange_is_single_winner_and_creates_one_device(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        created = self.create_qr()
+        scanned, approval_token = self.scan(created)
+        pairing_api.decide_pairing_approval(
+            pairing_api.ApprovalDecisionRequest(
+                request_id=created["request_id"],
+                token=approval_token,
+                decision="approve",
+            )
+        )
+
+        def exchange():
+            try:
+                result = pairing_api.exchange_approved_pairing(
+                    pairing_api.PairingExchangeRequest(
+                        request_id=created["request_id"],
+                        poll_token=scanned["poll_token"],
+                    )
+                )
+                return ("success", result["device"]["device_id"])
+            except HTTPException as exc:
+                return ("rejected", exc.status_code)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            outcomes = list(executor.map(lambda _: exchange(), range(2)))
+
+        successes = [outcome for outcome in outcomes if outcome[0] == "success"]
+        rejections = [outcome for outcome in outcomes if outcome[0] == "rejected"]
+        self.assertEqual(len(successes), 1, outcomes)
+        self.assertEqual(len(rejections), 1, outcomes)
+        self.assertEqual(rejections[0][1], 409)
+        linked = pairing_api.store.list_devices(self.account["user_id"])
+        self.assertEqual(len(linked), 1)
+        self.assertEqual(linked[0]["device_id"], successes[0][1])
+        status = pairing_api.get_web_pairing_status(created["request_id"], self.authorization)
+        self.assertEqual(status["state"], "exchanged")
+
+
 if __name__ == "__main__":
     unittest.main()

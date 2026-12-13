@@ -11,6 +11,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from security_audit import SecurityAudit
+
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
@@ -38,6 +40,7 @@ class IdentityStore:
     def __init__(self, database_path: str | Path):
         self.database_path = str(database_path)
         Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
+        self.audit = SecurityAudit(self.database_path)
         with self._connect() as db:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS identity_users (
@@ -166,6 +169,7 @@ class IdentityStore:
             db.execute("UPDATE identity_users SET email_verified_at = ?, updated_at = ? WHERE user_id = ?", (_iso(now), _iso(now), row["user_id"]))
             db.execute("DELETE FROM identity_challenges WHERE user_id = ?", (row["user_id"],))
             db.commit()
+        self.audit.record("account.email_verified", actor_id=row["user_id"], subject_id=row["user_id"])
         return {"user_id": row["user_id"], "email": row["email"], "email_verified": True}
 
     def login(self, email: str, password: str) -> tuple[dict[str, Any], str]:
@@ -189,6 +193,7 @@ class IdentityStore:
                    VALUES (?, ?, ?, ?, ?)""",
                 (uuid.uuid4().hex, row["user_id"], _token_hash(token), _iso(now), _iso(expires)),
             )
+        self.audit.record("account.session_created", actor_id=row["user_id"], subject_id=row["user_id"])
         return {"user_id": row["user_id"], "email": row["email"], "email_verified": True, "session_expires_at": _iso(expires)}, token
 
     def authenticate(self, token: str | None) -> dict[str, Any]:
@@ -208,8 +213,13 @@ class IdentityStore:
 
     def revoke_session(self, token: str) -> None:
         now = _iso(_now())
+        user_id = None
         with self._connect() as db:
-            db.execute("UPDATE identity_sessions SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL", (now, _token_hash(token)))
+            row = db.execute("SELECT user_id FROM identity_sessions WHERE token_hash = ?", (_token_hash(token),)).fetchone()
+            user_id = row["user_id"] if row else None
+            cursor = db.execute("UPDATE identity_sessions SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL", (now, _token_hash(token)))
+        if cursor.rowcount and user_id:
+            self.audit.record("account.session_revoked", actor_id=user_id, subject_id=user_id)
 
     def list_devices(self, user_id: str) -> list[dict[str, Any]]:
         with self._connect() as db:
@@ -246,12 +256,14 @@ class IdentityStore:
                 if existing and existing["user_id"] == user_id:
                     return
                 raise IdentityError("This device is already linked to another VOSI account.", 409) from exc
+        self.audit.record("device.linked", actor_id=user_id, subject_id=device_id)
 
     def unlink_device(self, user_id: str, device_id: str) -> None:
         with self._connect() as db:
             cursor = db.execute("DELETE FROM identity_device_links WHERE user_id = ? AND device_id = ?", (user_id, device_id))
             if cursor.rowcount == 0:
                 raise IdentityError("This device is not linked to your account.", 404)
+        self.audit.record("device.unlinked", actor_id=user_id, subject_id=device_id)
 
     def revoke_linked_device(self, user_id: str, device_id: str) -> None:
         now = _iso(_now())
@@ -274,6 +286,7 @@ class IdentityStore:
             )
             db.execute("DELETE FROM identity_device_links WHERE user_id = ? AND device_id = ?", (user_id, device_id))
             db.commit()
+        self.audit.record("device.revoked", actor_id=user_id, subject_id=device_id)
 
     def get_profile(self, user_id: str) -> dict[str, Any]:
         with self._connect() as db:

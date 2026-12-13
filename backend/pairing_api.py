@@ -29,10 +29,12 @@ from agent_runtime import AgentRuntimeError
 from device_registry import DeviceRegistry
 from identity_api import store
 from identity_store import IdentityError
+from security_audit import SecurityAudit
 
 router = APIRouter(prefix="/identity/pairing", tags=["VOSI QR Account Pairing"])
 DB_PATH = Path(os.getenv("VOSI_AGENT_DB_PATH", str(Path(__file__).with_name("vosi_agent.db"))))
 devices = DeviceRegistry(DB_PATH)
+audit = SecurityAudit(DB_PATH)
 
 QR_TTL_SECONDS = 120
 APPROVAL_TTL_SECONDS = 300
@@ -401,6 +403,7 @@ def exchange_approved_pairing(payload: PairingExchangeRequest):
                WHERE request_id = ? AND state = 'exchanging'""",
             (_iso(_now()), device["device_id"], payload.request_id),
         )
+    audit.record("device.paired", actor_id=row["user_id"], subject_id=device["device_id"])
     return {
         "success": True,
         "device": {
@@ -478,7 +481,7 @@ def decide_pairing_approval(payload: ApprovalDecisionRequest):
     with closing(_db()) as db:
         db.execute("BEGIN IMMEDIATE")
         row = db.execute(
-            "SELECT state, approval_token_hash, approval_expires_at FROM identity_qr_pairings WHERE request_id = ?",
+            "SELECT user_id, state, approval_token_hash, approval_expires_at FROM identity_qr_pairings WHERE request_id = ?",
             (payload.request_id,),
         ).fetchone()
         if (
@@ -499,4 +502,8 @@ def decide_pairing_approval(payload: ApprovalDecisionRequest):
             (state, _iso(now), payload.request_id),
         )
         db.commit()
+    audit.record(
+        "device.pairing_approved" if state == "approved" else "device.pairing_denied",
+        actor_id=row["user_id"], subject_id=payload.request_id,
+    )
     return {"success": True, "state": state, "message": "Your choice has been saved."}
