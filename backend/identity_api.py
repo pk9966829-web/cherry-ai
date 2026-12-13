@@ -187,24 +187,41 @@ def get_encrypted_profile(authorization: str | None = Header(default=None)):
     return {"success": True, **store.get_profile(account["user_id"])}
 
 
+def _validate_encrypted_profile_envelope(envelope: Any) -> dict[str, Any]:
+    """Validate the opaque client-encrypted profile before persistence."""
+    import base64
+    import json
+
+    if not isinstance(envelope, dict) or set(envelope) - {"version", "algorithm", "nonce", "ciphertext", "key_id"}:
+        raise HTTPException(status_code=422, detail="Encrypted profile envelope contains unsupported fields.")
+    if type(envelope.get("version")) is not int or envelope["version"] != 1:
+        raise HTTPException(status_code=422, detail="Profile envelope version is unsupported.")
+    if envelope.get("algorithm") != "AES-256-GCM":
+        raise HTTPException(status_code=422, detail="Profile must use the supported AES-256-GCM algorithm.")
+    nonce_text, ciphertext_text = envelope.get("nonce"), envelope.get("ciphertext")
+    if not isinstance(nonce_text, str) or not isinstance(ciphertext_text, str):
+        raise HTTPException(status_code=422, detail="Profile nonce and ciphertext must be base64 strings.")
+    if len(nonce_text) > 32 or len(ciphertext_text) > 43692:
+        raise HTTPException(status_code=422, detail="Encrypted profile envelope exceeds the permitted size.")
+    try:
+        nonce = base64.b64decode(nonce_text, validate=True)
+        ciphertext = base64.b64decode(ciphertext_text, validate=True)
+        encoded = json.dumps(envelope, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    except (ValueError, TypeError, UnicodeError):
+        raise HTTPException(status_code=422, detail="Profile envelope contains invalid encoded or JSON data.")
+    if len(encoded) > 33000 or len(nonce) != 12 or not 16 <= len(ciphertext) <= 32768:
+        raise HTTPException(status_code=422, detail="Encrypted profile nonce or ciphertext has an invalid size.")
+    if "key_id" in envelope and (
+        not isinstance(envelope["key_id"], str) or not 1 <= len(envelope["key_id"]) <= 80
+    ):
+        raise HTTPException(status_code=422, detail="Profile key identifier is invalid.")
+    return envelope
+
+
 @router.put("/profile")
 def save_encrypted_profile(request: EncryptedProfileRequest, authorization: str | None = Header(default=None)):
     account = _account(authorization)
-    envelope = request.encrypted_profile
-    if set(envelope) - {"version", "algorithm", "nonce", "ciphertext", "key_id"}:
-        raise HTTPException(status_code=422, detail="Encrypted profile envelope contains unsupported fields.")
-    if envelope.get("version") != 1 or envelope.get("algorithm") != "AES-256-GCM":
-        raise HTTPException(status_code=422, detail="Profile must use the supported AES-256-GCM envelope version.")
-    import base64
-    try:
-        nonce = base64.b64decode(envelope.get("nonce", ""), validate=True)
-        ciphertext = base64.b64decode(envelope.get("ciphertext", ""), validate=True)
-    except (ValueError, TypeError):
-        raise HTTPException(status_code=422, detail="Profile nonce and ciphertext must be valid base64.")
-    if len(nonce) != 12 or not 16 <= len(ciphertext) <= 32768:
-        raise HTTPException(status_code=422, detail="Encrypted profile nonce or ciphertext has an invalid size.")
-    if "key_id" in envelope and (not isinstance(envelope["key_id"], str) or len(envelope["key_id"]) > 80):
-        raise HTTPException(status_code=422, detail="Profile key identifier is invalid.")
+    envelope = _validate_encrypted_profile_envelope(request.encrypted_profile)
     try:
         saved = store.put_profile(account["user_id"], request.expected_revision, envelope)
         return {"success": True, **saved}

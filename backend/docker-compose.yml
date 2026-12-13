@@ -1,5 +1,6 @@
 services:
   api:
+    image: ${VOSI_API_IMAGE:-cherry-ai-api:local}
     build:
       context: ..
       dockerfile: backend/Dockerfile
@@ -12,6 +13,8 @@ services:
       VOSI_SCREEN_DB_PATH: /data/screen_ai.db
       VOSI_ACCOUNT_UPLOAD_DIR: /data/account_uploads
       VOSI_CORS_ORIGINS: ${VOSI_CORS_ORIGINS}
+      # The account session belongs only in the worker process, never the API container.
+      VOSI_CLOUD_WORKER_ACCOUNT_TOKEN: ""
     volumes:
       - vosi_data:/data
     expose:
@@ -47,11 +50,10 @@ services:
 
   backup:
     profiles: ["backup"]
+    image: ${VOSI_API_IMAGE:-cherry-ai-api:local}
     build:
       context: ..
       dockerfile: backend/Dockerfile
-    env_file:
-      - .env
     environment:
       VOSI_AGENT_DB_PATH: /data/vosi_agent.db
       VOSI_COMPANION_DB_PATH: /data/vosi_companion.sqlite3
@@ -62,25 +64,35 @@ services:
     volumes:
       - vosi_data:/data:ro
       - ./backups:/backups
+    user: "0:0"
     read_only: true
+    mem_limit: 1g
+    cpus: "1.0"
+    pids_limit: 64
+    cap_drop:
+      - ALL
+    cap_add:
+      - DAC_OVERRIDE
+    security_opt:
+      - no-new-privileges:true
+    network_mode: none
     tmpfs:
       - /tmp:size=64m,mode=1777
     # Bypass the API entrypoint: /data is intentionally mounted read-only.
     entrypoint: ["python"]
     command: ["backup_vosi.py"]
-    networks:
-      - private
 
   cloud-browser-worker:
     profiles: ["cloud-worker"]
     build:
       context: ..
       dockerfile: backend/Dockerfile.cloud-worker
-    env_file:
-      - .env
     environment:
       VOSI_CLOUD_API_URL: https://${VOSI_DOMAIN}
+      VOSI_CLOUD_WORKER_TOKEN: ${VOSI_CLOUD_WORKER_TOKEN:-}
       VOSI_CLOUD_WORKER_ACCOUNT_TOKEN: ${VOSI_CLOUD_WORKER_ACCOUNT_TOKEN:-}
+      VOSI_CLOUD_WORKER_ID: ${VOSI_CLOUD_WORKER_ID:-browser-worker-1}
+      VOSI_WORKER_LOG_LEVEL: ${VOSI_WORKER_LOG_LEVEL:-INFO}
     restart: unless-stopped
     init: true
     shm_size: "1gb"

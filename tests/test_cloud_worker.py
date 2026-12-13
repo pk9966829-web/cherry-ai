@@ -165,3 +165,22 @@ def test_legacy_cloud_worker_cannot_claim_account_owned_tasks(tmp_path, monkeypa
     claim = client.post("/cloud-worker/claim", headers=headers)
     assert claim.status_code == 200
     assert claim.json()["task"]["goal"] == "Legacy local task"
+
+
+def test_expired_claim_requiring_approval_is_not_replayed(tmp_path, monkeypatch):
+    runtime, client, headers = make_client(tmp_path, monkeypatch)
+    task = runtime.create_task("Search with approval gate", [{
+        "capability": "browser.search_products", "target_platform": "browser",
+        "title": "Search", "arguments": {"query": "approved search"},
+    }])
+    claim = client.post("/cloud-worker/claim", headers=headers).json()
+    old = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+    with runtime._connect() as db:
+        db.execute(
+            "UPDATE agent_steps SET claimed_at = ?, approval_required = 1 WHERE task_id = ? AND step_id = ?",
+            (old, task["task_id"], claim["step"]["step_id"]),
+        )
+
+    next_claim = client.post("/cloud-worker/claim", headers=headers).json()
+    assert next_claim["step"] is None
+    assert runtime.get_step(task["task_id"], claim["step"]["step_id"])["state"] == "running"

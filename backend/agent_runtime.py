@@ -647,9 +647,12 @@ class AgentRuntime:
                 if parsed_schedule.tzinfo is None:
                     raise ValueError("timezone required")
                 schedule_datetime = parsed_schedule.astimezone(timezone.utc)
-                scheduled_at = schedule_datetime.isoformat()
             except (TypeError, ValueError) as exc:
                 raise AgentRuntimeError("scheduled_at must be an ISO-8601 timestamp with a timezone.") from exc
+            schedule_now = datetime.now(timezone.utc)
+            if schedule_datetime < schedule_now + timedelta(minutes=1) or schedule_datetime > schedule_now + timedelta(days=30):
+                raise AgentRuntimeError("Scheduled tasks must be at least one minute and no more than 30 days in the future.")
+            scheduled_at = schedule_datetime.isoformat()
         has_approval = any(step["approval_required"] for step in normalized)
         has_sensitive_arguments = any(step["capability"] in SENSITIVE_ARGUMENT_CAPABILITIES for step in normalized)
         expiry_base = schedule_datetime or datetime.now(timezone.utc)
@@ -1265,6 +1268,76 @@ class AgentRuntime:
             self._record_task_state_change(db, task_id, "paused", "ready", actor_device_id=actor_device_id, outcome="checkpoint_resumed")
             db.commit()
         return self.get_task(task_id)
+
+    def reschedule_task(self, task_id: str, scheduled_at: str, actor_device_id: str | None = None) -> dict[str, Any]:
+        """Move an entirely unstarted task within a bounded 30-day scheduling window."""
+        try:
+            parsed = datetime.fromisoformat(str(scheduled_at).replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                raise ValueError("timezone required")
+            target = parsed.astimezone(timezone.utc)
+        except (TypeError, ValueError) as exc:
+            raise AgentRuntimeError("scheduled_at must be an ISO-8601 timestamp with a timezone.") from exc
+        now = datetime.now(timezone.utc)
+        if target < now + timedelta(minutes=1) or target > now + timedelta(days=30):
+            raise AgentRuntimeError("Scheduled tasks must be at least one minute and no more than 30 days in the future.")
+        normalized = target.isoformat()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            task = db.execute(
+                "SELECT state, scheduled_at, expires_at, origin_device_id FROM agent_tasks WHERE task_id = ?",
+                (task_id,),
+            ).fetchone()
+            if not task:
+                raise AgentRuntimeError("Task not found.")
+            if task["state"] not in {"scheduled", "planned", "awaiting_approval"}:
+                raise AgentRuntimeError("Only an unstarted task can be rescheduled.")
+            started = db.execute(
+                "SELECT 1 FROM agent_steps WHERE task_id = ? AND state NOT IN ('pending','awaiting_approval') LIMIT 1",
+                (task_id,),
+            ).fetchone()
+            if started:
+                raise AgentRuntimeError("A task with started or settled steps cannot be rescheduled.")
+            previous = task["scheduled_at"]
+            if task["expires_at"]:
+                try:
+                    expiry = datetime.fromisoformat(str(task["expires_at"]).replace("Z", "+00:00"))
+                    if expiry.tzinfo is None:
+                        expiry = expiry.replace(tzinfo=timezone.utc)
+                except ValueError as exc:
+                    raise AgentRuntimeError("Task expiry is invalid; create a new task.") from exc
+                if expiry.astimezone(timezone.utc) <= target:
+                    raise AgentRuntimeError("The new scheduled time must be before the task expiry; create a new task with a suitable expiry window.")
+            db.execute(
+                "UPDATE agent_tasks SET scheduled_at = ?, state = 'scheduled', updated_at = ? WHERE task_id = ?",
+                (normalized, _now(), task_id),
+            )
+            self._record_audit_event(
+                db, task_id, "task_schedule_updated", actor_device_id=actor_device_id,
+                metadata={"state": "scheduled", "scheduled_at": normalized, "previous_scheduled_at": previous},
+            )
+            if task["state"] != "scheduled":
+                self._record_task_state_change(
+                    db, task_id, task["state"], "scheduled",
+                    actor_device_id=actor_device_id, outcome="task_rescheduled",
+                )
+            db.commit()
+        return self.get_task(task_id)
+
+    def list_scheduled_tasks(self, user_id: str, limit: int = 50) -> list[dict[str, Any]]:
+        """List only this account's future scheduled tasks."""
+        if not user_id:
+            raise AgentRuntimeError("An authenticated account is required.")
+        safe_limit = max(1, min(int(limit), 100))
+        now = _now()
+        with self._connect() as db:
+            rows = db.execute(
+                """SELECT task_id FROM agent_tasks
+                   WHERE owner_user_id = ? AND state = 'scheduled' AND scheduled_at > ?
+                   ORDER BY scheduled_at ASC LIMIT ?""",
+                (user_id, now, safe_limit),
+            ).fetchall()
+        return [self.get_task(row["task_id"]) for row in rows]
 
     def cancel_task(self, task_id: str) -> dict[str, Any]:
         """Cancel future work and invalidate active claims without claiming the OS action was stopped."""
