@@ -311,7 +311,7 @@ def get_web_pairing_status(request_id: str, authorization: str | None = Header(d
         if not row or row["user_id"] != account["user_id"]:
             raise HTTPException(status_code=404, detail="Pairing request not found.")
         if row["state"] == "pending_scan" and datetime.fromisoformat(row["qr_expires_at"]) <= now:
-            db.execute("UPDATE identity_qr_pairings SET state = 'expired' WHERE request_id = ?", (request_id,))
+            db.execute("UPDATE identity_qr_pairings SET state = 'expired', poll_token_hash = NULL, approval_token_hash = NULL WHERE request_id = ?", (request_id,))
             return {"success": True, "state": "expired"}
         if row["state"] in {"pending_approval", "approved"} and row["approval_expires_at"] and datetime.fromisoformat(row["approval_expires_at"]) <= now:
             db.execute("UPDATE identity_qr_pairings SET state = 'expired' WHERE request_id = ?", (request_id,))
@@ -361,7 +361,7 @@ def exchange_approved_pairing(payload: PairingExchangeRequest):
             db.rollback()
             raise HTTPException(status_code=409, detail="Pairing has not been approved, has expired, or was already exchanged.")
         if row["approval_expires_at"] and datetime.fromisoformat(row["approval_expires_at"]) <= now:
-            db.execute("UPDATE identity_qr_pairings SET state = 'expired' WHERE request_id = ?", (payload.request_id,))
+            db.execute("UPDATE identity_qr_pairings SET state = 'expired', poll_token_hash = NULL, approval_token_hash = NULL WHERE request_id = ?", (payload.request_id,))
             db.commit()
             raise HTTPException(status_code=410, detail="The email approval expired. Generate a new QR code.")
         db.execute("UPDATE identity_qr_pairings SET state = 'exchanging' WHERE request_id = ?", (payload.request_id,))
@@ -695,7 +695,7 @@ def claim_code_pairing_request(payload: ClaimCodePairingRequest, request: Reques
             raise HTTPException(status_code=404, detail="The pairing code is invalid, expired, or already used.")
         if not row["code_expires_at"] or datetime.fromisoformat(row["code_expires_at"]) <= now:
             db.execute(
-                "UPDATE identity_qr_pairings SET state = 'expired', pairing_code_hash = NULL WHERE request_id = ?",
+                "UPDATE identity_qr_pairings SET state = 'expired', pairing_code_hash = NULL, poll_token_hash = NULL, approval_token_hash = NULL WHERE request_id = ?",
                 (row["request_id"],),
             )
             db.commit()
@@ -782,7 +782,7 @@ def decide_code_pairing_request(
             raise HTTPException(status_code=409, detail="This device request is no longer awaiting approval.")
         if not row["approval_expires_at"] or datetime.fromisoformat(row["approval_expires_at"]) <= now:
             db.execute(
-                "UPDATE identity_qr_pairings SET state = 'expired', poll_token_hash = NULL WHERE request_id = ?",
+                "UPDATE identity_qr_pairings SET state = 'expired', poll_token_hash = NULL, approval_token_hash = NULL WHERE request_id = ?",
                 (request_id,),
             )
             db.commit()
