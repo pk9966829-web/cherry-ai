@@ -118,16 +118,17 @@ Phase 14 is the final integration phase. It unifies the existing Windows desktop
 
 ## 14.13 — Security and ecosystem audit
 
-- Review all cross-surface trust boundaries, account isolation, token handling, permission enforcement, approval replay, receipt verification, and audit privacy.
-- Add adversarial regression tests for cross-account and cross-device access.
-- Document residual risks and required physical-device checks.
+- Reviewed documented trust boundaries across identity, paired-device task claim, planner policy, approvals, receipts, audit ledger, voice, connectors, memory, and execution-claim load.
+- Added adversarial API regressions proving cross-account task event/trust summary access is denied and a paired device from another account cannot claim a task.
+- Existing receipt security tests cover signature tampering, scope mismatch, freshness, and key constraints; runtime consumes receipt IDs transactionally to prevent replay.
+- Added `docs/PHASE14_13_SECURITY_AUDIT.md` with control mapping, regression evidence, and residual risk/physical-device requirements.
+- Production penetration testing, distributed concurrency quotas, secret-rotation, external DNS/HTTPS, SMTP, backup restoration, and native physical-device checks remain not certified by CI.
 
 ## 14.14 — Release and acceptance testing
 
-- Run full backend, desktop, frontend, Android build/unit/instrumentation, security, and integration suites on the exact release candidate.
-- Perform supported Windows and Android physical-device workflows.
-- Validate account linking, task handoff, approval, execution receipt, memory, connector lifecycle, voice, and recovery end to end.
-- Publish a release checklist and distinguish automated evidence from manual/environment-dependent verification.
+- Added `docs/PHASE14_14_RELEASE_ACCEPTANCE.md`, a release-candidate checklist covering exact SHA, required CI gates, account/device end-to-end flows, security/receipt checks, and operational acceptance.
+- Checklist explicitly distinguishes automated CI evidence from manual production and physical Windows/Android checks; all items remain unchecked until evidence is recorded for the candidate.
+- Final release sign-off requires full repository tests, Android unit tests (not merely APK assembly), supported physical-device flows, production DNS/HTTPS, SMTP, and backup restoration evidence. These environment-dependent checks are not asserted complete by this code batch.
 
 ## Completion rule
 
