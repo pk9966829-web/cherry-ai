@@ -1076,6 +1076,7 @@ private fun DevicesScreen(onOpenCompanion: () -> Unit, onScanQr: () -> Unit, onS
             onValueChange = { pairingCode = it.filter { character -> character in '0'..'9' }.take(6) },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
             label = { Text("Six-digit pairing code") },
             placeholder = { Text("000000") }
         )
