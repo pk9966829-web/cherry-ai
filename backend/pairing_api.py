@@ -762,8 +762,8 @@ def list_pairing_requests(authorization: str | None = Header(default=None)):
             """SELECT request_id, state, pairing_method, device_label, created_at,
                       code_expires_at, qr_expires_at, approval_expires_at, device_id
                FROM identity_qr_pairings WHERE user_id = ? AND created_at > ?
-               ORDER BY created_at DESC LIMIT 20""",
-            (account["user_id"], _iso(now - timedelta(days=1))),
+               ORDER BY created_at DESC LIMIT 50""",
+            (account["user_id"], _iso(now - timedelta(days=30))),
         ).fetchall()
     return {
         "success": True,
