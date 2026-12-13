@@ -120,6 +120,12 @@ class SixDigitPairingTests(unittest.TestCase):
         linked = pairing_api.store.list_devices(self.account["user_id"])
         self.assertEqual(len(linked), 1)
         self.assertEqual(linked[0]["device_id"], exchanged["device"]["device_id"])
+        history = pairing_api.list_pairing_requests(self.authorization)["requests"]
+        recorded = next(item for item in history if item["request_id"] == created["request_id"])
+        self.assertEqual(recorded["state"], "exchanged")
+        self.assertEqual(recorded["method"], "code")
+        self.assertEqual(recorded["device_name"], "Redmi A7 Pro")
+        self.assertEqual(recorded["device_id"], exchanged["device"]["device_id"])
         with self.assertRaises(HTTPException) as replay:
             pairing_api.exchange_approved_pairing(
                 pairing_api.PairingExchangeRequest(
