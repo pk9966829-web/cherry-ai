@@ -62,3 +62,77 @@ def test_foreground_app_title_must_match_source_window_title():
     assert observation["window_title"] is None
     assert observation["text"] == ""
     assert observation["interactive_elements"] == []
+
+
+from datetime import datetime, timedelta, timezone
+import pytest
+from desktop.screen_context import enforce_screen_context_freshness
+
+
+def _freshness_fixture(timestamp):
+    return {"success": True, "observation": {
+        "window_title": "Editor", "text": "Visible text",
+        "text_regions": [{"text": "Visible text"}],
+        "interactive_elements": [{"name": "Save"}],
+        "source_status": {"ocr": "available", "ui_automation": "available"},
+        "source_captured_at": {"ocr": timestamp, "ui_automation": timestamp},
+        "source_observations": {
+            "ocr": {"text": "Visible text"},
+            "ui_automation": {"elements": [{"name": "Save"}]},
+        },
+    }}
+
+
+def test_fresh_screen_sources_preserve_data_and_mark_provenance():
+    now = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
+    timestamp = (now - timedelta(seconds=4)).isoformat()
+    result = enforce_screen_context_freshness(_freshness_fixture(timestamp), now=now)
+    assert result["success"] is True
+    assert result["observation"]["text"] == "Visible text"
+    assert result["observation"]["interactive_elements"] == [{"name": "Save"}]
+    assert result["observation"]["freshness"]["sources"]["ocr"]["status"] == "fresh"
+
+
+def test_stale_sources_withhold_merged_and_raw_content():
+    now = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
+    timestamp = (now - timedelta(seconds=45)).isoformat()
+    result = enforce_screen_context_freshness(_freshness_fixture(timestamp), now=now)
+    obs = result["observation"]
+    assert result["success"] is False
+    assert obs["text"] == "" and obs["text_regions"] == []
+    assert obs["interactive_elements"] == []
+    assert obs["window_title"] is None
+    assert obs["source_observations"]["ocr"] == {"withheld": True, "reason": "stale"}
+    assert obs["source_observations"]["ui_automation"] == {"withheld": True, "reason": "stale"}
+
+
+def test_invalid_or_missing_source_timestamps_fail_closed():
+    now = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
+    result = enforce_screen_context_freshness(_freshness_fixture("bad-timestamp"), now=now)
+    assert result["success"] is False
+    assert result["observation"]["text"] == ""
+    assert result["observation"]["freshness"]["sources"]["ocr"]["status"] == "stale"
+
+
+@pytest.mark.parametrize("max_age", [0, 121, True, "30"])
+def test_freshness_window_bounds_are_validated(max_age):
+    with pytest.raises(ValueError):
+        enforce_screen_context_freshness(_freshness_fixture(datetime.now(timezone.utc).isoformat()), max_age_seconds=max_age)
+
+
+def test_fresh_source_can_survive_stale_peer_without_stale_title_or_text():
+    now = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
+    stale = (now - timedelta(seconds=50)).isoformat()
+    fresh = (now - timedelta(seconds=2)).isoformat()
+    fixture = _freshness_fixture(stale)
+    fixture["observation"]["source_captured_at"]["ui_automation"] = fresh
+    fixture["observation"]["source_observations"]["ocr"]["window_title"] = "Old sensitive window"
+    fixture["observation"]["source_observations"]["ui_automation"]["window_title"] = "Current editor"
+    result = enforce_screen_context_freshness(fixture, now=now)
+    obs = result["observation"]
+    assert result["success"] is True
+    assert obs["text"] == ""
+    assert obs["interactive_elements"] == [{"name": "Save"}]
+    assert obs["window_title"] == "Current editor"
+    assert obs["source_observations"]["ocr"] == {"withheld": True, "reason": "stale"}
+    assert obs["freshness"]["sources"]["ui_automation"]["status"] == "fresh"

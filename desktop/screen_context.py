@@ -6,7 +6,7 @@ as an atomic screenshot or as proof of application state.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import ctypes
 import hashlib
 import os
@@ -19,6 +19,84 @@ class ScreenContextError(RuntimeError):
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+
+def enforce_screen_context_freshness(
+    context: dict[str, Any],
+    *,
+    max_age_seconds: int = 30,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Withhold screen data whose source timestamps are absent, invalid, or stale."""
+    if not isinstance(context, dict) or not isinstance(context.get("observation"), dict):
+        raise ValueError("Screen context must contain an observation object.")
+    if isinstance(max_age_seconds, bool) or not isinstance(max_age_seconds, int) or not 1 <= max_age_seconds <= 120:
+        raise ValueError("max_age_seconds must be an integer from 1 to 120.")
+    evaluated_at = now or datetime.now(timezone.utc)
+    if evaluated_at.tzinfo is None:
+        raise ValueError("now must be timezone-aware.")
+    evaluated_at = evaluated_at.astimezone(timezone.utc)
+    result = dict(context)
+    observation = dict(context["observation"])
+    captured = observation.get("source_captured_at")
+    captured = captured if isinstance(captured, dict) else {}
+    statuses = observation.get("source_status")
+    statuses = statuses if isinstance(statuses, dict) else {}
+    freshness: dict[str, dict[str, Any]] = {}
+    source_observations = observation.get("source_observations")
+    source_observations = dict(source_observations) if isinstance(source_observations, dict) else {}
+    for source in ("ocr", "ui_automation"):
+        timestamp = captured.get(source)
+        fresh = False
+        age_seconds: float | None = None
+        if isinstance(timestamp, str) and timestamp.strip():
+            try:
+                parsed = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+                if parsed.tzinfo is not None:
+                    age_seconds = (evaluated_at - parsed.astimezone(timezone.utc)).total_seconds()
+                    fresh = 0 <= age_seconds <= max_age_seconds
+            except (ValueError, OverflowError):
+                pass
+        source_available = statuses.get(source) == "available"
+        fresh = bool(fresh and source_available)
+        state = "fresh" if fresh else ("unavailable" if not source_available else "stale")
+        freshness[source] = {
+            "status": state,
+            "age_seconds": round(age_seconds, 3) if age_seconds is not None else None,
+            "captured_at": timestamp if isinstance(timestamp, str) else None,
+        }
+        if not fresh:
+            source_observations[source] = {"withheld": True, "reason": state}
+    ocr_fresh = freshness["ocr"]["status"] == "fresh"
+    ui_fresh = freshness["ui_automation"]["status"] == "fresh"
+    if not ocr_fresh:
+        observation["text"] = ""
+        observation["text_regions"] = []
+    if not ui_fresh:
+        observation["interactive_elements"] = []
+    if not (ocr_fresh or ui_fresh):
+        observation["window_title"] = None
+    else:
+        # The displayed title must come from a source that itself passed freshness.
+        preferred_source = "ocr" if ocr_fresh else "ui_automation"
+        preferred_observation = source_observations.get(preferred_source)
+        preferred_title = (
+            str(preferred_observation.get("window_title") or "")
+            if isinstance(preferred_observation, dict) else ""
+        )
+        observation["window_title"] = preferred_title or None
+    observation["source_observations"] = source_observations
+    observation["freshness"] = {
+        "evaluated_at": evaluated_at.isoformat(),
+        "max_age_seconds": max_age_seconds,
+        "sources": freshness,
+        "context_usable": bool(ocr_fresh or ui_fresh),
+        "rule": "source-specific timestamp required; stale source content withheld",
+    }
+    result["success"] = bool(ocr_fresh or ui_fresh)
+    result["observation"] = observation
+    return result
 
 
 def compose_screen_context(
@@ -233,4 +311,4 @@ def capture_screen_context() -> dict[str, Any]:
         result["observation"]["limitations"].append(
             "Foreground application identity changed during observation; combined text and controls were withheld."
         )
-    return result
+    return enforce_screen_context_freshness(result)

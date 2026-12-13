@@ -123,6 +123,16 @@ def capture_foreground_ocr(app_metadata: dict[str, Any] | None = None) -> dict[s
     if not title or "cherry ai" in title.casefold() or "vosi" in title.casefold():
         raise ScreenVisionError("Refusing to capture CHERRY AI or an unidentified window.")
 
+    # Conservative local heuristic: known credential/payment windows are not
+    # eligible for capture, even if the user would otherwise approve the prompt.
+    from desktop.screen_privacy import is_sensitive_foreground_window
+    application_name = str((app_metadata or {}).get("application_name") or "")
+    if is_sensitive_foreground_window(application_name, title):
+        raise ScreenVisionError(
+            "Refusing to capture a privacy-sensitive or unidentified foreground window. "
+            "Switch to a non-sensitive app and try again."
+        )
+
     rect = wintypes.RECT()
     if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
         raise ScreenVisionError("Foreground window bounds could not be read.")

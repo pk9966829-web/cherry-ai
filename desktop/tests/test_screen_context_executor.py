@@ -47,3 +47,25 @@ def test_unified_screen_context_uses_adapter_and_receipt_verifies_observation_on
     verification = outcome["receipt"]["verification"]
     assert verification["method"] == "separate_local_ocr_and_uia_context_composition"
     assert "not application state" in verification["detail"]
+
+
+def test_screen_context_result_exposes_bounded_task_session_lifecycle(monkeypatch):
+    executor, _, _ = make_executor()
+    executor._active_task_id = "task-session-1"
+    context = {"success": True, "observation": {
+        "window_title": "Notepad", "application_name": "notepad.exe",
+        "window_consistent": True, "text": "hello", "text_regions": [],
+        "interactive_elements": [], "source_status": {"ocr": "available"},
+        "source_captured_at": {"ocr": "2026-12-11T12:00:00+00:00"},
+        "freshness": {"context_usable": True}, "screenshot_retained": False,
+    }}
+    monkeypatch.setattr("desktop.screen_context.capture_screen_context", lambda: context)
+    outcome = executor.execute_step({"capability": "screen.inspect_context", "arguments": {}})
+    lifecycle = outcome["receipt"]["local_result"]["observation"]["lifecycle"]
+    assert outcome["success"] is True
+    assert lifecycle["state"] == "active"
+    assert lifecycle["storage"] == "ephemeral_process_memory"
+    assert lifecycle["screenshot_retained"] is False
+    session = executor._screen_observation_sessions.get(lifecycle["session_id"])
+    assert session is not None
+    assert session["observation"]["text"] == "hello"
