@@ -507,3 +507,295 @@ def decide_pairing_approval(payload: ApprovalDecisionRequest):
         actor_id=row["user_id"], subject_id=payload.request_id,
     )
     return {"success": True, "state": state, "message": "Your choice has been saved."}
+
+
+# ---------------------------------------------------------------------------
+# Primary six-digit pairing-code flow. QR pairing above remains independent.
+# ---------------------------------------------------------------------------
+def _init_code_pairing_schema() -> None:
+    with closing(_db()) as db:
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(identity_qr_pairings)").fetchall()}
+        migrations = {
+            "pairing_method": "TEXT NOT NULL DEFAULT 'qr'",
+            "pairing_code_hash": "TEXT",
+            "code_expires_at": "TEXT",
+        }
+        for name, declaration in migrations.items():
+            if name not in columns:
+                db.execute(f"ALTER TABLE identity_qr_pairings ADD COLUMN {name} {declaration}")
+        db.execute(
+            """CREATE INDEX IF NOT EXISTS idx_identity_pairing_code_hash
+               ON identity_qr_pairings(pairing_code_hash)"""
+        )
+        db.execute(
+            """CREATE TABLE IF NOT EXISTS identity_pairing_code_attempts (
+                bucket TEXT PRIMARY KEY,
+                window_started_at TEXT NOT NULL,
+                attempts INTEGER NOT NULL
+            )"""
+        )
+
+
+_init_code_pairing_schema()
+
+
+class CreateCodePairingRequest(BaseModel):
+    label: str = Field(default="Android phone", min_length=1, max_length=80)
+
+
+class ClaimCodePairingRequest(BaseModel):
+    code: str = Field(pattern=r"^\d{6}$")
+    platform: str = Field(default="android", min_length=1, max_length=20)
+    label: str = Field(default="Android phone", min_length=1, max_length=80)
+
+
+class CodePairingDecisionRequest(BaseModel):
+    decision: str = Field(pattern="^(approve|deny)$")
+
+
+def _pairing_code_pepper() -> bytes:
+    value = (
+        os.getenv("VOSI_PAIRING_CODE_PEPPER", "").strip()
+        or os.getenv("VOSI_IDENTITY_CHALLENGE_SECRET", "").strip()
+    )
+    if len(value) < 32:
+        raise HTTPException(
+            status_code=503,
+            detail="Secure pairing is not configured. Set VOSI_IDENTITY_CHALLENGE_SECRET to a random value of at least 32 characters.",
+        )
+    return value.encode("utf-8")
+
+
+def _pairing_code_digest(code: str) -> str:
+    return hmac.new(
+        _pairing_code_pepper(),
+        ("CHERRY-AI-device-pairing:" + code).encode("ascii"),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def _consume_code_attempt(request: Request) -> None:
+    now = _now()
+    window_start = now.replace(second=0, microsecond=0)
+    # Five-minute windows are aligned to UTC clock time and persisted in SQLite.
+    window_start = window_start.replace(minute=(window_start.minute // 5) * 5)
+    client_host = request.client.host if request.client else "unknown"
+    ip_bucket = "ip:" + _digest(client_host)
+    limits = ((ip_bucket, 8), ("global", 120))
+    with closing(_db()) as db:
+        db.execute("BEGIN IMMEDIATE")
+        for bucket, limit in limits:
+            row = db.execute(
+                "SELECT window_started_at, attempts FROM identity_pairing_code_attempts WHERE bucket = ?",
+                (bucket,),
+            ).fetchone()
+            if not row or datetime.fromisoformat(row["window_started_at"]) < window_start:
+                attempts = 1
+                db.execute(
+                    """INSERT INTO identity_pairing_code_attempts(bucket, window_started_at, attempts)
+                       VALUES (?, ?, 1) ON CONFLICT(bucket) DO UPDATE SET
+                       window_started_at = excluded.window_started_at, attempts = 1""",
+                    (bucket, _iso(window_start)),
+                )
+            else:
+                attempts = int(row["attempts"]) + 1
+                db.execute(
+                    "UPDATE identity_pairing_code_attempts SET attempts = ? WHERE bucket = ?",
+                    (attempts, bucket),
+                )
+            if attempts > limit:
+                db.commit()
+                raise HTTPException(status_code=429, detail="Too many pairing attempts. Wait five minutes and try again.")
+        db.commit()
+
+
+@router.post("/code-requests")
+def create_code_pairing_request(
+    payload: CreateCodePairingRequest,
+    authorization: str | None = Header(default=None),
+):
+    account = _account(authorization)
+    now = _now()
+    expires = now + timedelta(seconds=300)
+    with closing(_db()) as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute(
+            """UPDATE identity_qr_pairings SET state = 'expired'
+               WHERE user_id = ? AND state IN ('pending_code', 'pending_approval', 'approved')
+               AND ((code_expires_at IS NOT NULL AND code_expires_at <= ?)
+                 OR (approval_expires_at IS NOT NULL AND approval_expires_at <= ?))""",
+            (account["user_id"], _iso(now), _iso(now)),
+        )
+        active = db.execute(
+            """SELECT COUNT(*) AS n FROM identity_qr_pairings
+               WHERE user_id = ? AND state IN ('pending_code', 'pending_scan', 'pending_approval', 'approved', 'exchanging')
+               AND created_at > ?""",
+            (account["user_id"], _iso(now - timedelta(minutes=10))),
+        ).fetchone()["n"]
+        if active >= 3:
+            db.rollback()
+            raise HTTPException(status_code=429, detail="You already have several active pairing requests. Wait for them to expire or finish.")
+        code = None
+        code_hash = None
+        for _ in range(8):
+            candidate = f"{secrets.randbelow(1_000_000):06d}"
+            candidate_hash = _pairing_code_digest(candidate)
+            exists = db.execute(
+                "SELECT 1 FROM identity_qr_pairings WHERE pairing_code_hash = ? AND state = 'pending_code'",
+                (candidate_hash,),
+            ).fetchone()
+            if not exists:
+                code, code_hash = candidate, candidate_hash
+                break
+        if code is None or code_hash is None:
+            db.rollback()
+            raise HTTPException(status_code=503, detail="Could not generate a unique pairing code. Try again.")
+        request_id = uuid.uuid4().hex
+        label = payload.label.strip() or "Android phone"
+        db.execute(
+            """INSERT INTO identity_qr_pairings
+               (request_id, user_id, qr_expires_at, state, device_label, created_at,
+                pairing_method, pairing_code_hash, code_expires_at)
+               VALUES (?, ?, ?, 'pending_code', ?, ?, 'code', ?, ?)""",
+            (request_id, account["user_id"], _iso(expires), label, _iso(now), code_hash, _iso(expires)),
+        )
+        db.commit()
+    audit.record("device.pairing_code_created", actor_id=account["user_id"], subject_id=request_id)
+    return {
+        "success": True,
+        "request_id": request_id,
+        "code": code,
+        "expires_at": _iso(expires),
+        "expires_in_seconds": 300,
+        "message": "Enter this six-digit code in CHERRY AI on the device you want to connect. You must approve the request on this website.",
+    }
+
+
+@router.post("/code-claims")
+def claim_code_pairing_request(payload: ClaimCodePairingRequest, request: Request):
+    if payload.platform != "android":
+        raise HTTPException(status_code=422, detail="Six-digit pairing currently supports Android devices.")
+    _consume_code_attempt(request)
+    code_hash = _pairing_code_digest(payload.code)
+    now = _now()
+    poll_token = secrets.token_urlsafe(32)
+    approval_expires = now + timedelta(seconds=APPROVAL_TTL_SECONDS)
+    label = " ".join(payload.label.split())[:80] or "Android phone"
+    with closing(_db()) as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            """SELECT request_id, state, code_expires_at FROM identity_qr_pairings
+               WHERE pairing_code_hash = ? AND pairing_method = 'code'""",
+            (code_hash,),
+        ).fetchone()
+        if not row or row["state"] != "pending_code":
+            db.rollback()
+            raise HTTPException(status_code=404, detail="The pairing code is invalid, expired, or already used.")
+        if not row["code_expires_at"] or datetime.fromisoformat(row["code_expires_at"]) <= now:
+            db.execute(
+                "UPDATE identity_qr_pairings SET state = 'expired', pairing_code_hash = NULL WHERE request_id = ?",
+                (row["request_id"],),
+            )
+            db.commit()
+            raise HTTPException(status_code=410, detail="The pairing code expired. Generate a new code on the CHERRY AI website.")
+        updated = db.execute(
+            """UPDATE identity_qr_pairings SET state = 'pending_approval',
+               pairing_code_hash = NULL, device_label = ?, approval_expires_at = ?,
+               poll_token_hash = ?, scanned_at = ?
+               WHERE request_id = ? AND state = 'pending_code' AND pairing_code_hash = ?""",
+            (label, _iso(approval_expires), _digest(poll_token), _iso(now), row["request_id"], code_hash),
+        ).rowcount
+        if updated != 1:
+            db.rollback()
+            raise HTTPException(status_code=409, detail="This pairing code has already been claimed.")
+        db.commit()
+    return {
+        "success": True,
+        "request_id": row["request_id"],
+        "poll_token": poll_token,
+        "approval_expires_at": _iso(approval_expires),
+        "message": "Request sent. Keep this screen open while the account owner approves it.",
+    }
+
+
+@router.get("/requests")
+def list_pairing_requests(authorization: str | None = Header(default=None)):
+    account = _account(authorization)
+    now = _now()
+    with closing(_db()) as db:
+        db.execute(
+            """UPDATE identity_qr_pairings SET state = 'expired', pairing_code_hash = NULL
+               WHERE user_id = ? AND state IN ('pending_code', 'pending_scan', 'pending_approval', 'approved')
+               AND ((code_expires_at IS NOT NULL AND code_expires_at <= ?)
+                 OR (state = 'pending_scan' AND qr_expires_at <= ?)
+                 OR (approval_expires_at IS NOT NULL AND approval_expires_at <= ?))""",
+            (account["user_id"], _iso(now), _iso(now), _iso(now)),
+        )
+        rows = db.execute(
+            """SELECT request_id, state, pairing_method, device_label, created_at,
+                      code_expires_at, qr_expires_at, approval_expires_at, device_id
+               FROM identity_qr_pairings WHERE user_id = ? AND created_at > ?
+               ORDER BY created_at DESC LIMIT 20""",
+            (account["user_id"], _iso(now - timedelta(days=1))),
+        ).fetchall()
+    return {
+        "success": True,
+        "requests": [
+            {
+                "request_id": row["request_id"],
+                "state": row["state"],
+                "method": row["pairing_method"] or "qr",
+                "device_name": row["device_label"] or "Android device",
+                "created_at": row["created_at"],
+                "expires_at": row["approval_expires_at"] or row["code_expires_at"] or row["qr_expires_at"],
+                "device_id": row["device_id"],
+            }
+            for row in rows
+        ],
+    }
+
+
+@router.post("/requests/{request_id}/decision")
+def decide_code_pairing_request(
+    request_id: str,
+    payload: CodePairingDecisionRequest,
+    authorization: str | None = Header(default=None),
+):
+    account = _account(authorization)
+    now = _now()
+    with closing(_db()) as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            """SELECT user_id, state, pairing_method, approval_expires_at, device_label
+               FROM identity_qr_pairings WHERE request_id = ?""",
+            (request_id,),
+        ).fetchone()
+        if not row or row["user_id"] != account["user_id"]:
+            db.rollback()
+            raise HTTPException(status_code=404, detail="Pairing request not found.")
+        if row["pairing_method"] != "code" or row["state"] != "pending_approval":
+            db.rollback()
+            raise HTTPException(status_code=409, detail="This device request is no longer awaiting approval.")
+        if not row["approval_expires_at"] or datetime.fromisoformat(row["approval_expires_at"]) <= now:
+            db.execute(
+                "UPDATE identity_qr_pairings SET state = 'expired', poll_token_hash = NULL WHERE request_id = ?",
+                (request_id,),
+            )
+            db.commit()
+            raise HTTPException(status_code=410, detail="This device request expired. Generate a new pairing code.")
+        state = "approved" if payload.decision == "approve" else "denied"
+        db.execute(
+            "UPDATE identity_qr_pairings SET state = ?, approved_at = ? WHERE request_id = ? AND state = 'pending_approval'",
+            (state, _iso(now), request_id),
+        )
+        db.commit()
+    audit.record(
+        "device.pairing_approved" if state == "approved" else "device.pairing_denied",
+        actor_id=account["user_id"], subject_id=request_id,
+    )
+    return {
+        "success": True,
+        "state": state,
+        "device_name": row["device_label"] or "Android device",
+        "message": "Device connection approved." if state == "approved" else "Device connection denied. No device was linked.",
+    }
