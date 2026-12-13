@@ -197,7 +197,7 @@ class SixDigitPairingTests(unittest.TestCase):
         )
         self.assertEqual(created.status_code, 200, created.text)
         code_data = created.json()
-        self.assertRegex(code_data["code"], r"^\\d{6}$")
+        self.assertRegex(code_data["code"], r"^\d{6}$")
 
         claimed = client.post(
             "/identity/pairing/code-claims",
