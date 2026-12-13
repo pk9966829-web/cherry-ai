@@ -96,18 +96,25 @@ Phase 14 is the final integration phase. It unifies the existing Windows desktop
 - Improve multi-step goal interpretation, plan validation, tool selection, and recovery.
 - Separate model proposals from policy decisions and execution authority.
 - Require evidence before declaring a task complete.
+- Added deterministic policy assessment after structural decomposition alignment and before runtime task creation. Unknown capabilities, unsupported target platforms, or missing permission policy fail closed; consequential capabilities are identified for approval.
+- Assessment is eligibility only and never authorizes execution. Runtime argument validation, device grants, approvals, and dispatch remain the final authority.
+- Added deterministic recovery guidance: retryable transient errors receive bounded-backoff advice, while ambiguous dispatched outcomes stop for verification and user confirmation; this helper does not itself retry.
 
 ## 14.11 — Verification and user trust
 
 - Provide a consistent task ledger, approval history, evidence summary, and failure explanation.
 - Make partial completion and uncertain outcomes explicit.
 - Keep receipts tamper-evident and scoped to the originating account/task/device.
+- Added authenticated /agent/tasks/{task_id}/trust-summary, scoped to the task owner, summarizing approval/rejection history, execution-success versus independently verified evidence per step, and hash-chain ledger integrity without returning raw receipt contents.
 
 ## 14.12 — Performance and reliability
 
 - Bound concurrency, provider calls, payload sizes, retries, and background work.
 - Test degraded network/provider/device states and recovery.
 - Preserve a responsive local experience when cloud services are unavailable.
+- Added a bounded synchronous execution-claim semaphore (configurable capacity constrained to 1–128; bounded wait constrained to 0–2 seconds). Overload returns HTTP 503 with Retry-After instead of allowing unbounded claim work.
+- Slot release is guaranteed even when the claim operation raises; tests cover saturation and exception release.
+- This is an in-process gate per backend worker. Distributed fleet-wide concurrency, provider request budgets, and physical offline behavior remain separate acceptance work.
 
 ## 14.13 — Security and ecosystem audit
 
