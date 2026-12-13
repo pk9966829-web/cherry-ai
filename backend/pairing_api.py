@@ -717,7 +717,7 @@ def claim_code_pairing_request(payload: ClaimCodePairingRequest, request: Reques
             raise HTTPException(status_code=404, detail="The pairing code is invalid, expired, or already used.")
         if not row["code_expires_at"] or datetime.fromisoformat(row["code_expires_at"]) <= now:
             db.execute(
-                "UPDATE identity_qr_pairings SET state = 'expired', pairing_code_hash = NULL, poll_token_hash = NULL, approval_token_hash = NULL WHERE request_id = ?",
+                "UPDATE identity_qr_pairings SET state = 'expired', poll_token_hash = NULL, approval_token_hash = NULL WHERE request_id = ?",
                 (row["request_id"],),
             )
             db.commit()
@@ -749,8 +749,7 @@ def list_pairing_requests(authorization: str | None = Header(default=None)):
     with closing(_db()) as db:
         db.execute(
             """UPDATE identity_qr_pairings
-               SET state = 'expired', pairing_code_hash = NULL,
-                   approval_token_hash = NULL
+               SET state = 'expired', approval_token_hash = NULL
                WHERE user_id = ? AND state IN ('pending_code', 'pending_scan', 'pending_approval', 'approved')
                AND ((state = 'pending_code' AND code_expires_at IS NOT NULL AND code_expires_at <= ?)
                  OR (state = 'pending_scan' AND qr_expires_at <= ?)
