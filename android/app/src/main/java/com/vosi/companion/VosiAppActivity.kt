@@ -243,7 +243,7 @@ class VosiAppActivity : ComponentActivity() {
             try {
                 val claim = pairingHttpRequest(
                     base, "/identity/pairing/code-claims", "POST",
-                    JSONObject().put("code", code).put("platform", "android").put("label", "Android phone")
+                    JSONObject().put("code", code).put("platform", "android").put("label", (android.os.Build.MANUFACTURER + " " + android.os.Build.MODEL).trim().take(80))
                 )
                 val requestId = claim.getString("request_id")
                 val pollToken = claim.getString("poll_token")
@@ -1073,7 +1073,7 @@ private fun DevicesScreen(onOpenCompanion: () -> Unit, onScanQr: () -> Unit, onS
         InfoTile(Icons.Outlined.PhoneAndroid, "Primary method · six-digit code", "Generate a code on your signed-in CHERRY AI website, enter it below, then wait for the account owner to accept this phone.")
         OutlinedTextField(
             value = pairingCode,
-            onValueChange = { pairingCode = it.filter(Char::isDigit).take(6) },
+            onValueChange = { pairingCode = it.filter { character -> character.isDigit() }.take(6) },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
             label = { Text("Six-digit pairing code") },
