@@ -162,6 +162,7 @@
         currentRequestId = null;
         if (qrNode) qrNode.innerHTML = "";
         if (qrArea) qrArea.classList.add("hidden");
+        if (codeArea) codeArea.classList.add("hidden");
         try {
             const apiUrl = new URL(API_BASE);
             const host = apiUrl.hostname;
@@ -198,6 +199,7 @@
             pollingTimer = setInterval(async () => {
                 if (!currentRequestId) return;
                 try {
+                    await refreshPairingRequests();
                     const result = await api("/identity/pairing/requests/" + encodeURIComponent(currentRequestId), "GET", null, true);
                     if (result.state === "exchanged") {
                         setStatus("Connected! Your Android phone is now linked to this account.");
