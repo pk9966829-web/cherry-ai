@@ -143,9 +143,10 @@ class SixDigitPairingTests(unittest.TestCase):
 
     def test_invalid_and_reused_codes_are_rejected(self):
         created = self.create_code()
+        invalid_code = "000000" if created["code"] != "000000" else "000001"
         with self.assertRaises(HTTPException) as invalid:
             pairing_api.claim_code_pairing_request(
-                pairing_api.ClaimCodePairingRequest(code="999999"),
+                pairing_api.ClaimCodePairingRequest(code=invalid_code),
                 self.request,
             )
         self.assertEqual(invalid.exception.status_code, 404)
@@ -182,6 +183,25 @@ class SixDigitPairingTests(unittest.TestCase):
                 self.request,
             )
         self.assertEqual(limited.exception.status_code, 429)
+
+    def test_concurrent_claims_have_exactly_one_winner(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        created = self.create_code()
+
+        def claim_once():
+            try:
+                return ("success", self.claim(created)["request_id"])
+            except HTTPException as error:
+                return ("rejected", error.status_code)
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            outcomes = list(executor.map(lambda _: claim_once(), range(2)))
+        successes = [item for item in outcomes if item[0] == "success"]
+        rejected = [item for item in outcomes if item[0] == "rejected"]
+        self.assertEqual(len(successes), 1, outcomes)
+        self.assertEqual(len(rejected), 1, outcomes)
+        self.assertEqual(rejected[0][1], 404)
 
     def test_owner_sees_pending_request_and_connection_history(self):
         created = self.create_code()
