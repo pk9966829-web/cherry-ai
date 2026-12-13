@@ -108,6 +108,7 @@ class VosiAppActivity : ComponentActivity() {
                             }
                         )
                     },
+                    onSubmitCode = { code -> runCodePairing(code) },
                     qrPairingStatus = qrPairingStatus
                 )
             }
@@ -217,6 +218,96 @@ class VosiAppActivity : ComponentActivity() {
         }.start()
     }
 
+    private fun runCodePairing(code: String) {
+        if (!Regex("^\\d{6}$").matches(code)) {
+            qrPairingStatus = "Enter the six-digit code shown on the CHERRY AI website."
+            return
+        }
+        val base = VosiSessionContext.app?.getSharedPreferences("vosi_companion_settings", 0)
+            ?.getString("device_backend_url", "http://127.0.0.1:8001")
+            ?.trim()?.trimEnd('/') ?: "http://127.0.0.1:8001"
+        val uri = Uri.parse(base)
+        val host = uri.host.orEmpty().lowercase()
+        val localHttp = uri.scheme == "http" && (
+            host.startsWith("192.168.") || host.startsWith("10.") ||
+            Regex("^172\\.(1[6-9]|2[0-9]|3[01])\\.").containsMatchIn(host)
+        )
+        if ((uri.scheme != "https" && !localHttp) || host.isBlank() || uri.userInfo != null ||
+            !uri.query.isNullOrBlank() || !uri.fragment.isNullOrBlank() ||
+            (!uri.path.isNullOrBlank() && uri.path != "/")) {
+            qrPairingStatus = "Set a valid HTTPS backend URL, or use your computer's private Wi-Fi IP for local testing."
+            return
+        }
+        qrPairingStatus = "Submitting pairing code securely. The account owner must approve this phone…"
+        Thread {
+            try {
+                val claim = pairingHttpRequest(
+                    base, "/identity/pairing/code-claims", "POST",
+                    JSONObject().put("code", code).put("platform", "android").put("label", "Android phone")
+                )
+                val requestId = claim.getString("request_id")
+                val pollToken = claim.getString("poll_token")
+                val deadline = System.currentTimeMillis() + 300_000L
+                while (System.currentTimeMillis() < deadline) {
+                    val stateResponse = pairingHttpRequest(
+                        base, "/identity/pairing/requests/$requestId/mobile-status",
+                        "GET", JSONObject(), pollToken
+                    )
+                    when (stateResponse.optString("state")) {
+                        "approved" -> {
+                            val exchanged = pairingHttpRequest(
+                                base, "/identity/pairing/exchange", "POST",
+                                JSONObject().put("request_id", requestId).put("poll_token", pollToken)
+                            )
+                            val device = exchanged.getJSONObject("device")
+                            val credential = JSONObject()
+                                .put("backend_url", base)
+                                .put("device_id", device.getString("device_id"))
+                                .put("device_token", device.getString("device_token"))
+                                .put("platform", device.optString("platform", "android"))
+                                .put("label", device.optString("label", "Android phone"))
+                                .put("capabilities", device.optJSONArray("capabilities") ?: org.json.JSONArray())
+                                .put("paired_at", device.optString("paired_at"))
+                            val previous = DeviceCredentialStore.load(this@VosiAppActivity)
+                            if (previous != null && previous.optString("backend_url").trimEnd('/') == base) {
+                                try {
+                                    identityRequest(
+                                        base, "/agent/devices/me", "DELETE",
+                                        previous.optString("device_token"), JSONObject()
+                                    )
+                                } catch (_: Exception) {
+                                    // The previous device may already have been revoked.
+                                }
+                            }
+                            DeviceCredentialStore.save(this@VosiAppActivity, credential.toString())
+                            runOnUiThread {
+                                qrPairingStatus = "Connected! " + device.optString("label", "This phone") +
+                                    " is now linked to the approved CHERRY AI account."
+                            }
+                            return@Thread
+                        }
+                        "denied" -> {
+                            runOnUiThread { qrPairingStatus = "The account owner declined this request. No device was linked." }
+                            return@Thread
+                        }
+                        "expired" -> {
+                            runOnUiThread { qrPairingStatus = "The pairing request expired. Generate a new six-digit code on the website." }
+                            return@Thread
+                        }
+                        "pending_approval" -> runOnUiThread {
+                            qrPairingStatus = "Request sent. Waiting for the account owner to Accept or Decline on the website…"
+                        }
+                        else -> runOnUiThread { qrPairingStatus = "Waiting for CHERRY AI account approval…" }
+                    }
+                    Thread.sleep(2000L)
+                }
+                runOnUiThread { qrPairingStatus = "Approval timed out. Generate a new six-digit code and try again." }
+            } catch (error: Exception) {
+                runOnUiThread { qrPairingStatus = "Could not connect this phone: " + (error.message ?: "backend unavailable") }
+            }
+        }.start()
+    }
+
     private fun pairingHttpRequest(
         base: String, path: String, method: String, body: JSONObject,
         pollToken: String? = null
@@ -246,7 +337,7 @@ class VosiAppActivity : ComponentActivity() {
 private enum class CherryTab(val label: String) { HOME("Home"), CHAT("Chat"), TASKS("Tasks"), DEVICES("Devices"), PROFILE("Profile") }
 
 @Composable
-private fun CherryMobileRoot(onOpenCompanion: () -> Unit, onOpenProfileSetup: () -> Unit, onOpenCallAssistant: () -> Unit, onScanQr: () -> Unit, qrPairingStatus: String) {
+private fun CherryMobileRoot(onOpenCompanion: () -> Unit, onOpenProfileSetup: () -> Unit, onOpenCallAssistant: () -> Unit, onScanQr: () -> Unit, onSubmitCode: (String) -> Unit, qrPairingStatus: String) {
     var tab by remember { mutableStateOf(CherryTab.HOME) }
     var backend by remember {
         mutableStateOf(
@@ -292,7 +383,7 @@ private fun CherryMobileRoot(onOpenCompanion: () -> Unit, onOpenProfileSetup: ()
                     )
                     CherryTab.CHAT -> SharedCompanionChatScreen(initialDraft = chatDraft)
                     CherryTab.TASKS -> TasksScreen()
-                    CherryTab.DEVICES -> DevicesScreen(onOpenCompanion, onScanQr, qrPairingStatus)
+                    CherryTab.DEVICES -> DevicesScreen(onOpenCompanion, onScanQr, onSubmitCode, qrPairingStatus)
                     CherryTab.PROFILE -> ProfileScreen(
                         loggedIn, accountEmail, accountStatus, accountBusy, authMode, password,
                         verificationCode, backend, showServerSettings,
@@ -975,12 +1066,30 @@ private fun TasksScreen() {
 }
 
 @Composable
-private fun DevicesScreen(onOpenCompanion: () -> Unit, onScanQr: () -> Unit, qrPairingStatus: String) {
+private fun DevicesScreen(onOpenCompanion: () -> Unit, onScanQr: () -> Unit, onSubmitCode: (String) -> Unit, qrPairingStatus: String) {
+    var pairingCode by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize().padding(22.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        PageHeader("Your devices", "Bring your digital world together.")
-        InfoTile(Icons.Outlined.PhoneAndroid, "This Android phone", "Scan the QR code shown on your signed-in CHERRY AI web account. Email approval is required before this phone is linked.")
+        PageHeader("Your devices", "Connect securely with a six-digit code or optional QR scan.")
+        InfoTile(Icons.Outlined.PhoneAndroid, "Primary method · six-digit code", "Generate a code on your signed-in CHERRY AI website, enter it below, then wait for the account owner to accept this phone.")
+        OutlinedTextField(
+            value = pairingCode,
+            onValueChange = { pairingCode = it.filter(Char::isDigit).take(6) },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            label = { Text("Six-digit pairing code") },
+            placeholder = { Text("000000") }
+        )
+        Button(
+            onClick = { onSubmitCode(pairingCode); pairingCode = "" },
+            enabled = pairingCode.length == 6,
+            modifier = Modifier.fillMaxWidth().height(52.dp),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Icon(Icons.Outlined.Link, null); Spacer(Modifier.width(8.dp)); Text("Request device connection")
+        }
+        Text("Optional alternative", color = Muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         Button(onClick = onScanQr, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(16.dp)) {
-            Icon(Icons.Outlined.QrCodeScanner, null); Spacer(Modifier.width(8.dp)); Text("Scan web QR code")
+            Icon(Icons.Outlined.QrCodeScanner, null); Spacer(Modifier.width(8.dp)); Text("Scan web QR code instead")
         }
         Text(qrPairingStatus, color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
         InfoTile(Icons.Outlined.Computer, "Windows computer", "Send tasks to your paired desktop and receive completion updates.")
