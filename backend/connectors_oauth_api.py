@@ -26,6 +26,20 @@ _CONNECTOR_SCOPES = {
 }
 
 
+
+def validate_granted_scopes(connector_id: str, granted_scopes: list[str] | None) -> list[str]:
+    """Fail closed unless Google granted exactly the scopes requested for this connector."""
+    requested = _CONNECTOR_SCOPES.get(connector_id)
+    if requested is None:
+        raise HTTPException(status_code=400, detail="OAuth connector is not supported.")
+    if not isinstance(granted_scopes, (list, tuple)) or not granted_scopes:
+        raise HTTPException(status_code=403, detail="Google did not return verifiable granted scopes. Reconnect and try again.")
+    granted = sorted(set(scope for scope in granted_scopes if isinstance(scope, str) and scope))
+    if set(granted) != set(requested):
+        raise HTTPException(status_code=403, detail="Granted permissions do not exactly match the connector's requested scopes. No credentials were saved.")
+    return granted
+
+
 def _client_config():
     client_id = os.getenv("GOOGLE_CLIENT_ID", "").strip()
     client_secret = os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
@@ -112,11 +126,12 @@ def oauth_callback(code: str | None = Query(default=None, min_length=1), state: 
         raise HTTPException(status_code=400, detail="Google token exchange failed. Start connection again.") from exc
     if not creds.token:
         raise HTTPException(status_code=400, detail="Google did not return an access token.")
+    granted_scopes = validate_granted_scopes(connector_id, creds.scopes)
     payload = {"token": creds.token, "refresh_token": creds.refresh_token,
                "token_uri": creds.token_uri, "client_id": creds.client_id,
-               "client_secret": creds.client_secret, "scopes": list(creds.scopes or scopes),
+               "client_secret": creds.client_secret, "scopes": granted_scopes,
                "expiry": creds.expiry.isoformat() if creds.expiry else None}
-    safe = save_credentials(user_id, connector_id, payload, list(creds.scopes or scopes))
+    safe = save_credentials(user_id, connector_id, payload, granted_scopes)
     return {"success": True, **safe, "message": "Google connector authorization completed. You may return to CHERRY AI."}
 
 

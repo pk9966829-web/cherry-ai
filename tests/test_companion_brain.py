@@ -248,3 +248,55 @@ def test_task_plan_requires_a_registered_executor(tmp_path):
     assert brain._safe_task_plan(plan, "Search body spray", runtime, [
         {"platform": "browser", "capabilities": ["browser.search_products"], "status": "revoked"}
     ]) is None
+
+
+def test_provider_failover_uses_one_bounded_attempt_and_never_leaks_keys(monkeypatch):
+    import json
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(brain, "initialize_companion_memory", lambda: None)
+    monkeypatch.setattr(brain, "get_companion_memories", lambda **kwargs: [])
+    monkeypatch.setattr(brain, "_collect_companion_research", lambda message: None)
+    monkeypatch.setattr(brain, "_provider_candidates", lambda: [
+        {"name": "primary", "api_key": "primary-secret-value", "base_url": "https://primary.invalid/v1", "model": "model-a"},
+        {"name": "backup", "api_key": "backup-secret-value", "base_url": "https://backup.invalid/v1", "model": "model-b"},
+    ])
+    attempts = []
+
+    class FakeCompletions:
+        def create(self, **kwargs):
+            payload = {"answer": "Recovered through the backup provider.", "memory_candidates": [], "task_plan": None}
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(payload)))])
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            attempts.append(kwargs)
+            if kwargs["api_key"] == "primary-secret-value":
+                raise TimeoutError("primary-secret-value must not escape")
+            self.chat = SimpleNamespace(completions=FakeCompletions())
+
+    monkeypatch.setattr(brain, "OpenAI", FakeClient)
+    result = brain.answer_companion("Hello CHERRY AI", [], {}, runtime=None, paired_devices=[])
+
+    assert result["success"] is True
+    assert result["provider"] == "backup"
+    assert len(attempts) == 2
+    assert all(item["timeout"] == 35 and item["max_retries"] == 0 for item in attempts)
+    serialized = json.dumps(result)
+    assert "primary-secret-value" not in serialized
+    assert "backup-secret-value" not in serialized
+
+
+def test_provider_candidates_deduplicate_same_endpoint_and_model(monkeypatch):
+    monkeypatch.setenv("VOSI_PROVIDER_CHAIN", "groq,openrouter")
+    for prefix in ("VOSI_GROQ", "VOSI_OPENROUTER"):
+        monkeypatch.setenv(prefix + "_API_KEY", prefix + "-key")
+        monkeypatch.setenv(prefix + "_BASE_URL", "https://shared.invalid/v1/")
+        monkeypatch.setenv(prefix + "_MODEL", "shared-model")
+    monkeypatch.setenv("OPENAI_API_KEY", "default-key")
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://shared.invalid/v1")
+    monkeypatch.setenv("VOSI_MODEL", "shared-model")
+
+    providers = brain._provider_candidates()
+    assert len(providers) == 1
+    assert providers[0]["name"] == "groq"
