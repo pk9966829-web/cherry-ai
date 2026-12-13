@@ -9,7 +9,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 from starlette.requests import Request
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
@@ -183,6 +184,56 @@ class SixDigitPairingTests(unittest.TestCase):
                 self.request,
             )
         self.assertEqual(limited.exception.status_code, 429)
+
+    def test_http_routes_complete_the_full_pairing_handshake(self):
+        app = FastAPI()
+        app.include_router(pairing_api.router)
+        client = TestClient(app)
+
+        created = client.post(
+            "/identity/pairing/code-requests",
+            headers={"Authorization": self.authorization},
+            json={"label": "Owner browser"},
+        )
+        self.assertEqual(created.status_code, 200, created.text)
+        code_data = created.json()
+        self.assertRegex(code_data["code"], r"^\\d{6}$")
+
+        claimed = client.post(
+            "/identity/pairing/code-claims",
+            json={"code": code_data["code"], "platform": "android", "label": "Redmi A7 Pro"},
+        )
+        self.assertEqual(claimed.status_code, 200, claimed.text)
+        claim_data = claimed.json()
+
+        pending = client.get(
+            "/identity/pairing/requests",
+            headers={"Authorization": self.authorization},
+        )
+        self.assertEqual(pending.status_code, 200, pending.text)
+        self.assertEqual(pending.json()["requests"][0]["state"], "pending_approval")
+
+        decision = client.post(
+            f"/identity/pairing/requests/{code_data['request_id']}/decision",
+            headers={"Authorization": self.authorization},
+            json={"decision": "approve"},
+        )
+        self.assertEqual(decision.status_code, 200, decision.text)
+        self.assertEqual(decision.json()["state"], "approved")
+
+        status = client.get(
+            f"/identity/pairing/requests/{code_data['request_id']}/mobile-status",
+            headers={"X-VOSI-Pairing-Poll-Token": claim_data["poll_token"]},
+        )
+        self.assertEqual(status.status_code, 200, status.text)
+        self.assertEqual(status.json()["state"], "approved")
+
+        exchanged = client.post(
+            "/identity/pairing/exchange",
+            json={"request_id": code_data["request_id"], "poll_token": claim_data["poll_token"]},
+        )
+        self.assertEqual(exchanged.status_code, 200, exchanged.text)
+        self.assertEqual(exchanged.json()["device"]["label"], "Redmi A7 Pro")
 
     def test_concurrent_claims_have_exactly_one_winner(self):
         from concurrent.futures import ThreadPoolExecutor
