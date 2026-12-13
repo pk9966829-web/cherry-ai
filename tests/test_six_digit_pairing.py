@@ -171,6 +171,24 @@ class SixDigitPairingTests(unittest.TestCase):
                 self.decide(second, "approve")
         self.assertEqual(approval_expired.exception.status_code, 410)
 
+    def test_claimed_code_keeps_its_full_approval_window(self):
+        created = self.create_code()
+        claim_time = datetime.fromisoformat(created["expires_at"]) - timedelta(seconds=1)
+        with patch.object(pairing_api, "_now", return_value=claim_time):
+            claimed = self.claim(created, "Redmi A7 Pro")
+
+        # The original code is now expired, but the five-minute owner-approval
+        # window starts when the phone claims it and must remain valid.
+        after_code_expiry = datetime.fromisoformat(created["expires_at"]) + timedelta(seconds=2)
+        with patch.object(pairing_api, "_now", return_value=after_code_expiry):
+            requests = pairing_api.list_pairing_requests(self.authorization)
+            status = pairing_api.get_mobile_pairing_status(
+                created["request_id"], claimed["poll_token"]
+            )
+        item = next(x for x in requests["requests"] if x["request_id"] == created["request_id"])
+        self.assertEqual(item["state"], "pending_approval")
+        self.assertEqual(status["state"], "pending_approval")
+
     def test_claim_attempts_are_rate_limited(self):
         for _ in range(8):
             with self.assertRaises(HTTPException):
