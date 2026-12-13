@@ -339,6 +339,12 @@ def get_mobile_pairing_status(
         ).fetchone()
         if not row or not x_vosi_pairing_poll_token or not row["poll_token_hash"] or not hmac.compare_digest(row["poll_token_hash"], _digest(x_vosi_pairing_poll_token)):
             raise HTTPException(status_code=401, detail="Invalid pairing status credential.")
+        if row["state"] in {"denied", "expired"}:
+            db.execute(
+                "UPDATE identity_qr_pairings SET poll_token_hash = NULL, approval_token_hash = NULL WHERE request_id = ?",
+                (request_id,),
+            )
+            return {"success": True, "state": row["state"]}
         if row["state"] in {"pending_approval", "approved"} and row["approval_expires_at"] and datetime.fromisoformat(row["approval_expires_at"]) <= now:
             db.execute(
                 "UPDATE identity_qr_pairings SET state = 'expired', poll_token_hash = NULL, approval_token_hash = NULL WHERE request_id = ?",
