@@ -240,8 +240,7 @@
                 empty.className = "text-xs text-slate-500";
                 empty.textContent = "No recent connection requests.";
                 requestsList.appendChild(empty);
-                return;
-            }
+            } else {
             for (const item of requests) {
                 const card = document.createElement("div");
                 card.className = "rounded-lg border border-white/10 bg-white/[0.03] p-3";
@@ -301,6 +300,48 @@
                     waiting.textContent = "Accepted. Waiting for the device to finish connecting.";
                     card.appendChild(waiting);
                 }
+                requestsList.appendChild(card);
+            }
+            }
+            const linkedData = await api("/identity/devices", "GET", null, true);
+            const linkedDevices = Array.isArray(linkedData.devices) ? linkedData.devices : [];
+            const linkedHeading = document.createElement("div");
+            linkedHeading.className = "border-t border-white/10 pt-3 text-xs font-bold uppercase tracking-widest text-slate-300";
+            linkedHeading.textContent = "Linked devices";
+            requestsList.appendChild(linkedHeading);
+            if (!linkedDevices.length) {
+                const none = document.createElement("p");
+                none.className = "text-xs text-slate-500";
+                none.textContent = "No active devices are linked to this account yet.";
+                requestsList.appendChild(none);
+            }
+            for (const device of linkedDevices) {
+                const card = document.createElement("div");
+                card.className = "flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-400/20 bg-emerald-400/[0.04] p-3";
+                const details = document.createElement("div");
+                const name = document.createElement("strong");
+                name.className = "block text-sm text-white";
+                name.textContent = device.label || "CHERRY AI device";
+                const meta = document.createElement("span");
+                meta.className = "mt-1 block text-[10px] text-slate-400";
+                meta.textContent = (device.platform || "device") + " · " + (device.status || "linked");
+                details.append(name, meta);
+                const revoke = document.createElement("button");
+                revoke.type = "button";
+                revoke.className = "rounded-lg border border-rose-400/30 px-3 py-2 text-xs font-semibold text-rose-200";
+                revoke.textContent = "Revoke";
+                revoke.addEventListener("click", async () => {
+                    if (!window.confirm("Revoke access for " + (device.label || "this device") + "? The device will need to pair again.")) return;
+                    revoke.disabled = true;
+                    try {
+                        await api("/identity/devices/" + encodeURIComponent(device.device_id), "DELETE", null, true);
+                        setStatus("Device access revoked. It must pair again to reconnect.");
+                    } catch (error) {
+                        setStatus(String(error.message || error));
+                        revoke.disabled = false;
+                    }
+                });
+                card.append(details, revoke);
                 requestsList.appendChild(card);
             }
         } catch (error) {
