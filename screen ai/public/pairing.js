@@ -373,7 +373,6 @@
             setStatus("QR pairing is optional. Generate a QR code below to use the existing scan-and-email-approval flow.");
         }
     });
-    document.getElementById("pair-qr-create")?.addEventListener("click", createQr);
 
     qrButton?.addEventListener("click", createQr);
     trigger.addEventListener("click", () => {
