@@ -21,6 +21,7 @@
     const codeValue = document.getElementById("pair-code-value");
     const codeExpiry = document.getElementById("pair-code-expiry");
     const requestsList = document.getElementById("pair-requests-list");
+    const requestsArea = document.getElementById("pair-requests-area");
     const qrAlternative = document.getElementById("pair-qr-alternative");
     let requestRefreshBusy = false;
     const backendInput = document.getElementById("pair-backend-url");
@@ -49,6 +50,7 @@
         const signedIn = Boolean(current.token);
         if (authArea) authArea.classList.toggle("hidden", signedIn);
         if (accountArea) accountArea.classList.toggle("hidden", !signedIn);
+        if (requestsArea) requestsArea.classList.toggle("hidden", !signedIn);
         const label = document.getElementById("pair-account-email");
         if (label) label.textContent = current.email;
         if (signedIn) setStatus("Signed in. Generate a six-digit code to connect a device; QR is available as an alternative.");
