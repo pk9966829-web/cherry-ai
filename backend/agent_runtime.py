@@ -73,12 +73,12 @@ CAPABILITIES: dict[str, dict[str, Any]] = {
         "description": "Compare a fresh separately consented OCR/UI Automation observation with a prior screen.inspect_context baseline from the same task; use conservative hashed token/control change scores and fail closed when a reliable baseline is unavailable.",
     },
     "device.ui.click_named_element": {
-        "platforms": ["desktop"],
+        "platforms": ["desktop", "android"],
         "risk": "high",
         "requires_permission": True,
         "requires_approval": True,
         "reversible": False,
-        "description": "Click one exact, unique, visible, enabled accessible UI control by its user-specified label after paired-device approval, native Windows confirmation and live re-identification.",
+        "description": "Click one exact, unique, visible, enabled accessible UI control by its user-specified label after paired-device approval and live re-identification; Android requires the explicitly enabled CHERRY AI Accessibility service.",
     },
     "device.ui.click_element": {
         "platforms": ["desktop"],
