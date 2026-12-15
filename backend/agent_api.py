@@ -301,6 +301,12 @@ def request_agent_task(
             element_id = arguments.get("element_id") if isinstance(arguments, dict) else None
             if not isinstance(arguments, dict) or set(arguments) != {"element_id"} or not isinstance(element_id, str) or len(element_id) != 20 or any(char not in "0123456789abcdef" for char in element_id):
                 raise HTTPException(status_code=422, detail="UI click requires a fresh 20-character element ID from screen inspection.")
+        elif capability == "device.ui.click_named_element":
+            if target_platform != "android" or not details or details["risk"] != "high" or not details["requires_approval"]:
+                raise HTTPException(status_code=403, detail="Semantic UI clicks must remain high-risk, Android-only, and approval-gated.")
+            label = arguments.get("name") if isinstance(arguments, dict) else None
+            if not isinstance(arguments, dict) or set(arguments) != {"name"} or not isinstance(label, str) or not 1 <= len(label) <= 160 or label != label.strip() or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in label):
+                raise HTTPException(status_code=422, detail="Android semantic clicks require exactly one bounded, plain accessible element name.")
         elif capability == "device.files.create_text":
             if target_platform != "desktop" or not details or details["risk"] != "medium" or not details["requires_approval"]:
                 raise HTTPException(status_code=403, detail="File creation must remain medium-risk, desktop-only, and approval-gated.")
