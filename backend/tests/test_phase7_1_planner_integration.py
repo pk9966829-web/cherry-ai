@@ -1,4 +1,5 @@
 import planner
+import json
 from goal_planner_contract import GoalPlanValidationError, validate_goal_plan
 
 
@@ -157,3 +158,34 @@ def test_multi_step_decomposition_reaches_runtime_in_declared_order(monkeypatch)
     assert result.task is not None
     assert result.decomposition.steps[1].depends_on == ("volume-1",)
     assert [step["step_id"] for step in runtime.created["steps"]] == ["volume-1", "volume-verify"]
+
+
+def test_planner_provider_failover_uses_next_configured_endpoint(monkeypatch):
+    from types import SimpleNamespace
+    import openai
+
+    providers = [
+        {"name": "primary", "api_key": "primary-key", "base_url": "https://primary.invalid/v1", "model": "primary-model"},
+        {"name": "fallback", "api_key": "fallback-key", "base_url": "https://fallback.invalid/v1", "model": "fallback-model"},
+    ]
+    monkeypatch.setattr(planner, "_provider_candidates", lambda: providers)
+
+    class FakeClient:
+        def __init__(self, *, api_key, base_url, timeout, max_retries):
+            self.base_url = base_url
+            assert timeout == 25
+            assert max_retries == 0
+
+            def create(**kwargs):
+                if self.base_url == providers[0]["base_url"]:
+                    raise RuntimeError("primary provider unavailable")
+                assert kwargs["model"] == "fallback-model"
+                return SimpleNamespace(choices=[SimpleNamespace(
+                    message=SimpleNamespace(content=json.dumps(model_payload()))
+                )])
+
+            self.chat = SimpleNamespace(completions=SimpleNamespace(create=create))
+
+    monkeypatch.setattr(openai, "OpenAI", FakeClient)
+    result = planner._call_model("Set phone volume to 60 percent")
+    assert result == model_payload()
