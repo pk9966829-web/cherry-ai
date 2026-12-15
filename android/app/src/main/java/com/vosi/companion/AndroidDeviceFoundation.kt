@@ -44,6 +44,7 @@ internal object AndroidDeviceFoundation {
         // CHERRY AI's Accessibility service in Android Settings.
         if (CherryScreenUnderstandingService.isEnabled(context)) {
             capabilities += "screen.observe"
+            capabilities += "device.ui.click_named_element"
         }
         return capabilities.sorted()
     }
