@@ -19,6 +19,29 @@ This document is an engineering plan, not a claim that the integrations are impl
 - PhoneUse (nidhoggfgg/PhoneUse): Android accessibility/UI-tree protocol, MCP, device routing and security transport.
 - Pony (oroplex/pony): relay, one-time pairing, phone harness and device/brain separation.
 
+
+## License review gate (2026-12-16)
+
+Repository metadata was checked for the named upstream candidates. Public availability is not a reuse license; verify the exact upstream LICENSE, file headers, dependencies, and required notices again before copying any implementation.
+
+| Project | Reported license | Decision |
+|---|---|---|
+| NOVA (vincenzo-afk/NOVA) | No license detected | Architecture study only; do not copy code. |
+| Aemyos / desktop-agent-ai (YSah44/desktop-agent-ai) | MIT | Eligible for selective Windows adapter reuse with MIT notice and compatibility review. |
+| IRIS (vincenzo-afk/IRIS) | No license detected | Architecture study only; do not copy code. |
+| PersonalJarvis (tbckdev/PersonalJarvis) | Apache-2.0 | Eligible for selective provider, specialist workflow and scheduling reuse with Apache notices/patent terms. |
+| JARVIS (bertrandmbanwi/Jarvis) | MIT | Eligible for selective MCP/voice pattern reuse; its macOS-specific executor is not a Windows implementation. |
+| Leon (leon-ai/leon) | MIT | Eligible for selective skill-worker patterns; check current branch maturity. |
+| Droy (moonoops/Droy) | AGPL-3.0 | Excluded from this integration stage pending explicit copyleft/legal review. |
+| Orbit Assistant (lpnovi/Orbit-Assistant) | MPL-2.0 | Eligible only after reviewing file-level copyleft and distribution obligations. |
+| MagicPhone (fazakis/magicphone) | MIT (README also references Apache-2.0; verify exact LICENSE and file headers) | Candidate for Accessibility task-runner and deterministic test patterns; resolve license ambiguity before copying files. |
+| Mika (xiaoyc/mika) | Apache-2.0 | Eligible for selective Android background-task patterns, subject to Android platform limits. |
+| Mika upstream comparison (wangzan101/Mika) | Apache-2.0 | Compare fork divergence; choose one canonical source to avoid duplicate integration. |
+| PhoneUse (nidhoggfgg/PhoneUse) | MIT | Eligible for semantic Accessibility tree, pairing and transport patterns with MIT notice. |
+| Pony (oroplex/pony) | MIT | Eligible for phone/brain separation and MCP transport patterns after independent threat-model review. |
+
+No third-party code is treated as permission to bypass CHERRY AI's account isolation, capability allowlists, approval gates, native OS consent, or signed execution receipts. External screen/UI content remains untrusted data. Integrations must be tested through CHERRY AI's own contracts before being advertised as supported.
+
 ## Integration principles
 1. No wholesale repository replacement or bulk copy.
 2. Read each project's LICENSE and dependency licenses before code reuse; keep attribution and required notices.
