@@ -534,10 +534,13 @@ def list_desktop_task_approvals(authorization: str | None = Header(default=None)
     if device["platform"] != "desktop":
         raise HTTPException(status_code=403, detail="Only a paired desktop can receive Windows confirmation requests.")
     approvals = []
+    desktop_approval_capabilities = {"device.pc.shutdown", "device.pc.restart", "device.ui.click_named_element"}
     for task in runtime.list_tasks(100, user_id=device.get("user_id") or ""):
         for step in task["steps"]:
-            if step["target_platform"] == "desktop" and step["state"] == "awaiting_approval" and step["capability"] in {"device.pc.shutdown", "device.pc.restart"} and step["capability"] in device["capabilities"]:
-                approvals.append({"task_id": task["task_id"], "goal": task["goal"], "step_id": step["step_id"], "title": step["title"], "capability": step["capability"]})
+            if (step["target_platform"] == "desktop" and step["state"] == "awaiting_approval"
+                    and step["capability"] in desktop_approval_capabilities
+                    and step["capability"] in device["capabilities"]):
+                approvals.append({"task_id": task["task_id"], "goal": task["goal"], "step_id": step["step_id"], "title": step["title"], "capability": step["capability"], "arguments": step["arguments"]})
     return {"success": True, "approvals": approvals}
 
 
@@ -545,12 +548,13 @@ def list_desktop_task_approvals(authorization: str | None = Header(default=None)
 def approve_desktop_task_step(task_id: str, step_id: str, authorization: str | None = Header(default=None)):
     device = _authorize_device(authorization)
     if device["platform"] != "desktop":
-        raise HTTPException(status_code=403, detail="Only a paired desktop can approve a Windows power action.")
+        raise HTTPException(status_code=403, detail="Only a paired desktop can approve a Windows action.")
     task = _runtime_call(runtime.get_task, task_id)
     if task.get("owner_user_id") != device.get("user_id"):
         raise HTTPException(status_code=403, detail="This task belongs to another VOSI account.")
     step = next((item for item in task["steps"] if item["step_id"] == step_id), None)
-    if not step or step["target_platform"] != "desktop" or step["capability"] not in {"device.pc.shutdown", "device.pc.restart"} or step["capability"] not in device["capabilities"]:
+    allowed = {"device.pc.shutdown", "device.pc.restart", "device.ui.click_named_element"}
+    if not step or step["target_platform"] != "desktop" or step["capability"] not in allowed or step["capability"] not in device["capabilities"]:
         raise HTTPException(status_code=403, detail="This desktop approval is not valid for the requested action.")
     return {"success": True, "task": _runtime_call(runtime.approve_step, task_id, step_id)}
 
@@ -559,12 +563,13 @@ def approve_desktop_task_step(task_id: str, step_id: str, authorization: str | N
 def reject_desktop_task_step(task_id: str, step_id: str, authorization: str | None = Header(default=None)):
     device = _authorize_device(authorization)
     if device["platform"] != "desktop":
-        raise HTTPException(status_code=403, detail="Only a paired desktop can reject a Windows power action.")
+        raise HTTPException(status_code=403, detail="Only a paired desktop can reject a Windows action.")
     task = _runtime_call(runtime.get_task, task_id)
     if task.get("owner_user_id") != device.get("user_id"):
         raise HTTPException(status_code=403, detail="This task belongs to another VOSI account.")
     step = next((item for item in task["steps"] if item["step_id"] == step_id), None)
-    if not step or step["target_platform"] != "desktop" or step["capability"] not in {"device.pc.shutdown", "device.pc.restart"} or step["capability"] not in device["capabilities"]:
+    allowed = {"device.pc.shutdown", "device.pc.restart", "device.ui.click_named_element"}
+    if not step or step["target_platform"] != "desktop" or step["capability"] not in allowed or step["capability"] not in device["capabilities"]:
         raise HTTPException(status_code=403, detail="This desktop rejection is not valid for the requested action.")
     return {"success": True, "task": _runtime_call(runtime.reject_step, task_id, step_id)}
 
