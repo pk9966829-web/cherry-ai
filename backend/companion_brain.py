@@ -411,7 +411,7 @@ def _validate_plan_arguments(capability: str, arguments: dict[str, Any]) -> bool
     if capability == "device.mouse.click":
         return (
             set(arguments).issubset({"x", "y", "button"})
-            and integer("x", 0, 32767) and integer("y", 0, 32767)
+            and integer("x", 0, 20000) and integer("y", 0, 20000)
             and arguments.get("button", "left") in {"left", "right"}
         )
     if capability == "device.mouse.scroll":
