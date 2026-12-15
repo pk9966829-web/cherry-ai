@@ -409,7 +409,11 @@ def _validate_plan_arguments(capability: str, arguments: dict[str, Any]) -> bool
     if capability in {"device.app.wait_foreground", "device.explorer.open_known_folder"}:
         return False
     if capability == "device.mouse.click":
-        return integer("x", 0, 20000) and integer("y", 0, 20000)
+        return (
+            set(arguments).issubset({"x", "y", "button"})
+            and integer("x", 0, 32767) and integer("y", 0, 32767)
+            and arguments.get("button", "left") in {"left", "right"}
+        )
     if capability == "device.mouse.scroll":
         delta = arguments.get("delta")
         return (
