@@ -403,7 +403,11 @@ def _validate_plan_arguments(capability: str, arguments: dict[str, Any]) -> bool
                 and 1 <= len(label.strip()) <= 80
                 and not any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in label))
     if capability == "device.app.launch":
-        return arguments.get("app") in {"calculator", "notepad", "file-explorer", "task-manager", "paint", "edge", "chrome", "word", "excel", "powerpoint", "outlook-app"}
+        return set(arguments) == {"app"} and arguments.get("app") in {
+            "chrome", "google chrome", "edge", "microsoft edge", "vscode",
+            "visual studio code", "notepad", "calculator", "file explorer",
+            "explorer", "task manager",
+        }
     # These capabilities have metadata but no concrete desktop adapter yet.
     # Reject them here as well as in IMPLEMENTED_EXECUTORS.
     if capability in {"device.app.wait_foreground", "device.explorer.open_known_folder"}:
