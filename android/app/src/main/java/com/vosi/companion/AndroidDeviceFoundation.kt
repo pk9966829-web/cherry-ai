@@ -40,6 +40,11 @@ internal object AndroidDeviceFoundation {
         if (context.getSystemService(Context.AUDIO_SERVICE) is AudioManager) {
             capabilities += "device.volume.set"
         }
+        // Screen observation is available only after the user explicitly enables
+        // CHERRY AI's Accessibility service in Android Settings.
+        if (CherryScreenUnderstandingService.isEnabled(context)) {
+            capabilities += "screen.observe"
+        }
         return capabilities.sorted()
     }
 
