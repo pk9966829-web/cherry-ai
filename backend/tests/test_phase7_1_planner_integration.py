@@ -189,3 +189,25 @@ def test_planner_provider_failover_uses_next_configured_endpoint(monkeypatch):
     monkeypatch.setattr(openai, "OpenAI", FakeClient)
     result = planner._call_model("Set phone volume to 60 percent")
     assert result == model_payload()
+
+
+def test_planner_provider_failover_skips_malformed_primary_response(monkeypatch):
+    from types import SimpleNamespace
+    import openai
+
+    providers = [
+        {"name": "primary", "api_key": "primary-key", "base_url": "https://primary.invalid/v1", "model": "primary-model"},
+        {"name": "fallback", "api_key": "fallback-key", "base_url": "https://fallback.invalid/v1", "model": "fallback-model"},
+    ]
+    monkeypatch.setattr(planner, "_provider_candidates", lambda: providers)
+
+    class FakeClient:
+        def __init__(self, *, api_key, base_url, timeout, max_retries):
+            self.base_url = base_url
+            def create(**kwargs):
+                content = "not-json" if self.base_url == providers[0]["base_url"] else json.dumps(model_payload())
+                return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))])
+            self.chat = SimpleNamespace(completions=SimpleNamespace(create=create))
+
+    monkeypatch.setattr(openai, "OpenAI", FakeClient)
+    assert planner._call_model("Set phone volume to 60 percent") == model_payload()
