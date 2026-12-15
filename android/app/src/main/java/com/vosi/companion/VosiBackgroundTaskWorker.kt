@@ -68,7 +68,7 @@ class VosiBackgroundTaskWorker(
         val tasks = JSONObject(body).optJSONArray("tasks") ?: JSONArray()
         for (index in 0 until minOf(tasks.length(), 3)) {
             val task = tasks.optJSONObject(index) ?: continue
-            if (task.optString("capability") !in setOf("device.alarm.create", "device.volume.set")) continue
+            if (task.optString("capability") !in setOf("device.alarm.create", "device.volume.set", "screen.observe")) continue
             val taskId = task.optString("task_id")
             val (claimCode, claimBody) = request(baseUrl, "/agent/tasks/${segment(taskId)}/claim", "POST", token)
             if (claimCode !in 200..299) continue
@@ -79,6 +79,7 @@ class VosiBackgroundTaskWorker(
                 val confirmation = when (step.optString("capability")) {
                     "device.volume.set" -> setPhoneVolume(args)
                     "device.alarm.create" -> schedulePhoneAlarm(taskId, args)
+                    "screen.observe" -> observePhoneScreen()
                     else -> throw IllegalArgumentException("This Android capability is not supported in background.")
                 }
                 val issuedAt = System.currentTimeMillis() / 1000L
@@ -95,7 +96,12 @@ class VosiBackgroundTaskWorker(
                     .put("args_sha256", DeviceCredentialStore.argumentsSha256(arguments))
                     .put("success", true).put("verified", true)
                     .put("issued_at", issuedAt).put("expires_at", issuedAt + 120L)
-                    .put("evidence", JSONObject().put("confirmation", confirmation))
+                    .put("evidence", JSONObject().put("confirmation", confirmation)
+                        .apply {
+                            if (step.optString("capability") == "screen.observe") {
+                                put("screen_observation", JSONObject(confirmation.substringAfter("\\n")))
+                            }
+                        })
                 receipt.put("signature", DeviceCredentialStore.signReceipt(receipt))
                 JSONObject().put("success", true).put("verified", true).put("receipt", receipt)
             } catch (error: Exception) {
@@ -108,6 +114,51 @@ class VosiBackgroundTaskWorker(
             )
             if (resultCode !in 200..299) throw IOException("Could not save the task receipt (HTTP $resultCode).")
         }
+    }
+
+    /**
+     * Returns only the bounded, non-editable accessibility snapshot collected by
+     * the explicitly enabled service. It must be fresh and the task must already
+     * have passed backend approval before this worker can claim it.
+     */
+    private fun observePhoneScreen(): String {
+        check(CherryScreenUnderstandingService.isEnabled(applicationContext)) {
+            "Enable CHERRY AI Screen Understanding in Android Accessibility settings first."
+        }
+        val snapshot = CherryScreenUnderstandingService.latestObservation(applicationContext)
+            ?: throw IllegalStateException("No Android screen observation is available yet.")
+        val observedAt = snapshot.optLong("observed_at_ms", 0L)
+        val age = System.currentTimeMillis() - observedAt
+        require(observedAt > 0L && age in 0L..20_000L) {
+            "The Android screen observation is stale. Keep the target screen open and try again."
+        }
+        require(snapshot.optString("package_name").isNotBlank() &&
+            snapshot.optString("package_name") != applicationContext.packageName) {
+            "The current screen is not an external application."
+        }
+        val source = snapshot.optJSONArray("elements") ?: JSONArray()
+        require(source.length() <= 100) { "The Android screen snapshot exceeds the element limit." }
+        val safeElements = JSONArray()
+        for (index in 0 until source.length()) {
+            val item = source.optJSONObject(index) ?: continue
+            val label = item.optString("label").trim().take(300)
+            if (label.isBlank()) continue
+            safeElements.put(JSONObject()
+                .put("label", label)
+                .put("class_name", item.optString("class_name").take(120))
+                .put("clickable", item.optBoolean("clickable"))
+                .put("enabled", item.optBoolean("enabled")))
+        }
+        val safeSnapshot = JSONObject()
+            .put("schema_version", 1)
+            .put("observed_at_ms", observedAt)
+            .put("age_ms", age)
+            .put("package_name", snapshot.optString("package_name"))
+            .put("elements", safeElements)
+        require(safeSnapshot.toString().length <= 16_000) {
+            "The Android screen snapshot exceeds the response size limit."
+        }
+        return "Fresh Android Accessibility observation captured.\\n$safeSnapshot"
     }
 
     private fun setPhoneVolume(args: JSONObject): String {
