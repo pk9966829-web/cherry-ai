@@ -234,6 +234,14 @@ def test_desktop_app_launch_plan_is_allowlisted():
     assert not _validate_plan_arguments("device.app.launch", {"app": "C:/Windows/System32/cmd.exe"})
 
 
+def test_mouse_click_rejects_unvalidated_extra_arguments_and_buttons():
+    assert _validate_plan_arguments("device.mouse.click", {"x": 100, "y": 200})
+    assert _validate_plan_arguments("device.mouse.click", {"x": 100, "y": 200, "button": "right"})
+    assert not _validate_plan_arguments("device.mouse.click", {"x": 100, "y": 200, "button": "middle"})
+    assert not _validate_plan_arguments("device.mouse.click", {"x": 100, "y": 200, "command": "delete"})
+    assert not _validate_plan_arguments("device.mouse.click", {"x": 40000, "y": 200})
+
+
 def test_desktop_browser_url_requires_safe_https():
     assert _validate_plan_arguments("device.browser.open_url", {"url": "https://example.com/path"})
     assert not _validate_plan_arguments("device.browser.open_url", {"url": "http://example.com"})
