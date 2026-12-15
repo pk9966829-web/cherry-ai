@@ -1,4 +1,4 @@
-from companion_brain import IMPLEMENTED_EXECUTORS, _safe_task_plan, _validate_plan_arguments
+from companion_brain import IMPLEMENTED_EXECUTORS, _provider_candidates, _safe_task_plan, _validate_plan_arguments
 from agent_runtime import AgentRuntime, CAPABILITIES
 
 
@@ -163,3 +163,35 @@ def test_generic_ui_element_click_is_high_risk_and_approval_gated():
     assert details["requires_approval"] is True
     assert details["reversible"] is False
     assert details["platforms"] == ["desktop"]
+
+def test_provider_chain_keeps_distinct_credentials_for_same_endpoint(monkeypatch):
+    monkeypatch.setenv("VOSI_PROVIDER_CHAIN", "primary,fallback,duplicate")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    for name, key in (("PRIMARY", "key-one"), ("FALLBACK", "key-two"), ("DUPLICATE", "key-one")):
+        monkeypatch.setenv(f"VOSI_{name}_API_KEY", key)
+        monkeypatch.setenv(f"VOSI_{name}_BASE_URL", "https://provider.example/v1/")
+        monkeypatch.setenv(f"VOSI_{name}_MODEL", "shared-model")
+
+    providers = _provider_candidates()
+
+    # Separate credentials may represent separate quotas/accounts and must remain
+    # available as failover candidates; exact duplicate credentials are collapsed.
+    assert [provider["api_key"] for provider in providers] == ["key-one", "key-two"]
+
+
+def test_provider_chain_preserves_preferred_order_and_default_fallback(monkeypatch):
+    monkeypatch.setenv("VOSI_PROVIDER_CHAIN", "secondary,primary")
+    monkeypatch.setenv("VOSI_SECONDARY_API_KEY", "secondary-key")
+    monkeypatch.setenv("VOSI_SECONDARY_BASE_URL", "https://secondary.example/v1")
+    monkeypatch.setenv("VOSI_SECONDARY_MODEL", "secondary-model")
+    monkeypatch.setenv("VOSI_PRIMARY_API_KEY", "primary-key")
+    monkeypatch.setenv("VOSI_PRIMARY_BASE_URL", "https://primary.example/v1")
+    monkeypatch.setenv("VOSI_PRIMARY_MODEL", "primary-model")
+    monkeypatch.setenv("OPENAI_API_KEY", "default-key")
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://default.example/v1")
+    monkeypatch.setenv("VOSI_MODEL", "default-model")
+
+    providers = _provider_candidates()
+
+    assert [provider["name"] for provider in providers] == ["secondary", "primary", "default"]
+
