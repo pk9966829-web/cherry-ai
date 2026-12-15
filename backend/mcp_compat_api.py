@@ -93,7 +93,8 @@ def mcp_json_rpc(
         return {
             "jsonrpc": "2.0", "id": request_id,
             "result": {
-                "protocolVersion": params.get("protocolVersion", "2024-11-05"),
+                # Advertise the version this bridge actually implements; do not echo arbitrary client versions.
+                "protocolVersion": "2024-11-05",
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": "cherry-ai-connectors", "version": "1.0.0"},
             },
