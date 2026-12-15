@@ -533,6 +533,8 @@ def list_desktop_task_approvals(authorization: str | None = Header(default=None)
     device = _authorize_device(authorization)
     if device["platform"] != "desktop":
         raise HTTPException(status_code=403, detail="Only a paired desktop can receive Windows confirmation requests.")
+    if not device.get("user_id"):
+        raise HTTPException(status_code=403, detail="An account-linked paired desktop is required for cross-device approvals.")
     approvals = []
     desktop_approval_capabilities = {"device.pc.shutdown", "device.pc.restart", "device.ui.click_named_element"}
     for task in runtime.list_tasks(100, user_id=device.get("user_id") or ""):
@@ -549,6 +551,8 @@ def approve_desktop_task_step(task_id: str, step_id: str, authorization: str | N
     device = _authorize_device(authorization)
     if device["platform"] != "desktop":
         raise HTTPException(status_code=403, detail="Only a paired desktop can approve a Windows action.")
+    if not device.get("user_id"):
+        raise HTTPException(status_code=403, detail="An account-linked paired desktop is required for cross-device approvals.")
     task = _runtime_call(runtime.get_task, task_id)
     if task.get("owner_user_id") != device.get("user_id"):
         raise HTTPException(status_code=403, detail="This task belongs to another VOSI account.")
@@ -564,6 +568,8 @@ def reject_desktop_task_step(task_id: str, step_id: str, authorization: str | No
     device = _authorize_device(authorization)
     if device["platform"] != "desktop":
         raise HTTPException(status_code=403, detail="Only a paired desktop can reject a Windows action.")
+    if not device.get("user_id"):
+        raise HTTPException(status_code=403, detail="An account-linked paired desktop is required for cross-device approvals.")
     task = _runtime_call(runtime.get_task, task_id)
     if task.get("owner_user_id") != device.get("user_id"):
         raise HTTPException(status_code=403, detail="This task belongs to another VOSI account.")
