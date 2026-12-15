@@ -76,10 +76,12 @@ class VosiBackgroundTaskWorker(
             val stepId = step.optString("step_id")
             val result = try {
                 val args = step.optJSONObject("arguments") ?: JSONObject()
-                val confirmation = when (step.optString("capability")) {
+                val capability = step.optString("capability")
+                val screenObservation = if (capability == "screen.observe") observePhoneScreen() else null
+                val confirmation = when (capability) {
                     "device.volume.set" -> setPhoneVolume(args)
                     "device.alarm.create" -> schedulePhoneAlarm(taskId, args)
-                    "screen.observe" -> observePhoneScreen()
+                    "screen.observe" -> "Fresh Android Accessibility observation captured."
                     else -> throw IllegalArgumentException("This Android capability is not supported in background.")
                 }
                 val issuedAt = System.currentTimeMillis() / 1000L
@@ -98,9 +100,7 @@ class VosiBackgroundTaskWorker(
                     .put("issued_at", issuedAt).put("expires_at", issuedAt + 120L)
                     .put("evidence", JSONObject().put("confirmation", confirmation)
                         .apply {
-                            if (step.optString("capability") == "screen.observe") {
-                                put("screen_observation", JSONObject(confirmation.substringAfter("\\n")))
-                            }
+                            screenObservation?.let { put("screen_observation", it) }
                         })
                 receipt.put("signature", DeviceCredentialStore.signReceipt(receipt))
                 JSONObject().put("success", true).put("verified", true).put("receipt", receipt)
@@ -121,7 +121,7 @@ class VosiBackgroundTaskWorker(
      * the explicitly enabled service. It must be fresh and the task must already
      * have passed backend approval before this worker can claim it.
      */
-    private fun observePhoneScreen(): String {
+    private fun observePhoneScreen(): JSONObject {
         check(CherryScreenUnderstandingService.isEnabled(applicationContext)) {
             "Enable CHERRY AI Screen Understanding in Android Accessibility settings first."
         }
@@ -158,7 +158,7 @@ class VosiBackgroundTaskWorker(
         require(safeSnapshot.toString().length <= 16_000) {
             "The Android screen snapshot exceeds the response size limit."
         }
-        return "Fresh Android Accessibility observation captured.\\n$safeSnapshot"
+        return safeSnapshot
     }
 
     private fun setPhoneVolume(args: JSONObject): String {
