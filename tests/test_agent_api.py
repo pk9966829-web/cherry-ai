@@ -899,3 +899,80 @@ def test_desktop_mouse_tasks_are_bounded_and_approval_gated(monkeypatch, tmp_pat
     })
     assert invalid_scroll.status_code == 422
 
+def test_phone_can_request_approval_gated_windows_semantic_ui_click(monkeypatch, tmp_path):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "admin-secret")
+    db_path = tmp_path / "windows-semantic-click.sqlite3"
+    agent_api.devices = DeviceRegistry(db_path)
+    agent_api.runtime = AgentRuntime(db_path)
+    client = make_client()
+    admin = {"Authorization": "Bearer admin-secret"}
+
+    def pair(platform, label, capabilities):
+        pairing = client.post(
+            "/agent/devices/pairing",
+            headers=admin,
+            json={"platform": platform, "label": label},
+        ).json()["pairing"]
+        return client.post(
+            "/agent/devices/pair",
+            json={"pairing_code": pairing["pairing_code"], "capabilities": capabilities},
+        ).json()["device"]
+
+    phone = pair("android", "CHERRY phone", ["agent.task.request"])
+    desktop = pair("desktop", "CHERRY PC", ["device.ui.click_named_element"])
+    response = client.post(
+        "/agent/tasks/request",
+        headers={"Authorization": f"Bearer {phone['device_token']}"},
+        json={
+            "goal": "Click the Save button on my PC",
+            "steps": [{
+                "step_id": "click-save",
+                "capability": "device.ui.click_named_element",
+                "target_platform": "desktop",
+                "title": "Click the exact Save button",
+                "arguments": {"name": "Save", "control_type": "Button"},
+            }],
+        },
+    )
+    assert response.status_code == 200
+    task = response.json()["task"]
+    assert task["state"] == "awaiting_approval"
+    approvals = client.get(
+        "/agent/tasks/approvals",
+        headers={"Authorization": f"Bearer {desktop['device_token']}"},
+    )
+    assert approvals.status_code == 200
+    assert approvals.json()["approvals"][0]["task_id"] == task["task_id"]
+
+
+def test_windows_semantic_click_rejects_unsupported_control_type(monkeypatch, tmp_path):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "admin-secret")
+    db_path = tmp_path / "windows-semantic-click-invalid.sqlite3"
+    agent_api.devices = DeviceRegistry(db_path)
+    agent_api.runtime = AgentRuntime(db_path)
+    client = make_client()
+    admin = {"Authorization": "Bearer admin-secret"}
+    pairing = client.post(
+        "/agent/devices/pairing",
+        headers=admin,
+        json={"platform": "android", "label": "CHERRY phone"},
+    ).json()["pairing"]
+    phone = client.post(
+        "/agent/devices/pair",
+        json={"pairing_code": pairing["pairing_code"], "capabilities": ["agent.task.request"]},
+    ).json()["device"]
+    response = client.post(
+        "/agent/tasks/request",
+        headers={"Authorization": f"Bearer {phone['device_token']}"},
+        json={
+            "goal": "Click a control on my PC",
+            "steps": [{
+                "step_id": "click-edit",
+                "capability": "device.ui.click_named_element",
+                "target_platform": "desktop",
+                "title": "Attempt unsupported edit click",
+                "arguments": {"name": "Password", "control_type": "Edit"},
+            }],
+        },
+    )
+    assert response.status_code == 422
