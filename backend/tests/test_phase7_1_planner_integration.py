@@ -211,3 +211,25 @@ def test_planner_provider_failover_skips_malformed_primary_response(monkeypatch)
 
     monkeypatch.setattr(openai, "OpenAI", FakeClient)
     assert planner._call_model("Set phone volume to 60 percent") == model_payload()
+
+
+def test_planner_provider_failover_returns_none_when_all_providers_fail(monkeypatch):
+    import openai
+
+    providers = [
+        {"name": "primary", "api_key": "primary-key", "base_url": "https://primary.invalid/v1", "model": "primary-model"},
+        {"name": "fallback", "api_key": "fallback-key", "base_url": "https://fallback.invalid/v1", "model": "fallback-model"},
+    ]
+    attempted = []
+    monkeypatch.setattr(planner, "_provider_candidates", lambda: providers)
+
+    class FakeClient:
+        def __init__(self, *, api_key, base_url, timeout, max_retries):
+            attempted.append(base_url)
+            self.chat = type("Chat", (), {"completions": type("Completions", (), {
+                "create": lambda self, **kwargs: (_ for _ in ()).throw(RuntimeError("provider unavailable"))
+            })()})()
+
+    monkeypatch.setattr(openai, "OpenAI", FakeClient)
+    assert planner._call_model("Set phone volume to 60 percent") is None
+    assert attempted == [provider["base_url"] for provider in providers]
