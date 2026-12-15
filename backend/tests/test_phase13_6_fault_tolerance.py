@@ -43,7 +43,7 @@ def test_smtp_timeout_is_bounded_and_failure_message_does_not_leak_credentials(m
 
 
 
-def test_provider_candidates_deduplicate_endpoint_model_and_ignore_invalid_chain(monkeypatch):
+def test_provider_candidates_keep_distinct_credentials_and_ignore_invalid_chain(monkeypatch):
     monkeypatch.setenv("VOSI_PROVIDER_CHAIN", "primary,duplicate,missing")
     monkeypatch.setenv("VOSI_PRIMARY_API_KEY", "primary-secret")
     monkeypatch.setenv("VOSI_PRIMARY_BASE_URL", "https://provider.example/v1/")
@@ -57,9 +57,13 @@ def test_provider_candidates_deduplicate_endpoint_model_and_ignore_invalid_chain
 
     providers = companion_brain._provider_candidates()
 
-    assert len(providers) == 1
-    assert providers[0]["name"] == "primary"
-    assert providers[0]["model"] == "model-a"
+    # Different credentials remain available as failover candidates even when
+    # they share an endpoint and model; exact duplicate credentials are deduped.
+    assert [provider["name"] for provider in providers] == ["primary", "duplicate", "default"]
+    assert [provider["api_key"] for provider in providers] == [
+        "primary-secret", "duplicate-secret", "default-secret",
+    ]
+    assert all(provider["model"] == "model-a" for provider in providers)
 
 
 def _seed_expired_cloud_claim(tmp_path, monkeypatch, capability, arguments):
