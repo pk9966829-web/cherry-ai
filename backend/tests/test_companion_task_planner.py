@@ -146,6 +146,33 @@ def test_planner_never_queues_capabilities_without_an_installed_executor():
     assert "commerce.order.place" not in IMPLEMENTED_EXECUTORS["browser"]
 
 
+def test_android_app_launch_is_plannable_only_for_a_paired_android_executor():
+    runtime = FakeRuntime()
+    runtime.list_capabilities = lambda: [CAPABILITIES["device.android.app.launch"] | {
+        "name": "device.android.app.launch",
+    }]
+    plan = {
+        "goal": "Open Chrome on my phone",
+        "steps": [{
+            "step_id": "open-chrome",
+            "capability": "device.android.app.launch",
+            "target_platform": "android",
+            "title": "Open Chrome",
+            "arguments": {"app_label": "Chrome"},
+            "depends_on": [],
+            "expected_outcome": "Chrome opens on the phone",
+        }],
+    }
+    phone = [{
+        "device_id": "phone-1", "platform": "android", "status": "paired",
+        "capabilities": ["device.android.app.launch"],
+    }]
+    accepted = _safe_task_plan(plan, "Open Chrome on my phone", runtime, phone, "phone-1")
+    assert accepted is not None
+    assert accepted["steps"][0]["arguments"] == {"app_label": "Chrome"}
+    assert _safe_task_plan(plan, "Open Chrome on my phone", runtime, [], "phone-1") is None
+
+
 def test_desktop_planner_allowlist_matches_real_executor_and_rejects_unimplemented_actions():
     expected = {
         "device.app.launch", "device.browser.open_url", "device.volume.set",
