@@ -58,12 +58,13 @@ class CherryScreenUnderstandingService : AccessibilityService() {
      * Clicks a single exact-label, enabled, clickable non-editable node.
      * Ambiguous labels and password-containing windows fail closed.
      */
-    fun clickVisibleLabel(label: String): Boolean {
+    fun clickVisibleLabel(label: String, expectedPackageName: String): Boolean {
         val requested = label.trim().take(MAX_LABEL_CHARS)
-        if (requested.isBlank()) return false
+        if (requested.isBlank() || expectedPackageName.isBlank()) return false
         val root = rootInActiveWindow ?: return false
         val matches = mutableListOf<AccessibilityNodeInfo>()
         try {
+            if (root.packageName?.toString() != expectedPackageName) return false
             if (containsPasswordField(root, 0)) {
                 clearLatestObservation(this)
                 return false
@@ -201,8 +202,8 @@ class CherryScreenUnderstandingService : AccessibilityService() {
             return enabled.split(':').any { it.equals(component, ignoreCase = true) }
         }
 
-        fun clickLabel(context: Context, label: String): Boolean =
-            if (isEnabled(context)) activeService?.clickVisibleLabel(label) == true else false
+        fun clickLabel(context: Context, label: String, expectedPackageName: String): Boolean =
+            if (isEnabled(context)) activeService?.clickVisibleLabel(label, expectedPackageName) == true else false
 
         fun latestObservation(context: Context): JSONObject? {
             val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
