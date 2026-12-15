@@ -287,7 +287,7 @@ def test_provider_failover_uses_one_bounded_attempt_and_never_leaks_keys(monkeyp
     assert "backup-secret-value" not in serialized
 
 
-def test_provider_candidates_deduplicate_same_endpoint_and_model(monkeypatch):
+def test_provider_candidates_keep_distinct_credentials_for_same_endpoint_and_model(monkeypatch):
     monkeypatch.setenv("VOSI_PROVIDER_CHAIN", "groq,openrouter")
     for prefix in ("VOSI_GROQ", "VOSI_OPENROUTER"):
         monkeypatch.setenv(prefix + "_API_KEY", prefix + "-key")
@@ -298,5 +298,7 @@ def test_provider_candidates_deduplicate_same_endpoint_and_model(monkeypatch):
     monkeypatch.setenv("VOSI_MODEL", "shared-model")
 
     providers = brain._provider_candidates()
-    assert len(providers) == 1
-    assert providers[0]["name"] == "groq"
+    assert [provider["name"] for provider in providers] == ["groq", "openrouter", "default"]
+    assert [provider["api_key"] for provider in providers] == [
+        "VOSI_GROQ-key", "VOSI_OPENROUTER-key", "default-key",
+    ]
