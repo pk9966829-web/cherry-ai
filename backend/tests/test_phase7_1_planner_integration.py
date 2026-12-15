@@ -233,3 +233,10 @@ def test_planner_provider_failover_returns_none_when_all_providers_fail(monkeypa
     monkeypatch.setattr(openai, "OpenAI", FakeClient)
     assert planner._call_model("Set phone volume to 60 percent") is None
     assert attempted == [provider["base_url"] for provider in providers]
+
+
+
+def test_planner_prompt_matches_enforced_mouse_click_bounds():
+    prompt = planner._system_prompt()
+    assert "mouse click coordinates bounded 0..20000" in prompt
+    assert "mouse coordinates bounded 0..32767" not in prompt
