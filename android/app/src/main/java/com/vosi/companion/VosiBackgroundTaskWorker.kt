@@ -68,7 +68,7 @@ class VosiBackgroundTaskWorker(
         val tasks = JSONObject(body).optJSONArray("tasks") ?: JSONArray()
         for (index in 0 until minOf(tasks.length(), 3)) {
             val task = tasks.optJSONObject(index) ?: continue
-            if (task.optString("capability") !in setOf("device.alarm.create", "device.volume.set", "screen.observe", "device.ui.click_named_element")) continue
+            if (task.optString("capability") !in setOf("device.alarm.create", "device.volume.set", "device.android.app.launch", "screen.observe", "device.ui.click_named_element")) continue
             val taskId = task.optString("task_id")
             val (claimCode, claimBody) = request(baseUrl, "/agent/tasks/${segment(taskId)}/claim", "POST", token)
             if (claimCode !in 200..299) continue
@@ -79,6 +79,7 @@ class VosiBackgroundTaskWorker(
                 val capability = step.optString("capability")
                 val screenObservation = if (capability == "screen.observe") observePhoneScreen() else null
                 val confirmation = when (capability) {
+                    "device.android.app.launch" -> launchPhoneApp(args)
                     "device.volume.set" -> setPhoneVolume(args)
                     "device.alarm.create" -> schedulePhoneAlarm(taskId, args)
                     "screen.observe" -> "Fresh Android Accessibility observation captured."
@@ -194,6 +195,33 @@ class VosiBackgroundTaskWorker(
             "The Android screen snapshot exceeds the response size limit."
         }
         return safeSnapshot
+    }
+
+    private fun launchPhoneApp(args: JSONObject): String {
+        require(args.keys().asSequence().toSet() == setOf("app_label")) {
+            "Android app launch accepts only one exact visible app label."
+        }
+        val requested = args.optString("app_label").trim()
+        require(requested.length in 1..80 &&
+            requested.none { it.code < 32 || it.code in 127..159 }) {
+            "Provide an installed app's exact visible name."
+        }
+        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val matches = applicationContext.packageManager
+            .queryIntentActivities(launcherIntent, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
+            .filter { it.loadLabel(applicationContext.packageManager).toString().equals(requested, ignoreCase = true) }
+            .map { it.activityInfo.packageName }
+            .filter { it != applicationContext.packageName }
+            .distinct()
+        require(matches.size == 1) {
+            if (matches.isEmpty()) "No installed app exactly matches '$requested'."
+            else "More than one installed app matches '$requested'; use a more specific app name."
+        }
+        val launchIntent = applicationContext.packageManager.getLaunchIntentForPackage(matches.single())
+            ?: throw IllegalStateException("The selected app does not expose a launcher activity.")
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        applicationContext.startActivity(launchIntent)
+        return "Opened $requested."
     }
 
     private fun setPhoneVolume(args: JSONObject): String {
