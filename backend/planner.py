@@ -52,7 +52,7 @@ def _system_prompt() -> str:
         "destinations, quantities, or other material details; ask clarification. A plan is a proposal "
         "only, never execution approval. "
         "Desktop safety contract: app aliases and keyboard shortcuts must be allow-listed; type_text is plain "
-        "text up to 500 chars; mouse coordinates bounded 0..32767; scroll delta bounded -1200..1200 in "
+        "text up to 500 chars; mouse click coordinates bounded 0..20000; scroll delta bounded -1200..1200 in "
         "multiples of 120; screen observation uses empty arguments and bounded accessible labels; file actions "
         "use only desktop/documents/downloads roots, supported relative paths and file types. Never invent "
         "absolute paths, traverse roots, request secrets, or imply approval. Use only exact argument contracts: "
