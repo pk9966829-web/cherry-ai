@@ -104,6 +104,17 @@ def test_runtime_exposes_progress_and_next_step(tmp_path):
     assert task["waiting_for_approval"] is False
 
 
+def test_android_screen_observation_requires_the_explicit_accessibility_executor():
+    details = CAPABILITIES["screen.observe"]
+    assert "android" in details["platforms"]
+    assert details["risk"] == "medium"
+    assert details["requires_permission"] is True
+    assert details["requires_approval"] is True
+    assert "screen.observe" in IMPLEMENTED_EXECUTORS["android"]
+    assert _validate_plan_arguments("screen.observe", {})
+    assert not _validate_plan_arguments("screen.observe", {"include_editable_text": True})
+
+
 def test_planner_never_queues_capabilities_without_an_installed_executor():
     assert "phone.call" not in IMPLEMENTED_EXECUTORS["android"]
     assert "phone.whatsapp.quick_reply" not in IMPLEMENTED_EXECUTORS["android"]
