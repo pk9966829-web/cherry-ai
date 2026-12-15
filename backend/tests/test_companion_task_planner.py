@@ -104,7 +104,7 @@ def test_runtime_exposes_progress_and_next_step(tmp_path):
     assert task["waiting_for_approval"] is False
 
 
-def test_android_screen_observation_requires_the_explicit_accessibility_executor():
+def test_android_screen_observation_requires_the_explicit_accessibility_executor(tmp_path):
     details = CAPABILITIES["screen.observe"]
     assert "android" in details["platforms"]
     assert details["risk"] == "medium"
@@ -113,6 +113,30 @@ def test_android_screen_observation_requires_the_explicit_accessibility_executor
     assert "screen.observe" in IMPLEMENTED_EXECUTORS["android"]
     assert _validate_plan_arguments("screen.observe", {})
     assert not _validate_plan_arguments("screen.observe", {"include_editable_text": True})
+
+    runtime = AgentRuntime(tmp_path / "android-screen-observation.db")
+    plan = {
+        "goal": "Read the current phone screen",
+        "steps": [{
+            "step_id": "observe-phone",
+            "capability": "screen.observe",
+            "target_platform": "android",
+            "title": "Observe the current phone screen",
+            "arguments": {},
+            "depends_on": [],
+            "expected_outcome": "A fresh, bounded accessibility snapshot is returned",
+        }],
+    }
+    paired = [{
+        "device_id": "phone-1", "platform": "android", "status": "paired",
+        "capabilities": ["screen.observe"],
+    }]
+    accepted = _safe_task_plan(
+        plan, "Read the current phone screen", runtime, paired, "phone-1"
+    )
+    assert accepted is not None
+    assert accepted["steps"][0]["capability"] == "screen.observe"
+    assert accepted["steps"][0]["target_platform"] == "android"
 
 
 def test_planner_never_queues_capabilities_without_an_installed_executor():
