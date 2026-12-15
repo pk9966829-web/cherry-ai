@@ -19,6 +19,11 @@ def test_mcp_initialize_and_ping_follow_json_rpc_contract(monkeypatch):
         "params": {"protocolVersion": "2024-11-05"},
     }).json()
     assert initialized["result"]["serverInfo"]["name"] == "cherry-ai-connectors"
+    unsupported = client.post("/mcp", json={
+        "jsonrpc": "2.0", "id": 10, "method": "initialize",
+        "params": {"protocolVersion": "2099-01-01"},
+    }).json()
+    assert unsupported["result"]["protocolVersion"] == "2024-11-05"
     assert client.post("/mcp", json={
         "jsonrpc": "2.0", "id": 2, "method": "ping",
     }).json() == {"jsonrpc": "2.0", "id": 2, "result": {}}
