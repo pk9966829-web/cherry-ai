@@ -71,7 +71,7 @@ def set_memory_enabled(user_id: str, enabled: bool) -> dict[str, Any]:
 # Only capabilities with a concrete adapter are eligible for automatic planning.
 # Capability metadata alone is not proof that a platform can execute an action.
 IMPLEMENTED_EXECUTORS = {
-    "android": {"device.alarm.create", "device.volume.set"},
+    "android": {"device.alarm.create", "device.volume.set", "screen.observe"},
     "desktop": {
         "device.alarm.create", "device.volume.action", "device.app.launch", "device.app.wait_foreground", "device.explorer.open_known_folder", "device.browser.open_url", "device.keyboard.type_text", "device.keyboard.shortcut", "device.mouse.click", "device.mouse.scroll",
         "device.timer.create", "device.bluetooth.settings.open",
