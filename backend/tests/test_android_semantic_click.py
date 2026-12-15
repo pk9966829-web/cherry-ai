@@ -71,3 +71,19 @@ def test_android_semantic_click_api_accepts_only_exact_name_argument(monkeypatch
 
     assert result["success"] is True
     assert result["task"]["task_id"] == "android-click-1"
+
+
+def test_android_app_launch_is_registered_and_accepts_only_a_bounded_exact_label():
+    from agent_runtime import CAPABILITIES
+
+    capability = CAPABILITIES["device.android.app.launch"]
+    assert capability["platforms"] == ["android"]
+    assert capability["risk"] == "low"
+    assert capability["requires_permission"] is True
+    assert capability["requires_approval"] is False
+    assert "device.android.app.launch" in IMPLEMENTED_EXECUTORS["android"]
+    assert _validate_plan_arguments("device.android.app.launch", {"app_label": "Chrome"})
+    assert _validate_plan_arguments("device.android.app.launch", {"app_label": "WhatsApp"})
+    assert not _validate_plan_arguments("device.android.app.launch", {"app_label": " "})
+    assert not _validate_plan_arguments("device.android.app.launch", {"app_label": "Chrome\\nsettings"})
+    assert not _validate_plan_arguments("device.android.app.launch", {"app_label": "Chrome", "package": "com.evil"})
