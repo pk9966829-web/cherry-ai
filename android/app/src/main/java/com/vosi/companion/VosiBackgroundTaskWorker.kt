@@ -68,7 +68,7 @@ class VosiBackgroundTaskWorker(
         val tasks = JSONObject(body).optJSONArray("tasks") ?: JSONArray()
         for (index in 0 until minOf(tasks.length(), 3)) {
             val task = tasks.optJSONObject(index) ?: continue
-            if (task.optString("capability") !in setOf("device.alarm.create", "device.volume.set", "screen.observe")) continue
+            if (task.optString("capability") !in setOf("device.alarm.create", "device.volume.set", "screen.observe", "device.ui.click_named_element")) continue
             val taskId = task.optString("task_id")
             val (claimCode, claimBody) = request(baseUrl, "/agent/tasks/${segment(taskId)}/claim", "POST", token)
             if (claimCode !in 200..299) continue
@@ -82,6 +82,7 @@ class VosiBackgroundTaskWorker(
                     "device.volume.set" -> setPhoneVolume(args)
                     "device.alarm.create" -> schedulePhoneAlarm(taskId, args)
                     "screen.observe" -> "Fresh Android Accessibility observation captured."
+                    "device.ui.click_named_element" -> clickPhoneElement(args)
                     else -> throw IllegalArgumentException("This Android capability is not supported in background.")
                 }
                 val issuedAt = System.currentTimeMillis() / 1000L
@@ -114,6 +115,40 @@ class VosiBackgroundTaskWorker(
             )
             if (resultCode !in 200..299) throw IOException("Could not save the task receipt (HTTP $resultCode).")
         }
+    }
+
+    /**
+     * Performs a user-approved exact-label click only on the same fresh foreground
+     * app that was observed immediately before execution. The backend has already
+     * enforced the high-risk approval digest; this is the local final revalidation.
+     */
+    private fun clickPhoneElement(args: JSONObject): String {
+        require(args.keys().asSequence().toSet() == setOf("name")) {
+            "Android UI click accepts only an exact element name."
+        }
+        val name = args.optString("name").trim()
+        require(name.length in 1..160 && name.none { it.code < 32 || it.code in 127..159 }) {
+            "Provide one exact visible control label."
+        }
+        require(!Regex("\\b(delete|remove|purchase|buy|pay|payment|checkout|place\\s+order|submit|send|transfer|publish|post|share|invite|grant|revoke|sign\\s*out|log\\s*out|shutdown|restart|format|reset|install|uninstall|close\\s+account|cancel\\s+subscription)\\b", RegexOption.IGNORE_CASE).containsMatchIn(name)) {
+            "This potentially destructive or external action must be completed manually."
+        }
+        check(CherryScreenUnderstandingService.isEnabled(applicationContext)) {
+            "Enable CHERRY AI Screen Understanding in Android Accessibility settings first."
+        }
+        val snapshot = CherryScreenUnderstandingService.latestObservation(applicationContext)
+            ?: throw IllegalStateException("No fresh Android screen observation is available.")
+        val packageName = snapshot.optString("package_name")
+        val observedAt = snapshot.optLong("observed_at_ms", 0L)
+        val age = System.currentTimeMillis() - observedAt
+        require(packageName.isNotBlank() && packageName != applicationContext.packageName &&
+            observedAt > 0L && age in 0L..20_000L) {
+            "The foreground app changed or its screen observation is stale. Observe it again before clicking."
+        }
+        check(CherryScreenUnderstandingService.clickLabel(applicationContext, name, packageName)) {
+            "The exact control was not uniquely available in the observed app; nothing was clicked."
+        }
+        return "Clicked the exact approved control '$name' in $packageName."
     }
 
     /**
