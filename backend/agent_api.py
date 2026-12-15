@@ -281,8 +281,8 @@ def request_agent_task(
             if not details or details["risk"] != "high" or not details["requires_approval"]:
                 raise HTTPException(status_code=403, detail="This Windows action must remain approval-gated.")
         elif capability == "screen.observe":
-            if target_platform != "desktop" or not details or details["risk"] != "medium" or not details["requires_approval"]:
-                raise HTTPException(status_code=403, detail="Screen observation must remain medium-risk, desktop-only, and approval-gated.")
+            if target_platform not in {"desktop", "android"} or not details or details["risk"] != "medium" or not details["requires_approval"]:
+                raise HTTPException(status_code=403, detail="Screen observation must remain medium-risk and approval-gated on a supported paired device.")
             if arguments not in (None, {}):
                 raise HTTPException(status_code=422, detail="Screen observation does not accept arguments.")
         elif capability == "screen.capture_ocr":
@@ -364,7 +364,7 @@ def request_agent_task(
                 raise HTTPException(status_code=403, detail="Keyboard actions must remain medium-risk, desktop-only, and approval-gated.")
         elif capability in {"device.files.list", "device.files.preview", "device.files.create_text", "screen.observe", "screen.capture_ocr", "screen.inspect_elements", "device.ui.click_element"}:
             # These capabilities have already passed their dedicated
-            # desktop-only, argument-bound, approval-required checks above.
+            # platform-bound, argument-bound, approval-required checks above.
             pass
         elif not details or details["risk"] != "low" or details["requires_approval"]:
             raise HTTPException(status_code=403, detail="Phone requests are limited to supported low-risk actions or explicitly approval-gated actions.")
