@@ -440,16 +440,17 @@ def test_phone_windows_shutdown_requires_desktop_confirmation(monkeypatch, tmp_p
     assert response.status_code == 200
     task = response.json()["task"]
     assert task["state"] == "awaiting_approval"
-    assert client.get("/agent/tasks/approvals", headers=desktop_headers).json()["approvals"][0]["task_id"] == task["task_id"]
+    # Pairing alone is not account linking. An unlinked desktop must not
+    # receive or approve another device's Windows power request.
+    approvals = client.get("/agent/tasks/approvals", headers=desktop_headers)
+    assert approvals.status_code == 403
+    assert "account-linked" in approvals.json()["detail"]
     assert client.post(f"/agent/tasks/{task['task_id']}/steps/shutdown/approve-device", headers=phone_headers).status_code == 403
-    approved = client.post(f"/agent/tasks/{task['task_id']}/steps/shutdown/approve-device", headers=desktop_headers)
-    assert approved.status_code == 200
-    assert approved.json()["task"]["state"] == "ready"
-    claim = client.post(f"/agent/tasks/{task['task_id']}/claim", headers=desktop_headers)
-    assert claim.status_code == 200 and claim.json()["step"]["capability"] == "device.pc.shutdown"
+    unlinked_approval = client.post(f"/agent/tasks/{task['task_id']}/steps/shutdown/approve-device", headers=desktop_headers)
+    assert unlinked_approval.status_code == 403
 
 
-def test_desktop_can_reject_windows_power_request(monkeypatch, tmp_path):
+def test_unlinked_desktop_cannot_reject_windows_power_request(monkeypatch, tmp_path):
     monkeypatch.setenv("VOSI_AGENT_TOKEN", "admin-secret")
     db_path = tmp_path / "windows-power-reject.sqlite3"
     agent_api.devices = DeviceRegistry(db_path)
@@ -465,7 +466,9 @@ def test_desktop_can_reject_windows_power_request(monkeypatch, tmp_path):
     }]})
     task_id = response.json()["task"]["task_id"]
     rejected = client.post(f"/agent/tasks/{task_id}/steps/shutdown/reject-device", headers={"Authorization": f"Bearer {desktop['device_token']}"})
-    assert rejected.status_code == 200 and rejected.json()["task"]["state"] == "cancelled"
+    # Unlinked devices cannot approve or reject cross-device actions.
+    assert rejected.status_code == 403
+    assert agent_api.runtime.get_task(task_id)["state"] == "awaiting_approval"
 
 
 def test_phone_cannot_request_other_high_risk_capabilities(monkeypatch, tmp_path):
