@@ -86,3 +86,15 @@ def test_tools_call_rejects_extra_arguments_before_dispatch(monkeypatch):
         }},
     }, headers={"Authorization": "Bearer account-token"}).json()
     assert response["error"]["code"] == -32602
+
+def test_tools_call_rejects_empty_required_string_before_dispatch(monkeypatch):
+    client = _client(monkeypatch)
+    monkeypatch.setattr(
+        mcp, "dispatch_connector_action",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("must not dispatch")),
+    )
+    response = client.post("/mcp", json={
+        "jsonrpc": "2.0", "id": 6, "method": "tools/call",
+        "params": {"name": "gmail_read_message", "arguments": {"message_id": ""}},
+    }, headers={"Authorization": "Bearer account-token"}).json()
+    assert response["error"]["code"] == -32602
