@@ -17,12 +17,12 @@ from typing import Any
 
 CAPABILITIES: dict[str, dict[str, Any]] = {
     "screen.observe": {
-        "platforms": ["desktop"],
+        "platforms": ["desktop", "android"],
         "risk": "medium",
         "requires_permission": True,
         "requires_approval": True,
         "reversible": True,
-        "description": "Read bounded accessible UI text from the foreground window after explicit approval; editable text fields are excluded.",
+        "description": "Read bounded non-editable UI labels from the foreground Windows window or explicitly enabled Android Accessibility service after task approval.",
     },
     "screen.capture_ocr": {
         "platforms": ["desktop"],
