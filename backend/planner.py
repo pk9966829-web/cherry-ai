@@ -72,21 +72,37 @@ def _system_prompt() -> str:
 
 
 def _call_model(user_message: str) -> Optional[Mapping[str, Any]]:
+    """Try configured providers in order; one unavailable or malformed provider
+    must not prevent CHERRY AI from using the next configured fallback.
+    """
     providers = _provider_candidates()
     if not providers:
         return None
-    provider = providers[0]
     from openai import OpenAI
-    client = OpenAI(api_key=provider["api_key"], base_url=provider["base_url"])
-    response = client.chat.completions.create(
-        model=provider["model"],
-        messages=[{"role": "system", "content": _system_prompt()},
-                  {"role": "user", "content": user_message}],
-    )
-    try:
-        return _decode_model_json(response.choices[0].message.content)
-    except Exception:
-        return None
+
+    for provider in providers:
+        try:
+            client = OpenAI(
+                api_key=provider["api_key"],
+                base_url=provider["base_url"],
+                timeout=25,
+                max_retries=0,
+            )
+            response = client.chat.completions.create(
+                model=provider["model"],
+                messages=[
+                    {"role": "system", "content": _system_prompt()},
+                    {"role": "user", "content": user_message},
+                ],
+            )
+            parsed = _decode_model_json(response.choices[0].message.content)
+            if isinstance(parsed, Mapping):
+                return parsed
+        except Exception:
+            # Provider errors and invalid JSON are recoverable by trying the
+            # next configured endpoint. No provider response authorizes actions.
+            continue
+    return None
 
 
 def _validate_phase72_alignment(normalized: Any, raw_decomposition: Any) -> Any:
