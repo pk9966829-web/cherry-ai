@@ -6,7 +6,7 @@ from companion_brain import IMPLEMENTED_EXECUTORS, _validate_plan_arguments
 
 def test_named_ui_click_is_high_risk_and_requires_approval():
     capability = CAPABILITIES["device.ui.click_named_element"]
-    assert capability["platforms"] == ["desktop"]
+    assert capability["platforms"] == ["desktop", "android"]
     assert capability["risk"] == "high"
     assert capability["requires_permission"] is True
     assert capability["requires_approval"] is True
