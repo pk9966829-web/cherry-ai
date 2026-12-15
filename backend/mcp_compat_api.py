@@ -130,7 +130,9 @@ def mcp_json_rpc(
     for key, value in arguments.items():
         definition = properties[key]
         if definition.get("type") == "string" and (
-            not isinstance(value, str) or len(value) > definition.get("maxLength", 4096)
+            not isinstance(value, str)
+            or len(value) < definition.get("minLength", 0)
+            or len(value) > definition.get("maxLength", 4096)
         ):
             return _rpc_error(request_id, -32602, f"Invalid argument: {key}.")
         if definition.get("type") == "integer" and (
