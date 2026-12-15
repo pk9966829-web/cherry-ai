@@ -157,6 +157,11 @@ CAPABILITIES: dict[str, dict[str, Any]] = {
         "requires_approval": False, "reversible": True,
         "description": "Launch one application from the Windows desktop executor allow-list.",
     },
+    "device.android.app.launch": {
+        "platforms": ["android"], "risk": "low", "requires_permission": True,
+        "requires_approval": False, "reversible": True,
+        "description": "Launch one uniquely matched installed Android app by its exact visible launcher label; no arbitrary intents or shell commands.",
+    },
     "device.app.wait_foreground": {
         "platforms": ["desktop"], "risk": "low", "requires_permission": True,
         "requires_approval": False, "reversible": True,
