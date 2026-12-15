@@ -96,7 +96,7 @@ def test_notepad_workflow_plan_is_ordered_and_supported(tmp_path):
     assert [step["capability"] for step in task["steps"]] == [
         "device.app.launch", "device.keyboard.type_text",
     ]
-    assert task["steps"][2]["approval_required"] is True
+    assert task["steps"][1]["approval_required"] is True
 
 
 def test_unimplemented_foreground_wait_is_not_advertised_or_planned():
