@@ -74,7 +74,7 @@ IMPLEMENTED_EXECUTORS = {
     # Keep these sets aligned with the capabilities actually registered by each
     # concrete adapter. Registry metadata alone does not mean an executor exists.
     "android": {
-        "device.alarm.create", "device.volume.set", "screen.observe",
+        "device.alarm.create", "device.volume.set", "device.android.app.launch", "screen.observe",
         "device.ui.click_named_element",
     },
     "desktop": {
@@ -397,6 +397,11 @@ def _validate_plan_arguments(capability: str, arguments: dict[str, Any]) -> bool
         return integer("hour", 0, 23) and integer("minute", 0, 59)
     if capability == "device.volume.action":
         return arguments.get("action") in {"up", "down", "mute", "unmute"}
+    if capability == "device.android.app.launch":
+        label = arguments.get("app_label")
+        return (set(arguments) == {"app_label"} and isinstance(label, str)
+                and 1 <= len(label.strip()) <= 80
+                and not any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in label))
     if capability == "device.app.launch":
         return arguments.get("app") in {"calculator", "notepad", "file-explorer", "task-manager", "paint", "edge", "chrome", "word", "excel", "powerpoint", "outlook-app"}
     if capability == "device.app.wait_foreground":
