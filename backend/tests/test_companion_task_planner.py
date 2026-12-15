@@ -230,3 +230,42 @@ def test_provider_chain_preserves_preferred_order_and_default_fallback(monkeypat
 
     assert [provider["name"] for provider in providers] == ["secondary", "primary", "default"]
 
+def test_semantic_click_planner_keeps_android_and_windows_argument_contracts():
+    runtime = FakeRuntime()
+    runtime.list_capabilities = lambda: [
+        {"name": "device.ui.click_named_element", "platforms": ["android", "desktop"]}
+    ]
+    android = [{
+        "device_id": "phone-1", "platform": "android", "status": "paired",
+        "capabilities": ["device.ui.click_named_element"],
+    }]
+    desktop = [{
+        "device_id": "pc-1", "platform": "desktop", "status": "paired",
+        "capabilities": ["device.ui.click_named_element"],
+    }]
+
+    def plan(platform, arguments):
+        return {
+            "goal": "Click the Save control",
+            "steps": [{
+                "step_id": "click-save",
+                "capability": "device.ui.click_named_element",
+                "target_platform": platform,
+                "title": "Click Save",
+                "arguments": arguments,
+                "depends_on": [],
+                "expected_outcome": "The requested control action is performed",
+            }],
+        }
+
+    assert _safe_task_plan(
+        plan("android", {"name": "Save"}), "Click Save", runtime, android, "phone-1"
+    ) is not None
+    assert _safe_task_plan(
+        plan("android", {"name": "Save", "control_type": "Button"}),
+        "Click Save", runtime, android, "phone-1"
+    ) is None
+    assert _safe_task_plan(
+        plan("desktop", {"name": "Save", "control_type": "Button"}),
+        "Click Save", runtime, desktop, "pc-1"
+    ) is not None
