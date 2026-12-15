@@ -242,6 +242,14 @@ def test_mouse_click_rejects_unvalidated_extra_arguments_and_buttons():
     assert not _validate_plan_arguments("device.mouse.click", {"x": 40000, "y": 200})
 
 
+def test_desktop_volume_action_plans_match_supported_adapter_actions():
+    assert _validate_plan_arguments("device.volume.action", {"action": "up"})
+    assert _validate_plan_arguments("device.volume.action", {"action": "down"})
+    assert not _validate_plan_arguments("device.volume.action", {"action": "mute"})
+    assert not _validate_plan_arguments("device.volume.action", {"action": "unmute"})
+    assert not _validate_plan_arguments("device.volume.action", {"action": "up", "command": "shutdown"})
+
+
 def test_desktop_browser_url_requires_safe_https():
     assert _validate_plan_arguments("device.browser.open_url", {"url": "https://example.com/path"})
     assert not _validate_plan_arguments("device.browser.open_url", {"url": "http://example.com"})
