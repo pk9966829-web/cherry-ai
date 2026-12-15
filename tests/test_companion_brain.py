@@ -104,6 +104,11 @@ def test_unimplemented_foreground_wait_is_not_advertised_or_planned():
     assert not brain._validate_plan_arguments("device.app.wait_foreground", {"app": "notepad", "timeout_seconds": 10})
 
 
+def test_unknown_or_unvalidated_capabilities_fail_closed():
+    assert not brain._validate_plan_arguments("device.capability.without_validator", {})
+    assert not brain._validate_plan_arguments("device.app.wait_foreground", {"app": "notepad", "timeout_seconds": 10, "unexpected": True})
+
+
 def test_memory_store_is_persistent_and_user_deletable(tmp_path, monkeypatch):
     monkeypatch.setattr(brain, "MEMORY_DB", tmp_path / "memory.sqlite3")
     assert brain._save_memory_candidates([
