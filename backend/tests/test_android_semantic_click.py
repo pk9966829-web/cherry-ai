@@ -21,3 +21,53 @@ def test_android_semantic_click_accepts_only_a_safe_exact_label():
     )
     assert not _validate_plan_arguments("device.ui.click_named_element", {"name": " "})
     assert not _validate_plan_arguments("device.ui.click_named_element", {"name": "Open\nsettings"})
+
+
+
+def test_android_semantic_click_api_rejects_desktop_only_optional_arguments(monkeypatch):
+    import pytest
+    from fastapi import HTTPException
+    import agent_api
+
+    monkeypatch.setattr(agent_api, "_authorize_device", lambda _authorization: {
+        "device_id": "phone-1", "platform": "android",
+        "capabilities": ["agent.task.request"], "user_id": "account-1",
+    })
+    monkeypatch.setattr(agent_api.runtime, "list_capabilities", lambda: [{
+        "name": "device.ui.click_named_element", "risk": "high", "requires_approval": True,
+    }])
+    request = agent_api.DeviceTaskRequest(goal="Open settings", steps=[{
+        "step_id": "click-settings", "capability": "device.ui.click_named_element",
+        "target_platform": "android", "title": "Open settings",
+        "arguments": {"name": "Open settings", "control_type": "Button"},
+    }])
+
+    with pytest.raises(HTTPException) as error:
+        agent_api.request_agent_task(request, authorization="Bearer phone-token")
+
+    assert error.value.status_code == 422
+
+
+def test_android_semantic_click_api_accepts_only_exact_name_argument(monkeypatch):
+    import agent_api
+
+    monkeypatch.setattr(agent_api, "_authorize_device", lambda _authorization: {
+        "device_id": "phone-1", "platform": "android",
+        "capabilities": ["agent.task.request"], "user_id": "account-1",
+    })
+    monkeypatch.setattr(agent_api.runtime, "list_capabilities", lambda: [{
+        "name": "device.ui.click_named_element", "risk": "high", "requires_approval": True,
+    }])
+    monkeypatch.setattr(agent_api.runtime, "create_task", lambda **kwargs: {
+        "task_id": "android-click-1", "state": "planned", **kwargs,
+    })
+    request = agent_api.DeviceTaskRequest(goal="Open settings", steps=[{
+        "step_id": "click-settings", "capability": "device.ui.click_named_element",
+        "target_platform": "android", "title": "Open settings",
+        "arguments": {"name": "Open settings"},
+    }])
+
+    result = agent_api.request_agent_task(request, authorization="Bearer phone-token")
+
+    assert result["success"] is True
+    assert result["task"]["task_id"] == "android-click-1"
