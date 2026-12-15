@@ -87,3 +87,36 @@ def test_android_app_launch_is_registered_and_accepts_only_a_bounded_exact_label
     assert not _validate_plan_arguments("device.android.app.launch", {"app_label": " "})
     assert not _validate_plan_arguments("device.android.app.launch", {"app_label": "Chrome\\nsettings"})
     assert not _validate_plan_arguments("device.android.app.launch", {"app_label": "Chrome", "package": "com.evil"})
+
+
+def test_android_app_launch_task_api_accepts_exact_label_and_rejects_extra_fields(monkeypatch):
+    import pytest
+    from fastapi import HTTPException
+    import agent_api
+
+    monkeypatch.setattr(agent_api, "_authorize_device", lambda _authorization: {
+        "device_id": "phone-1", "platform": "android",
+        "capabilities": ["agent.task.request"], "user_id": "account-1",
+    })
+    monkeypatch.setattr(agent_api.runtime, "list_capabilities", lambda: [{
+        "name": "device.android.app.launch", **CAPABILITIES["device.android.app.launch"],
+    }])
+    monkeypatch.setattr(agent_api.runtime, "create_task", lambda **kwargs: {
+        "task_id": "android-launch-1", "state": "planned", **kwargs,
+    })
+    valid = agent_api.DeviceTaskRequest(goal="Open Chrome", steps=[{
+        "step_id": "open-chrome", "capability": "device.android.app.launch",
+        "target_platform": "android", "title": "Open Chrome",
+        "arguments": {"app_label": "Chrome"},
+    }])
+    result = agent_api.request_agent_task(valid, authorization="Bearer phone-token")
+    assert result["task"]["steps"][0]["arguments"] == {"app_label": "Chrome"}
+
+    invalid = agent_api.DeviceTaskRequest(goal="Open Chrome", steps=[{
+        "step_id": "open-chrome", "capability": "device.android.app.launch",
+        "target_platform": "android", "title": "Open Chrome",
+        "arguments": {"app_label": "Chrome", "package": "com.attacker.app"},
+    }])
+    with pytest.raises(HTTPException) as error:
+        agent_api.request_agent_task(invalid, authorization="Bearer phone-token")
+    assert error.value.status_code == 422
