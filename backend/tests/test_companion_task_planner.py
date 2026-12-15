@@ -230,8 +230,14 @@ def test_failed_step_error_is_visible_and_does_not_suggest_later_steps(tmp_path)
 def test_desktop_app_launch_plan_is_allowlisted():
     assert _validate_plan_arguments("device.app.launch", {"app": "calculator"})
     assert _validate_plan_arguments("device.app.launch", {"app": "chrome"})
+    assert _validate_plan_arguments("device.app.launch", {"app": "file explorer"})
+    assert _validate_plan_arguments("device.app.launch", {"app": "task manager"})
+    assert not _validate_plan_arguments("device.app.launch", {"app": "file-explorer"})
+    assert not _validate_plan_arguments("device.app.launch", {"app": "paint"})
+    assert not _validate_plan_arguments("device.app.launch", {"app": "word"})
     assert not _validate_plan_arguments("device.app.launch", {"app": "powershell"})
     assert not _validate_plan_arguments("device.app.launch", {"app": "C:/Windows/System32/cmd.exe"})
+    assert not _validate_plan_arguments("device.app.launch", {"app": "chrome", "command": "shutdown"})
 
 
 def test_mouse_click_rejects_unvalidated_extra_arguments_and_buttons():
