@@ -404,11 +404,10 @@ def _validate_plan_arguments(capability: str, arguments: dict[str, Any]) -> bool
                 and not any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in label))
     if capability == "device.app.launch":
         return arguments.get("app") in {"calculator", "notepad", "file-explorer", "task-manager", "paint", "edge", "chrome", "word", "excel", "powerpoint", "outlook-app"}
-    if capability == "device.app.wait_foreground":
-        return (arguments.get("app") in {"calculator", "notepad", "file-explorer"}
-                and integer("timeout_seconds", 1, 15))
-    if capability == "device.explorer.open_known_folder":
-        return arguments.get("folder") in {"desktop", "documents", "downloads", "pictures", "music", "videos"}
+    # These capabilities have metadata but no concrete desktop adapter yet.
+    # Reject them here as well as in IMPLEMENTED_EXECUTORS.
+    if capability in {"device.app.wait_foreground", "device.explorer.open_known_folder"}:
+        return False
     if capability == "device.mouse.click":
         return integer("x", 0, 20000) and integer("y", 0, 20000)
     if capability == "device.mouse.scroll":
@@ -558,9 +557,9 @@ def _validate_plan_arguments(capability: str, arguments: dict[str, Any]) -> bool
     if capability in {"device.bluetooth.settings.open", "device.wifi.settings.open",
                       "device.pc.shutdown", "device.pc.restart"}:
         return not arguments
-    # Other capabilities are still constrained by the runtime's capability,
-    # platform, approval and device allow-lists. Do not guess their argument schema.
-    return True
+    # Fail closed: a capability without an explicit argument validator must not
+    # be planned from model output, even if registry metadata exists.
+    return False
 
 
 def _safe_task_plan(
