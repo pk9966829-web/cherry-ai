@@ -334,7 +334,18 @@ def _provider_candidates() -> list[dict[str, str]]:
     unique = []
     seen = set()
     for provider in providers:
-        identity = (provider["base_url"].rstrip("/"), provider["model"])
+        # A second credential on the same endpoint/model can be a real fallback
+        # (for example, a separate account or quota). Deduplicate only identical
+        # endpoint, model, and credential combinations without retaining raw keys
+        # in the identity set.
+        credential_fingerprint = hashlib.sha256(
+            provider["api_key"].encode("utf-8")
+        ).hexdigest()
+        identity = (
+            provider["base_url"].rstrip("/"),
+            provider["model"],
+            credential_fingerprint,
+        )
         if identity not in seen:
             seen.add(identity)
             unique.append(provider)
