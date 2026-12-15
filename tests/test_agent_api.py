@@ -943,6 +943,13 @@ def test_phone_can_request_approval_gated_windows_semantic_ui_click(monkeypatch,
     )
     assert approvals.status_code == 200
     assert approvals.json()["approvals"][0]["task_id"] == task["task_id"]
+    assert approvals.json()["approvals"][0]["capability"] == "device.ui.click_named_element"
+    approved = client.post(
+        f"/agent/tasks/{task['task_id']}/steps/click-save/approve-device",
+        headers={"Authorization": f"Bearer {desktop['device_token']}"},
+    )
+    assert approved.status_code == 200
+    assert approved.json()["task"]["state"] == "ready"
 
 
 def test_windows_semantic_click_rejects_unsupported_control_type(monkeypatch, tmp_path):
