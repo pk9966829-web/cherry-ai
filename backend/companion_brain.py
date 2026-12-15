@@ -625,6 +625,11 @@ def _safe_task_plan(
                 or capability not in IMPLEMENTED_EXECUTORS.get(platform, set())
                 or not title or len(title) > 200 or not _validate_plan_arguments(capability, arguments)):
             return None
+        # Android's Accessibility adapter deliberately accepts only an exact
+        # visible label. Windows UI Automation additionally supports a bounded
+        # control_type selector; never send that desktop-only argument to Android.
+        if platform == "android" and capability == "device.ui.click_named_element" and set(arguments) != {"name"}:
+            return None
         registered_executor = any(
             device.get("status") not in {"revoked", "offline"}
             and device.get("platform") == platform
