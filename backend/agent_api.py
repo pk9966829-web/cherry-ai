@@ -254,13 +254,21 @@ def request_agent_task(
                 "device.bluetooth.settings.open", "device.wifi.settings.open",
                 "device.pc.shutdown", "device.pc.restart", "device.keyboard.type_text", "device.keyboard.shortcut", "device.mouse.click", "device.mouse.scroll", "device.files.list", "device.files.preview", "device.files.create_text", "screen.observe", "screen.capture_ocr", "screen.inspect_elements", "device.ui.click_element", "device.ui.click_named_element",
             },
-            "android": {"device.alarm.create", "device.volume.set", "screen.observe", "device.ui.click_named_element"},
+            "android": {"device.alarm.create", "device.volume.set", "device.android.app.launch", "screen.observe", "device.ui.click_named_element"},
         }
         if capability not in supported_targets.get(target_platform, set()):
             raise HTTPException(status_code=403, detail="This phone command is not supported by an installed executor on that target device.")
         if capability == "browser.search_products" and os.getenv("VOSI_MULTI_TENANT", "").strip().lower() not in {"1", "true", "yes"}:
             raise HTTPException(status_code=503, detail="Browser research tasks require multi-tenant account-scoped cloud-worker authentication.")
         arguments = step.get("arguments") if isinstance(step, dict) else None
+        if capability == "device.android.app.launch":
+            label = arguments.get("app_label") if isinstance(arguments, dict) else None
+            if (target_platform != "android" or not isinstance(arguments, dict)
+                    or set(arguments) != {"app_label"} or not isinstance(label, str)
+                    or not 1 <= len(label.strip()) <= 80 or label != label.strip()
+                    or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in label)):
+                raise HTTPException(status_code=422, detail="Android app launch requires one exact visible app label of 1–80 plain-text characters.")
+
         if target_platform == "desktop" and capability == "device.explorer.open_known_folder":
             if not isinstance(arguments, dict) or arguments.get("folder") not in {"desktop", "documents", "downloads", "pictures", "music", "videos"}:
                 raise HTTPException(status_code=422, detail="Explorer folder must be one of the fixed Windows user folders.")
