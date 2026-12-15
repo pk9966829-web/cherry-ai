@@ -146,6 +146,40 @@ def test_planner_never_queues_capabilities_without_an_installed_executor():
     assert "commerce.order.place" not in IMPLEMENTED_EXECUTORS["browser"]
 
 
+def test_desktop_planner_allowlist_matches_real_executor_and_rejects_unimplemented_actions():
+    expected = {
+        "device.app.launch", "device.browser.open_url", "device.volume.set",
+        "device.volume.action", "device.keyboard.shortcut", "device.keyboard.type_text",
+        "device.mouse.click", "device.mouse.scroll", "device.files.list",
+        "device.files.preview", "device.files.create_text", "screen.observe",
+        "screen.capture_ocr", "screen.inspect_elements", "screen.inspect_context",
+        "screen.verify_text", "screen.verify_control", "screen.verify_change",
+        "device.ui.click_element", "device.ui.click_named_element",
+    }
+    assert IMPLEMENTED_EXECUTORS["desktop"] == expected
+
+    runtime = FakeRuntime()
+    runtime.list_capabilities = lambda: [
+        {"name": "device.pc.shutdown", **CAPABILITIES["device.pc.shutdown"]}
+    ]
+    forged_device = [{
+        "device_id": "pc-1", "platform": "desktop", "status": "paired",
+        "capabilities": ["device.pc.shutdown"],
+    }]
+    unsupported_plan = {
+        "goal": "Shut down the PC",
+        "steps": [{
+            "step_id": "shutdown", "capability": "device.pc.shutdown",
+            "target_platform": "desktop", "title": "Shut down the PC",
+            "arguments": {}, "depends_on": [],
+            "expected_outcome": "The PC shuts down",
+        }],
+    }
+    assert _safe_task_plan(
+        unsupported_plan, "Shut down the PC", runtime, forged_device, "pc-1"
+    ) is None
+
+
 def test_failed_step_error_is_visible_and_does_not_suggest_later_steps(tmp_path):
     runtime = AgentRuntime(tmp_path / "agent-failure.db")
     task = runtime.create_task(
