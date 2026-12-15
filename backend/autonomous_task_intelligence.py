@@ -34,7 +34,7 @@ def assess_plan(plan: DecomposedPlan, capability_policy: Mapping[str, Mapping[st
         risk = policy.get("risk")
         requires_approval = policy.get("requires_approval")
         reversible = policy.get("reversible")
-        if risk not in {"low", "medium", "high"}:
+        if not isinstance(risk, str) or risk not in {"low", "medium", "high"}:
             blocked.append({"step_id": step.step_id, "reason": "invalid_risk_policy"})
             continue
         if not isinstance(requires_approval, bool) or not isinstance(reversible, bool):
