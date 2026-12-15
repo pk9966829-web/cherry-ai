@@ -71,13 +71,21 @@ def set_memory_enabled(user_id: str, enabled: bool) -> dict[str, Any]:
 # Only capabilities with a concrete adapter are eligible for automatic planning.
 # Capability metadata alone is not proof that a platform can execute an action.
 IMPLEMENTED_EXECUTORS = {
-    "android": {"device.alarm.create", "device.volume.set", "screen.observe", "device.ui.click_named_element"},
+    # Keep these sets aligned with the capabilities actually registered by each
+    # concrete adapter. Registry metadata alone does not mean an executor exists.
+    "android": {
+        "device.alarm.create", "device.volume.set", "screen.observe",
+        "device.ui.click_named_element",
+    },
     "desktop": {
-        "device.alarm.create", "device.volume.action", "device.app.launch", "device.app.wait_foreground", "device.explorer.open_known_folder", "device.browser.open_url", "device.keyboard.type_text", "device.keyboard.shortcut", "device.mouse.click", "device.mouse.scroll",
-        "device.timer.create", "device.bluetooth.settings.open",
-        "device.wifi.settings.open", "device.pc.shutdown", "device.pc.restart",
-        "device.mouse.click", "device.mouse.scroll", "device.files.list",
-        "device.files.preview", "device.files.create_text", "screen.observe", "screen.capture_ocr", "screen.inspect_elements", "screen.inspect_context", "screen.verify_text", "screen.verify_control", "screen.verify_change", "device.ui.click_element", "device.ui.click_named_element",
+        "device.app.launch", "device.browser.open_url", "device.volume.set",
+        "device.volume.action", "device.keyboard.shortcut",
+        "device.keyboard.type_text", "device.mouse.click", "device.mouse.scroll",
+        "device.files.list", "device.files.preview", "device.files.create_text",
+        "screen.observe", "screen.capture_ocr", "screen.inspect_elements",
+        "screen.inspect_context", "screen.verify_text", "screen.verify_control",
+        "screen.verify_change", "device.ui.click_element",
+        "device.ui.click_named_element",
     },
     "browser": {"browser.search_products"},
 }
