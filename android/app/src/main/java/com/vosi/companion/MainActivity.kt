@@ -1535,7 +1535,7 @@ class MainActivity : Activity() {
                             .setMessage("Click the visible element labeled “$chosen” in ${snapshot.optString("package_name", "the active app")}? This performs one local click only.")
                             .setNegativeButton("Cancel", null)
                             .setPositiveButton("Click") { _, _ ->
-                                val succeeded = CherryScreenUnderstandingService.clickLabel(this, chosen)
+                                val succeeded = CherryScreenUnderstandingService.clickLabel(this, chosen, snapshot.optString("package_name"))
                                 deviceStatus.text = if (succeeded) "Local click action performed on: $chosen"
                                 else "Click not performed. The label may be ambiguous, no longer visible, disabled, or blocked by a sensitive screen."
                             }.show()
