@@ -34,6 +34,10 @@ internal object AndroidDeviceFoundation {
         // The paired phone can originate low-risk cross-device requests.
         capabilities += "agent.task.request"
 
+        // Android exposes app launching through the system launcher API; the worker
+        // resolves one exact installed launcher label before starting it.
+        capabilities += "device.android.app.launch"
+
         if (context.getSystemService(Context.ALARM_SERVICE) is AlarmManager) {
             capabilities += "device.alarm.create"
         }
