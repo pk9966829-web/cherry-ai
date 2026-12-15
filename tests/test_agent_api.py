@@ -920,6 +920,21 @@ def test_phone_can_request_approval_gated_windows_semantic_ui_click(monkeypatch,
 
     phone = pair("android", "CHERRY phone", ["agent.task.request"])
     desktop = pair("desktop", "CHERRY PC", ["device.ui.click_named_element"])
+    desktop_headers = {"Authorization": f"Bearer {desktop['device_token']}"}
+    # Unlinked devices must not receive cross-device approval requests.
+    assert client.get("/agent/tasks/approvals", headers=desktop_headers).status_code == 403
+
+    phone_token = phone["device_token"]
+    desktop_token = desktop["device_token"]
+    def account_authorize(authorization):
+        token = (authorization or "").removeprefix("Bearer ").strip()
+        if token == phone_token:
+            return {**phone, "user_id": "shared-account"}
+        if token == desktop_token:
+            return {**desktop, "user_id": "shared-account"}
+        raise AssertionError("Unexpected device token in test")
+    monkeypatch.setattr(agent_api, "_authorize_device", account_authorize)
+
     response = client.post(
         "/agent/tasks/request",
         headers={"Authorization": f"Bearer {phone['device_token']}"},
