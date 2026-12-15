@@ -396,7 +396,7 @@ def _validate_plan_arguments(capability: str, arguments: dict[str, Any]) -> bool
     if capability == "device.alarm.create":
         return integer("hour", 0, 23) and integer("minute", 0, 59)
     if capability == "device.volume.action":
-        return arguments.get("action") in {"up", "down", "mute", "unmute"}
+        return set(arguments) == {"action"} and arguments.get("action") in {"up", "down"}
     if capability == "device.android.app.launch":
         label = arguments.get("app_label")
         return (set(arguments) == {"app_label"} and isinstance(label, str)
