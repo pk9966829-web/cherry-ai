@@ -85,7 +85,7 @@ def test_android_app_launch_is_registered_and_accepts_only_a_bounded_exact_label
     assert _validate_plan_arguments("device.android.app.launch", {"app_label": "Chrome"})
     assert _validate_plan_arguments("device.android.app.launch", {"app_label": "WhatsApp"})
     assert not _validate_plan_arguments("device.android.app.launch", {"app_label": " "})
-    assert not _validate_plan_arguments("device.android.app.launch", {"app_label": "Chrome\\nsettings"})
+    assert not _validate_plan_arguments("device.android.app.launch", {"app_label": "Chrome\nsettings"})
     assert not _validate_plan_arguments("device.android.app.launch", {"app_label": "Chrome", "package": "com.evil"})
 
 
