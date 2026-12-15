@@ -252,7 +252,7 @@ def request_agent_task(
             "desktop": {
                 "device.alarm.create", "device.volume.action", "device.timer.create", "device.app.launch", "device.app.wait_foreground", "device.explorer.open_known_folder", "device.browser.open_url",
                 "device.bluetooth.settings.open", "device.wifi.settings.open",
-                "device.pc.shutdown", "device.pc.restart", "device.keyboard.type_text", "device.keyboard.shortcut", "device.mouse.click", "device.mouse.scroll", "device.files.list", "device.files.preview", "device.files.create_text", "screen.observe", "screen.capture_ocr", "screen.inspect_elements", "device.ui.click_element",
+                "device.pc.shutdown", "device.pc.restart", "device.keyboard.type_text", "device.keyboard.shortcut", "device.mouse.click", "device.mouse.scroll", "device.files.list", "device.files.preview", "device.files.create_text", "screen.observe", "screen.capture_ocr", "screen.inspect_elements", "device.ui.click_element", "device.ui.click_named_element",
             },
             "android": {"device.alarm.create", "device.volume.set", "screen.observe", "device.ui.click_named_element"},
         }
@@ -302,11 +302,18 @@ def request_agent_task(
             if not isinstance(arguments, dict) or set(arguments) != {"element_id"} or not isinstance(element_id, str) or len(element_id) != 20 or any(char not in "0123456789abcdef" for char in element_id):
                 raise HTTPException(status_code=422, detail="UI click requires a fresh 20-character element ID from screen inspection.")
         elif capability == "device.ui.click_named_element":
-            if target_platform != "android" or not details or details["risk"] != "high" or not details["requires_approval"]:
-                raise HTTPException(status_code=403, detail="Semantic UI clicks must remain high-risk, Android-only, and approval-gated.")
+            if target_platform not in {"android", "desktop"} or not details or details["risk"] != "high" or not details["requires_approval"]:
+                raise HTTPException(status_code=403, detail="Semantic UI clicks must remain high-risk and approval-gated on a supported device.")
             label = arguments.get("name") if isinstance(arguments, dict) else None
-            if not isinstance(arguments, dict) or set(arguments) != {"name"} or not isinstance(label, str) or not 1 <= len(label) <= 160 or label != label.strip() or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in label):
-                raise HTTPException(status_code=422, detail="Android semantic clicks require exactly one bounded, plain accessible element name.")
+            if not isinstance(arguments, dict) or not isinstance(label, str) or not 1 <= len(label) <= 160 or label != label.strip() or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in label):
+                raise HTTPException(status_code=422, detail="Semantic UI clicks require one bounded, plain accessible element name.")
+            if target_platform == "android" and set(arguments) != {"name"}:
+                raise HTTPException(status_code=422, detail="Android semantic clicks accept exactly the name argument.")
+            if target_platform == "desktop":
+                allowed_keys = {"name", "control_type"}
+                allowed_types = {"Button", "Hyperlink", "MenuItem", "TabItem", "CheckBox", "RadioButton"}
+                if set(arguments) - allowed_keys or (arguments.get("control_type") is not None and arguments.get("control_type") not in allowed_types):
+                    raise HTTPException(status_code=422, detail="Windows semantic clicks accept name and an optional supported control type.")
         elif capability == "device.files.create_text":
             if target_platform != "desktop" or not details or details["risk"] != "medium" or not details["requires_approval"]:
                 raise HTTPException(status_code=403, detail="File creation must remain medium-risk, desktop-only, and approval-gated.")
