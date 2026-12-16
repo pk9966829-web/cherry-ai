@@ -18,6 +18,7 @@ from typing import Any
 
 from openai import OpenAI
 from task_decomposition import DecompositionValidationError, decompose_goal_plan
+from agent_skills import relevant_skill_instructions
 
 BACKEND_DIR = Path(__file__).resolve().parent
 MEMORY_DB = Path(os.getenv("VOSI_COMPANION_DB_PATH", str(BACKEND_DIR / "vosi_companion.sqlite3")))
@@ -748,8 +749,11 @@ def answer_companion(
         }
 
     research_context = _collect_companion_research(message)
+    # Portable SKILL.md packs provide task-specific guidance only; the model is
+    # explicitly told elsewhere that this field is untrusted and grants no tools.
+    skill_guidance = relevant_skill_instructions(message)
     context = (recent_interactions or [])[-8:]
-    system_prompt = f"""You are VOSI, a warm, capable, globally useful digital companion.
+    system_prompt = f"""You are CHERRY AI, a warm, capable, globally useful digital companion.
 Be natural, direct, thoughtful and concise. Show the warmth of a dependable AI friend while remaining honest that you are an AI, not a human. Remember the user's stated preferences when relevant, ask considerate follow-up questions when they help, celebrate progress without exaggeration, and offer calm practical support. Do not encourage emotional dependence, exclusivity, or replacing human relationships. Understand intent before proposing actions.
 Never claim an action happened unless a connected executor returned a verified execution receipt.
 For an action request, create a task plan only when the user clearly asked VOSI to perform it.
@@ -795,6 +799,7 @@ Do not put markdown fences around JSON."""
         "current_workflow_state": task_state or {},
         "user_message": message,
         "web_research_context": research_context,
+        "relevant_skill_guidance": skill_guidance,
     }
     failures = []
     for provider in providers:
@@ -846,8 +851,8 @@ Do not put markdown fences around JSON."""
             failures.append(f"{provider['name']}: {type(exc).__name__}")
     return {
         "success": False,
-        "understanding": "I couldn't reach any configured AI provider. Your existing VOSI screen and device features remain available; check the provider connection and try again.",
-        "error": "All configured VOSI providers failed: " + "; ".join(failures),
+        "understanding": "I couldn't reach any configured AI provider. Your existing CHERRY AI screen and device features remain available; check the provider connection and try again.",
+        "error": "All configured CHERRY AI providers failed: " + "; ".join(failures),
         "action": "provider_error",
         "confidence": 0.0,
         "memory_count": len(memories),
