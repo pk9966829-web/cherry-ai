@@ -398,3 +398,28 @@ def test_companion_plan_uses_registered_high_risk_approval_policy():
     }
     assert _safe_task_plan(plan, "Set phone volume to 70 percent", runtime, devices, "phone-1") is None
     assert runtime.created is None
+
+
+def test_companion_plan_ignores_malformed_registry_rows_without_crashing():
+    runtime = FakeRuntime()
+    runtime.list_capabilities = lambda: [
+        None,
+        {"platforms": ["android"]},
+        {"name": "device.volume.set", **CAPABILITIES["device.volume.set"]},
+    ]
+    devices = [{
+        "device_id": "phone-1", "platform": "android", "status": "paired",
+        "capabilities": ["device.volume.set"],
+    }]
+    plan = {
+        "goal": "Set phone volume to 70 percent",
+        "steps": [{
+            "step_id": "step-1", "capability": "device.volume.set",
+            "target_platform": "android", "title": "Set media volume",
+            "arguments": {"volume": 70}, "depends_on": [],
+            "expected_outcome": "The phone volume is set to 70 percent",
+        }],
+    }
+    result = _safe_task_plan(plan, "Set phone volume to 70 percent", runtime, devices, "phone-1")
+    assert result is not None
+    assert runtime.created is not None
