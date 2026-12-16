@@ -832,3 +832,40 @@ def test_capability_sync_rejects_backend_mismatch():
     ])
     with pytest.raises(ApiError, match="did not confirm"):
         executor.sync_capabilities_once()
+
+
+def test_foreground_wait_is_bounded_and_observes_allowlisted_process(monkeypatch):
+    executor, _, _ = make_executor()
+    command, specification = executor._build_command({
+        "capability": "device.app.wait_foreground",
+        "arguments": {"app": "notepad", "timeout_seconds": 2},
+    })
+    assert command == "wait up to 2s for notepad"
+    assert specification == {
+        "kind": "process_wait", "process_name": "notepad.exe",
+        "app": "notepad", "timeout_seconds": 2,
+    }
+    monkeypatch.setattr(executor, "_process_exists", lambda name, url=None: name == "notepad.exe")
+    result = executor.execute_step({
+        "capability": "device.app.wait_foreground",
+        "arguments": {"app": "notepad", "timeout_seconds": 2},
+    })
+    assert result["success"] is True
+    assert result["verified"] is True
+    assert result["receipt"]["verification"]["method"] == "bounded_process_presence_wait"
+
+
+def test_foreground_wait_rejects_unbounded_or_unapproved_apps():
+    executor, _, _ = make_executor()
+    for arguments in (
+        {"app": "powershell", "timeout_seconds": 5},
+        {"app": "notepad", "timeout_seconds": 0},
+        {"app": "notepad", "timeout_seconds": 16},
+        {"app": "notepad", "timeout_seconds": True},
+        {"app": "notepad", "timeout_seconds": 5, "extra": True},
+    ):
+        with pytest.raises(UnsupportedCapability):
+            executor._build_command({
+                "capability": "device.app.wait_foreground",
+                "arguments": arguments,
+            })
