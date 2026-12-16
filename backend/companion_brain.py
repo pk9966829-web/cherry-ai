@@ -663,7 +663,7 @@ def _safe_task_plan(
         platform = step.get("target_platform")
         title = str(step.get("title") or "").strip()[:200]
         arguments = step.get("arguments", {})
-        metadata = next((item for item in runtime.list_capabilities() if item["name"] == capability), None)
+        metadata = capability_policy.get(capability)
         if (capability not in allowed or not metadata or platform not in metadata.get("platforms", [])
                 or capability not in IMPLEMENTED_EXECUTORS.get(platform, set())
                 or not title or len(title) > 200 or not _validate_plan_arguments(capability, arguments)):
