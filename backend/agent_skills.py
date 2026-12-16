@@ -24,6 +24,8 @@ class AgentSkill:
     description: str
     instructions: str
     source: str
+    category: str = "general"
+    keywords: tuple[str, ...] = ()
 
 
 def _skill_roots() -> list[Path]:
@@ -44,6 +46,30 @@ def _frontmatter_value(raw: str, key: str) -> str:
     return value.strip()
 
 
+
+def _frontmatter_list(raw: str, key: str) -> tuple[str, ...]:
+    """Read a conservative inline or block YAML string list without evaluating YAML."""
+    lines = raw.splitlines()
+    for index, line in enumerate(lines):
+        match = re.match(rf"^{re.escape(key)}\\s*:\\s*(.*?)\\s*$", line)
+        if not match:
+            continue
+        value = match.group(1).strip()
+        values: list[str] = []
+        if value.startswith("[") and value.endswith("]"):
+            values = [part.strip().strip(chr(39) + chr(34)) for part in value[1:-1].split(",")]
+        elif not value:
+            for item in lines[index + 1:]:
+                if not item.strip():
+                    continue
+                item_match = re.match(r"^\\s+-\\s+(.+?)\\s*$", item)
+                if not item_match:
+                    break
+                values.append(item_match.group(1).strip().strip(chr(39) + chr(34)))
+        return tuple(v[:64] for v in values if v and len(v) <= 64)[:30]
+    return ()
+
+
 def parse_skill_file(path: Path) -> AgentSkill:
     """Parse a bounded SKILL.md without executing scripts or evaluating YAML."""
     if path.is_symlink() or not path.is_file():
@@ -57,6 +83,8 @@ def parse_skill_file(path: Path) -> AgentSkill:
     metadata, instructions = match.group(1), match.group(2).strip()
     name = _frontmatter_value(metadata, "name") or path.parent.name
     description = _frontmatter_value(metadata, "description")
+    category = _frontmatter_value(metadata, "category") or "general"
+    keywords = _frontmatter_list(metadata, "keywords") or _frontmatter_list(metadata, "tags")
     if not _NAME.fullmatch(name):
         raise ValueError("skill name must be lowercase letters, digits, and hyphens")
     if not description or len(description) > 500:
@@ -68,6 +96,8 @@ def parse_skill_file(path: Path) -> AgentSkill:
         description=" ".join(description.split()),
         instructions=instructions[:MAX_SKILL_INSTRUCTIONS_CHARS],
         source=str(path),
+        category=category[:64],
+        keywords=keywords,
     )
 
 
@@ -98,7 +128,7 @@ def relevant_skill_instructions(request: str, *, limit: int = 3) -> str:
         return ""
     ranked: list[tuple[int, str, AgentSkill]] = []
     for skill in discover_skills().values():
-        searchable = f"{skill.name} {skill.description}".lower()
+        searchable = " ".join([skill.name, skill.description, *skill.keywords]).lower()
         score = len(query_words.intersection(_WORDS.findall(searchable)))
         if score:
             ranked.append((score, skill.name, skill))
@@ -117,3 +147,18 @@ def relevant_skill_instructions(request: str, *, limit: int = 3) -> str:
             f"{skill.instructions}\n</skill>"
         )
     return "\n\n".join(sections)
+
+def skill_catalog() -> list[dict[str, object]]:
+    """Return safe metadata only; full instructions are fetched separately."""
+    return [
+        {"name": skill.name, "description": skill.description,
+         "category": skill.category, "keywords": list(skill.keywords)}
+        for skill in sorted(discover_skills().values(), key=lambda item: item.name)
+    ]
+
+
+def get_skill(name: str) -> AgentSkill | None:
+    """Resolve one validated skill by its stable name."""
+    if not _NAME.fullmatch(name):
+        return None
+    return discover_skills().get(name)
