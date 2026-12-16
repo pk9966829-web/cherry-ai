@@ -126,6 +126,8 @@ def discover_skills() -> dict[str, AgentSkill]:
         for folder in folders:
             if len(skills) >= MAX_SKILLS and folder.name not in skills:
                 break
+            if folder.is_symlink() or not folder.is_dir():
+                continue
             candidate = folder / "SKILL.md"
             try:
                 skill = parse_skill_file(candidate)
