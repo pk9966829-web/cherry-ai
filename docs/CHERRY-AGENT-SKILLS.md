@@ -10,6 +10,8 @@ CHERRY AI supports the portable `SKILL.md` convention used by Jarvis and Persona
 - `morning-briefing`: summarize available calendar, email, task, and weather context without inventing missing data.
 - `focus-session`: plan a bounded focus sprint and use a timer only when an executor is available.
 - `repository-maintenance`: inspect, implement, test, review, and report repository changes safely.
+- `windows-desktop-workflow`: use registered Windows app, screen, keyboard, mouse, and file capabilities safely.
+- `android-companion-workflow`: use paired Android app and opt-in accessibility capabilities safely.
 
 ## Install a skill
 
