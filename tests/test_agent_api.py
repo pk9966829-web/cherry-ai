@@ -1001,3 +1001,39 @@ def test_windows_semantic_click_rejects_unsupported_control_type(monkeypatch, tm
         },
     )
     assert response.status_code == 422
+
+def test_paired_device_can_list_and_fetch_instruction_only_skills(monkeypatch, tmp_path):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "admin-secret")
+    db_path = tmp_path / "skills-api.sqlite3"
+    agent_api.devices = DeviceRegistry(db_path)
+    agent_api.runtime = AgentRuntime(db_path)
+    client = make_client()
+    admin = {"Authorization": "Bearer admin-secret"}
+    pairing = client.post(
+        "/agent/devices/pairing",
+        headers=admin,
+        json={"platform": "android", "label": "CHERRY phone"},
+    ).json()["pairing"]
+    device = client.post(
+        "/agent/devices/pair",
+        json={"pairing_code": pairing["pairing_code"], "capabilities": []},
+    ).json()["device"]
+    headers = {"Authorization": f"Bearer {device['device_token']}"}
+
+    listed = client.get("/agent/skills", headers=headers)
+    assert listed.status_code == 200
+    assert any(item["name"] == "safe-task-breakdown" for item in listed.json()["skills"])
+
+    detail = client.get("/agent/skills/safe-task-breakdown", headers=headers)
+    assert detail.status_code == 200
+    assert detail.json()["execution"] == "instruction_only"
+    assert "approval gates" in detail.json()["skill"]["instructions"]
+
+    missing = client.get("/agent/skills/does-not-exist", headers=headers)
+    assert missing.status_code == 404
+
+
+def test_skills_catalog_requires_paired_device_authentication(monkeypatch):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "admin-secret")
+    response = make_client().get("/agent/skills")
+    assert response.status_code == 401
