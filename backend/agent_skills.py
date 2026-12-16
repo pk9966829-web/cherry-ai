@@ -26,6 +26,7 @@ class AgentSkill:
     source: str
     category: str = "general"
     keywords: tuple[str, ...] = ()
+    when_to_use: str = ""
 
 
 def _skill_roots() -> list[Path]:
@@ -37,14 +38,25 @@ def _skill_roots() -> list[Path]:
 
 
 def _frontmatter_value(raw: str, key: str) -> str:
-    match = re.search(rf"(?m)^{re.escape(key)}\s*:\s*(.*?)\s*$", raw)
-    if not match:
-        return ""
-    value = match.group(1).strip()
-    if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
-        value = value[1:-1]
-    return value.strip()
-
+    """Read a scalar or folded/literal YAML block without evaluating YAML."""
+    lines = raw.splitlines()
+    for index, line in enumerate(lines):
+        match = re.match(rf"^{re.escape(key)}\\s*:\\s*(.*?)\\s*$", line)
+        if not match:
+            continue
+        value = match.group(1).strip()
+        if value in {">", ">-", ">+", "|", "|-", "|+"}:
+            block: list[str] = []
+            for item in lines[index + 1:]:
+                if item and not item[0].isspace():
+                    break
+                if item.strip():
+                    block.append(item.strip())
+            value = " ".join(block)
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+            value = value[1:-1]
+        return " ".join(value.split())
+    return ""
 
 
 def _frontmatter_list(raw: str, key: str) -> tuple[str, ...]:
@@ -84,7 +96,8 @@ def parse_skill_file(path: Path) -> AgentSkill:
     name = _frontmatter_value(metadata, "name") or path.parent.name
     description = _frontmatter_value(metadata, "description")
     category = _frontmatter_value(metadata, "category") or "general"
-    keywords = _frontmatter_list(metadata, "keywords") or _frontmatter_list(metadata, "tags")
+    keywords = (_frontmatter_list(metadata, "keywords") or _frontmatter_list(metadata, "tags") or _frontmatter_list(metadata, "intent_objects"))
+    when_to_use = _frontmatter_value(metadata, "when_to_use")
     if not _NAME.fullmatch(name):
         raise ValueError("skill name must be lowercase letters, digits, and hyphens")
     if not description or len(description) > 500:
@@ -98,6 +111,7 @@ def parse_skill_file(path: Path) -> AgentSkill:
         source=str(path),
         category=category[:64],
         keywords=keywords,
+        when_to_use=when_to_use[:1000],
     )
 
 
@@ -128,7 +142,7 @@ def relevant_skill_instructions(request: str, *, limit: int = 3) -> str:
         return ""
     ranked: list[tuple[int, str, AgentSkill]] = []
     for skill in discover_skills().values():
-        searchable = " ".join([skill.name, skill.description, *skill.keywords]).lower()
+        searchable = " ".join([skill.name, skill.description, skill.when_to_use, *skill.keywords]).lower()
         score = len(query_words.intersection(_WORDS.findall(searchable)))
         if score:
             ranked.append((score, skill.name, skill))
