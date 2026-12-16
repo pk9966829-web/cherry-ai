@@ -114,3 +114,28 @@ def test_keywords_and_tags_improve_skill_matching(tmp_path, monkeypatch):
 def test_invalid_skill_name_cannot_be_resolved():
     assert get_skill("../secret") is None
     assert get_skill("..") is None
+
+def test_parses_personaljarvis_style_folded_description_and_block_keywords(tmp_path):
+    path = _write_skill(
+        tmp_path, "focus-session",
+        "---\nname: focus-session\ndescription: >-\n"
+        "  Start a bounded focus sprint and help the user concentrate.\n"
+        "category: productivity\nkeywords:\n  - focus\n  - pomodoro\n---\n"
+        "Choose one goal and a bounded duration.",
+    )
+    skill = parse_skill_file(path)
+    assert skill.description == "Start a bounded focus sprint and help the user concentrate."
+    assert skill.keywords == ("focus", "pomodoro")
+    assert skill.category == "productivity"
+
+
+def test_bundled_skill_catalog_includes_core_workflows():
+    names = {item["name"] for item in skill_catalog()}
+    assert {
+        "safe-task-breakdown",
+        "research-brief",
+        "meeting-prep",
+        "morning-briefing",
+        "focus-session",
+        "repository-maintenance",
+    }.issubset(names)
