@@ -108,6 +108,35 @@ class TaskScheduleRequest(BaseModel):
     scheduled_at: str = Field(min_length=20, max_length=64)
 
 
+@router.get("/skills")
+def list_agent_skills(authorization: str | None = Header(default=None)):
+    """List installed skill metadata for an authenticated paired device."""
+    _authorize_device(authorization)
+    from agent_skills import skill_catalog
+    return {"success": True, "skills": skill_catalog()}
+
+
+@router.get("/skills/{skill_name}")
+def get_agent_skill(skill_name: str, authorization: str | None = Header(default=None)):
+    """Fetch one installed skill's instructions; content remains untrusted guidance."""
+    _authorize_device(authorization)
+    from agent_skills import get_skill
+    skill = get_skill(skill_name)
+    if skill is None:
+        raise HTTPException(status_code=404, detail="Skill not found.")
+    return {
+        "success": True,
+        "skill": {
+            "name": skill.name,
+            "description": skill.description,
+            "category": skill.category,
+            "keywords": list(skill.keywords),
+            "instructions": skill.instructions,
+        },
+        "execution": "instruction_only",
+    }
+
+
 @router.get("/capabilities")
 def get_agent_capabilities(authorization: str | None = Header(default=None)):
     _authorize(authorization)
