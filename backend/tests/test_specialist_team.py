@@ -89,3 +89,44 @@ def test_generalist_does_not_spawn_specialist_workers():
     )
 
     assert result == {"status": "not_required", "team_size": 0, "results": []}
+
+
+def test_specialist_worker_failure_isolated_from_other_results(monkeypatch):
+    def fake_review(client, model, message, profile, **kwargs):
+        if profile["name"] == "specialist_1":
+            raise RuntimeError("provider unavailable")
+        return {"status": "accepted", "specialist": profile["name"],
+                "analysis": "reviewed", "uncertainties": [], "risks": []}
+
+    monkeypatch.setattr(brain, "_run_specialist_review", fake_review)
+    result = brain._run_specialist_team(
+        object(), "test-model", "A compound task.", _profiles(3)
+    )
+
+    assert result["status"] == "accepted"
+    assert result["accepted_count"] == 2
+    assert result["unavailable_count"] == 1
+    assert [item["status"] for item in result["results"]] == [
+        "accepted", "unavailable", "accepted"
+    ]
+    assert result["results"][1]["reason"] == "RuntimeError"
+
+
+def test_specialist_results_reject_malformed_or_unbounded_payloads(monkeypatch):
+    def fake_review(client, model, message, profile, **kwargs):
+        if profile["name"] == "specialist_0":
+            return {"status": "accepted", "specialist": profile["name"],
+                    "analysis": "   ", "permissions": ["admin"]}
+        return {"status": "accepted", "specialist": profile["name"],
+                "analysis": "ok", "uncertainties": [], "risks": [],
+                "tool_calls": [{"name": "dangerous"}]}
+
+    monkeypatch.setattr(brain, "_run_specialist_review", fake_review)
+    result = brain._run_specialist_team(
+        object(), "test-model", "A compound task.", _profiles(2)
+    )
+
+    assert result["unavailable_count"] == 1
+    assert result["accepted_count"] == 1
+    assert "permissions" not in result["results"][0]
+    assert "tool_calls" not in result["results"][1]
