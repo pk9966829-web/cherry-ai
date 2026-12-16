@@ -146,7 +146,8 @@ def relevant_skill_instructions(request: str, *, limit: int = 3) -> str:
     for skill in discover_skills().values():
         searchable = " ".join([skill.name, skill.description, skill.when_to_use, *skill.keywords]).lower()
         score = len(query_words.intersection(_WORDS.findall(searchable)))
-        if score:
+        # Require at least two meaningful token matches to avoid injecting generic skills.
+        if score >= 2:
             ranked.append((score, skill.name, skill))
     ranked.sort(key=lambda item: (-item[0], item[1]))
     selected = [item[2] for item in ranked[:max(0, min(limit, 5))]]
