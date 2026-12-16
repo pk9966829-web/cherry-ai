@@ -741,7 +741,7 @@ def _run_specialist_review(
     reviewer_client: Any = None, reviewer_model: str | None = None,
     reviewer_provider: str | None = None,
 ) -> dict[str, Any]:
-    """Run bounded specialist analysis and a text-only critique, preferring a distinct provider."""
+    """Run bounded specialist analysis and a text-only critique, preferring a distinct API endpoint."""
     name = str(profile.get("name") or "generalist")
     if name == "generalist":
         return {"status": "not_required", "specialist": name}
@@ -819,7 +819,7 @@ def _run_specialist_review(
             "risks": specialist_payload["risks"] if accepted else [],
             "review_summary": summary.strip()[:1200],
             "review_issues": [str(item)[:240] for item in issues[:5]],
-            "reviewer_mode": "independent_provider" if effective_reviewer is not client else "same_provider_fallback",
+            "reviewer_mode": "separate_endpoint" if effective_reviewer is not client else "same_provider_fallback",
             "reviewer_provider": str(reviewer_provider)[:80] if reviewer_provider else None,
             "reviewer_model": effective_reviewer_model[:120],
         }

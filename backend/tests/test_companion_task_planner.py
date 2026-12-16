@@ -530,7 +530,7 @@ def test_specialist_review_uses_a_distinct_configured_reviewer_provider():
     )
 
     assert result["status"] == "accepted"
-    assert result["reviewer_mode"] == "independent_provider"
+    assert result["reviewer_mode"] == "separate_endpoint"
     assert result["reviewer_provider"] == "secondary"
     assert result["reviewer_model"] == "review-model"
     assert specialist_client.calls[0]["model"] == "specialist-model"
