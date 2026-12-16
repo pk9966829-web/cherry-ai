@@ -78,7 +78,7 @@ IMPLEMENTED_EXECUTORS = {
         "device.ui.click_named_element",
     },
     "desktop": {
-        "device.app.launch", "device.browser.open_url", "device.volume.set",
+        "device.app.launch", "device.app.wait_foreground", "device.browser.open_url", "device.volume.set",
         "device.volume.action", "device.keyboard.shortcut",
         "device.keyboard.type_text", "device.mouse.click", "device.mouse.scroll",
         "device.files.list", "device.files.preview", "device.files.create_text",
@@ -408,9 +408,19 @@ def _validate_plan_arguments(capability: str, arguments: dict[str, Any]) -> bool
             "visual studio code", "notepad", "calculator", "file explorer",
             "explorer", "task manager",
         }
+    if capability == "device.app.wait_foreground":
+        return (
+            set(arguments) == {"app", "timeout_seconds"}
+            and arguments.get("app") in {
+                "chrome", "google chrome", "edge", "microsoft edge", "vscode",
+                "visual studio code", "notepad", "calculator", "file explorer",
+                "explorer", "task manager",
+            }
+            and integer("timeout_seconds", 1, 15)
+        )
     # These capabilities have metadata but no concrete desktop adapter yet.
     # Reject them here as well as in IMPLEMENTED_EXECUTORS.
-    if capability in {"device.app.wait_foreground", "device.explorer.open_known_folder"}:
+    if capability == "device.explorer.open_known_folder":
         return False
     if capability == "device.mouse.click":
         return (
