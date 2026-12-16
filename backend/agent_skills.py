@@ -51,7 +51,7 @@ def _frontmatter_list(raw: str, key: str) -> tuple[str, ...]:
     """Read a conservative inline or block YAML string list without evaluating YAML."""
     lines = raw.splitlines()
     for index, line in enumerate(lines):
-        match = re.match(rf"^{re.escape(key)}\\s*:\\s*(.*?)\\s*$", line)
+        match = re.match(rf"^{re.escape(key)}\s*:\s*(.*?)\s*$", line)
         if not match:
             continue
         value = match.group(1).strip()
@@ -62,7 +62,7 @@ def _frontmatter_list(raw: str, key: str) -> tuple[str, ...]:
             for item in lines[index + 1:]:
                 if not item.strip():
                     continue
-                item_match = re.match(r"^\\s+-\\s+(.+?)\\s*$", item)
+                item_match = re.match(r"^\s+-\s+(.+?)\s*$", item)
                 if not item_match:
                     break
                 values.append(item_match.group(1).strip().strip(chr(39) + chr(34)))
