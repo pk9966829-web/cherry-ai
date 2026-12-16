@@ -202,29 +202,36 @@ _SPECIALIST_PROFILES = {
 }
 
 
-def select_specialist_profile(request: str) -> dict[str, object]:
-    """Choose one deterministic advisory specialist profile for a user request."""
+def select_specialist_profiles(request: str, *, limit: int = 3) -> list[dict[str, object]]:
+    """Select a small advisory team for compound requests; never grants tools or authority."""
     words = set(_WORDS.findall(request.lower()))
     ranked = []
     for name, profile in _SPECIALIST_PROFILES.items():
         score = len(words.intersection(profile["keywords"]))
         if score:
             ranked.append((score, name, profile))
-    if not ranked:
-        return {
+    ranked.sort(key=lambda item: (-item[0], item[1]))
+    selected = ranked[:max(1, min(limit, 3))]
+    if not selected:
+        return [{
             "name": "generalist",
             "role": "General assistant",
             "objective": "Understand the user's request and provide the most useful safe response.",
-            "principles": ["Be accurate and transparent about limitations.", "Use only supported capabilities and verified results."],
-        }
-    ranked.sort(key=lambda item: (-item[0], item[1]))
-    name, profile = ranked[0][1], ranked[0][2]
-    return {
+            "principles": ["Be accurate and transparent about limitations.",
+                           "Use only supported capabilities and verified results."],
+        }]
+    return [{
         "name": name,
         "role": profile["role"],
         "objective": profile["objective"],
         "principles": list(profile["principles"]),
-    }
+    } for _, name, profile in selected]
+
+
+def select_specialist_profile(request: str) -> dict[str, object]:
+    """Backward-compatible lead specialist selection for existing review workflows."""
+    return select_specialist_profiles(request, limit=1)[0]
+
 
 def skill_catalog() -> list[dict[str, object]]:
     """Return safe metadata only; full instructions are fetched separately."""
