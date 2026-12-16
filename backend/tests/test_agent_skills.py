@@ -168,3 +168,24 @@ def test_specialist_profile_is_advisory_and_does_not_expose_capabilities():
     assert "capabilities" not in profile
     assert "permissions" not in profile
 
+
+
+def test_agent_orchestration_skills_are_bundled_and_relevant():
+    names = {item["name"] for item in skill_catalog()}
+    assert {
+        "multi-agent-coordination",
+        "long-running-missions",
+        "skill-improvement-review",
+    }.issubset(names)
+
+    coordination = get_skill("multi-agent-coordination")
+    assert "independent" in coordination.description.lower()
+    assert "existing task approval" in coordination.instructions.lower()
+
+    missions = get_skill("long-running-missions")
+    assert "checkpoint" in missions.instructions.lower()
+    assert "non-idempotent" in missions.instructions.lower()
+
+    improvement = get_skill("skill-improvement-review")
+    assert "explicit user review" in improvement.instructions.lower()
+    assert "Do not write, activate, publish" in improvement.instructions
