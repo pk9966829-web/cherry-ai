@@ -855,23 +855,63 @@ def _run_specialist_team(
         return {"status": "not_required", "team_size": 0, "results": []}
 
     def run_one(profile: dict[str, Any]) -> dict[str, Any]:
-        return _run_specialist_review(
-            client, model, message, profile,
-            reviewer_client=reviewer_client,
-            reviewer_model=reviewer_model,
-            reviewer_provider=reviewer_provider,
-        )
+        name = str(profile.get("name") or "unknown")[:64]
+        try:
+            result = _run_specialist_review(
+                client, model, message, profile,
+                reviewer_client=reviewer_client,
+                reviewer_model=reviewer_model,
+                reviewer_provider=reviewer_provider,
+            )
+            if not isinstance(result, dict):
+                raise ValueError("specialist returned a non-object result")
+            status = result.get("status")
+            if status not in {"accepted", "rejected", "unavailable"}:
+                raise ValueError("specialist returned an invalid status")
+            # Keep the synthesis payload bounded and data-only. Never allow a
+            # delegate to smuggle tool calls, permissions, or arbitrary fields.
+            safe = {
+                "status": status,
+                "specialist": str(result.get("specialist") or name)[:64],
+            }
+            if status == "accepted":
+                analysis = result.get("analysis")
+                if not isinstance(analysis, str) or not analysis.strip():
+                    raise ValueError("accepted specialist result has no analysis")
+                safe["analysis"] = analysis.strip()[:3500]
+                for field in ("uncertainties", "risks", "review_issues"):
+                    values = result.get(field, [])
+                    if not isinstance(values, list):
+                        raise ValueError(f"invalid {field}")
+                    safe[field] = [str(item)[:240] for item in values[:5]]
+                summary = result.get("review_summary", "")
+                safe["review_summary"] = str(summary)[:1200]
+                safe["reviewer_mode"] = (
+                    result.get("reviewer_mode")
+                    if result.get("reviewer_mode") in {"separate_endpoint", "same_provider_fallback"}
+                    else "unknown"
+                )
+                if result.get("reviewer_provider"):
+                    safe["reviewer_provider"] = str(result["reviewer_provider"])[:80]
+                if result.get("reviewer_model"):
+                    safe["reviewer_model"] = str(result["reviewer_model"])[:120]
+            elif status == "unavailable":
+                safe["reason"] = str(result.get("reason") or "Unavailable")[:120]
+            return safe
+        except Exception as exc:
+            return {"status": "unavailable", "specialist": name,
+                    "reason": type(exc).__name__[:120]}
 
-    # Each specialist performs analysis plus critique. The provider client has
-    # a finite request timeout; three workers bound fan-out and latency.
+    # Each specialist performs analysis plus critique. A failure is isolated to
+    # that worker; the remaining specialists still return their bounded results.
     with ThreadPoolExecutor(
         max_workers=min(MAX_SPECIALIST_TEAM_SIZE, len(bounded_profiles)),
         thread_name_prefix="cherry-specialist",
     ) as pool:
         results = list(pool.map(run_one, bounded_profiles))
 
-    accepted = sum(result.get("status") == "accepted" for result in results)
-    unavailable = sum(result.get("status") == "unavailable" for result in results)
+    accepted = sum(result["status"] == "accepted" for result in results)
+    unavailable = sum(result["status"] == "unavailable" for result in results)
     status = "accepted" if accepted else ("unavailable" if unavailable else "rejected")
     return {
         "status": status,
