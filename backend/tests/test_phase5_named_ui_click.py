@@ -33,7 +33,7 @@ def test_named_ui_click_plan_routes_only_to_a_paired_desktop():
         created = None
 
         def list_capabilities(self):
-            return [{"name": "device.ui.click_named_element", "platforms": ["desktop"]}]
+            return [{"name": "device.ui.click_named_element", **CAPABILITIES["device.ui.click_named_element"]}]
 
         def create_task(self, **kwargs):
             self.created = kwargs
@@ -95,12 +95,7 @@ def test_screen_verify_text_plan_is_scoped_to_paired_desktop_and_origin():
         created = None
 
         def list_capabilities(self):
-            return [{
-                "name": "screen.verify_text",
-                "platforms": ["desktop"],
-                "risk": "medium",
-                "requires_approval": True,
-            }]
+            return [{"name": "screen.verify_text", **CAPABILITIES["screen.verify_text"]}]
 
         def create_task(self, **kwargs):
             self.created = kwargs
@@ -165,7 +160,7 @@ def test_screen_verify_control_planner_routes_to_registered_desktop():
         created = None
 
         def list_capabilities(self):
-            return [{"name": "screen.verify_control", "platforms": ["desktop"]}]
+            return [{"name": "screen.verify_control", **CAPABILITIES["screen.verify_control"]}]
 
         def create_task(self, **kwargs):
             self.created = kwargs
