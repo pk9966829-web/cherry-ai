@@ -138,4 +138,6 @@ def test_bundled_skill_catalog_includes_core_workflows():
         "morning-briefing",
         "focus-session",
         "repository-maintenance",
+        "windows-desktop-workflow",
+        "android-companion-workflow",
     }.issubset(names)
