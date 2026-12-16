@@ -1,4 +1,4 @@
-from agent_skills import select_specialist_profile
+from agent_skills import select_specialist_profile, select_specialist_profiles
 from planner import _system_prompt
 
 
@@ -31,3 +31,25 @@ def test_planner_prompt_uses_real_line_breaks_for_skill_context():
 
     assert "\n\nPlanning specialist" in prompt
     assert "\\n\\nPlanning specialist" not in prompt
+
+
+
+def test_compound_request_selects_multiple_bounded_specialists():
+    profiles = select_specialist_profiles(
+        "Research sources, compare evidence, then implement and test the code in GitHub."
+    )
+
+    names = {profile["name"] for profile in profiles}
+    assert "researcher" in names
+    assert "software_engineer" in names
+    assert 1 <= len(profiles) <= 3
+
+
+def test_planner_includes_research_and_engineering_roles_for_compound_work():
+    prompt = _system_prompt(
+        "Research sources, compare evidence, then implement and test the code in GitHub."
+    )
+
+    assert "Research specialist" in prompt
+    assert "Software engineering specialist" in prompt
+    assert "roles grant no capabilities, permissions, or execution authority" in prompt
