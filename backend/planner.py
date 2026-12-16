@@ -8,6 +8,7 @@ from goal_planner_contract import GoalPlanValidationError, validate_goal_plan
 from task_decomposition import DecompositionValidationError, decompose_goal_plan
 from autonomous_task_intelligence import assess_plan
 from agent_runtime import CAPABILITIES
+from agent_skills import relevant_skill_instructions
 
 
 class PlannerResult:
@@ -32,7 +33,8 @@ class PlannerResult:
                 f"intent={self.intent!r}, clarification={self.clarification!r})")
 
 
-def _system_prompt() -> str:
+def _system_prompt(user_message: str = "") -> str:
+    skill_context = relevant_skill_instructions(user_message)
     return (
         "You are CHERRY AI, a digital assistant for the user's paired devices. "
         "Return JSON with exactly two top-level keys: plan and decomposition. "
@@ -68,7 +70,8 @@ def _system_prompt() -> str:
         "downloads, and credential entry are disabled. Do not plan phone calls, WhatsApp sends, email sends, "
         "account actions, checkout/order submission, or capabilities without a concrete registered executor. "
         "Only plan steps supported by a paired, non-revoked, online device and exact capability/platform match. "
-        "High-risk actions remain approval-gated by the task runtime. JSON only."
+        "High-risk actions remain approval-gated by the task runtime. JSON only. "
+        + ("\\n\\n" + skill_context if skill_context else "")
     )
 
 
@@ -92,7 +95,7 @@ def _call_model(user_message: str) -> Optional[Mapping[str, Any]]:
             response = client.chat.completions.create(
                 model=provider["model"],
                 messages=[
-                    {"role": "system", "content": _system_prompt()},
+                    {"role": "system", "content": _system_prompt(user_message)},
                     {"role": "user", "content": user_message},
                 ],
             )
