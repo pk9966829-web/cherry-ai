@@ -41,7 +41,7 @@ def _frontmatter_value(raw: str, key: str) -> str:
     """Read a scalar or folded/literal YAML block without evaluating YAML."""
     lines = raw.splitlines()
     for index, line in enumerate(lines):
-        match = re.match(rf"^{re.escape(key)}\\s*:\\s*(.*?)\\s*$", line)
+        match = re.match(rf"^{re.escape(key)}\s*:\s*(.*?)\s*$", line)
         if not match:
             continue
         value = match.group(1).strip()
