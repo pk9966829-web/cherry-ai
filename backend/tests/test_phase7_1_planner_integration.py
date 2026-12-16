@@ -1,5 +1,6 @@
 import planner
 import json
+from agent_runtime import CAPABILITIES
 from goal_planner_contract import GoalPlanValidationError, validate_goal_plan
 
 
@@ -8,7 +9,7 @@ class FakeRuntime:
         self.created = None
 
     def list_capabilities(self):
-        return [{"name": "device.volume.set", "platforms": ["android"]}]
+        return [{"name": "device.volume.set", **CAPABILITIES["device.volume.set"]}]
 
     def create_task(self, **kwargs):
         self.created = kwargs
