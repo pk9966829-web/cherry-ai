@@ -8,7 +8,7 @@ from goal_planner_contract import GoalPlanValidationError, validate_goal_plan
 from task_decomposition import DecompositionValidationError, decompose_goal_plan
 from autonomous_task_intelligence import assess_plan
 from agent_runtime import CAPABILITIES
-from agent_skills import relevant_skill_instructions, select_specialist_profile
+from agent_skills import relevant_skill_instructions, select_specialist_profiles
 
 
 class PlannerResult:
@@ -35,13 +35,16 @@ class PlannerResult:
 
 def _system_prompt(user_message: str = "") -> str:
     skill_context = relevant_skill_instructions(user_message)
-    specialist = select_specialist_profile(user_message)
+    specialists = select_specialist_profiles(user_message, limit=3)
     specialist_context = (
-        "Planning specialist (advisory only; this role grants no capabilities, permissions, "
-        "or execution authority): "
-        + str(specialist["role"])
-        + ". Objective: " + str(specialist["objective"])
-        + ". Principles: " + "; ".join(str(item) for item in specialist["principles"])
+        "Planning team (advisory only; these roles grant no capabilities, permissions, "
+        "or execution authority):\n"
+        + "\\n".join(
+            "- " + str(specialist["role"])
+            + ". Objective: " + str(specialist["objective"])
+            + ". Principles: " + "; ".join(str(item) for item in specialist["principles"])
+            for specialist in specialists
+        )
     )
     return (
         "You are CHERRY AI, a digital assistant for the user's paired devices. "
