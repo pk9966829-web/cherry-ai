@@ -29,8 +29,8 @@ def test_general_requests_keep_generalist_guidance():
 def test_planner_prompt_uses_real_line_breaks_for_skill_context():
     prompt = _system_prompt("Research sources and compare evidence.")
 
-    assert "\n\nPlanning specialist" in prompt
-    assert "\\n\\nPlanning specialist" not in prompt
+    assert "\nPlanning team" in prompt
+    assert "\\nPlanning team" not in prompt
 
 
 
