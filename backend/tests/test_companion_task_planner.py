@@ -1,3 +1,4 @@
+import json
 from companion_brain import IMPLEMENTED_EXECUTORS, _provider_candidates, _safe_task_plan, _validate_plan_arguments
 from agent_runtime import AgentRuntime, CAPABILITIES
 
@@ -423,3 +424,70 @@ def test_companion_plan_ignores_malformed_registry_rows_without_crashing():
     result = _safe_task_plan(plan, "Set phone volume to 70 percent", runtime, devices, "phone-1")
     assert result is not None
     assert runtime.created is not None
+
+
+def test_specialist_delegation_runs_independent_review_and_returns_accepted_analysis():
+    from types import SimpleNamespace
+    from companion_brain import _run_specialist_review
+
+    outputs = [
+        {"analysis": "Compare the available evidence.", "uncertainties": ["One source is dated."], "risks": []},
+        {"accept": True, "issues": [], "summary": "Scope and uncertainty are appropriate."},
+    ]
+
+    class FakeCompletions:
+        def create(self, **kwargs):
+            payload = outputs.pop(0)
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(payload)))])
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=FakeCompletions()))
+    result = _run_specialist_review(client, "test-model", "Research and compare sources", {
+        "name": "researcher", "role": "Research specialist",
+        "objective": "Compare reliable evidence.", "principles": ["Cite sources."],
+    })
+    assert result["status"] == "accepted"
+    assert result["analysis"] == "Compare the available evidence."
+    assert result["uncertainties"] == ["One source is dated."]
+    assert not outputs
+
+
+def test_specialist_delegation_rejected_by_reviewer_is_not_forwarded():
+    from types import SimpleNamespace
+    from companion_brain import _run_specialist_review
+
+    outputs = [
+        {"analysis": "Unsupported claim.", "uncertainties": [], "risks": []},
+        {"accept": False, "issues": ["Claim lacks evidence."], "summary": "Reject unsupported claim."},
+    ]
+
+    class FakeCompletions:
+        def create(self, **kwargs):
+            payload = outputs.pop(0)
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(payload)))])
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=FakeCompletions()))
+    result = _run_specialist_review(client, "test-model", "Research a claim", {
+        "name": "researcher", "role": "Research specialist",
+        "objective": "Assess evidence.", "principles": [],
+    })
+    assert result["status"] == "rejected"
+    assert result["analysis"] == ""
+    assert result["review_issues"] == ["Claim lacks evidence."]
+
+
+def test_specialist_delegation_failure_falls_back_without_claiming_review():
+    from companion_brain import _run_specialist_review
+
+    class BrokenClient:
+        class chat:
+            class completions:
+                @staticmethod
+                def create(**kwargs):
+                    raise TimeoutError("provider unavailable")
+
+    result = _run_specialist_review(BrokenClient(), "test-model", "Debug code", {
+        "name": "software_engineer", "role": "Software engineer",
+        "objective": "Inspect code.", "principles": [],
+    })
+    assert result["status"] == "unavailable"
+    assert result["reason"] == "TimeoutError"
