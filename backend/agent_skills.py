@@ -165,6 +165,67 @@ def relevant_skill_instructions(request: str, *, limit: int = 3) -> str:
         )
     return "\n\n".join(sections)
 
+
+# Deterministic specialist routing is advisory; all execution still goes through
+# the existing capability registry, paired-device checks, approvals and receipts.
+_SPECIALIST_PROFILES = {
+    "researcher": {
+        "keywords": {"research", "sources", "citation", "compare", "evidence", "latest", "investigate", "fact"},
+        "role": "Research specialist",
+        "objective": "Find reliable evidence, compare sources, separate facts from uncertainty, and cite claims.",
+        "principles": ["Prefer primary and authoritative sources.", "Flag conflicting or missing evidence.", "Never invent citations or claim a search was completed when it was not."],
+    },
+    "software_engineer": {
+        "keywords": {"code", "coding", "repository", "github", "bug", "debug", "test", "build", "implement", "refactor", "pull", "request"},
+        "role": "Software engineering specialist",
+        "objective": "Understand the existing architecture, make minimal tested changes, and report exact validation results.",
+        "principles": ["Inspect existing code and contracts before editing.", "Preserve public APIs and user-facing design unless explicitly asked to change them.", "Add regression tests and never claim tests passed without results."],
+    },
+    "productivity": {
+        "keywords": {"meeting", "calendar", "schedule", "routine", "focus", "planning", "reminder", "agenda", "daily", "workflow"},
+        "role": "Productivity specialist",
+        "objective": "Turn the request into a practical, ordered workflow with clear timing and outcomes.",
+        "principles": ["Ask only for essential missing details.", "Respect timezone and explicit scheduling intent.", "Do not send messages or change external records without the required approval."],
+    },
+    "device_operator": {
+        "keywords": {"windows", "desktop", "android", "phone", "screen", "click", "open", "volume", "app", "device", "computer"},
+        "role": "Device operation specialist",
+        "objective": "Choose only verified capabilities supported by the paired target device.",
+        "principles": ["Use fresh observations and exact target matching.", "Never invent coordinates, app identities, or device state.", "Keep consequential actions behind native and task-level approval."],
+    },
+    "writer": {
+        "keywords": {"write", "draft", "rewrite", "email", "document", "proposal", "memo", "message", "polish"},
+        "role": "Writing specialist",
+        "objective": "Produce clear, audience-appropriate writing that preserves the user's intended meaning.",
+        "principles": ["Do not invent factual details or recipient addresses.", "Keep the requested tone and format.", "Distinguish a draft from a message actually sent."],
+    },
+}
+
+
+def select_specialist_profile(request: str) -> dict[str, object]:
+    """Choose one deterministic advisory specialist profile for a user request."""
+    words = set(_WORDS.findall(request.lower()))
+    ranked = []
+    for name, profile in _SPECIALIST_PROFILES.items():
+        score = len(words.intersection(profile["keywords"]))
+        if score:
+            ranked.append((score, name, profile))
+    if not ranked:
+        return {
+            "name": "generalist",
+            "role": "General assistant",
+            "objective": "Understand the user's request and provide the most useful safe response.",
+            "principles": ["Be accurate and transparent about limitations.", "Use only supported capabilities and verified results."],
+        }
+    ranked.sort(key=lambda item: (-item[0], item[1]))
+    name, profile = ranked[0][1], ranked[0][2]
+    return {
+        "name": name,
+        "role": profile["role"],
+        "objective": profile["objective"],
+        "principles": list(profile["principles"]),
+    }
+
 def skill_catalog() -> list[dict[str, object]]:
     """Return safe metadata only; full instructions are fetched separately."""
     return [
