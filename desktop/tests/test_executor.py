@@ -845,7 +845,7 @@ def test_foreground_wait_is_bounded_and_observes_allowlisted_process(monkeypatch
         "kind": "process_wait", "process_name": "notepad.exe",
         "app": "notepad", "timeout_seconds": 2,
     }
-    monkeypatch.setattr(executor, "_process_exists", lambda name, url=None: name == "notepad.exe")
+    monkeypatch.setattr(executor, "_foreground_process_matches", lambda name: name == "notepad.exe")
     result = executor.execute_step({
         "capability": "device.app.wait_foreground",
         "arguments": {"app": "notepad", "timeout_seconds": 2},
