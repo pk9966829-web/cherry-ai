@@ -1066,6 +1066,27 @@ class DesktopExecutor:
             return None
 
     @staticmethod
+    def _foreground_process_matches(process_name: str | None) -> bool:
+        """Return true only when the current foreground window belongs to this process."""
+        if not process_name or os.name != "nt":
+            return False
+        try:
+            user32 = ctypes.WinDLL("user32", use_last_error=True)
+            user32.GetForegroundWindow.restype = ctypes.c_void_p
+            hwnd = user32.GetForegroundWindow()
+            if not hwnd:
+                return False
+            process_id = ctypes.c_ulong()
+            user32.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong)]
+            user32.GetWindowThreadProcessId.restype = ctypes.c_ulong
+            if not user32.GetWindowThreadProcessId(hwnd, ctypes.byref(process_id)) or not process_id.value:
+                return False
+            observed_name = psutil.Process(process_id.value).name().lower()
+            return observed_name == process_name.lower()
+        except (OSError, psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, AttributeError):
+            return False
+
+    @staticmethod
     def _process_exists(process_name: str | None, url: str | None = None) -> bool:
         if not process_name:
             return False
@@ -1092,7 +1113,7 @@ class DesktopExecutor:
         kind = specification.get("kind")
         deadline = time.monotonic() + self.verification_timeout
         if kind == "process_wait":
-            observed = bool(isinstance(local_result, dict) and local_result.get("process_observed"))
+            observed = bool(isinstance(local_result, dict) and local_result.get("foreground_process_observed"))
             return {
                 "verified": observed,
                 "method": "bounded_process_presence_wait",
@@ -1340,13 +1361,13 @@ class DesktopExecutor:
                 deadline = time.monotonic() + specification["timeout_seconds"]
                 observed = False
                 while time.monotonic() < deadline and not self.stop_event.is_set():
-                    if self._process_exists(specification["process_name"]):
+                    if self._foreground_process_matches(specification["process_name"]):
                         observed = True
                         break
                     self.stop_event.wait(0.2)
                 local_result = {
                     "success": observed,
-                    "process_observed": observed,
+                    "foreground_process_observed": observed,
                     "process_name": specification["process_name"],
                     "app": specification["app"],
                 }
