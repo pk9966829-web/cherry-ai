@@ -141,3 +141,30 @@ def test_bundled_skill_catalog_includes_core_workflows():
         "windows-desktop-workflow",
         "android-companion-workflow",
     }.issubset(names)
+
+def test_specialist_profile_routes_to_software_engineer_for_repository_work():
+    from agent_skills import select_specialist_profile
+
+    profile = select_specialist_profile("Debug this GitHub repository, implement the fix, and run tests")
+    assert profile["name"] == "software_engineer"
+    assert profile["role"] == "Software engineering specialist"
+    assert "regression tests" in " ".join(profile["principles"])
+
+
+def test_specialist_profile_routes_device_tasks_and_has_general_fallback():
+    from agent_skills import select_specialist_profile
+
+    device = select_specialist_profile("Open an app on my Android phone and inspect the screen")
+    assert device["name"] == "device_operator"
+    general = select_specialist_profile("Hello, how are you?")
+    assert general["name"] == "generalist"
+
+
+def test_specialist_profile_is_advisory_and_does_not_expose_capabilities():
+    from agent_skills import select_specialist_profile
+
+    profile = select_specialist_profile("Research reliable sources and compare evidence")
+    assert profile["name"] == "researcher"
+    assert "capabilities" not in profile
+    assert "permissions" not in profile
+
