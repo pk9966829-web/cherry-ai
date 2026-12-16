@@ -52,6 +52,7 @@ def _is_windows_platform() -> bool:
 # Power actions, alarms, and demo-only timers remain intentionally unadvertised.
 SUPPORTED_CAPABILITIES = (
     "device.app.launch",
+    "device.app.wait_foreground",
     "device.browser.open_url",
     "device.volume.set",
     "device.volume.action",
@@ -444,6 +445,23 @@ class DesktopExecutor:
                 "kind": "process",
                 "process_name": process_name,
                 "app": app,
+            }
+
+        if capability == "device.app.wait_foreground":
+            if set(arguments) != {"app", "timeout_seconds"}:
+                raise UnsupportedCapability("Foreground wait requires only an allow-listed app and timeout_seconds.")
+            app = arguments.get("app")
+            timeout_seconds = arguments.get("timeout_seconds")
+            if (not isinstance(app, str) or app.strip().lower() not in SAFE_APP_ALIASES
+                    or app.strip().lower() not in APP_ALIASES
+                    or isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, int)
+                    or not 1 <= timeout_seconds <= 15):
+                raise UnsupportedCapability("Foreground wait requires an allow-listed app and a timeout from 1 to 15 seconds.")
+            app = app.strip().lower()
+            _, process_name = APP_ALIASES[app]
+            return f"wait up to {timeout_seconds}s for {app}", {
+                "kind": "process_wait", "process_name": process_name,
+                "app": app, "timeout_seconds": timeout_seconds,
             }
 
         if capability == "device.browser.open_url":
@@ -1073,6 +1091,15 @@ class DesktopExecutor:
     def _verify(self, specification: dict[str, Any], before_volume: float | None = None, local_result: dict[str, Any] | None = None) -> dict[str, Any]:
         kind = specification.get("kind")
         deadline = time.monotonic() + self.verification_timeout
+        if kind == "process_wait":
+            observed = bool(isinstance(local_result, dict) and local_result.get("process_observed"))
+            return {
+                "verified": observed,
+                "method": "bounded_process_presence_wait",
+                "process_name": specification.get("process_name"),
+                "detail": "The requested application process was detected." if observed else "The requested application process was not detected before the bounded timeout.",
+            }
+
         if kind == "process":
             process_name = specification.get("process_name")
             if not process_name:
@@ -1309,7 +1336,21 @@ class DesktopExecutor:
                     "retryable": False,
                 }
 
-            if specification.get("kind") == "keyboard_shortcut":
+            if specification.get("kind") == "process_wait":
+                deadline = time.monotonic() + specification["timeout_seconds"]
+                observed = False
+                while time.monotonic() < deadline and not self.stop_event.is_set():
+                    if self._process_exists(specification["process_name"]):
+                        observed = True
+                        break
+                    self.stop_event.wait(0.2)
+                local_result = {
+                    "success": observed,
+                    "process_observed": observed,
+                    "process_name": specification["process_name"],
+                    "app": specification["app"],
+                }
+            elif specification.get("kind") == "keyboard_shortcut":
                 local_result = self._dispatch_approved_keyboard("shortcut", specification["shortcut"])
             elif specification.get("kind") == "keyboard_text":
                 local_result = self._dispatch_approved_keyboard("text", specification["text"])
