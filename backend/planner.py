@@ -37,7 +37,7 @@ def _system_prompt(user_message: str = "") -> str:
     skill_context = relevant_skill_instructions(user_message)
     specialists = select_specialist_profiles(user_message, limit=3)
     specialist_context = (
-        "Planning team (advisory only; these roles grant no capabilities, permissions, "
+        "Planning team (advisory only; grants no capabilities, permissions, "
         "or execution authority):\n"
         + "\n".join(
             "- " + str(specialist["role"])
