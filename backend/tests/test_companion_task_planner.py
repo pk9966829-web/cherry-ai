@@ -7,11 +7,8 @@ class FakeRuntime:
         self.created = None
 
     def list_capabilities(self):
-        return [
-            {"name": "device.volume.set", "platforms": ["android", "desktop"]},
-            {"name": "browser.search_products", "platforms": ["browser"]},
-            {"name": "device.alarm.create", "platforms": ["android", "desktop"]},
-        ]
+        names = ("device.volume.set", "browser.search_products", "device.alarm.create")
+        return [{"name": name, **CAPABILITIES[name]} for name in names]
 
     def create_task(self, **kwargs):
         self.created = kwargs
@@ -352,3 +349,51 @@ def test_semantic_click_planner_keeps_android_and_windows_argument_contracts():
         plan("desktop", {"name": "Save", "control_type": "Button"}),
         "Click Save", runtime, desktop, "pc-1"
     ) is not None
+
+
+def test_companion_plan_fails_closed_when_capability_policy_metadata_is_missing():
+    runtime = FakeRuntime()
+    runtime.list_capabilities = lambda: [{
+        "name": "device.volume.set",
+        "platforms": ["android", "desktop"],
+        # Missing risk, permission and reversibility fields must not default safe.
+    }]
+    devices = [{
+        "device_id": "phone-1", "platform": "android", "status": "paired",
+        "capabilities": ["device.volume.set"],
+    }]
+    plan = {
+        "goal": "Set phone volume to 70 percent",
+        "steps": [{
+            "step_id": "step-1", "capability": "device.volume.set",
+            "target_platform": "android", "title": "Set media volume",
+            "arguments": {"volume": 70}, "depends_on": [],
+            "expected_outcome": "The phone volume is set to 70 percent",
+        }],
+    }
+    assert _safe_task_plan(plan, "Set phone volume to 70 percent", runtime, devices, "phone-1") is None
+    assert runtime.created is None
+
+
+def test_companion_plan_uses_registered_high_risk_approval_policy():
+    runtime = FakeRuntime()
+    runtime.list_capabilities = lambda: [{
+        "name": "device.volume.set", "platforms": ["android"],
+        "risk": "high", "requires_permission": True,
+        "requires_approval": False, "reversible": False,
+    }]
+    devices = [{
+        "device_id": "phone-1", "platform": "android", "status": "paired",
+        "capabilities": ["device.volume.set"],
+    }]
+    plan = {
+        "goal": "Set phone volume to 70 percent",
+        "steps": [{
+            "step_id": "step-1", "capability": "device.volume.set",
+            "target_platform": "android", "title": "Set media volume",
+            "arguments": {"volume": 70}, "depends_on": [],
+            "expected_outcome": "The phone volume is set to 70 percent",
+        }],
+    }
+    assert _safe_task_plan(plan, "Set phone volume to 70 percent", runtime, devices, "phone-1") is None
+    assert runtime.created is None
