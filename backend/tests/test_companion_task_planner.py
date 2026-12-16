@@ -312,9 +312,10 @@ def test_provider_chain_preserves_preferred_order_and_default_fallback(monkeypat
 
 def test_semantic_click_planner_keeps_android_and_windows_argument_contracts():
     runtime = FakeRuntime()
-    runtime.list_capabilities = lambda: [
-        {"name": "device.ui.click_named_element", "platforms": ["android", "desktop"]}
-    ]
+    runtime.list_capabilities = lambda: [{
+        "name": "device.ui.click_named_element",
+        **CAPABILITIES["device.ui.click_named_element"],
+    }]
     android = [{
         "device_id": "phone-1", "platform": "android", "status": "paired",
         "capabilities": ["device.ui.click_named_element"],
