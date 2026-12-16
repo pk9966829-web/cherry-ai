@@ -18,6 +18,7 @@ from typing import Any
 
 from openai import OpenAI
 from task_decomposition import DecompositionValidationError, decompose_goal_plan
+from autonomous_task_intelligence import assess_plan
 from agent_skills import relevant_skill_instructions, select_specialist_profile
 
 BACKEND_DIR = Path(__file__).resolve().parent
@@ -642,7 +643,18 @@ def _safe_task_plan(
         "checkpoint_after": item.checkpoint_after,
         "verification_required": item.verification_required,
     } for item in decomposition.steps]
-    allowed = {item["name"] for item in runtime.list_capabilities()}
+    # Apply the same deterministic risk/permission policy gate used by the
+    # dedicated planner API. Registry names alone are not sufficient evidence:
+    # malformed or missing policy metadata must fail closed before task creation.
+    capability_records = runtime.list_capabilities()
+    capability_policy = {
+        item.get("name"): item for item in capability_records
+        if isinstance(item, dict) and isinstance(item.get("name"), str)
+    }
+    assessment = assess_plan(decomposition, capability_policy)
+    if assessment.get("decision") == "blocked":
+        return None
+    allowed = set(capability_policy)
     normalized = []
     for index, step in enumerate(steps):
         if not isinstance(step, dict):
