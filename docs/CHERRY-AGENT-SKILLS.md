@@ -56,3 +56,31 @@ CHERRY AI does not execute scripts bundled beside a skill. Review third-party sk
 ## Upstream compatibility
 
 The format and progressive-disclosure approach are compatible with the public Agent Skills conventions used by [Jarvis](https://github.com/bertrandmbanwi/Jarvis) and [PersonalJarvis](https://github.com/tbckdev/PersonalJarvis). CHERRY AI's bundled workflow instructions are written for CHERRY AI's registered integrations and executors; upstream macOS-only tools and PersonalJarvis-specific plugin instructions are not copied or falsely advertised as working CHERRY AI capabilities.
+
+
+## Bundled starter skills
+
+CHERRY AI currently bundles these instruction-only workflows:
+
+| Skill | Purpose |
+|---|---|
+| `safe-task-breakdown` | Break multi-step requests into verifiable tasks |
+| `research-brief` | Evidence-based research and citations |
+| `meeting-prep` | Prepare from connected calendar, email, and notes |
+| `morning-briefing` | Summarize today's available commitments and priorities |
+| `focus-session` | Structure a bounded focus sprint |
+| `repository-maintenance` | Safe GitHub implementation, testing, and review |
+| `browser-research` | Approved public-web research |
+| `email-assistant` | Search, summarize, and draft with send approvals |
+| `document-workbench` | Work with documents and generated artifacts |
+| `coding-workflow` | Implement, test, and review software changes |
+| `memory-curator` | Curate useful non-secret user-approved context |
+| `daily-review` | Daily calendar and task review |
+| `android-companion` | Safe workflows on paired Android devices |
+
+The skill catalogue is exposed through authenticated device endpoints:
+
+- `GET /agent/skills` — list metadata.
+- `GET /agent/skills/{skill_name}` — retrieve one instruction file.
+
+These endpoints require a paired-device token. Skill content is never executed as code. A skill describes a workflow; the planner and existing runtime still determine whether each step maps to an implemented capability and whether approval is required.
