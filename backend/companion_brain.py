@@ -953,7 +953,7 @@ Do not put markdown fences around JSON."""
                 "action": "planned" if planned_task else "answer",
                 "confidence": 0.9,
                 "provider": provider["name"],
-                "memory_count": len(get_companion_memories(user_id=user_id)),
+                "memory_count": len(memories),
                 "memories_updated": memory_saved,
                 "task_plan": planned_task,
                 "workflow_update": {},
