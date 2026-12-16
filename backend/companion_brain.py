@@ -736,9 +736,12 @@ def _collect_companion_research(message: str) -> dict[str, Any] | None:
 
 
 
-def _run_specialist_review(client: Any, model: str, message: str,
-                           profile: dict[str, Any]) -> dict[str, Any]:
-    """Run bounded specialist analysis and an independent, text-only critique."""
+def _run_specialist_review(
+    client: Any, model: str, message: str, profile: dict[str, Any],
+    reviewer_client: Any = None, reviewer_model: str | None = None,
+    reviewer_provider: str | None = None,
+) -> dict[str, Any]:
+    """Run bounded specialist analysis and a text-only critique, preferring a distinct provider."""
     name = str(profile.get("name") or "generalist")
     if name == "generalist":
         return {"status": "not_required", "specialist": name}
@@ -776,8 +779,13 @@ def _run_specialist_review(client: Any, model: str, message: str,
             "uncertainties": [str(item)[:240] for item in uncertainties[:5]],
             "risks": [str(item)[:240] for item in risks[:5]],
         }
-        review_response = client.chat.completions.create(
-            model=model,
+        # A reviewer on a distinct configured endpoint is preferred. When no
+        # independent provider is configured, retain the existing same-provider
+        # review pass and disclose that it is not cross-provider verification.
+        effective_reviewer = reviewer_client or client
+        effective_reviewer_model = reviewer_model or model
+        review_response = effective_reviewer.chat.completions.create(
+            model=effective_reviewer_model,
             messages=[
                 {"role": "system", "content": (
                     "You are CHERRY AI's independent quality and safety reviewer. Review the specialist "
@@ -811,6 +819,9 @@ def _run_specialist_review(client: Any, model: str, message: str,
             "risks": specialist_payload["risks"] if accepted else [],
             "review_summary": summary.strip()[:1200],
             "review_issues": [str(item)[:240] for item in issues[:5]],
+            "reviewer_mode": "independent_provider" if effective_reviewer is not client else "same_provider_fallback",
+            "reviewer_provider": str(reviewer_provider)[:80] if reviewer_provider else None,
+            "reviewer_model": effective_reviewer_model[:120],
         }
     except Exception as exc:
         return {"status": "unavailable", "specialist": name,
@@ -853,8 +864,26 @@ def answer_companion(
                 api_key=providers[0]["api_key"], base_url=providers[0]["base_url"],
                 timeout=20, max_retries=0,
             )
+            # Cross-provider review is only claimed when the reviewer uses a
+            # different API endpoint. A second key on the same endpoint is not
+            # independent evidence and remains a same-provider fallback.
+            reviewer_provider = next(
+                (candidate for candidate in providers[1:]
+                 if candidate["base_url"].rstrip("/") != providers[0]["base_url"].rstrip("/")),
+                None,
+            )
+            reviewer_client = None
+            if reviewer_provider:
+                reviewer_client = OpenAI(
+                    api_key=reviewer_provider["api_key"],
+                    base_url=reviewer_provider["base_url"],
+                    timeout=20, max_retries=0,
+                )
             specialist_review = _run_specialist_review(
                 specialist_client, providers[0]["model"], message, specialist_profile,
+                reviewer_client=reviewer_client,
+                reviewer_model=reviewer_provider["model"] if reviewer_provider else None,
+                reviewer_provider=reviewer_provider["name"] if reviewer_provider else None,
             )
         except Exception as exc:
             specialist_review = {"status": "unavailable",

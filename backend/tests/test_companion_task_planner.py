@@ -491,3 +491,77 @@ def test_specialist_delegation_failure_falls_back_without_claiming_review():
     })
     assert result["status"] == "unavailable"
     assert result["reason"] == "TimeoutError"
+
+
+def test_specialist_review_uses_a_distinct_configured_reviewer_provider():
+    from types import SimpleNamespace
+    from companion_brain import _run_specialist_review
+
+    class FakeClient:
+        def __init__(self, payload):
+            self.payload = payload
+            self.calls = []
+
+            def create(**kwargs):
+                self.calls.append(kwargs)
+                return SimpleNamespace(choices=[SimpleNamespace(
+                    message=SimpleNamespace(content=json.dumps(self.payload))
+                )])
+
+            self.chat = SimpleNamespace(completions=SimpleNamespace(create=create))
+
+    specialist_client = FakeClient({
+        "analysis": "The evidence supports a qualified conclusion.",
+        "uncertainties": ["One source may be outdated."],
+        "risks": [],
+    })
+    reviewer_client = FakeClient({
+        "accept": True, "issues": [],
+        "summary": "Independent provider agrees the analysis is appropriately qualified.",
+    })
+
+    result = _run_specialist_review(
+        specialist_client, "specialist-model", "Research a technical question",
+        {"name": "researcher", "role": "Research specialist",
+         "objective": "Compare reliable evidence.", "principles": []},
+        reviewer_client=reviewer_client,
+        reviewer_model="review-model",
+        reviewer_provider="secondary",
+    )
+
+    assert result["status"] == "accepted"
+    assert result["reviewer_mode"] == "independent_provider"
+    assert result["reviewer_provider"] == "secondary"
+    assert result["reviewer_model"] == "review-model"
+    assert specialist_client.calls[0]["model"] == "specialist-model"
+    assert len(specialist_client.calls) == 1
+    assert reviewer_client.calls[0]["model"] == "review-model"
+    assert len(reviewer_client.calls) == 1
+
+
+def test_specialist_review_discloses_same_provider_fallback():
+    from types import SimpleNamespace
+    from companion_brain import _run_specialist_review
+
+    outputs = [
+        {"analysis": "A bounded analysis.", "uncertainties": [], "risks": []},
+        {"accept": True, "issues": [], "summary": "No material issues found."},
+    ]
+
+    class FakeCompletions:
+        def create(self, **kwargs):
+            payload = outputs.pop(0)
+            return SimpleNamespace(choices=[SimpleNamespace(
+                message=SimpleNamespace(content=json.dumps(payload))
+            )])
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=FakeCompletions()))
+    result = _run_specialist_review(client, "one-model", "Analyze this", {
+        "name": "software_engineer", "role": "Engineer",
+        "objective": "Review implementation.", "principles": [],
+    })
+
+    assert result["status"] == "accepted"
+    assert result["reviewer_mode"] == "same_provider_fallback"
+    assert result["reviewer_provider"] is None
+    assert result["reviewer_model"] == "one-model"
