@@ -99,9 +99,12 @@ def test_notepad_workflow_plan_is_ordered_and_supported(tmp_path):
     assert task["steps"][1]["approval_required"] is True
 
 
-def test_unimplemented_foreground_wait_is_not_advertised_or_planned():
-    assert "device.app.wait_foreground" not in brain.IMPLEMENTED_EXECUTORS["desktop"]
-    assert not brain._validate_plan_arguments("device.app.wait_foreground", {"app": "notepad", "timeout_seconds": 10})
+def test_foreground_wait_is_advertised_and_bounded():
+    assert "device.app.wait_foreground" in brain.IMPLEMENTED_EXECUTORS["desktop"]
+    assert brain._validate_plan_arguments("device.app.wait_foreground", {"app": "notepad", "timeout_seconds": 10})
+    assert not brain._validate_plan_arguments("device.app.wait_foreground", {"app": "notepad", "timeout_seconds": 16})
+    assert not brain._validate_plan_arguments("device.app.wait_foreground", {"app": "powershell", "timeout_seconds": 5})
+    assert not brain._validate_plan_arguments("device.app.wait_foreground", {"app": "notepad", "timeout_seconds": True})
 
 
 def test_unknown_or_unvalidated_capabilities_fail_closed():
