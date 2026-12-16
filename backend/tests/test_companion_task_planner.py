@@ -175,7 +175,7 @@ def test_android_app_launch_is_plannable_only_for_a_paired_android_executor():
 
 def test_desktop_planner_allowlist_matches_real_executor_and_rejects_unimplemented_actions():
     expected = {
-        "device.app.launch", "device.browser.open_url", "device.volume.set",
+        "device.app.launch", "device.app.wait_foreground", "device.browser.open_url", "device.volume.set",
         "device.volume.action", "device.keyboard.shortcut", "device.keyboard.type_text",
         "device.mouse.click", "device.mouse.scroll", "device.files.list",
         "device.files.preview", "device.files.create_text", "screen.observe",
