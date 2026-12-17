@@ -36,3 +36,29 @@ def test_focused_pytest_profiles_reference_existing_test_files():
             for argument in command[command.index("-q") + 1:]:
                 if argument.endswith(".py"):
                     assert (ROOT / argument).is_file(), f"{name}: missing test file {argument}"
+
+
+def test_capability_inventory_covers_every_profile_and_manual_check():
+    import json
+    from scripts.selftest import ROOT, PROFILES
+
+    inventory_path = ROOT / "testing" / "capability-inventory.json"
+    inventory = json.loads(inventory_path.read_text(encoding="utf-8"))
+    assert inventory["product"] == "CHERRY AI"
+    assert inventory["policy"]["pass_requires_execution_evidence"] is True
+    assert inventory["policy"]["hardware_tests_never_inferred_from_builds"] is True
+
+    covered_profiles = {
+        profile
+        for capability in inventory["capabilities"]
+        for profile in capability["profiles"]
+    }
+    assert covered_profiles == set(PROFILES)
+
+    capability_ids = [item["id"] for item in inventory["capabilities"]]
+    hardware_ids = [item["id"] for item in inventory["hardware_suites"]]
+    assert len(capability_ids) == len(set(capability_ids))
+    assert len(hardware_ids) == len(set(hardware_ids))
+    assert inventory["hardware_suites"]
+    assert all(item["status"] == "MANUAL REQUIRED" for item in inventory["hardware_suites"])
+    assert all(item["manual_required"] for item in inventory["capabilities"])
