@@ -282,3 +282,12 @@ def test_selftest_dashboard_documents_failure_diagnosis():
     ):
         assert code in dashboard
     assert "Codes never trigger automatic repairs." in dashboard
+
+
+def test_selftest_dashboard_exposes_end_to_end_acceptance_profile():
+    from scripts.selftest import ROOT
+
+    dashboard = (ROOT / "screen ai" / "selftest.html").read_text(encoding="utf-8")
+    assert "--profile e2e" in dashboard
+    assert "inert synthetic adapters only" in dashboard
+    assert "never sends email" in dashboard
