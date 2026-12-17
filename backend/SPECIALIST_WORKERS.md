@@ -215,3 +215,11 @@ unsafe or exhausted interrupted action emits
 append-only, hash-chained audit history. Task state, step state, and recovery
 guidance survive process restarts in the existing SQLite ledger; no parallel
 memory database or frontend redesign is introduced.
+
+The device `/agent/tasks/available` feed applies the same recovery policy and
+does not advertise an expired non-idempotent claim (or an idempotent claim
+whose attempt budget is exhausted) as runnable work. Task reads expose
+`recovery.status`, affected step IDs, and safe retry IDs before a device asks
+to claim the step. A stale idempotent retry is still performed only inside the
+atomic claim transaction after the paired device presents its current
+capability grant.
