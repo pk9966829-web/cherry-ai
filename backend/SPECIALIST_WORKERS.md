@@ -109,3 +109,14 @@ provider failover within an already claimed order is intentionally not attempted
 because it would risk double submission. Existing specialist role tokens remain
 for independent remote workers; this parent endpoint uses the general agent API
 authorization and never executes proposed actions.
+
+
+## Expired-lease recovery
+
+Before dispatch, the parent dispatcher now recovers expired claims within the
+account/task scope. If the work order still has attempts available, it is
+returned to the assigned queue and can be picked up again. If the attempt budget
+has been exhausted, it is terminalized as a failed result with the same
+non-executable/untrusted-proposal safety metadata used by normal worker results.
+A stale worker cannot submit after its lease expires, and recovery never changes
+another account's work orders.
