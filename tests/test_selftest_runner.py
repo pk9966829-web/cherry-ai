@@ -148,8 +148,11 @@ def test_voice_hardware_rms_and_microphone_opt_in(monkeypatch):
     assert rms_level([0.0, 0.0]) == 0.0
     assert rms_level([]) == 0.0
 
+    class FakeArray(list):
+        def reshape(self, *_args):
+            return self
     fake_numpy = types.SimpleNamespace(
-        asarray=lambda value: value,
+        asarray=lambda value: FakeArray(value),
     )
     class FakeSoundDevice:
         def rec(self, *args, **kwargs):
