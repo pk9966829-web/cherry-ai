@@ -1037,3 +1037,62 @@ def test_skills_catalog_requires_paired_device_authentication(monkeypatch):
     monkeypatch.setenv("VOSI_AGENT_TOKEN", "admin-secret")
     response = make_client().get("/agent/skills")
     assert response.status_code == 401
+
+
+
+def test_mission_status_includes_specialist_parent_next_steps(monkeypatch):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "mission-secret")
+    task = {
+        "task_id": "mission-1",
+        "goal": "Complete a coding task",
+        "state": "running",
+        "owner_user_id": "account-1",
+        "steps": [{
+            "step_id": "step-1", "state": "pending", "title": "Implement",
+            "depends_on": [], "receipt": None,
+        }],
+    }
+    monkeypatch.setattr(agent_api.runtime, "get_task", lambda task_id: task)
+    monkeypatch.setattr(
+        agent_api.specialist_work_orders, "list_for_task",
+        lambda task_id, account_id=None: [],
+    )
+    response = make_client().get(
+        "/agent/tasks/mission-1/mission-status",
+        headers={"Authorization": "Bearer mission-secret"},
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["specialist_review"] is None
+    assert payload["specialist_next_steps"]["status"] == "no_specialist_work"
+    assert payload["specialist_next_steps"]["automatic_assignment"] is False
+    assert payload["specialist_next_steps"]["execution_authority"] == "none"
+
+
+def test_mission_status_waits_for_assigned_specialist_work(monkeypatch):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "mission-secret")
+    task = {
+        "task_id": "mission-2", "goal": "Research and report", "state": "running",
+        "owner_user_id": "account-1",
+        "steps": [{
+            "step_id": "step-1", "state": "pending", "title": "Review",
+            "depends_on": [], "receipt": None,
+        }],
+    }
+    orders = [{
+        "work_order_id": "order-1", "specialist": "researcher",
+        "status": "assigned", "result": None,
+    }]
+    monkeypatch.setattr(agent_api.runtime, "get_task", lambda task_id: task)
+    monkeypatch.setattr(
+        agent_api.specialist_work_orders, "list_for_task",
+        lambda task_id, account_id=None: orders,
+    )
+    response = make_client().get(
+        "/agent/tasks/mission-2/mission-status",
+        headers={"Authorization": "Bearer mission-secret"},
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["specialist_next_steps"]["status"] == "waiting_for_specialists"
+    assert payload["specialist_next_steps"]["recommendations"] == []
