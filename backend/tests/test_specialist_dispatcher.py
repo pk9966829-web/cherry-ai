@@ -21,9 +21,9 @@ class FakeStore:
 
 def test_dispatcher_runs_assigned_orders_and_preserves_queue_order():
     store = FakeStore([
-        {"work_order_id": "a", "status": "assigned"},
-        {"work_order_id": "b", "status": "assigned"},
-        {"work_order_id": "c", "status": "completed"},
+        {"work_order_id": "a", "specialist": "researcher", "status": "assigned", "result": None},
+        {"work_order_id": "b", "specialist": "writer", "status": "assigned", "result": None},
+        {"work_order_id": "c", "specialist": "productivity", "status": "completed", "result": None},
     ])
     def runner(*, task, work_order, worker_id):
         return {"work_order_id": work_order["work_order_id"], "worker_id": worker_id}
@@ -39,7 +39,7 @@ def test_dispatcher_runs_assigned_orders_and_preserves_queue_order():
 
 
 def test_dispatcher_bounds_concurrency_and_isolates_worker_errors():
-    rows = [{"work_order_id": str(i), "status": "assigned"} for i in range(6)]
+    rows = [{"work_order_id": str(i), "specialist": "researcher", "status": "assigned", "result": None} for i in range(6)]
     store = FakeStore(rows)
     lock = Lock()
     active = 0
