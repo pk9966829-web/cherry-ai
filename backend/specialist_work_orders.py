@@ -325,9 +325,9 @@ class SpecialistWorkOrderStore:
             lease_until = (current + timedelta(seconds=lease_seconds)).isoformat()
             claim_token = secrets.token_urlsafe(32)
             claim_token_hash = hashlib.sha256(claim_token.encode("utf-8")).hexdigest()
-            db.execute("UPDATE specialist_work_orders SET status='claimed', claimed_by=?, claimed_at=?, lease_until=?, attempts=?, claim_token_hash=?, updated_at=? WHERE work_order_id=? AND status IN ('assigned','claimed')",
+            updated = db.execute("UPDATE specialist_work_orders SET status='claimed', claimed_by=?, claimed_at=?, lease_until=?, attempts=?, claim_token_hash=?, updated_at=? WHERE work_order_id=? AND status IN ('assigned','claimed')",
                 (worker_id, claimed_at, lease_until, attempts, claim_token_hash, claimed_at, work_order_id))
-            if db.total_changes < 1:
+            if updated.rowcount != 1:
                 raise WorkOrderValidationError("Work order claim was lost to another worker.")
             db.commit()
         return {**order, 'status':'claimed', 'claimed_by':worker_id, 'claimed_at':claimed_at, 'lease_until':lease_until, 'attempts':attempts, 'claim_token':claim_token}
@@ -386,8 +386,19 @@ class SpecialistWorkOrderStore:
                 if not row["lease_until"] or _timestamp(row["lease_until"], "lease_until") > current:
                     continue
                 order = _stored_object(row["order_json"], "work order")
-                attempts = int(row["attempts"])
-                if attempts < int(order["max_attempts"]):
+                if (order.get("work_order_id") != row["work_order_id"]
+                        or order.get("task_id") != row["task_id"]
+                        or order.get("account_id") != row["account_id"]
+                        or order.get("specialist") != row["specialist"]):
+                    raise WorkOrderValidationError("Expired specialist claim has mismatched stored scope.")
+                max_attempts = order.get("max_attempts")
+                if not isinstance(max_attempts, int) or isinstance(max_attempts, bool) or not 1 <= max_attempts <= MAX_ATTEMPTS:
+                    raise WorkOrderValidationError("Expired specialist claim has an invalid attempt limit.")
+                attempts = row["attempts"]
+                if not isinstance(attempts, int) or isinstance(attempts, bool) or attempts < 1:
+                    raise WorkOrderValidationError("Expired specialist claim has an invalid attempt counter.")
+                expired_order = _timestamp(order.get("expires_at"), "expires_at") <= current
+                if attempts < max_attempts and not expired_order:
                     db.execute(
                         "UPDATE specialist_work_orders SET status='assigned', claimed_by=NULL, claim_token_hash=NULL, "
                         "claimed_at=NULL, lease_until=NULL, updated_at=? WHERE work_order_id=? AND status='claimed'",
@@ -401,7 +412,11 @@ class SpecialistWorkOrderStore:
                     "account_id": row["account_id"],
                     "attempt": attempts,
                     "status": "failed",
-                    "summary": "Specialist lease expired after the allowed attempts were used.",
+                    "summary": (
+                        "Specialist work order expired before a safe retry was available."
+                        if expired_order else
+                        "Specialist lease expired after the allowed attempts were used."
+                    ),
                     "deliverables": {},
                     "proposed_actions": [],
                     "proposed_actions_untrusted": True,
