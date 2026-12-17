@@ -78,7 +78,7 @@ def select_specialist_roles(request_text: str, *, limit: int = MAX_AUTO_SPECIALI
         parts = [re.escape(part) for part in keyword.casefold().split()]
         if not parts:
             return False
-        pattern = r"(?<![a-z0-9])" + r"\\s+".join(parts) + r"(?![a-z0-9])"
+        pattern = r"(?<![a-z0-9])" + r"\s+".join(parts) + r"(?![a-z0-9])"
         return re.search(pattern, normalized) is not None
 
     selected = [
