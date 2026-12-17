@@ -90,3 +90,22 @@ limits remain enforced by the existing store and worker. The runner is injected
 rather than constructing a provider client here: the application integration
 must resolve credentials from server configuration and pass a trusted runner.
 This module is not a background scheduler and does not execute proposed actions.
+
+
+## Authenticated provider-backed dispatch API
+
+The authenticated parent endpoint is
+`POST /agent/tasks/{task_id}/specialist-dispatch` with an optional JSON body
+`{"max_concurrency": 3}` (allowed range 1–3). It verifies that the task is
+account-owned and non-terminal, resolves credentials only from the backend's
+existing configured provider chain, dispatches assigned orders, and returns
+the refreshed parent review packet. Provider credentials and model identifiers
+are not included in the response. If no provider is configured, the endpoint
+returns a generic service-unavailable response.
+
+The first configured task-routed provider is used for a dispatch batch. Each
+work order is claimed once and receives one persisted result/failure receipt;
+provider failover within an already claimed order is intentionally not attempted
+because it would risk double submission. Existing specialist role tokens remain
+for independent remote workers; this parent endpoint uses the general agent API
+authorization and never executes proposed actions.
