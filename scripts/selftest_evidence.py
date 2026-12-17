@@ -12,6 +12,12 @@ from typing import Any
 
 SCHEMA_VERSION = 2
 VALID_STATUSES = {"PASS", "FAIL", "BLOCKED", "NOT RUN", "MANUAL REQUIRED"}
+VALID_FAILURE_CODES = {
+    "MISSING_EXECUTABLE", "TIMEOUT", "NONZERO_EXIT", "PROCESS_START_ERROR",
+    "AUDIO_BACKEND_MISSING", "MICROPHONE_PERMISSION_OR_DEVICE",
+    "LOW_INPUT_LEVEL", "MANUAL_CONFIRMATION_REQUIRED",
+    "INVALID_TEST_CONFIGURATION", "AUDIO_TEST_ERROR",
+}
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -50,6 +56,9 @@ def validate_report(report: dict[str, Any]) -> None:
             raise ValueError("Every evidence step must have a valid status")
         if not isinstance(step.get("name"), str) or not step["name"]:
             raise ValueError("Every evidence step must have a name")
+        failure_code = step.get("failure_code")
+        if failure_code is not None and failure_code not in VALID_FAILURE_CODES:
+            raise ValueError("Every evidence failure_code must be recognized")
 
 def write_report_atomic(report: dict[str, Any], destination: Path) -> Path:
     """Validate then atomically replace a local JSON report."""
