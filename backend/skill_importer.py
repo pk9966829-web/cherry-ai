@@ -93,7 +93,7 @@ def import_skill_bundle(
         (staging / "LICENSE").write_text(license_text, encoding="utf-8")
         (staging / "PROVENANCE.json").write_text(
             json.dumps(provenance, ensure_ascii=False, indent=2) + "\\n",
-            json.dumps(provenance, ensure_ascii=False, indent=2) + "\n",
+            json.dumps(provenance, ensure_ascii=False, indent=2) + chr(10),
         )
         if notice_text:
             (staging / "NOTICE").write_text(notice_text, encoding="utf-8")
