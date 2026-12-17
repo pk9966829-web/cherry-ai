@@ -321,7 +321,10 @@ class SpecialistWorkOrderStore:
                 if status == 'claimed' and row['claimed_by']:
                     raise WorkOrderValidationError("Work order is already claimed by an active worker.")
                 raise WorkOrderValidationError("Work order is not available to claim.")
-            attempts = int(row['attempts']) + 1
+            stored_attempts = row['attempts']
+            if not isinstance(stored_attempts, int) or stored_attempts < 0:
+                raise WorkOrderValidationError("Stored specialist attempt counter is corrupt and requires integrity review.")
+            attempts = stored_attempts + 1
             if attempts > order['max_attempts']:
                 raise WorkOrderValidationError("Work order has exhausted its allowed attempts.")
             claimed_at = current.isoformat()
