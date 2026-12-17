@@ -152,3 +152,16 @@ py -3.12 scripts/selftest.py --profile integration --report artifacts/selftest/i
 This profile joins the FastAPI agent API, durable agent runtime, paired-device authorization, browser-worker queue, companion API, browser approval policy and device registry. The dedicated end-to-end scenario creates a task through the authenticated phone API, claims it as a same-account browser worker, records a synthetic execution receipt, submits independent verification, checks origin-device updates and trust-summary integrity, and proves a second account cannot see or claim the task. Browser execution is an inert fixture: no browser is launched and no external network request is made.
 
 Android app installation, physical LAN reconnect, OEM background behavior and actual desktop UI automation remain separate connected-device/manual checks. The integration profile is not a substitute for those tests.
+
+
+## Non-invasive Android ADB connectivity probe
+
+Before running connected instrumentation tests, verify that ADB sees exactly one authorized Android target:
+
+```powershell
+py -3.12 scripts/android_adb_probe.py --report artifacts/selftest/android-adb.json
+```
+
+The probe runs only `adb devices -l`. It does not install or launch the app, read personal files, capture screenshots, or change device settings. It reports **PASS** only when exactly one authorized target is visible; missing ADB, no device, unauthorized/offline devices, and multiple targets are reported as **BLOCKED** with distinct failure codes. Device serials and raw ADB output are never stored.
+
+A passing probe proves ADB connectivity only—not CHERRY AI installation, pairing, microphone, LAN, background execution or OEM behavior. Continue with `android-instrumentation` and the physical-device checklist separately.
