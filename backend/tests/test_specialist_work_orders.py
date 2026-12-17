@@ -423,3 +423,58 @@ def test_durable_queue_rejects_stale_result_from_prior_claim_generation(parent_t
             result=valid_result(order), task=parent_task,
             now=NOW + timedelta(seconds=32),
         )
+
+
+def test_expired_claim_recovery_requeues_then_terminalizes_exhausted_order(parent_task, tmp_path):
+    from specialist_work_orders import SpecialistWorkOrderStore
+
+    store = SpecialistWorkOrderStore(str(tmp_path / "agent.sqlite3"))
+    order = make_order(parent_task, max_attempts=2)
+    store.assign(order, task=parent_task, now=NOW)
+
+    store.claim(
+        order["work_order_id"], specialist="software_engineer",
+        worker_id="worker-one", task=parent_task, lease_seconds=30, now=NOW,
+    )
+    first = store.recover_expired_claims(
+        "task-1", account_id=parent_task["owner_user_id"],
+        now=NOW + timedelta(seconds=31),
+    )
+    assert first == {"requeued": 1, "exhausted": 0}
+    listed = store.list_for_task("task-1", account_id=parent_task["owner_user_id"])
+    assert listed[0]["status"] == "assigned"
+
+    store.claim(
+        order["work_order_id"], specialist="software_engineer",
+        worker_id="worker-two", task=parent_task, lease_seconds=30,
+        now=NOW + timedelta(seconds=32),
+    )
+    second = store.recover_expired_claims(
+        "task-1", account_id=parent_task["owner_user_id"],
+        now=NOW + timedelta(seconds=63),
+    )
+    assert second == {"requeued": 0, "exhausted": 1}
+    failed = store.list_for_task("task-1", account_id=parent_task["owner_user_id"])[0]
+    assert failed["status"] == "failed"
+    assert failed["result"]["status"] == "failed"
+    assert failed["result"]["execution_authority"] == "none"
+    assert failed["result"]["proposed_actions_untrusted"] is True
+
+
+def test_expired_claim_recovery_is_account_scoped(parent_task, tmp_path):
+    from specialist_work_orders import SpecialistWorkOrderStore
+
+    store = SpecialistWorkOrderStore(str(tmp_path / "agent.sqlite3"))
+    order = make_order(parent_task, max_attempts=2)
+    store.assign(order, task=parent_task, now=NOW)
+    store.claim(
+        order["work_order_id"], specialist="software_engineer",
+        worker_id="worker-one", task=parent_task, lease_seconds=30, now=NOW,
+    )
+    result = store.recover_expired_claims(
+        "task-1", account_id="different-account",
+        now=NOW + timedelta(seconds=31),
+    )
+    assert result == {"requeued": 0, "exhausted": 0}
+    listed = store.list_for_task("task-1", account_id=parent_task["owner_user_id"])
+    assert listed[0]["status"] == "claimed"
