@@ -59,6 +59,9 @@ def build_parent_follow_up_plan(
     elif pending:
         status = "waiting_for_specialists"
         reason = "Existing specialist work is still assigned or claimed; wait for its result before branching."
+    elif not work_orders:
+        status = "no_specialist_work"
+        reason = "No specialist work orders exist; there is no specialist output to review or branch from."
     else:
         conflicts = review.get("deliverable_conflicts", [])
         for conflict in conflicts[:MAX_FOLLOW_UP_RECOMMENDATIONS]:
