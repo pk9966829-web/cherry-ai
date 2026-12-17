@@ -16,7 +16,7 @@ from typing import Any
 from agent_skills import parse_skill_file
 
 _ALLOWED_LICENSES = {"MIT", "Apache-2.0", "BSD-3-Clause", "ISC", "CC0-1.0"}
-_REPOSITORY = re.compile(r"^https://github\\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/?$")
+_REPOSITORY = re.compile(r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/?$")
 _MAX_LICENSE_CHARS = 100_000
 _MAX_NOTICE_CHARS = 50_000
 
@@ -93,7 +93,7 @@ def import_skill_bundle(
         (staging / "LICENSE").write_text(license_text, encoding="utf-8")
         (staging / "PROVENANCE.json").write_text(
             json.dumps(provenance, ensure_ascii=False, indent=2) + "\\n",
-            encoding="utf-8",
+            json.dumps(provenance, ensure_ascii=False, indent=2) + "\n",
         )
         if notice_text:
             (staging / "NOTICE").write_text(notice_text, encoding="utf-8")
