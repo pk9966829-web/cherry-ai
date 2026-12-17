@@ -62,3 +62,45 @@ def test_capability_inventory_covers_every_profile_and_manual_check():
     assert inventory["hardware_suites"]
     assert all(item["status"] == "MANUAL REQUIRED" for item in inventory["hardware_suites"])
     assert all(item["manual_required"] for item in inventory["capabilities"])
+
+
+def test_evidence_report_is_versioned_validated_and_written_atomically(tmp_path):
+    import json
+    from scripts.selftest_evidence import SCHEMA_VERSION, validate_report, write_report_atomic
+
+    report = {
+        "schema_version": SCHEMA_VERSION,
+        "run_id": "selftest-test-123",
+        "product": "CHERRY AI",
+        "profile": "backend",
+        "status": "PASS",
+        "steps": [{"name": "unit-tests", "status": "PASS"}],
+    }
+    target = write_report_atomic(report, tmp_path / "nested" / "run.json")
+    assert json.loads(target.read_text(encoding="utf-8")) == report
+    assert not list(target.parent.glob("*.tmp"))
+    validate_report(report)
+
+
+def test_evidence_rejects_invalid_status_and_schema():
+    import pytest
+    from scripts.selftest_evidence import validate_report
+
+    base = {
+        "schema_version": 2, "run_id": "r1", "product": "CHERRY AI",
+        "status": "PASS", "steps": [{"name": "check", "status": "PASS"}],
+    }
+    with pytest.raises(ValueError, match="status"):
+        validate_report({**base, "status": "MAYBE"})
+    with pytest.raises(ValueError, match="schema"):
+        validate_report({**base, "schema_version": 99})
+
+
+def test_environment_metadata_never_exposes_environment_variables(tmp_path, monkeypatch):
+    from scripts.selftest_evidence import environment_metadata
+
+    monkeypatch.setenv("CHERRY_TEST_SECRET", "must-not-appear")
+    metadata = environment_metadata(tmp_path)
+    assert "CHERRY_TEST_SECRET" not in str(metadata)
+    assert "must-not-appear" not in str(metadata)
+    assert metadata["python_version"]
