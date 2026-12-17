@@ -291,3 +291,65 @@ def test_selftest_dashboard_exposes_end_to_end_acceptance_profile():
     assert "--profile e2e" in dashboard
     assert "inert synthetic adapters only" in dashboard
     assert "never sends email" in dashboard
+
+
+def test_android_adb_probe_requires_one_authorized_device(monkeypatch):
+    import subprocess
+    from scripts import android_adb_probe
+
+    class Completed:
+        returncode = 0
+        stdout = "List of devices attached\\nZX1G22 device product:test model:test\\n"
+        stderr = ""
+
+    monkeypatch.setattr(android_adb_probe.shutil, "which", lambda _name: "adb")
+    monkeypatch.setattr(android_adb_probe.subprocess, "run", lambda *_a, **_k: Completed())
+    result = android_adb_probe.probe_adb()
+    assert result["status"] == "PASS"
+    assert result["device_count"] == 1
+    assert result["authorized_device_count"] == 1
+    assert result["device_serials_recorded"] is False
+
+
+def test_android_adb_probe_blocks_when_no_device_is_connected(monkeypatch):
+    from scripts import android_adb_probe
+
+    class Completed:
+        returncode = 0
+        stdout = "List of devices attached\\n"
+        stderr = ""
+
+    monkeypatch.setattr(android_adb_probe.shutil, "which", lambda _name: "adb")
+    monkeypatch.setattr(android_adb_probe.subprocess, "run", lambda *_a, **_k: Completed())
+    result = android_adb_probe.probe_adb()
+    assert result["status"] == "BLOCKED"
+    assert result["failure_code"] == "DEVICE_NOT_CONNECTED"
+
+
+def test_android_adb_probe_blocks_unauthorized_and_ambiguous_targets(monkeypatch):
+    from scripts import android_adb_probe
+
+    class Unauthorized:
+        returncode = 0
+        stdout = "List of devices attached\\nZX1G unauthorized usb:1\\n"
+        stderr = ""
+
+    class Multiple:
+        returncode = 0
+        stdout = "List of devices attached\\nZX1G device\\nemulator-5554 device\\n"
+        stderr = ""
+
+    monkeypatch.setattr(android_adb_probe.shutil, "which", lambda _name: "adb")
+    monkeypatch.setattr(android_adb_probe.subprocess, "run", lambda *_a, **_k: Unauthorized())
+    assert android_adb_probe.probe_adb()["failure_code"] == "DEVICE_NOT_AUTHORIZED"
+    monkeypatch.setattr(android_adb_probe.subprocess, "run", lambda *_a, **_k: Multiple())
+    assert android_adb_probe.probe_adb()["failure_code"] == "AMBIGUOUS_DEVICE_TARGET"
+
+
+def test_android_adb_probe_missing_executable_is_blocked(monkeypatch):
+    from scripts import android_adb_probe
+
+    monkeypatch.setattr(android_adb_probe.shutil, "which", lambda _name: None)
+    result = android_adb_probe.probe_adb()
+    assert result["status"] == "BLOCKED"
+    assert result["failure_code"] == "MISSING_EXECUTABLE"
