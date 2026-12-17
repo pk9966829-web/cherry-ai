@@ -140,10 +140,27 @@ def build_mission_snapshot(
             blockers.append({"type": "invalid_schedule", "step_id": "", "title": "Stored schedule requires integrity review."})
     if schedule_invalid:
         next_action = "resolve_schedule_integrity"
+    # A terminal "completed" task is trustworthy only when every durable step
+    # is completed with a successful execution receipt. A mismatch is an
+    # integrity problem, not ordinary terminal completion or a retry signal.
+    completion_integrity_error = (
+        state == "completed"
+        and (
+            step_counts["completed"] != total
+            or completed_with_receipts != total
+        )
+    )
+    if completion_integrity_error:
+        blockers.append({
+            "type": "completion_integrity",
+            "step_id": "",
+            "title": "Task is marked completed but its step ledger lacks successful receipts for every step.",
+        })
+        next_action = "resolve_completion_integrity"
     # A step can be independently dependency-ready while its parent task is
     # awaiting owner action. Do not publish runnable IDs unless the task itself
     # is in an execution-capable lifecycle state.
-    if schedule_invalid or schedule_is_future or state not in {"planned", "ready", "running"}:
+    if schedule_invalid or completion_integrity_error or schedule_is_future or state not in {"planned", "ready", "running"}:
         ready_step_ids = []
     recovery = task.get("recovery")
     safe_retry_ids = recovery.get("safe_retry_step_ids", []) if isinstance(recovery, Mapping) else []
@@ -176,7 +193,8 @@ def build_mission_snapshot(
         "next_action": next_action,
         "scheduled_wait": schedule_is_future,
         "schedule_invalid": schedule_invalid,
-        "completion_claim_verified": state == "completed" and completed_with_receipts == total,
+        "completion_integrity_error": completion_integrity_error,
+        "completion_claim_verified": state == "completed" and not completion_integrity_error,
         "execution_authority": "none",
         "read_only": True,
     }
