@@ -1509,3 +1509,47 @@ def test_specialist_store_migrates_legacy_queue_with_claim_secret_column(tmp_pat
     with sqlite3.connect(database) as db:
         columns = {row[1] for row in db.execute("PRAGMA table_info(specialist_work_orders)")}
     assert "claim_token_hash" in columns
+
+
+def test_specialist_expired_order_is_terminalized_instead_of_requeued(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    from agent_runtime import CAPABILITIES
+    from specialist_work_orders import SpecialistWorkOrderStore, create_work_order
+
+    now = datetime.now(timezone.utc)
+    platform = sorted(CAPABILITIES["device.volume.set"]["platforms"])[0]
+    task = {
+        "task_id": "expired-order-task",
+        "owner_user_id": "expired-order-owner",
+        "steps": [{
+            "step_id": "step-1",
+            "capability": "device.volume.set",
+            "target_platform": platform,
+        }],
+    }
+    order = create_work_order(
+        task,
+        specialist="device_operator",
+        requested_capabilities=["device.volume.set"],
+        deliverables=["summary"],
+        expires_at=(now + timedelta(seconds=45)).isoformat(),
+        max_attempts=2,
+        now=now,
+    )
+    store = SpecialistWorkOrderStore(str(tmp_path / "expired-order.sqlite3"))
+    store.assign(order, task=task, now=now)
+    claim = store.claim(
+        order["work_order_id"], specialist="device_operator",
+        worker_id="expired-worker", task=task, lease_seconds=30, now=now,
+    )
+    recovery = store.recover_expired_claims(
+        task["task_id"], account_id=task["owner_user_id"],
+        now=now + timedelta(seconds=46),
+    )
+    assert recovery == {"requeued": 0, "exhausted": 1}
+    item = store.list_for_task(task["task_id"], account_id=task["owner_user_id"])[0]
+    assert item["status"] == "failed"
+    assert item["result"]["status"] == "failed"
+    assert item["claimed_by"] is None
+    assert item["result"]["execution_authority"] == "none"
+    assert claim["claim_token"]
