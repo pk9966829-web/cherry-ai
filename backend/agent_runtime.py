@@ -1015,6 +1015,16 @@ class AgentRuntime:
                         )
                 db.commit()
                 return None
+            if stale_running_claim:
+                self._record_audit_event(
+                    db, task_id, "step_stale_claim_recovered",
+                    step_id=row["step_id"], actor_device_id=device_id,
+                    metadata={
+                        "capability": row["capability"],
+                        "state": "running",
+                        "outcome": "bounded_idempotent_retry",
+                    },
+                )
             db.execute(
                 """UPDATE agent_steps SET state = 'running', claimed_by = ?, claimed_at = ?, attempt_count = attempt_count + 1
                    WHERE task_id = ? AND step_id = ?
@@ -1686,9 +1696,25 @@ class AgentRuntime:
             outcome = "awaiting_approval"
         else:
             outcome = "in_progress"
+        interrupted_steps = [
+            item for item in failed_items
+            if isinstance(item.get("error"), str)
+            and "external outcome is unknown" in item["error"].casefold()
+        ]
+        recovery = {
+            "required": bool(interrupted_steps),
+            "status": "owner_verification_required" if interrupted_steps else "no_interrupted_action",
+            "affected_step_ids": [item["step_id"] for item in interrupted_steps],
+            "automatic_replay": False,
+            "guidance": (
+                "Check the real device/app state before creating a new task for any affected action."
+                if interrupted_steps else None
+            ),
+        }
         return {
             "task_id": task["task_id"],
             "goal": task["goal"],
+            "recovery": recovery,
             "origin_device_id": task["origin_device_id"],
             "owner_user_id": task["owner_user_id"],
             "state": task["state"],
