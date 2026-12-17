@@ -17,7 +17,7 @@ permissions, approve actions, execute scripts, or bypass the task runtime.
 From the `backend` directory:
 
 ```powershell
-py -3.12 import_agent_skill.py --skill-file .\upstream\SKILL.md --source-repository https://github.com\owner\repo --source-path skills\example\SKILL.md --license-spdx MIT --license-file .\upstream\LICENSE --destination .\custom_skills
+py -3.12 import_agent_skill.py --skill-file .\upstream\SKILL.md --source-repository https://github.com/owner/repo --source-path skills/example/SKILL.md --license-spdx MIT --license-file .\upstream\LICENSE --destination .\custom_skills
 ```
 
 If the upstream repository includes a NOTICE file, add `--notice-file .\upstream\NOTICE`.
