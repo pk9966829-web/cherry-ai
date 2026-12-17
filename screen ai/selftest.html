@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CHERRY AI — SelfTest</title>
+  <style>
+    :root{color-scheme:dark;--line:rgba(148,190,220,.16);--muted:#9bb0c5;--text:#edf7ff;--cyan:#67d9ef;--green:#5bd6a1;--amber:#f3c56b}
+    *{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 15% 0%,rgba(14,116,144,.24),transparent 42%),radial-gradient(ellipse at 90% 15%,rgba(37,99,235,.2),transparent 40%),linear-gradient(180deg,#08213a,#041426 60%,#020b16);color:var(--text);font:14px/1.55 "Plus Jakarta Sans",Inter,system-ui,sans-serif}
+    a{color:var(--cyan);text-decoration:none}a:hover{text-decoration:underline}.shell{max-width:1180px;margin:auto;padding:28px 22px 64px}
+    header{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:24px}.brand{display:flex;align-items:center;gap:12px}.logo{width:42px;height:42px;border-radius:50%;background:#07101e;border:1px solid var(--line);display:grid;place-items:center;color:var(--cyan);font-weight:800;letter-spacing:-2px}.brand strong{display:block;font-size:15px;letter-spacing:.12em}.brand small{color:var(--muted)}.back{border:1px solid var(--line);padding:9px 13px;border-radius:11px;background:rgba(255,255,255,.04)}
+    h1{font-size:clamp(27px,4vw,40px);line-height:1.12;margin:22px 0 8px;letter-spacing:-.04em}.lead{max-width:760px;color:var(--muted);margin:0 0 22px}.panel{border:1px solid var(--line);background:rgba(10,28,49,.82);backdrop-filter:blur(18px);border-radius:18px;padding:18px;box-shadow:0 16px 50px rgba(0,0,0,.18)}
+    .runbar{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}.runbar h2{margin:0;font-size:16px}.status{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);border-radius:99px;padding:5px 10px;color:var(--muted);font-size:12px}.dot{width:7px;height:7px;border-radius:50%;background:var(--amber)}.dot.success{background:var(--green)}.dot.running{background:var(--cyan);box-shadow:0 0 12px var(--cyan)}
+    .actions{display:flex;gap:9px;flex-wrap:wrap}.btn{cursor:pointer;border:1px solid rgba(103,217,239,.28);background:rgba(59,130,246,.13);color:var(--text);padding:9px 12px;border-radius:10px;font:inherit}.btn:hover{background:rgba(59,130,246,.24)}.btn.primary{background:linear-gradient(100deg,rgba(8,145,178,.35),rgba(37,99,235,.35))}.hint{color:var(--muted);font-size:12px;margin:12px 0 0}
+    .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(245px,1fr));gap:13px;margin:16px 0 26px}.test-card{border:1px solid var(--line);background:rgba(8,24,43,.76);border-radius:15px;padding:15px;display:flex;flex-direction:column;gap:9px;min-height:166px}.test-card h3{font-size:14px;margin:0}.test-card p{color:var(--muted);font-size:12px;margin:0;flex:1}.cmd{display:block;overflow-wrap:anywhere;white-space:normal;color:#b9e9f4;background:rgba(0,0,0,.24);padding:8px;border-radius:8px;font:11px/1.5 ui-monospace,Consolas,monospace}
+    .section-title{font-size:19px;margin:28px 0 4px}.section-sub{color:var(--muted);margin:0 0 12px;font-size:12px}.manual-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:8px}.manual{display:flex;gap:10px;align-items:flex-start;padding:10px;border:1px solid var(--line);border-radius:10px;color:#d9e8f5;font-size:12px}.manual input{margin-top:3px;accent-color:#39b9cf}.notice{margin-top:18px;border-left:3px solid var(--amber);padding:10px 13px;background:rgba(243,197,107,.07);color:#d9cba9;font-size:12px;border-radius:0 10px 10px 0}footer{margin-top:26px;color:var(--muted);font-size:11px}
+    @media(max-width:600px){.shell{padding:18px 14px 44px}header{align-items:flex-start}.panel{padding:14px}.runbar{align-items:flex-start;flex-direction:column}}
+  </style>
+</head>
+<body>
+<main class="shell">
+  <header><div class="brand"><div class="logo">C</div><div><strong>CHERRY AI</strong><small>SelfTest Laboratory</small></div></div><a class="back" href="./index.html">← Back to CHERRY AI</a></header>
+  <h1>System testing laboratory</h1>
+  <p class="lead">Run focused test suites for individual CHERRY AI systems, or run the complete automated suite. Each result must come from an executed test—not an AI guess or a successful-looking screen.</p>
+  <section class="panel" aria-live="polite">
+    <div class="runbar"><div><h2>Latest GitHub automated test run</h2><div class="hint" id="run-detail">Checking public CI status…</div></div>
+      <div class="actions"><span class="status" id="run-status"><span class="dot" id="run-dot"></span><span id="run-label">Checking</span></span><button class="btn" id="refresh-ci" type="button">Refresh status</button><a class="btn primary" href="https://github.com/pk9966829-web/cherry-ai/actions" target="_blank" rel="noopener">Open all test runs ↗</a></div>
+    </div>
+    <p class="hint">CI tests code and builds in hosted runners. It cannot prove the microphone, speakers, physical phone, SIM calling or your local network work.</p>
+  </section>
+  <h2 class="section-title">Run an individual test</h2>
+  <p class="section-sub">From the CHERRY AI repository root in PowerShell, copy a command below and run it. Install the project's development dependencies first.</p>
+  <div class="grid" id="profile-grid">
+    <article class="test-card"><h3>Backend & APIs</h3><p>Application endpoints, database contracts, account isolation and backend integration tests.</p><code class="cmd">py -3.12 scripts/selftest.py --profile backend</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile backend">Copy command</button></article>
+    <article class="test-card"><h3>AI agents & skills</h3><p>Planning, task execution, specialist delegation, worker lifecycle and skills.</p><code class="cmd">py -3.12 scripts/selftest.py --profile agents</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile agents">Copy command</button></article>
+    <article class="test-card"><h3>Browser automation</h3><p>Browser agent, approvals, bridge authentication and cloud browser tests.</p><code class="cmd">py -3.12 scripts/selftest.py --profile browser</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile browser">Copy command</button></article>
+    <article class="test-card"><h3>Memory</h3><p>Personal memory APIs, consent, lifecycle and account-scoped retrieval.</p><code class="cmd">py -3.12 scripts/selftest.py --profile memory</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile memory">Copy command</button></article>
+    <article class="test-card"><h3>Connectors & MCP</h3><p>Gmail, Calendar, Drive, OAuth, connector dispatch and MCP contracts.</p><code class="cmd">py -3.12 scripts/selftest.py --profile connectors</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile connectors">Copy command</button></article>
+    <article class="test-card"><h3>Model routing</h3><p>Provider selection, fallback, planner routing and model integration tests.</p><code class="cmd">py -3.12 scripts/selftest.py --profile models</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile models">Copy command</button></article>
+    <article class="test-card"><h3>Voice pipeline</h3><p>Voice API, transcript handling and account-scoped voice contracts. Not acoustic hardware testing.</p><code class="cmd">py -3.12 scripts/selftest.py --profile voice</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile voice">Copy command</button></article>
+    <article class="test-card"><h3>Device pairing</h3><p>QR pairing, companion authentication and device capability registration.</p><code class="cmd">py -3.12 scripts/selftest.py --profile pairing</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile pairing">Copy command</button></article>
+    <article class="test-card"><h3>Security & privacy</h3><p>Account isolation, approvals, secrets, audit, privacy and receipt security.</p><code class="cmd">py -3.12 scripts/selftest.py --profile security</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile security">Copy command</button></article>
+    <article class="test-card"><h3>Desktop execution</h3><p>Desktop executor, screen observation, UI automation and verification tests.</p><code class="cmd">py -3.12 scripts/selftest.py --profile desktop</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile desktop">Copy command</button></article>
+    <article class="test-card"><h3>Frontend build</h3><p>TypeScript type checking and production Vite build.</p><code class="cmd">py -3.12 scripts/selftest.py --profile frontend</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile frontend">Copy command</button></article>
+    <article class="test-card"><h3>Android build & unit tests</h3><p>Android JVM tests and debug APK compilation.</p><code class="cmd">py -3.12 scripts/selftest.py --profile android</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile android">Copy command</button></article>
+    <article class="test-card"><h3>Android emulator UI tests</h3><p>Connected instrumentation tests. Requires an already running emulator or connected test device.</p><code class="cmd">py -3.12 scripts/selftest.py --profile android-instrumentation</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile android-instrumentation">Copy command</button></article>
+    <article class="test-card"><h3>Complete automated suite</h3><p>Runs backend, desktop, frontend and Android unit/build checks in sequence.</p><code class="cmd">py -3.12 scripts/selftest.py --profile full</code><button class="btn primary" data-copy="py -3.12 scripts/selftest.py --profile full">Copy full-suite command</button></article>
+  </div>
+  <h2 class="section-title">Hardware and real-world checks</h2>
+  <p class="section-sub">These checks require your actual PC, phone, microphone, speakers, permissions or network. Mark them only after you perform and verify them.</p>
+  <section class="panel"><div class="manual-list">
+    <label class="manual"><input type="checkbox"> Microphone permission granted and live audio capture works.</label>
+    <label class="manual"><input type="checkbox"> Speech recognition accurately transcribes a spoken test phrase.</label>
+    <label class="manual"><input type="checkbox"> CHERRY AI generates speech and audio plays through the selected output device.</label>
+    <label class="manual"><input type="checkbox"> Voice conversation handles silence, noise and interruption as expected.</label>
+    <label class="manual"><input type="checkbox"> Physical Android phone pairs using the six-digit code.</label>
+    <label class="manual"><input type="checkbox"> QR pairing and owner approval complete on the physical phone.</label>
+    <label class="manual"><input type="checkbox"> Phone and Windows PC communicate over the intended network.</label>
+    <label class="manual"><input type="checkbox"> Android background work survives screen lock and reconnects after network loss.</label>
+    <label class="manual"><input type="checkbox"> Screen observation and approved UI actions work on the real device.</label>
+    <label class="manual"><input type="checkbox"> Real provider credentials, quota and fallback are verified without exposing secrets.</label>
+  </div><div class="notice">This checklist is local to this page and is not a test result or saved audit record. A checkbox is not evidence. Record device, build, steps and outcome in the test report before declaring a hardware test passed.</div></section>
+  <footer>CHERRY AI SelfTest · <a href="https://github.com/pk9966829-web/cherry-ai/pull/103" target="_blank" rel="noopener">SelfTest implementation PR #103</a> · <a href="./testing/README.md">Testing guide</a></footer>
+</main>
+<script>
+  const repo = "pk9966829-web/cherry-ai";
+  const branch = "feature/cherry-ai-selftest";
+  const label = document.getElementById("run-label");
+  const detail = document.getElementById("run-detail");
+  const dot = document.getElementById("run-dot");
+  const status = document.getElementById("run-status");
+  async function refreshCI() {
+    label.textContent = "Checking";
+    detail.textContent = "Fetching latest public SelfTest workflow run…";
+    dot.className = "dot";
+    try {
+      const endpoint = "https://api.github.com/repos/" + repo + "/actions/runs?branch=" + encodeURIComponent(branch) + "&per_page=10";
+      const response = await fetch(endpoint, {headers:{"Accept":"application/vnd.github+json"}});
+      if (!response.ok) throw new Error("GitHub API returned " + response.status);
+      const data = await response.json();
+      const run = (data.workflow_runs || []).find(item => item.name === "CHERRY AI full-system SelfTest");
+      if (!run) throw new Error("No SelfTest workflow run found for this branch.");
+      const state = run.status === "completed" ? (run.conclusion || "completed") : run.status;
+      label.textContent = state.replaceAll("_"," ").toUpperCase();
+      detail.textContent = (run.display_title || run.name) + " · " + new Date(run.updated_at).toLocaleString() + " · " + run.head_sha.slice(0,8);
+      dot.className = "dot " + (run.conclusion === "success" ? "success" : run.status !== "completed" ? "running" : "");
+      status.title = run.html_url;
+      status.style.cursor = "pointer";
+      status.onclick = () => window.open(run.html_url, "_blank", "noopener");
+    } catch (error) {
+      label.textContent = "UNAVAILABLE";
+      detail.textContent = error.message + " · Open GitHub Actions to inspect runs.";
+    }
+  }
+  document.getElementById("refresh-ci").addEventListener("click", refreshCI);
+  document.querySelectorAll("[data-copy]").forEach(button => button.addEventListener("click", async () => {
+    const command = button.dataset.copy;
+    try {
+      await navigator.clipboard.writeText(command);
+      const original = button.textContent;
+      button.textContent = "Copied";
+      setTimeout(() => button.textContent = original, 1400);
+    } catch {
+      window.prompt("Copy this command:", command);
+    }
+  }));
+  refreshCI();
+</script>
+</body>
+</html>
