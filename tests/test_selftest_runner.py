@@ -137,3 +137,37 @@ def test_run_step_classifies_missing_executable_as_blocked(monkeypatch):
     assert result["status"] == "BLOCKED"
     assert result["exit_code"] is None
     assert "missing" in result["output_summary"].lower()
+
+
+def test_voice_hardware_rms_and_microphone_opt_in(monkeypatch):
+    import sys
+    import types
+    import pytest
+    from scripts.voice_hardware_selftest import check_microphone, rms_level
+
+    assert rms_level([0.0, 0.0]) == 0.0
+    assert rms_level([]) == 0.0
+
+    fake_numpy = types.SimpleNamespace(
+        asarray=lambda value: value,
+    )
+    class FakeSoundDevice:
+        def rec(self, *args, **kwargs):
+            return [0.1, -0.1, 0.1, -0.1]
+        def wait(self):
+            pass
+
+    monkeypatch.setitem(sys.modules, "numpy", fake_numpy)
+    result = check_microphone(FakeSoundDevice(), 1)
+    assert result["status"] == "PASS"
+    assert result["audio_saved"] is False
+    with pytest.raises(ValueError):
+        check_microphone(FakeSoundDevice(), 8)
+
+
+def test_voice_hardware_script_requires_explicit_permission():
+    from scripts.voice_hardware_selftest import main
+
+    with pytest.raises(SystemExit) as exc:
+        main([])
+    assert exc.value.code == 2
