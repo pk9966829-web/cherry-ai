@@ -145,6 +145,8 @@ def build_mission_snapshot(
             or any(not isinstance(item, str) or not item.strip() or len(item) > 100 for item in safe_retry_ids)
             or len(set(safe_retry_ids)) != len(safe_retry_ids)):
         raise ValueError("Mission safe-retry identifiers are invalid.")
+    if any(item not in step_by_id or step_by_id[item].get("state") != "running" for item in safe_retry_ids):
+        raise ValueError("Mission safe-retry identifiers must reference currently claimed steps.")
     # Recovery is a capability, not a general task action. Never advertise it
     # for terminal, paused, approval-gated, or not-yet-scheduled missions.
     if schedule_is_future or state not in {"planned", "ready", "running"}:
