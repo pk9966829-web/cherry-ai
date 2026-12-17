@@ -20,6 +20,7 @@ from specialist_dispatcher import dispatch_specialist_work_orders
 from specialist_provider import configured_specialist_runner
 from specialist_assignment import auto_assign_specialists
 from specialist_orchestrator import build_parent_follow_up_plan
+from mission_intelligence import build_mission_snapshot
 from specialist_work_orders import (
     SpecialistWorkOrderStore, WorkOrderValidationError, create_work_order,
 )
@@ -1252,6 +1253,25 @@ def get_specialist_parent_next_steps(
         "task_id": task_id,
         "review": review,
         "next_steps": next_steps,
+    }
+
+
+@router.get("/tasks/{task_id}/mission-status")
+def get_mission_status(task_id: str, authorization: str | None = Header(default=None)):
+    """Return one read-only mission view combining execution and specialist progress."""
+    _authorize(authorization)
+    task = _runtime_call(runtime.get_task, task_id)
+    account_id = task.get("owner_user_id")
+    work_orders = specialist_work_orders.list_for_task(task_id, account_id=account_id) if account_id else []
+    try:
+        mission = build_mission_snapshot(task=task, work_orders=work_orders)
+        specialist_review = build_specialist_review(work_orders) if work_orders else None
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=409, detail="Mission ledger data requires integrity review.") from exc
+    return {
+        "success": True,
+        "mission": mission,
+        "specialist_review": specialist_review,
     }
 
 
