@@ -10,6 +10,7 @@ def test_action_planner_uses_task_route_and_keeps_provider_failover(monkeypatch)
         {"name": "research", "model": "research-model", "base_url": "https://research.invalid/v1", "api_key": "c"},
     ]
     calls = []
+    opened = []
 
     class FakeCompletions:
         def create(self, **kwargs):
@@ -20,6 +21,7 @@ def test_action_planner_uses_task_route_and_keeps_provider_failover(monkeypatch)
         def __init__(self, *, api_key, base_url, timeout, max_retries):
             self.chat = SimpleNamespace(completions=FakeCompletions())
             self.base_url = base_url
+            opened.append(base_url)
 
     monkeypatch.setattr(planner, "_provider_candidates", lambda: providers)
     monkeypatch.setattr(planner, "_system_prompt", lambda _message: "test")
@@ -31,4 +33,5 @@ def test_action_planner_uses_task_route_and_keeps_provider_failover(monkeypatch)
     assert result == {"plan": {}}
     # The first request uses the coding model selected by the task route.
     assert calls[0]["messages"][1]["content"] == "Debug this Python code"
+    assert opened == ["https://coding.invalid/v1"]
     assert providers[0]["name"] == "default"  # routing does not mutate shared provider config
