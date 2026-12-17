@@ -45,6 +45,10 @@ def dispatch_specialist_work_orders(
     if not isinstance(task_id, str) or not task_id:
         raise ValueError("Parent task ID is required.")
 
+    recovery = {"requeued": 0, "exhausted": 0}
+    recover = getattr(store, "recover_expired_claims", None)
+    if callable(recover):
+        recovery = recover(task_id, account_id=account_id)
     queued = store.list_for_task(task_id, account_id=account_id)
     assigned = [item for item in queued if item.get("status") == "assigned"]
     outcomes: dict[str, dict[str, Any]] = {}
@@ -84,6 +88,7 @@ def dispatch_specialist_work_orders(
         "task_id": task_id,
         "account_id": account_id,
         "dispatched_count": len(ordered_outcomes),
+        "lease_recovery": recovery,
         "outcomes": ordered_outcomes,
         "review": review,
         "execution_authority": "none",
