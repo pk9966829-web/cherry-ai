@@ -241,3 +241,29 @@ existing account partitioning, sensitive-content filters, expiry deletion,
 manual-record protection, and untrusted-data prompt boundary remain in force.
 The implementation does not create embeddings, send memory content to an
 external vector database, or introduce a second store.
+
+## Account-scoped skill improvement lifecycle
+
+CHERRY AI now has an authenticated proposal/review lifecycle for learning from
+repeatable workflows. A paired device can submit a proposed `SKILL.md` together
+with evidence, expected benefit, regression risk, and a focused test plan through
+`POST /agent/skill-proposals`. Submission is inert: it does not write to the
+active skill directory. Owners can list and inspect only proposals belonging to
+their linked account, then explicitly approve or reject them through
+`POST /agent/skill-proposals/{proposal_id}/review`.
+
+Approval revalidates the SKILL.md parser/size limits and rejects known
+approval-bypass, secret-disclosure, arbitrary-command, and exfiltration
+instruction patterns. It also compares the current skill file hash with the
+baseline captured when the proposal was created, preventing a stale proposal
+from overwriting a newer skill version. Approved content is atomically published
+to a directory keyed by a one-way hash of the account ID; bundled and global
+skills are never modified. Existing skill lookup, catalog, and conversational
+skill selection now include only the current account's overlay in addition to
+the existing shared skills.
+
+The approved skill remains untrusted instruction-only guidance. Approval does
+not grant tools, device permissions, execution authority, or bypass existing
+task approvals and receipts. Proposal creation/review requires an authenticated
+paired device linked to an account. The API exposes list, detail, create, and
+review operations under `/agent/skill-proposals`.
