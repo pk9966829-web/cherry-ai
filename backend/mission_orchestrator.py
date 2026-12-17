@@ -34,10 +34,10 @@ def build_parent_mission_decision(
         raise ValueError("Mission blockers are invalid.")
 
     status, action, reason, step_ids = "owner_decision_required", "review_mission", "Review the mission state before continuing.", []
-    if state == "paused":
-        status, action, reason = "paused", "confirm_resume", "The mission is paused and needs owner confirmation."
-    elif mission.get("schedule_invalid") is True or next_action == "resolve_schedule_integrity" or any(item.get("type") == "invalid_schedule" for item in blockers if isinstance(item, Mapping)):
+    if mission.get("schedule_invalid") is True or next_action == "resolve_schedule_integrity" or any(item.get("type") == "invalid_schedule" for item in blockers if isinstance(item, Mapping)):
         status, action, reason = "integrity_review", "review_schedule_integrity", "Stored scheduling data is invalid; do not continue automatically."
+    elif state == "paused":
+        status, action, reason = "paused", "confirm_resume", "The mission is paused and needs owner confirmation."
     elif state == "scheduled" or next_action == "wait_until_scheduled" or mission.get("scheduled_wait") is True:
         status, action, reason = "scheduled", "wait_until_scheduled", "The scheduled start time has not arrived."
     elif next_action == "wait_for_execution_receipt":
