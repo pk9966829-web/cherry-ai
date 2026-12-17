@@ -353,3 +353,44 @@ def test_android_adb_probe_missing_executable_is_blocked(monkeypatch):
     result = android_adb_probe.probe_adb()
     assert result["status"] == "BLOCKED"
     assert result["failure_code"] == "MISSING_EXECUTABLE"
+
+
+def test_android_adb_probe_blocks_offline_and_no_permission_targets(monkeypatch):
+    from scripts import android_adb_probe
+
+    class Offline:
+        returncode = 0
+        stdout = "List of devices attached\\nZX1G offline transport_id:1\\n"
+        stderr = ""
+
+    class NoPermissions:
+        returncode = 0
+        stdout = "List of devices attached\\n???????????? no permissions (user in plugdev group; are your udev rules wrong?)\\n"
+        stderr = ""
+
+    monkeypatch.setattr(android_adb_probe.shutil, "which", lambda _name: "adb")
+    monkeypatch.setattr(android_adb_probe.subprocess, "run", lambda *_a, **_k: Offline())
+    offline = android_adb_probe.probe_adb()
+    assert offline["status"] == "BLOCKED"
+    assert offline["failure_code"] == "DEVICE_NOT_AUTHORIZED"
+
+    monkeypatch.setattr(android_adb_probe.subprocess, "run", lambda *_a, **_k: NoPermissions())
+    no_permissions = android_adb_probe.probe_adb()
+    assert no_permissions["status"] == "BLOCKED"
+    assert no_permissions["failure_code"] == "DEVICE_NOT_AUTHORIZED"
+
+
+def test_android_adb_probe_timeout_and_process_start_errors(monkeypatch):
+    import subprocess
+    from scripts import android_adb_probe
+
+    monkeypatch.setattr(android_adb_probe.shutil, "which", lambda _name: "adb")
+    def timeout(*_args, **_kwargs):
+        raise subprocess.TimeoutExpired("adb", 15)
+    monkeypatch.setattr(android_adb_probe.subprocess, "run", timeout)
+    assert android_adb_probe.probe_adb()["failure_code"] == "TIMEOUT"
+
+    def cannot_start(*_args, **_kwargs):
+        raise OSError("cannot start")
+    monkeypatch.setattr(android_adb_probe.subprocess, "run", cannot_start)
+    assert android_adb_probe.probe_adb()["failure_code"] == "PROCESS_START_ERROR"
