@@ -60,3 +60,6 @@ Android emulator tests do not prove pairing and behavior on the owner's actual p
 4. **Implemented:** opt-in microphone/speaker smoke utility. Microphone capture requires an explicit flag, is limited to 1–5 seconds, stays in memory and stores only an RMS metric. Speaker test plays a quiet synthetic tone and remains `MANUAL REQUIRED` until a person confirms audibility.
 5. **Implemented:** schema-v2 structured local evidence with validation and atomic writes, including voice hardware reports that omit recordings, device names, credentials and raw logs.
 6. **Implemented:** stable, schema-validated failure categories for missing executables, timeouts, non-zero exits, process-start errors and voice hardware conditions. Categories guide diagnosis only; the SelfTest runner never executes repair commands.
+
+
+7. **Implemented:** deterministic end-to-end agent acceptance profile against the real durable AgentRuntime. It verifies task persistence, platform/capability grants, explicit approval for high-risk actions, dependency ordering, independent outcome verification, executor receipts, restart recovery and audit-chain integrity. External executors are inert test fixtures; real provider, browser, email, desktop and Android behavior remains manual/provider validation.
