@@ -184,3 +184,141 @@ def test_acceptance_runtime_rejects_unregistered_shell_capability(tmp_path):
                 "arguments": {"command": "echo unsafe"},
             }],
         )
+
+
+
+def test_agent_http_api_to_paired_browser_worker_and_account_scoped_trust_summary(
+    monkeypatch, tmp_path
+):
+    """Exercise the authenticated FastAPI boundary and durable runtime together."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    import agent_api
+
+    monkeypatch.setenv("VOSI_MULTI_TENANT", "true")
+    agent_api.runtime = AgentRuntime(tmp_path / "api-acceptance.sqlite3")
+    app = FastAPI()
+    app.include_router(agent_api.router)
+    client = TestClient(app)
+
+    devices = {
+        "phone-token": {
+            "device_id": "acceptance-origin-phone",
+            "user_id": "synthetic-account-a",
+            "platform": "android",
+            "capabilities": ["agent.task.request"],
+        },
+        "browser-token": {
+            "device_id": "acceptance-browser-worker",
+            "user_id": "synthetic-account-a",
+            "platform": "browser",
+            "capabilities": ["browser.search_products", "screen.verify_text"],
+        },
+        "other-account-token": {
+            "device_id": "other-account-browser",
+            "user_id": "synthetic-account-b",
+            "platform": "browser",
+            "capabilities": ["browser.search_products", "screen.verify_text"],
+        },
+    }
+
+    def authenticate(authorization):
+        token = (authorization or "").removeprefix("Bearer ").strip()
+        device = devices.get(token)
+        if device is None:
+            from fastapi import HTTPException
+            raise HTTPException(status_code=401, detail="Invalid synthetic device token.")
+        return dict(device)
+
+    monkeypatch.setattr(agent_api, "_authorize_device", authenticate)
+    phone = {"Authorization": "Bearer phone-token"}
+    browser = {"Authorization": "Bearer browser-token"}
+    other = {"Authorization": "Bearer other-account-token"}
+
+    requested = client.post(
+        "/agent/tasks/request",
+        headers=phone,
+        json={
+            "goal": "Search a synthetic catalogue and verify the result",
+            "idempotency_key": "http-e2e-browser-001",
+            "steps": [{
+                "step_id": "catalogue-search",
+                "capability": "browser.search_products",
+                "target_platform": "browser",
+                "title": "Search the inert catalogue fixture",
+                "arguments": {"query": "acceptance fixture"},
+                "verification_required": True,
+            }],
+        },
+    )
+    assert requested.status_code == 200, requested.text
+    task_id = requested.json()["task"]["task_id"]
+    assert requested.json()["task"]["owner_user_id"] == "synthetic-account-a"
+
+    # Account B cannot see or claim account A's queued browser task.
+    assert client.get("/agent/tasks/available", headers=other).json()["tasks"] == []
+    denied_claim = client.post(f"/agent/tasks/{task_id}/claim", headers=other)
+    assert denied_claim.status_code == 403
+
+    available = client.get("/agent/tasks/available", headers=browser)
+    assert available.status_code == 200
+    assert [item["task_id"] for item in available.json()["tasks"]] == [task_id]
+
+    claim = client.post(f"/agent/tasks/{task_id}/claim", headers=browser)
+    assert claim.status_code == 200
+    step = claim.json()["step"]
+    assert step["step_id"] == "catalogue-search"
+    assert step["capability"] == "browser.search_products"
+
+    # Inert browser fixture: no browser process or network request is started.
+    result = client.post(
+        f"/agent/tasks/{task_id}/steps/catalogue-search/result",
+        headers=browser,
+        json={
+            "success": True,
+            "verified": False,
+            "receipt": {
+                "fixture": "synthetic-catalogue-v1",
+                "result_count": 2,
+                "external_action_performed": False,
+            },
+        },
+    )
+    assert result.status_code == 200, result.text
+    assert result.json()["task"]["state"] == "awaiting_verification"
+
+    verified = client.post(
+        f"/agent/tasks/{task_id}/steps/catalogue-search/verify",
+        headers=browser,
+        json={
+            "method": "screen.verify_text",
+            "evidence": "Synthetic fixture returned exactly two catalogue entries.",
+            "observed_at": datetime.now(timezone.utc).isoformat(),
+        },
+    )
+    assert verified.status_code == 200, verified.text
+    assert verified.json()["task"]["state"] == "completed"
+
+    origin_updates = client.get("/agent/tasks/updates", headers=phone)
+    assert origin_updates.status_code == 200
+    update = next(item for item in origin_updates.json()["updates"] if item["task_id"] == task_id)
+    assert update["state"] == "completed"
+
+    trust = client.get(f"/agent/tasks/{task_id}/trust-summary", headers=phone)
+    assert trust.status_code == 200
+    summary = trust.json()
+    assert summary["ledger_integrity"]["valid"] is True
+    assert summary["evidence_summary"] == [{
+        "step_id": "catalogue-search",
+        "execution_success": True,
+        "outcome_verified": True,
+        "verification_method": "screen.verify_text",
+        "verified_at": summary["evidence_summary"][0]["verified_at"],
+        "receipt_present": True,
+    }]
+    assert summary["approval_history"] == []
+
+    # Private trust metadata remains account-scoped.
+    cross_account = client.get(f"/agent/tasks/{task_id}/trust-summary", headers=other)
+    assert cross_account.status_code == 403
