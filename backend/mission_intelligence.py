@@ -107,8 +107,10 @@ def build_mission_snapshot(
         next_action = "wait_for_execution_receipt"
     elif state not in _TERMINAL_TASKS and step_counts["failed"]:
         next_action = "parent_recovery_decision"
-    elif state not in _TERMINAL_TASKS and step_counts["pending"] + step_counts["ready"]:
+    elif state not in _TERMINAL_TASKS and ready_step_ids:
         next_action = "execute_dependency_ready_steps"
+    elif state not in _TERMINAL_TASKS and step_counts["pending"] + step_counts["ready"]:
+        next_action = "resolve_dependency_blockers"
     elif state not in _TERMINAL_TASKS and (order_counts["assigned"] or order_counts["claimed"]):
         next_action = "wait_for_specialist_results"
     elif state == "completed" and completed_with_receipts == len(steps):
