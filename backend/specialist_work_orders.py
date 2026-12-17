@@ -384,8 +384,8 @@ class SpecialistWorkOrderStore:
             raise ValueError("Pending task scope limit must be between 1 and 200.")
         with sqlite3.connect(self.database_path) as db:
             rows = db.execute(
-                "SELECT DISTINCT task_id, account_id FROM specialist_work_orders "
-                "WHERE status IN ('assigned', 'claimed') ORDER BY MIN(created_at) LIMIT ?",
+                "SELECT task_id, account_id FROM specialist_work_orders "
+                "WHERE status IN ('assigned', 'claimed') GROUP BY task_id, account_id ORDER BY MIN(created_at) LIMIT ?",
                 (limit,),
             ).fetchall()
         return [{"task_id": row[0], "account_id": row[1]} for row in rows]
