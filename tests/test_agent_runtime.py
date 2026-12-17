@@ -147,6 +147,53 @@ def test_stale_execution_claim_can_be_recovered_after_worker_crash(tmp_path):
     assert recovered["claimed_at"] != "2000-01-01T00:00:00+00:00"
 
 
+def test_stale_non_idempotent_action_is_not_replayed_after_worker_crash(tmp_path):
+    agent = runtime(tmp_path)
+    alarm = {
+        "step_id": "alarm",
+        "capability": "device.alarm.create",
+        "target_platform": "android",
+        "title": "Create morning alarm",
+        "arguments": {"hour": 7, "minute": 30},
+    }
+    task = agent.create_task("Create morning alarm", [alarm])
+    claimed = agent.claim_next_step(task["task_id"], "phone-1", "android", {"device.alarm.create"})
+    assert claimed["state"] == "running"
+
+    with sqlite3.connect(agent.database_path) as db:
+        db.execute(
+            "UPDATE agent_steps SET claimed_at = ? WHERE task_id = ? AND step_id = ?",
+            ("2000-01-01T00:00:00+00:00", task["task_id"], "alarm"),
+        )
+
+    assert agent.claim_next_step(task["task_id"], "phone-1", "android", {"device.alarm.create"}) is None
+    recovered = agent.get_task(task["task_id"])
+    assert recovered["state"] == "failed"
+    assert recovered["steps"][0]["state"] == "failed"
+    assert "external outcome is unknown" in recovered["steps"][0]["error"]
+    assert any(event["event_type"] == "step_interrupted_outcome_unknown" for event in recovered["audit_events"])
+    with pytest.raises(AgentRuntimeError, match="Terminal tasks"):
+        agent.record_step_result(
+            task["task_id"], "alarm", "phone-1",
+            success=True, verified=True, receipt={"status": "created"},
+        )
+
+
+def test_stale_idempotent_claim_is_not_replayed_after_attempt_budget_exhausted(tmp_path):
+    agent = runtime(tmp_path)
+    task = agent.create_task("Set phone volume", [step("device.volume.set", "android")])
+    agent.claim_next_step(task["task_id"], "phone-1", "android", {"device.volume.set"})
+    with sqlite3.connect(agent.database_path) as db:
+        db.execute(
+            "UPDATE agent_steps SET claimed_at = ?, attempt_count = max_attempts WHERE task_id = ? AND step_id = ?",
+            ("2000-01-01T00:00:00+00:00", task["task_id"], "search"),
+        )
+    assert agent.claim_next_step(task["task_id"], "phone-1", "android", {"device.volume.set"}) is None
+    recovered = agent.get_task(task["task_id"])
+    assert recovered["state"] == "failed"
+    assert recovered["steps"][0]["state"] == "failed"
+
+
 def test_explicit_retry_is_bounded_for_allowlisted_idempotent_actions(tmp_path, monkeypatch):
     monkeypatch.setattr(agent_runtime, "RETRY_BACKOFF_SECONDS", (0, 0))
     agent = runtime(tmp_path)
