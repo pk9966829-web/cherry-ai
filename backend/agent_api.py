@@ -1265,13 +1265,17 @@ def get_mission_status(task_id: str, authorization: str | None = Header(default=
     work_orders = specialist_work_orders.list_for_task(task_id, account_id=account_id) if account_id else []
     try:
         mission = build_mission_snapshot(task=task, work_orders=work_orders)
-        specialist_review = build_specialist_review(work_orders) if work_orders else None
+        specialist_review = build_specialist_review(work_orders)
+        specialist_next_steps = build_parent_follow_up_plan(
+            task=task, work_orders=work_orders, review=specialist_review,
+        )
     except (ValueError, TypeError) as exc:
         raise HTTPException(status_code=409, detail="Mission ledger data requires integrity review.") from exc
     return {
         "success": True,
         "mission": mission,
-        "specialist_review": specialist_review,
+        "specialist_review": specialist_review if work_orders else None,
+        "specialist_next_steps": specialist_next_steps,
     }
 
 
