@@ -1336,3 +1336,88 @@ def test_specialist_store_rejects_corrupt_persisted_result(tmp_path):
         )
     with pytest.raises(WorkOrderValidationError, match="corrupt"):
         store.list_for_task(task["task_id"], account_id=task["owner_user_id"])
+
+
+def test_specialist_result_requires_per_claim_secret_and_is_single_use(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    import pytest
+    from specialist_work_orders import SpecialistWorkOrderStore, WorkOrderValidationError, create_work_order
+
+    platform = sorted(agent_api.runtime.__class__.__module__ and __import__("agent_runtime").CAPABILITIES["device.volume.set"]["platforms"])[0]
+    task = {
+        "task_id": "claim-secret-task",
+        "owner_user_id": "claim-secret-owner",
+        "goal": "Set volume",
+        "steps": [{
+            "step_id": "step-1",
+            "capability": "device.volume.set",
+            "target_platform": platform,
+        }],
+    }
+    now = datetime.now(timezone.utc)
+    order = create_work_order(
+        task,
+        specialist="device_operator",
+        requested_capabilities=["device.volume.set"],
+        deliverables=["summary"],
+        expires_at=(now + timedelta(minutes=5)).isoformat(),
+        max_attempts=2,
+        now=now,
+    )
+    store = SpecialistWorkOrderStore(str(tmp_path / "claim-secret.sqlite3"))
+    store.assign(order, task=task, now=now)
+    claim = store.claim(
+        order["work_order_id"],
+        specialist="device_operator",
+        worker_id="trusted-worker",
+        task=task,
+        now=now,
+    )
+    token = claim["claim_token"]
+    assert isinstance(token, str) and len(token) >= 32
+    result = {
+        "work_order_id": order["work_order_id"],
+        "task_id": task["task_id"],
+        "account_id": task["owner_user_id"],
+        "attempt": 1,
+        "status": "completed",
+        "summary": "Volume request analyzed.",
+        "deliverables": {"summary": "No device action was executed."},
+        "proposed_actions": [],
+    }
+    with pytest.raises(WorkOrderValidationError, match="per-claim credential"):
+        store.submit_result(
+            order["work_order_id"],
+            worker_id="trusted-worker",
+            claim_token="",
+            result=result,
+            task=task,
+            now=now,
+        )
+    with pytest.raises(WorkOrderValidationError, match="invalid or has been rotated"):
+        store.submit_result(
+            order["work_order_id"],
+            worker_id="trusted-worker",
+            claim_token="x" * 48,
+            result=result,
+            task=task,
+            now=now,
+        )
+    saved = store.submit_result(
+        order["work_order_id"],
+        worker_id="trusted-worker",
+        claim_token=token,
+        result=result,
+        task=task,
+        now=now,
+    )
+    assert saved["status"] == "completed"
+    with pytest.raises(WorkOrderValidationError, match="active worker"):
+        store.submit_result(
+            order["work_order_id"],
+            worker_id="trusted-worker",
+            claim_token=token,
+            result=result,
+            task=task,
+            now=now,
+        )
