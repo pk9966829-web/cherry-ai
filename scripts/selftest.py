@@ -26,7 +26,7 @@ PROFILES: dict[str, dict[str, Any]] = {
         "steps": [
             {
                 "name": "backend-and-root-tests",
-                "command": [sys.executable, "-m", "pytest", "-q", "tests", "backend/tests"],
+                "command": [sys.executable, "-m", "pytest", "--import-mode=importlib", "-q", "tests", "backend/tests"],
                 "cwd": ".",
                 "timeout": 1800,
             }
@@ -37,7 +37,7 @@ PROFILES: dict[str, dict[str, Any]] = {
         "steps": [
             {
                 "name": "desktop-python-tests",
-                "command": [sys.executable, "-m", "pytest", "-q", "desktop/tests"],
+                "command": [sys.executable, "-m", "pytest", "--import-mode=importlib", "-q", "desktop/tests"],
                 "cwd": ".",
                 "timeout": 1200,
             }
@@ -49,7 +49,7 @@ PROFILES: dict[str, dict[str, Any]] = {
             {
                 "name": "voice-contract-tests",
                 "command": [
-                    sys.executable, "-m", "pytest", "-q",
+                    sys.executable, "-m", "pytest", "--import-mode=importlib", "-q",
                     "tests/test_companion_voice.py",
                     "backend/tests/test_phase14_6_voice_pipeline.py",
                 ],
@@ -62,7 +62,7 @@ PROFILES: dict[str, dict[str, Any]] = {
         "description": "Agent runtime, API, planning, specialist delegation and skill tests.",
         "steps": [{
             "name": "agent-and-specialist-tests",
-            "command": [sys.executable, "-m", "pytest", "-q",
+            "command": [sys.executable, "-m", "pytest", "--import-mode=importlib", "-q",
                 "tests/test_agent_runtime.py", "tests/test_agent_api.py",
                 "tests/test_task_orchestrator.py",
                 "backend/tests/test_autonomous_task_intelligence.py",
@@ -83,7 +83,7 @@ PROFILES: dict[str, dict[str, Any]] = {
         "description": "Browser agent, approval policy, bridge authentication and cloud browser tests.",
         "steps": [{
             "name": "browser-agent-tests",
-            "command": [sys.executable, "-m", "pytest", "-q",
+            "command": [sys.executable, "-m", "pytest", "--import-mode=importlib", "-q",
                 "tests/test_browser_agent_api.py", "tests/test_browser_agent_approval.py",
                 "tests/test_browser_agent_core.py", "tests/test_browser_agent_phase35_36.py",
                 "tests/test_browser_bridge_auth.py", "tests/test_cloud_browser_worker.py",
@@ -97,7 +97,7 @@ PROFILES: dict[str, dict[str, Any]] = {
         "description": "Personal memory APIs, lifecycle, account scoping and companion memory tests.",
         "steps": [{
             "name": "memory-tests",
-            "command": [sys.executable, "-m", "pytest", "-q",
+            "command": [sys.executable, "-m", "pytest", "--import-mode=importlib", "-q",
                 "backend/tests/test_personal_memory_api.py",
                 "backend/tests/test_phase14_7_memory_lifecycle.py",
                 "tests/test_account_legacy_storage.py",
@@ -111,7 +111,7 @@ PROFILES: dict[str, dict[str, Any]] = {
         "description": "Gmail, Calendar, Drive, OAuth, account dispatch and MCP connector tests.",
         "steps": [{
             "name": "connector-tests",
-            "command": [sys.executable, "-m", "pytest", "-q",
+            "command": [sys.executable, "-m", "pytest", "--import-mode=importlib", "-q",
                 "backend/tests/test_connectors_api.py",
                 "backend/tests/test_connectors_calendar_api.py",
                 "backend/tests/test_connectors_dispatch_api.py",
@@ -129,7 +129,7 @@ PROFILES: dict[str, dict[str, Any]] = {
         "description": "Account isolation, permissions, secrets, audit, privacy, request limits and receipt security tests.",
         "steps": [{
             "name": "security-and-isolation-tests",
-            "command": [sys.executable, "-m", "pytest", "-q",
+            "command": [sys.executable, "-m", "pytest", "--import-mode=importlib", "-q",
                 "tests/test_phase12_1_account_isolation.py",
                 "tests/test_screen_privacy.py", "tests/test_request_limits.py",
                 "tests/test_power_action_confirmation.py",
@@ -148,7 +148,7 @@ PROFILES: dict[str, dict[str, Any]] = {
         "description": "QR pairing, companion authentication and device capability registration tests.",
         "steps": [{
             "name": "device-pairing-tests",
-            "command": [sys.executable, "-m", "pytest", "-q",
+            "command": [sys.executable, "-m", "pytest", "--import-mode=importlib", "-q",
                 "tests/test_qr_pairing.py", "tests/test_companion.py",
                 "tests/test_device_registry.py",
                 "backend/tests/test_device_registry_capabilities.py",
@@ -161,7 +161,7 @@ PROFILES: dict[str, dict[str, Any]] = {
         "description": "Provider selection, fallback, planner routing and companion model integration tests.",
         "steps": [{
             "name": "model-routing-tests",
-            "command": [sys.executable, "-m", "pytest", "-q",
+            "command": [sys.executable, "-m", "pytest", "--import-mode=importlib", "-q",
                 "backend/tests/test_model_routing.py",
                 "backend/tests/test_planner_model_routing.py",
                 "tests/test_companion_brain.py",
@@ -214,7 +214,7 @@ PROFILES: dict[str, dict[str, Any]] = {
         "description": "Local cross-component integration: FastAPI agent API, paired-device authorization, browser worker queue, companion API, approval policy and durable end-to-end acceptance. All external executors are inert fixtures.",
         "steps": [{
             "name": "backend-device-browser-integration",
-            "command": [sys.executable, "-m", "pytest", "-q",
+            "command": [sys.executable, "-m", "pytest", "--import-mode=importlib", "-q",
                 "tests/test_selftest_e2e.py", "tests/test_agent_api.py",
                 "tests/test_companion.py", "tests/test_browser_agent_api.py",
                 "tests/test_browser_agent_approval.py", "tests/test_browser_bridge_auth.py",
@@ -223,7 +223,7 @@ PROFILES: dict[str, dict[str, Any]] = {
             "timeout": 900,
         }, {
             "name": "desktop-agent-integration-contracts",
-            "command": [sys.executable, "-m", "pytest", "-q", "desktop/tests"],
+            "command": [sys.executable, "-m", "pytest", "--import-mode=importlib", "-q", "desktop/tests"],
             "cwd": ".",
             "timeout": 1200,
         }],
@@ -232,7 +232,7 @@ PROFILES: dict[str, dict[str, Any]] = {
         "description": "End-to-end agent acceptance: persisted planning, approval gates, capability-scoped claims, independent verification, execution receipts and audit integrity using inert synthetic adapters.",
         "steps": [{
             "name": "agent-end-to-end-acceptance",
-            "command": [sys.executable, "-m", "pytest", "-q", "tests/test_selftest_e2e.py"],
+            "command": [sys.executable, "-m", "pytest", "--import-mode=importlib", "-q", "tests/test_selftest_e2e.py"],
             "cwd": ".",
             "timeout": 300,
         }],
@@ -242,19 +242,19 @@ PROFILES: dict[str, dict[str, Any]] = {
         "steps": [
             {
                 "name": "backend-and-root-tests",
-                "command": [sys.executable, "-m", "pytest", "-q", "tests", "backend/tests"],
+                "command": [sys.executable, "-m", "pytest", "--import-mode=importlib", "-q", "tests", "backend/tests"],
                 "cwd": ".",
                 "timeout": 1800,
             },
             {
                 "name": "desktop-python-tests",
-                "command": [sys.executable, "-m", "pytest", "-q", "desktop/tests"],
+                "command": [sys.executable, "-m", "pytest", "--import-mode=importlib", "-q", "desktop/tests"],
                 "cwd": ".",
                 "timeout": 1200,
             },
             {
                 "name": "agent-end-to-end-acceptance",
-                "command": [sys.executable, "-m", "pytest", "-q", "tests/test_selftest_e2e.py"],
+                "command": [sys.executable, "-m", "pytest", "--import-mode=importlib", "-q", "tests/test_selftest_e2e.py"],
                 "cwd": ".",
                 "timeout": 300,
             },
