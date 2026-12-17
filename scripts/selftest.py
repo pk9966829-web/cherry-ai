@@ -1,0 +1,235 @@
+"""Run named, allowlisted CHERRY AI test profiles.
+
+This runner never accepts arbitrary shell commands. Hardware-dependent checks are
+reported as manual requirements in testing/README.md, not silently skipped.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import platform
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+
+PROFILES: dict[str, dict[str, Any]] = {
+    "backend": {
+        "description": "All root and backend pytest suites, including API, agent, voice-contract and isolation tests.",
+        "steps": [
+            {
+                "name": "backend-and-root-tests",
+                "command": [sys.executable, "-m", "pytest", "-q", "tests", "backend/tests"],
+                "cwd": ".",
+                "timeout": 1800,
+            }
+        ],
+    },
+    "desktop": {
+        "description": "Desktop executor, screen observation, UI automation and verification tests.",
+        "steps": [
+            {
+                "name": "desktop-python-tests",
+                "command": [sys.executable, "-m", "pytest", "-q", "desktop/tests"],
+                "cwd": ".",
+                "timeout": 1200,
+            }
+        ],
+    },
+    "voice": {
+        "description": "Voice API and account-scoped voice pipeline contract tests; does not test physical microphone or speakers.",
+        "steps": [
+            {
+                "name": "voice-contract-tests",
+                "command": [
+                    sys.executable, "-m", "pytest", "-q",
+                    "tests/test_companion_voice.py",
+                    "backend/tests/test_phase14_6_voice_pipeline.py",
+                ],
+                "cwd": ".",
+                "timeout": 600,
+            }
+        ],
+    },
+    "frontend": {
+        "description": "TypeScript typecheck and production frontend build.",
+        "steps": [
+            {
+                "name": "frontend-production-build",
+                "command": ["npm.cmd" if os.name == "nt" else "npm", "run", "build"],
+                "cwd": "screen ai",
+                "timeout": 1200,
+            }
+        ],
+    },
+    "android": {
+        "description": "Android JVM unit tests and debug APK build.",
+        "steps": [
+            {
+                "name": "android-unit-tests-and-apk",
+                "command": [
+                    "gradle.bat" if os.name == "nt" else "gradle",
+                    "-p", "android", "--no-daemon",
+                    ":app:testDebugUnitTest", ":app:assembleDebug",
+                ],
+                "cwd": ".",
+                "timeout": 2100,
+            }
+        ],
+    },
+    "android-instrumentation": {
+        "description": "Android connected instrumentation tests; requires an already running emulator or attached test device.",
+        "steps": [
+            {
+                "name": "android-connected-instrumentation",
+                "command": [
+                    "gradle.bat" if os.name == "nt" else "gradle",
+                    "-p", "android", "--no-daemon", ":app:connectedDebugAndroidTest",
+                ],
+                "cwd": ".",
+                "timeout": 2400,
+            }
+        ],
+    },
+    "full": {
+        "description": "Backend, desktop, frontend and Android unit/build checks. Physical hardware checks remain separate.",
+        "steps": [
+            {
+                "name": "backend-and-root-tests",
+                "command": [sys.executable, "-m", "pytest", "-q", "tests", "backend/tests"],
+                "cwd": ".",
+                "timeout": 1800,
+            },
+            {
+                "name": "desktop-python-tests",
+                "command": [sys.executable, "-m", "pytest", "-q", "desktop/tests"],
+                "cwd": ".",
+                "timeout": 1200,
+            },
+            {
+                "name": "frontend-production-build",
+                "command": ["npm.cmd" if os.name == "nt" else "npm", "run", "build"],
+                "cwd": "screen ai",
+                "timeout": 1200,
+            },
+            {
+                "name": "android-unit-tests-and-apk",
+                "command": [
+                    "gradle.bat" if os.name == "nt" else "gradle",
+                    "-p", "android", "--no-daemon",
+                    ":app:testDebugUnitTest", ":app:assembleDebug",
+                ],
+                "cwd": ".",
+                "timeout": 2100,
+            },
+        ],
+    },
+}
+
+
+def build_environment() -> dict[str, str]:
+    env = os.environ.copy()
+    existing = env.get("PYTHONPATH", "")
+    paths = [str(ROOT / "backend"), str(ROOT / "desktop")]
+    if existing:
+        paths.append(existing)
+    env["PYTHONPATH"] = os.pathsep.join(paths)
+    env.setdefault("PYTHONUNBUFFERED", "1")
+    return env
+
+
+def run_step(step: dict[str, Any], env: dict[str, str]) -> dict[str, Any]:
+    started_at = datetime.now(timezone.utc).isoformat()
+    started = time.monotonic()
+    command = list(step["command"])
+    cwd = ROOT / step["cwd"]
+    result: dict[str, Any] = {
+        "name": step["name"],
+        "command": command,
+        "working_directory": str(cwd.relative_to(ROOT)),
+        "started_at": started_at,
+        "status": "FAIL",
+        "exit_code": None,
+        "duration_seconds": None,
+        "error": None,
+    }
+    try:
+        completed = subprocess.run(
+            command,
+            cwd=cwd,
+            env=env,
+            check=False,
+            timeout=step["timeout"],
+            shell=False,
+        )
+        result["exit_code"] = completed.returncode
+        result["status"] = "PASS" if completed.returncode == 0 else "FAIL"
+    except FileNotFoundError as exc:
+        result["status"] = "BLOCKED"
+        result["error"] = f"Required executable is unavailable: {exc.filename}"
+    except subprocess.TimeoutExpired:
+        result["status"] = "BLOCKED"
+        result["error"] = f"Timed out after {step['timeout']} seconds."
+    except OSError as exc:
+        result["status"] = "BLOCKED"
+        result["error"] = f"Could not start test process: {type(exc).__name__}"
+    result["duration_seconds"] = round(time.monotonic() - started, 3)
+    result["finished_at"] = datetime.now(timezone.utc).isoformat()
+    return result
+
+
+def run_profile(name: str) -> dict[str, Any]:
+    if name not in PROFILES:
+        raise ValueError(f"Unknown profile: {name}")
+    profile = PROFILES[name]
+    env = build_environment()
+    steps = [run_step(step, env) for step in profile["steps"]]
+    statuses = {step["status"] for step in steps}
+    if statuses == {"PASS"}:
+        status = "PASS"
+    elif "FAIL" in statuses:
+        status = "FAIL"
+    else:
+        status = "BLOCKED"
+    return {
+        "schema_version": 1,
+        "product": "CHERRY AI",
+        "profile": name,
+        "description": profile["description"],
+        "status": status,
+        "platform": platform.platform(),
+        "started_at": steps[0]["started_at"] if steps else datetime.now(timezone.utc).isoformat(),
+        "finished_at": datetime.now(timezone.utc).isoformat(),
+        "steps": steps,
+        "limitations": [
+            "PASS means only that the listed command completed successfully.",
+            "A software build does not prove real-world microphone, speaker, camera, phone-call or LAN behavior.",
+            "Hardware and provider tests must be run explicitly in their dedicated environments.",
+        ],
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--profile", required=True, choices=sorted(PROFILES))
+    parser.add_argument("--report", type=Path, help="Optional JSON report destination.")
+    args = parser.parse_args()
+
+    report = run_profile(args.profile)
+    rendered = json.dumps(report, indent=2)
+    if args.report:
+        destination = args.report.resolve()
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_text(rendered + "\n", encoding="utf-8")
+        print(f"Report written to {destination}")
+    print(rendered)
+    return 0 if report["status"] == "PASS" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
