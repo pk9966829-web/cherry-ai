@@ -330,3 +330,11 @@ class SpecialistWorkOrderStore:
             db.row_factory = sqlite3.Row
             rows = db.execute("SELECT work_order_id, task_id, account_id, specialist, status, claimed_by, claimed_at, lease_until, attempts, created_at, updated_at FROM specialist_work_orders WHERE task_id=? AND account_id=? ORDER BY created_at", (task_id, account_id)).fetchall()
         return [dict(row) for row in rows]
+
+    def get_order(self, work_order_id: str) -> dict[str, Any]:
+        import sqlite3
+        with sqlite3.connect(self.database_path) as db:
+            row = db.execute("SELECT order_json FROM specialist_work_orders WHERE work_order_id = ?", (work_order_id,)).fetchone()
+        if row is None:
+            raise WorkOrderValidationError("Work order not found.")
+        return json.loads(row[0])
