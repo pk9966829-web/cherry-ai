@@ -198,3 +198,94 @@ def test_rejects_capability_on_platform_not_granted_by_parent(parent_task):
     result["proposed_actions"][0]["target_platform"] = "android"
     with pytest.raises(WorkOrderValidationError, match="outside"):
         validate_work_result(result, order=order, task=parent_task, now=NOW)
+
+
+def test_durable_queue_assigns_claims_and_persists_results(parent_task, tmp_path):
+    from specialist_work_orders import SpecialistWorkOrderStore
+
+    store = SpecialistWorkOrderStore(str(tmp_path / "agent.sqlite3"))
+    order = make_order(parent_task, max_attempts=2)
+    assigned = store.assign(order, task=parent_task, now=NOW)
+    assert assigned["status"] == "assigned"
+    assert store.get_order(order["work_order_id"])["task_id"] == parent_task["task_id"]
+
+    claimed = store.claim(
+        order["work_order_id"], specialist="software_engineer",
+        worker_id="worker-one", task=parent_task, lease_seconds=60, now=NOW,
+    )
+    assert claimed["status"] == "claimed"
+    assert claimed["attempts"] == 1
+
+    result = store.submit_result(
+        order["work_order_id"], worker_id="worker-one",
+        result=valid_result(order), task=parent_task,
+        now=NOW + timedelta(seconds=10),
+    )
+    assert result["status"] == "completed"
+    assert result["result"]["execution_authority"] == "none"
+    assert store.list_for_task(parent_task["task_id"], account_id="account-abc")[0]["status"] == "completed"
+    assert store.list_for_task(parent_task["task_id"], account_id="other-account") == []
+
+
+def test_durable_queue_rejects_wrong_role_and_concurrent_claim(parent_task, tmp_path):
+    from specialist_work_orders import SpecialistWorkOrderStore
+
+    store = SpecialistWorkOrderStore(str(tmp_path / "agent.sqlite3"))
+    order = make_order(parent_task, max_attempts=2)
+    store.assign(order, task=parent_task, now=NOW)
+    with pytest.raises(WorkOrderValidationError, match="different specialist"):
+        store.claim(order["work_order_id"], specialist="researcher", worker_id="worker-one", task=parent_task, now=NOW)
+    store.claim(order["work_order_id"], specialist="software_engineer", worker_id="worker-one", task=parent_task, now=NOW)
+    with pytest.raises(WorkOrderValidationError, match="active worker"):
+        store.claim(order["work_order_id"], specialist="software_engineer", worker_id="worker-two", task=parent_task, now=NOW)
+
+
+def test_durable_queue_reclaims_expired_lease_with_bounded_attempts(parent_task, tmp_path):
+    from specialist_work_orders import SpecialistWorkOrderStore
+
+    store = SpecialistWorkOrderStore(str(tmp_path / "agent.sqlite3"))
+    order = make_order(parent_task, max_attempts=2)
+    store.assign(order, task=parent_task, now=NOW)
+    store.claim(order["work_order_id"], specialist="software_engineer", worker_id="worker-one", task=parent_task, lease_seconds=30, now=NOW)
+    reclaimed = store.claim(
+        order["work_order_id"], specialist="software_engineer",
+        worker_id="worker-two", task=parent_task, lease_seconds=30,
+        now=NOW + timedelta(seconds=31),
+    )
+    assert reclaimed["claimed_by"] == "worker-two"
+    assert reclaimed["attempts"] == 2
+    with pytest.raises(WorkOrderValidationError, match="exhausted"):
+        store.claim(
+            order["work_order_id"], specialist="software_engineer",
+            worker_id="worker-three", task=parent_task,
+            now=NOW + timedelta(seconds=62),
+        )
+
+
+def test_durable_queue_rejects_result_from_non_claiming_worker(parent_task, tmp_path):
+    from specialist_work_orders import SpecialistWorkOrderStore
+
+    store = SpecialistWorkOrderStore(str(tmp_path / "agent.sqlite3"))
+    order = make_order(parent_task)
+    store.assign(order, task=parent_task, now=NOW)
+    store.claim(order["work_order_id"], specialist="software_engineer", worker_id="worker-one", task=parent_task, now=NOW)
+    with pytest.raises(WorkOrderValidationError, match="Only the active worker"):
+        store.submit_result(
+            order["work_order_id"], worker_id="worker-two",
+            result=valid_result(order), task=parent_task, now=NOW,
+        )
+
+
+def test_durable_queue_rejects_result_after_lease_expiry(parent_task, tmp_path):
+    from specialist_work_orders import SpecialistWorkOrderStore
+
+    store = SpecialistWorkOrderStore(str(tmp_path / "agent.sqlite3"))
+    order = make_order(parent_task)
+    store.assign(order, task=parent_task, now=NOW)
+    store.claim(order["work_order_id"], specialist="software_engineer", worker_id="worker-one", task=parent_task, lease_seconds=30, now=NOW)
+    with pytest.raises(WorkOrderValidationError, match="lease has expired"):
+        store.submit_result(
+            order["work_order_id"], worker_id="worker-one",
+            result=valid_result(order), task=parent_task,
+            now=NOW + timedelta(seconds=31),
+        )
