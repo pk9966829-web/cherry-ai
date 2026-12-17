@@ -42,23 +42,29 @@ def environment_metadata(root: Path) -> dict[str, Any]:
     return metadata
 
 def validate_report(report: dict[str, Any]) -> None:
-    if report.get("schema_version") != SCHEMA_VERSION:
+    if not isinstance(report, dict):
+        raise ValueError("SelfTest evidence report must be an object")
+    if type(report.get("schema_version")) is not int or report["schema_version"] != SCHEMA_VERSION:
         raise ValueError("Unsupported SelfTest evidence schema version")
     if report.get("product") != "CHERRY AI":
         raise ValueError("Evidence product must be CHERRY AI")
-    if report.get("status") not in VALID_STATUSES:
+    if not isinstance(report.get("status"), str) or report["status"] not in VALID_STATUSES:
         raise ValueError("Invalid SelfTest status")
     if not isinstance(report.get("run_id"), str) or not report["run_id"]:
         raise ValueError("Evidence run_id is required")
     if not isinstance(report.get("steps"), list):
         raise ValueError("Evidence steps must be a list")
     for step in report["steps"]:
-        if not isinstance(step, dict) or step.get("status") not in VALID_STATUSES:
+        if not isinstance(step, dict):
+            raise ValueError("Every evidence step must be an object")
+        if not isinstance(step.get("status"), str) or step["status"] not in VALID_STATUSES:
             raise ValueError("Every evidence step must have a valid status")
         if not isinstance(step.get("name"), str) or not step["name"]:
             raise ValueError("Every evidence step must have a name")
         failure_code = step.get("failure_code")
-        if failure_code is not None and failure_code not in VALID_FAILURE_CODES:
+        if failure_code is not None and (
+            not isinstance(failure_code, str) or failure_code not in VALID_FAILURE_CODES
+        ):
             raise ValueError("Every evidence failure_code must be recognized")
 
 def write_report_atomic(report: dict[str, Any], destination: Path) -> Path:
