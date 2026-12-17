@@ -1,0 +1,191 @@
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from specialist_work_orders import (
+    WorkOrderValidationError,
+    create_work_order,
+    validate_work_order,
+    validate_work_result,
+)
+
+
+NOW = datetime(2026, 12, 17, 12, 0, tzinfo=timezone.utc)
+
+
+@pytest.fixture
+def parent_task():
+    return {
+        "task_id": "task-123",
+        "owner_user_id": "account-abc",
+        "steps": [
+            {"capability": "device.volume.set", "target_platform": "desktop"},
+            {"capability": "device.app.launch", "target_platform": "desktop"},
+        ],
+    }
+
+
+def make_order(parent_task, **overrides):
+    args = {
+        "specialist": "software_engineer",
+        "requested_capabilities": ["device.volume.set"],
+        "deliverables": ["implementation notes", "test report"],
+        "expires_at": (NOW + timedelta(minutes=10)).isoformat(),
+        "now": NOW,
+    }
+    args.update(overrides)
+    return create_work_order(parent_task, **args)
+
+
+def valid_result(order):
+    return {
+        "work_order_id": order["work_order_id"],
+        "task_id": order["task_id"],
+        "account_id": order["account_id"],
+        "attempt": 1,
+        "status": "completed",
+        "summary": "Completed the assigned analysis.",
+        "deliverables": {"test report": "Tests proposed; not executed."},
+        "proposed_actions": [{
+            "capability": "device.volume.set",
+            "target_platform": "desktop",
+            "arguments": {"volume": 25},
+        }],
+    }
+
+
+def test_create_and_validate_account_bound_work_order(parent_task):
+    order = make_order(parent_task)
+    assert validate_work_order(order, task=parent_task, now=NOW) == order
+    assert order["account_id"] == parent_task["owner_user_id"]
+    assert order["execution_policy"] == "propose-through-agent-runtime-only"
+
+
+def test_refuses_unbound_parent_task():
+    task = {"task_id": "task-123", "owner_user_id": None, "steps": [{"capability": "device.volume.set"}]}
+    with pytest.raises(WorkOrderValidationError, match="account-bound"):
+        make_order(task)
+
+
+def test_refuses_unknown_specialist_role(parent_task):
+    with pytest.raises(WorkOrderValidationError, match="role"):
+        make_order(parent_task, specialist="root_operator")
+
+
+def test_refuses_capability_escalation(parent_task):
+    with pytest.raises(WorkOrderValidationError, match="cannot exceed"):
+        make_order(parent_task, requested_capabilities=["device.pc.shutdown"])
+
+
+@pytest.mark.parametrize("expiry", [
+    (NOW - timedelta(seconds=1)).isoformat(),
+    (NOW + timedelta(minutes=31)).isoformat(),
+    "2026-12-17T12:10:00",
+    "not-a-date",
+])
+def test_rejects_expired_or_unbounded_lease(parent_task, expiry):
+    with pytest.raises(WorkOrderValidationError):
+        make_order(parent_task, expires_at=expiry)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("max_steps", 0), ("max_steps", 6), ("max_steps", True),
+    ("max_attempts", 0), ("max_attempts", 3), ("max_attempts", True),
+])
+def test_rejects_invalid_execution_limits(parent_task, field, value):
+    with pytest.raises(WorkOrderValidationError):
+        make_order(parent_task, **{field: value})
+
+
+def test_rejects_cross_account_or_cross_task_replay(parent_task):
+    order = make_order(parent_task)
+    other_task = {**parent_task, "owner_user_id": "different-account"}
+    with pytest.raises(WorkOrderValidationError, match="does not belong"):
+        validate_work_order(order, task=other_task, now=NOW)
+
+
+def test_rejects_tampered_or_expired_order(parent_task):
+    order = make_order(parent_task)
+    tampered = {**order, "allowed_capabilities": ["device.pc.shutdown"]}
+    with pytest.raises(WorkOrderValidationError, match="exceeds"):
+        validate_work_order(tampered, task=parent_task, now=NOW)
+    with pytest.raises(WorkOrderValidationError, match="expired"):
+        validate_work_order(order, task=parent_task, now=NOW + timedelta(minutes=11))
+
+
+def test_rejects_unknown_fields(parent_task):
+    order = {**make_order(parent_task), "shell_access": True}
+    with pytest.raises(WorkOrderValidationError, match="schema"):
+        validate_work_order(order, task=parent_task, now=NOW)
+
+
+def test_valid_result_is_explicitly_non_executable(parent_task):
+    order = make_order(parent_task)
+    result = validate_work_result(valid_result(order), order=order, task=parent_task, now=NOW)
+    assert result["proposed_actions_untrusted"] is True
+    assert result["execution_authority"] == "none"
+    assert result["requires_parent_runtime_revalidation"] is True
+
+
+def test_rejects_cross_account_result_replay(parent_task):
+    order = make_order(parent_task)
+    result = {**valid_result(order), "account_id": "other-account"}
+    with pytest.raises(WorkOrderValidationError, match="not bound"):
+        validate_work_result(result, order=order, task=parent_task, now=NOW)
+
+
+def test_rejects_action_outside_work_order_capabilities(parent_task):
+    order = make_order(parent_task)
+    result = valid_result(order)
+    result["proposed_actions"][0]["capability"] = "device.app.launch"
+    with pytest.raises(WorkOrderValidationError, match="outside"):
+        validate_work_result(result, order=order, task=parent_task, now=NOW)
+
+
+def test_rejects_action_with_wrong_platform(parent_task):
+    order = make_order(parent_task)
+    result = valid_result(order)
+    result["proposed_actions"][0]["target_platform"] = "android"
+    with pytest.raises(WorkOrderValidationError, match="outside"):
+        validate_work_result(result, order=order, task=parent_task, now=NOW)
+
+
+def test_rejects_too_many_actions_and_attempts(parent_task):
+    order = make_order(parent_task, max_steps=1, max_attempts=1)
+    result = valid_result(order)
+    result["proposed_actions"] *= 2
+    with pytest.raises(WorkOrderValidationError, match="too many actions"):
+        validate_work_result(result, order=order, task=parent_task, now=NOW)
+    result = valid_result(order)
+    result["attempt"] = 2
+    with pytest.raises(WorkOrderValidationError, match="attempt count"):
+        validate_work_result(result, order=order, task=parent_task, now=NOW)
+
+
+def test_rejects_undeclared_or_oversized_deliverables(parent_task):
+    order = make_order(parent_task)
+    result = valid_result(order)
+    result["deliverables"] = {"secret dump": "unexpected"}
+    with pytest.raises(WorkOrderValidationError, match="undeclared"):
+        validate_work_result(result, order=order, task=parent_task, now=NOW)
+    result = valid_result(order)
+    result["summary"] = "x" * 6001
+    with pytest.raises(WorkOrderValidationError, match="6000"):
+        validate_work_result(result, order=order, task=parent_task, now=NOW)
+
+
+def test_rejects_malformed_or_non_json_action_arguments(parent_task):
+    order = make_order(parent_task)
+    result = valid_result(order)
+    result["proposed_actions"][0]["arguments"] = {"bad": object()}
+    with pytest.raises(WorkOrderValidationError, match="JSON-safe"):
+        validate_work_result(result, order=order, task=parent_task, now=NOW)
+
+
+def test_rejects_result_after_work_order_expiry(parent_task):
+    order = make_order(parent_task)
+    with pytest.raises(WorkOrderValidationError, match="expired"):
+        validate_work_result(
+            valid_result(order), order=order, task=parent_task,
+            now=NOW + timedelta(minutes=11),
+        )
