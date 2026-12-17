@@ -71,3 +71,16 @@ Each profile is an allowlisted fixed command. The profile list is also validated
 The machine-readable inventory lives at `screen ai/public/capability-inventory.json`. It maps each SelfTest profile to a CHERRY AI capability, states what evidence is required, and lists hardware/provider checks that cannot be proven by hosted CI. The test suite validates that every named profile is represented and that all hardware checks remain explicitly `MANUAL REQUIRED` until real evidence is recorded.
 
 Do not mark a capability complete from a successful build alone. Record the exact build/commit, environment, test steps, result status and relevant sanitized evidence. Never attach API keys, OAuth tokens, personal recordings or production user data.
+
+
+## Structured local evidence (schema v2)
+
+Every run receives a unique run ID, UTC start/finish timestamps, profile, overall status, per-step status/exit code/duration, platform and Python runtime metadata. When Git is available, the current commit SHA is recorded. JSON reports are validated and written with an atomic replace so interrupted writes do not leave a partially written final report.
+
+Example:
+
+```powershell
+py -3.12 scripts/selftest.py --profile backend --report artifacts/selftest/backend.json
+```
+
+Evidence deliberately excludes the process environment, credentials, raw stdout/stderr, recordings and user data. A failed command points to the live console or CI logs rather than copying potentially sensitive output into a report. Keep `artifacts/selftest/` local and do not commit raw run artifacts.
