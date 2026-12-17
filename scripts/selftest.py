@@ -210,6 +210,15 @@ PROFILES: dict[str, dict[str, Any]] = {
             }
         ],
     },
+    "e2e": {
+        "description": "End-to-end agent acceptance: persisted planning, approval gates, capability-scoped claims, independent verification, execution receipts and audit integrity using inert synthetic adapters.",
+        "steps": [{
+            "name": "agent-end-to-end-acceptance",
+            "command": [sys.executable, "-m", "pytest", "-q", "tests/test_selftest_e2e.py"],
+            "cwd": ".",
+            "timeout": 300,
+        }],
+    },
     "full": {
         "description": "Backend, desktop, frontend and Android unit/build checks. Physical hardware checks remain separate.",
         "steps": [
@@ -224,6 +233,12 @@ PROFILES: dict[str, dict[str, Any]] = {
                 "command": [sys.executable, "-m", "pytest", "-q", "desktop/tests"],
                 "cwd": ".",
                 "timeout": 1200,
+            },
+            {
+                "name": "agent-end-to-end-acceptance",
+                "command": [sys.executable, "-m", "pytest", "-q", "tests/test_selftest_e2e.py"],
+                "cwd": ".",
+                "timeout": 300,
             },
             {
                 "name": "frontend-production-build",
