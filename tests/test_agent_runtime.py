@@ -145,6 +145,8 @@ def test_stale_execution_claim_can_be_recovered_after_worker_crash(tmp_path):
     assert recovered["state"] == "running"
     assert recovered["claimed_by"] == "phone-1"
     assert recovered["claimed_at"] != "2000-01-01T00:00:00+00:00"
+    refreshed = agent.get_task(task["task_id"])
+    assert any(event["event_type"] == "step_stale_claim_recovered" for event in refreshed["audit_events"])
 
 
 def test_stale_non_idempotent_action_is_not_replayed_after_worker_crash(tmp_path):
@@ -171,6 +173,9 @@ def test_stale_non_idempotent_action_is_not_replayed_after_worker_crash(tmp_path
     assert recovered["state"] == "failed"
     assert recovered["steps"][0]["state"] == "failed"
     assert "external outcome is unknown" in recovered["steps"][0]["error"]
+    assert recovered["recovery"]["required"] is True
+    assert recovered["recovery"]["affected_step_ids"] == ["alarm"]
+    assert recovered["recovery"]["automatic_replay"] is False
     assert any(event["event_type"] == "step_interrupted_outcome_unknown" for event in recovered["audit_events"])
     with pytest.raises(AgentRuntimeError, match="Terminal tasks"):
         agent.record_step_result(
