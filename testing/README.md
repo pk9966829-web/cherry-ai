@@ -139,3 +139,16 @@ py -3.12 scripts/selftest.py --profile e2e --report artifacts/selftest/e2e.json
 The acceptance tests exercise CHERRY AI's real persisted agent runtime: task planning, capability grants, platform-bound claims, independent verification, dependency-gated owner approval, execution receipts, restart persistence and audit-chain integrity. External action adapters are inert synthetic fixtures. In particular, the email scenario verifies the approval and receipt contract but never sends a message. This profile is not evidence that a real model provider, browser session, email account, Windows UI, Android device, microphone or speaker works. Those remain separate provider/hardware/manual checks.
 
 The `full` profile also runs this acceptance suite as a dedicated step.
+
+
+## Cross-component local integration
+
+Run the focused integration suite:
+
+```powershell
+py -3.12 scripts/selftest.py --profile integration --report artifacts/selftest/integration.json
+```
+
+This profile joins the FastAPI agent API, durable agent runtime, paired-device authorization, browser-worker queue, companion API, browser approval policy and device registry. The dedicated end-to-end scenario creates a task through the authenticated phone API, claims it as a same-account browser worker, records a synthetic execution receipt, submits independent verification, checks origin-device updates and trust-summary integrity, and proves a second account cannot see or claim the task. Browser execution is an inert fixture: no browser is launched and no external network request is made.
+
+Android app installation, physical LAN reconnect, OEM background behavior and actual desktop UI automation remain separate connected-device/manual checks. The integration profile is not a substitute for those tests.
