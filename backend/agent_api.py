@@ -15,12 +15,16 @@ from device_registry import DeviceRegistry
 from receipt_security import ReceiptVerificationError, arguments_sha256, verify_receipt
 from execution_limits import claim_slot
 from task_presentation import task_presentation
+from specialist_work_orders import (
+    SpecialistWorkOrderStore, WorkOrderValidationError, create_work_order,
+)
 
 router = APIRouter(prefix="/agent", tags=["VOSI Agent"])
 
 _database_path = Path(os.getenv("VOSI_AGENT_DB_PATH", str(Path(__file__).with_name("vosi_agent.db"))))
 runtime = AgentRuntime(_database_path)
 devices = DeviceRegistry(_database_path)
+specialist_work_orders = SpecialistWorkOrderStore(_database_path)
 
 
 def _bearer(authorization: str | None) -> str | None:
@@ -106,6 +110,28 @@ class StepApprovalRequest(BaseModel):
 
 class TaskScheduleRequest(BaseModel):
     scheduled_at: str = Field(min_length=20, max_length=64)
+
+
+
+
+class SpecialistWorkOrderCreateRequest(BaseModel):
+    specialist: str = Field(min_length=1, max_length=40)
+    requested_capabilities: list[str] = Field(default_factory=list, max_length=30)
+    deliverables: list[str] = Field(min_length=1, max_length=8)
+    expires_at: str = Field(min_length=20, max_length=64)
+    max_steps: int = Field(default=3, ge=1, le=5)
+    max_attempts: int = Field(default=1, ge=1, le=2)
+
+
+class SpecialistWorkOrderClaimRequest(BaseModel):
+    specialist: str = Field(min_length=1, max_length=40)
+    worker_id: str = Field(min_length=1, max_length=100)
+    lease_seconds: int = Field(default=120, ge=30, le=300)
+
+
+class SpecialistWorkOrderResultRequest(BaseModel):
+    worker_id: str = Field(min_length=1, max_length=100)
+    result: dict[str, Any]
 
 
 @router.get("/skills")
@@ -981,3 +1007,88 @@ def verify_agent_step_outcome(
     evidence = {"method": capability, "evidence": request.evidence, "observed_at": request.observed_at}
     verified = _runtime_call(runtime.record_step_verification, task_id, step_id, device["device_id"], evidence)
     return {"success": True, "task": verified}
+
+
+@router.post("/tasks/{task_id}/specialist-work-orders")
+def create_specialist_work_order(
+    task_id: str,
+    request: SpecialistWorkOrderCreateRequest,
+    authorization: str | None = Header(default=None),
+):
+    """Assign bounded specialist work to the durable queue; no device action executes here."""
+    _authorize(authorization)
+    task = _runtime_call(runtime.get_task, task_id)
+    if not task.get("owner_user_id"):
+        raise HTTPException(status_code=403, detail="Specialist delegation requires an account-owned task.")
+    if task.get("state") in {"completed", "failed", "cancelled"}:
+        raise HTTPException(status_code=409, detail="Terminal tasks cannot receive specialist assignments.")
+    try:
+        order = create_work_order(
+            task,
+            specialist=request.specialist,
+            requested_capabilities=request.requested_capabilities,
+            deliverables=request.deliverables,
+            expires_at=request.expires_at,
+            max_steps=request.max_steps,
+            max_attempts=request.max_attempts,
+        )
+        assigned = specialist_work_orders.assign(order, task=task)
+    except WorkOrderValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"success": True, "work_order": assigned}
+
+
+@router.get("/tasks/{task_id}/specialist-work-orders")
+def list_specialist_work_orders(
+    task_id: str,
+    authorization: str | None = Header(default=None),
+):
+    _authorize(authorization)
+    task = _runtime_call(runtime.get_task, task_id)
+    account_id = task.get("owner_user_id")
+    if not account_id:
+        raise HTTPException(status_code=403, detail="Specialist delegation requires an account-owned task.")
+    return {"success": True, "work_orders": specialist_work_orders.list_for_task(task_id, account_id=account_id)}
+
+
+@router.post("/specialist-work-orders/{work_order_id}/claim")
+def claim_specialist_work_order(
+    work_order_id: str,
+    request: SpecialistWorkOrderClaimRequest,
+    authorization: str | None = Header(default=None),
+):
+    _authorize(authorization)
+    try:
+        order = specialist_work_orders.get_order(work_order_id)
+        task = _runtime_call(runtime.get_task, order["task_id"])
+        claimed = specialist_work_orders.claim(
+            work_order_id,
+            specialist=request.specialist,
+            worker_id=request.worker_id,
+            task=task,
+            lease_seconds=request.lease_seconds,
+        )
+    except WorkOrderValidationError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"success": True, "work_order": claimed}
+
+
+@router.post("/specialist-work-orders/{work_order_id}/result")
+def submit_specialist_work_order_result(
+    work_order_id: str,
+    request: SpecialistWorkOrderResultRequest,
+    authorization: str | None = Header(default=None),
+):
+    _authorize(authorization)
+    try:
+        order = specialist_work_orders.get_order(work_order_id)
+        task = _runtime_call(runtime.get_task, order["task_id"])
+        submitted = specialist_work_orders.submit_result(
+            work_order_id,
+            worker_id=request.worker_id,
+            result=request.result,
+            task=task,
+        )
+    except WorkOrderValidationError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"success": True, "work_order": submitted}
