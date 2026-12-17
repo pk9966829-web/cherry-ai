@@ -32,7 +32,6 @@ def probe_adb(adb: str | None = None, timeout: int = 15) -> dict[str, Any]:
         "finished_at": None,
         "device_count": 0,
         "authorized_device_count": 0,
-        "device_api_levels": [],
         "device_serials_recorded": False,
     }
     if not executable:
@@ -65,10 +64,15 @@ def probe_adb(adb: str | None = None, timeout: int = 15) -> dict[str, Any]:
         return step
 
     entries = []
-    for line in result.stdout.splitlines()[1:]:
+    for line in result.stdout.splitlines():
         parts = line.split()
-        if len(parts) >= 2:
-            entries.append(parts[1])
+        # Ignore the header, daemon chatter and empty lines. ADB device rows
+        # begin with a serial-like token followed by a state token.
+        if len(parts) < 2 or parts[0] == "List":
+            continue
+        state = parts[1].lower()
+        if state in {"device", "unauthorized", "offline", "no"}:
+            entries.append("unauthorized" if state == "no" else state)
 
     step["device_count"] = len(entries)
     step["authorized_device_count"] = sum(state == "device" for state in entries)
