@@ -5,8 +5,11 @@ capabilities, approve actions, or replace AgentRuntime's device/approval/receipt
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import re
+import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping
@@ -266,8 +269,12 @@ class SpecialistWorkOrderStore:
                 work_order_id TEXT PRIMARY KEY, task_id TEXT NOT NULL, account_id TEXT NOT NULL,
                 specialist TEXT NOT NULL, status TEXT NOT NULL, order_json TEXT NOT NULL,
                 result_json TEXT, claimed_by TEXT, claimed_at TEXT, lease_until TEXT,
-                attempts INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+                attempts INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+                claim_token_hash TEXT
             )""")
+            columns = {row[1] for row in db.execute("PRAGMA table_info(specialist_work_orders)")}
+            if "claim_token_hash" not in columns:
+                db.execute("ALTER TABLE specialist_work_orders ADD COLUMN claim_token_hash TEXT")
             db.execute("CREATE INDEX IF NOT EXISTS idx_specialist_orders_task ON specialist_work_orders(account_id, task_id, created_at)")
 
     def assign(self, order: Mapping[str, Any], *, task: Mapping[str, Any], now: datetime | None = None) -> dict[str, Any]:
@@ -316,12 +323,16 @@ class SpecialistWorkOrderStore:
                 raise WorkOrderValidationError("Work order has exhausted its allowed attempts.")
             claimed_at = current.isoformat()
             lease_until = (current + timedelta(seconds=lease_seconds)).isoformat()
-            db.execute("UPDATE specialist_work_orders SET status='claimed', claimed_by=?, claimed_at=?, lease_until=?, attempts=?, updated_at=? WHERE work_order_id=?",
-                (worker_id, claimed_at, lease_until, attempts, claimed_at, work_order_id))
+            claim_token = secrets.token_urlsafe(32)
+            claim_token_hash = hashlib.sha256(claim_token.encode("utf-8")).hexdigest()
+            db.execute("UPDATE specialist_work_orders SET status='claimed', claimed_by=?, claimed_at=?, lease_until=?, attempts=?, claim_token_hash=?, updated_at=? WHERE work_order_id=? AND status IN ('assigned','claimed')",
+                (worker_id, claimed_at, lease_until, attempts, claim_token_hash, claimed_at, work_order_id))
+            if db.total_changes < 1:
+                raise WorkOrderValidationError("Work order claim was lost to another worker.")
             db.commit()
-        return {**order, 'status':'claimed', 'claimed_by':worker_id, 'claimed_at':claimed_at, 'lease_until':lease_until, 'attempts':attempts}
+        return {**order, 'status':'claimed', 'claimed_by':worker_id, 'claimed_at':claimed_at, 'lease_until':lease_until, 'attempts':attempts, 'claim_token':claim_token}
 
-    def submit_result(self, work_order_id: str, *, worker_id: str, result: Mapping[str, Any], task: Mapping[str, Any], now: datetime | None = None) -> dict[str, Any]:
+    def submit_result(self, work_order_id: str, *, worker_id: str, claim_token: str, result: Mapping[str, Any], task: Mapping[str, Any], now: datetime | None = None) -> dict[str, Any]:
         import sqlite3
         current = _now(now)
         with sqlite3.connect(self.database_path, timeout=10) as db:
@@ -332,9 +343,14 @@ class SpecialistWorkOrderStore:
                 raise WorkOrderValidationError("Work order not found.")
             if row['status'] != 'claimed' or row['claimed_by'] != worker_id:
                 raise WorkOrderValidationError("Only the active worker holding this claim may submit a result.")
+            if not isinstance(claim_token, str) or len(claim_token) < 32 or not isinstance(row["claim_token_hash"], str):
+                raise WorkOrderValidationError("A valid per-claim credential is required to submit a result.")
+            supplied_hash = hashlib.sha256(claim_token.encode("utf-8")).hexdigest()
+            if not hmac.compare_digest(supplied_hash, row["claim_token_hash"]):
+                raise WorkOrderValidationError("Per-claim credential is invalid or has been rotated.")
             if not row['lease_until'] or _timestamp(row['lease_until'], 'lease_until') <= current:
                 raise WorkOrderValidationError("Specialist work-order claim lease has expired.")
-            order = json.loads(row['order_json'])
+            order = _stored_object(row['order_json'], "work order")
             order['status'] = 'claimed'
             valid_order = validate_work_order(order, task=task, now=current)
             if (row['task_id'] != valid_order['task_id']
@@ -345,8 +361,10 @@ class SpecialistWorkOrderStore:
             if result.get('attempt') != row['attempts']:
                 raise WorkOrderValidationError("Specialist result attempt does not match the active claim generation.")
             status = result['status']
-            db.execute("UPDATE specialist_work_orders SET status=?, result_json=?, updated_at=? WHERE work_order_id=? AND status='claimed' AND claimed_by=?",
-                (status, json.dumps(validated, ensure_ascii=False, sort_keys=True), current.isoformat(), work_order_id, worker_id))
+            updated = db.execute("UPDATE specialist_work_orders SET status=?, result_json=?, claim_token_hash=NULL, claimed_by=NULL, lease_until=NULL, updated_at=? WHERE work_order_id=? AND status='claimed' AND claimed_by=? AND claim_token_hash=?",
+                (status, json.dumps(validated, ensure_ascii=False, sort_keys=True), current.isoformat(), work_order_id, worker_id, supplied_hash))
+            if updated.rowcount != 1:
+                raise WorkOrderValidationError("Specialist claim changed before the result could be committed.")
             db.commit()
         return {'work_order_id':work_order_id, 'status':status, 'result':validated}
 
@@ -371,7 +389,7 @@ class SpecialistWorkOrderStore:
                 attempts = int(row["attempts"])
                 if attempts < int(order["max_attempts"]):
                     db.execute(
-                        "UPDATE specialist_work_orders SET status='assigned', claimed_by=NULL, "
+                        "UPDATE specialist_work_orders SET status='assigned', claimed_by=NULL, claim_token_hash=NULL, "
                         "claimed_at=NULL, lease_until=NULL, updated_at=? WHERE work_order_id=? AND status='claimed'",
                         (current.isoformat(), row["work_order_id"]),
                     )
@@ -392,7 +410,7 @@ class SpecialistWorkOrderStore:
                 }
                 db.execute(
                     "UPDATE specialist_work_orders SET status='failed', result_json=?, "
-                    "claimed_by=NULL, lease_until=NULL, updated_at=? WHERE work_order_id=? AND status='claimed'",
+                    "claimed_by=NULL, claim_token_hash=NULL, lease_until=NULL, updated_at=? WHERE work_order_id=? AND status='claimed'",
                     (json.dumps(failure, ensure_ascii=False, sort_keys=True), current.isoformat(), row["work_order_id"]),
                 )
                 exhausted += 1
