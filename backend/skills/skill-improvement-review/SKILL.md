@@ -14,3 +14,8 @@ keywords: [self-improving, learn, skill, improve, feedback, failure, review, reu
 6. Present the proposed diff for explicit user review. Do not write, activate, publish, or distribute the skill until the user approves the change.
 7. After approval, validate frontmatter, size limits, relevance matching, and safety boundaries; run focused tests.
 8. Keep a rollback copy and report the exact skill version changed. If no reliable improvement is evident, make no proposal.
+
+9. Submit a proposal only through the authenticated account skill-proposal API. Include concise evidence, expected benefit, regression risk, and a focused test plan; never copy raw secrets or private trace data into the proposal.
+10. The proposal remains inert until the same account owner explicitly approves it. Rejection must leave the active skill library unchanged.
+11. Approval installs an account-isolated instruction-only overlay after parser, safety-pattern, baseline-integrity, loader, and relevance smoke checks. Never modify shared bundled skills.
+12. Report the proposal ID and exact review state. Approval activates guidance only; it does not grant tools, permissions, or execution authority.
