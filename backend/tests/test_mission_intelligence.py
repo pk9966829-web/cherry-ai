@@ -62,3 +62,41 @@ def test_invalid_task_or_step_state_is_rejected():
         except ValueError:
             continue
         raise AssertionError("Invalid mission input was accepted")
+
+
+def test_paused_checkpoint_never_recommends_execution():
+    snapshot = build_mission_snapshot(task={
+        **task("paused", [step("next", "ready")]),
+        "checkpoint_step_id": "checkpoint",
+    })
+    assert snapshot["next_action"] == "owner_checkpoint_confirmation"
+    assert snapshot["ready_step_ids"] == []
+
+
+def test_scheduled_mission_does_not_expose_runnable_steps():
+    snapshot = build_mission_snapshot(task={
+        **task("scheduled", [step("first", "ready")]),
+        "scheduled_at": "2099-01-01T00:00:00+00:00",
+    })
+    assert snapshot["next_action"] == "wait_until_scheduled"
+    assert snapshot["ready_step_ids"] == []
+
+
+def test_ready_steps_require_satisfied_dependencies_and_active_task():
+    snapshot = build_mission_snapshot(task={
+        **task("running", [
+            {**step("a", "ready"), "dependencies_satisfied": True, "depends_on": []},
+            {**step("b", "ready"), "dependencies_satisfied": False, "depends_on": ["a"], "blocked_by": ["a"]},
+            {**step("c", "pending"), "dependencies_satisfied": True, "depends_on": ["a"]},
+        ]),
+    })
+    assert snapshot["ready_step_ids"] == ["a", "c"]
+
+
+def test_verified_progress_is_distinct_from_state_progress():
+    snapshot = build_mission_snapshot(task=task("running", [
+        step("a", "completed", {"execution_success": True}),
+        step("b", "completed", {"execution_success": False}),
+    ]))
+    assert snapshot["progress"]["percent"] == 100
+    assert snapshot["progress"]["verified_percent"] == 50
