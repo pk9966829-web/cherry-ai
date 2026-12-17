@@ -394,3 +394,44 @@ def test_android_adb_probe_timeout_and_process_start_errors(monkeypatch):
         raise OSError("cannot start")
     monkeypatch.setattr(android_adb_probe.subprocess, "run", cannot_start)
     assert android_adb_probe.probe_adb()["failure_code"] == "PROCESS_START_ERROR"
+
+def test_evidence_rejects_boolean_schema_version():
+    import pytest
+    from scripts.selftest_evidence import validate_report
+
+    report = {
+        "schema_version": True, "run_id": "r-bool", "product": "CHERRY AI",
+        "status": "PASS", "steps": [{"name": "check", "status": "PASS"}],
+    }
+    with pytest.raises(ValueError, match="schema"):
+        validate_report(report)
+
+
+def test_evidence_rejects_unhashable_status_and_failure_code():
+    import pytest
+    from scripts.selftest_evidence import validate_report
+
+    base = {
+        "schema_version": 2, "run_id": "r-invalid", "product": "CHERRY AI",
+        "status": "PASS", "steps": [{"name": "check", "status": "PASS"}],
+    }
+    with pytest.raises(ValueError, match="status"):
+        validate_report({**base, "status": []})
+    with pytest.raises(ValueError, match="failure_code"):
+        validate_report({
+            **base,
+            "steps": [{"name": "check", "status": "FAIL", "failure_code": []}],
+        })
+
+
+def test_evidence_rejects_non_object_report_and_step():
+    import pytest
+    from scripts.selftest_evidence import validate_report
+
+    with pytest.raises(ValueError, match="object"):
+        validate_report([])
+    with pytest.raises(ValueError, match="object"):
+        validate_report({
+            "schema_version": 2, "run_id": "r-step", "product": "CHERRY AI",
+            "status": "PASS", "steps": [[]],
+        })
