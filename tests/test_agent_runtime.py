@@ -139,8 +139,12 @@ def test_stale_execution_claim_can_be_recovered_after_worker_crash(tmp_path):
             ("2000-01-01T00:00:00+00:00", task["task_id"], "search"),
         )
 
-    available = agent.get_task(task["task_id"])["steps"][0]
+    available_task = agent.get_task(task["task_id"])
+    available = available_task["steps"][0]
     assert agent.is_claim_stale(available)
+    assert agent.can_recover_stale_claim(available)
+    assert available_task["recovery"]["status"] == "safe_retry_available"
+    assert available_task["recovery"]["safe_retry_step_ids"] == ["search"]
     recovered = agent.claim_next_step(task["task_id"], "phone-1", "android", {"device.volume.set"})
     assert recovered["state"] == "running"
     assert recovered["claimed_by"] == "phone-1"
@@ -168,6 +172,10 @@ def test_stale_non_idempotent_action_is_not_replayed_after_worker_crash(tmp_path
             ("2000-01-01T00:00:00+00:00", task["task_id"], "alarm"),
         )
 
+    before_recovery = agent.get_task(task["task_id"])
+    assert before_recovery["recovery"]["status"] == "owner_verification_required"
+    assert before_recovery["recovery"]["safe_retry_step_ids"] == []
+    assert not agent.can_recover_stale_claim(before_recovery["steps"][0])
     assert agent.claim_next_step(task["task_id"], "phone-1", "android", {"device.alarm.create"}) is None
     recovered = agent.get_task(task["task_id"])
     assert recovered["state"] == "failed"
