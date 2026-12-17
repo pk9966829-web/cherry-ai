@@ -84,3 +84,12 @@ def test_invalid_inputs_rejected():
         pass
     else:
         raise AssertionError("Invalid mission input accepted")
+
+
+def test_future_schedule_waits_even_when_task_state_is_running():
+    snapshot = mission(ready=["step-a"])
+    snapshot["scheduled_wait"] = True
+    result = build_parent_mission_decision(mission=snapshot)
+    assert result["status"] == "scheduled"
+    assert result["recommended_action"] == "wait_until_scheduled"
+    assert result["ready_step_ids"] == []
