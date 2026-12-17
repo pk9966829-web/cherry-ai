@@ -22,6 +22,7 @@ from task_decomposition import DecompositionValidationError, decompose_goal_plan
 from autonomous_task_intelligence import assess_plan
 from agent_skills import relevant_skill_instructions, select_specialist_profiles
 from model_routing import order_providers_for_task
+from memory_retrieval import select_relevant_memories
 
 BACKEND_DIR = Path(__file__).resolve().parent
 MEMORY_DB = Path(os.getenv("VOSI_COMPANION_DB_PATH", str(BACKEND_DIR / "vosi_companion.sqlite3")))
@@ -935,7 +936,8 @@ def answer_companion(
     """Generate a conversational answer, update safe memories, and optionally queue a validated plan."""
     initialize_companion_memory()
     memory_enabled = bool(user_id and get_memory_settings(user_id).get("enabled"))
-    memories = get_companion_memories(user_id=user_id) if memory_enabled else []
+    stored_memories = get_companion_memories(user_id=user_id) if memory_enabled else []
+    memories = select_relevant_memories(stored_memories, message, limit=12)
     providers = _provider_candidates()
     providers, model_route_category, routed_provider = order_providers_for_task(message, providers)
     if not providers:
