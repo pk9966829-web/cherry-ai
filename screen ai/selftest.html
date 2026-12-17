@@ -66,6 +66,20 @@
     <label class="manual"><input type="checkbox"> Screen observation and approved UI actions work on the real device.</label>
     <label class="manual"><input type="checkbox"> Real provider credentials, quota and fallback are verified without exposing secrets.</label>
   </div><div class="notice">This checklist is local to this page and is not a test result or saved audit record. A checkbox is not evidence. Record device, build, steps and outcome in the test report before declaring a hardware test passed.</div></section>
+  <h2 class="section-title">Failure diagnosis reference</h2>
+  <p class="section-sub">Use the structured failure code in a local JSON evidence report to find the first safe diagnostic step. Codes never trigger automatic repairs.</p>
+  <section class="panel">
+    <div class="grid">
+      <article class="test-card"><h3>MISSING_EXECUTABLE</h3><p>A required tool is not installed or is not on PATH. Install the documented project dependency, then reopen the terminal.</p></article>
+      <article class="test-card"><h3>TIMEOUT</h3><p>The configured deadline was reached. Inspect the live console or CI log before changing timeouts.</p></article>
+      <article class="test-card"><h3>NONZERO_EXIT</h3><p>The test process ran and failed. Review the matching pytest, build or workflow output.</p></article>
+      <article class="test-card"><h3>PROCESS_START_ERROR</h3><p>The operating system could not start the process. Check executable availability, working directory and permissions.</p></article>
+      <article class="test-card"><h3>AUDIO_BACKEND_MISSING</h3><p>Optional audio dependencies are unavailable. Install sounddevice and numpy for hardware smoke tests.</p></article>
+      <article class="test-card"><h3>MICROPHONE_PERMISSION_OR_DEVICE</h3><p>Check operating-system microphone permission, selected device and whether another application owns it.</p></article>
+      <article class="test-card"><h3>LOW_INPUT_LEVEL</h3><p>The microphone sample was effectively silent. Check mute, input gain and selected microphone.</p></article>
+      <article class="test-card"><h3>MANUAL_CONFIRMATION_REQUIRED</h3><p>Software cannot prove physical speaker audibility. Confirm the synthetic test tone was heard in person.</p></article>
+    </div>
+  </section>
   <footer>CHERRY AI SelfTest · <a href="https://github.com/pk9966829-web/cherry-ai/pull/103" target="_blank" rel="noopener">SelfTest implementation PR #103</a> · <a href="https://github.com/pk9966829-web/cherry-ai/blob/feature/cherry-ai-selftest/testing/README.md" target="_blank" rel="noopener">Testing guide</a></footer>
 </main>
 <script>
