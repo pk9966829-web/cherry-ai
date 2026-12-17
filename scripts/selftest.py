@@ -221,6 +221,11 @@ PROFILES: dict[str, dict[str, Any]] = {
                 "tests/test_device_registry.py"],
             "cwd": ".",
             "timeout": 900,
+        }, {
+            "name": "desktop-agent-integration-contracts",
+            "command": [sys.executable, "-m", "pytest", "-q", "desktop/tests"],
+            "cwd": ".",
+            "timeout": 1200,
         }],
     },
     "e2e": {
