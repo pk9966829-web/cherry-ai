@@ -1,10 +1,33 @@
-from datetime import timedelta
 from types import SimpleNamespace
 
 from specialist_work_orders import SpecialistWorkOrderStore
 from specialist_worker import run_specialist_work_order
 
-from test_specialist_work_orders import NOW, make_order, parent_task
+from datetime import datetime, timedelta, timezone
+
+NOW = datetime(2026, 12, 17, 12, 0, tzinfo=timezone.utc)
+
+
+def parent_task():
+    return {
+        "task_id": "task-123", "owner_user_id": "account-abc",
+        "steps": [
+            {"capability": "device.volume.set", "target_platform": "desktop"},
+            {"capability": "device.app.launch", "target_platform": "desktop"},
+        ],
+    }
+
+
+def make_order(task, **overrides):
+    from specialist_work_orders import create_work_order
+    args = {
+        "specialist": "software_engineer",
+        "requested_capabilities": ["device.volume.set"],
+        "deliverables": ["implementation notes", "test report"],
+        "expires_at": (NOW + timedelta(minutes=10)).isoformat(), "now": NOW,
+    }
+    args.update(overrides)
+    return create_work_order(task, **args)
 
 
 class FakeClient:
@@ -16,9 +39,9 @@ class FakeClient:
         ))
 
 
-def test_worker_claims_generates_validated_result_and_persists(tmp_path, parent_task):
+def test_worker_claims_generates_validated_result_and_persists(tmp_path):
     import json
-    task = parent_task
+    task = parent_task()
     task = {**task, "goal": "Set desktop volume to 25"}
     order = make_order(task, max_attempts=2)
     store = SpecialistWorkOrderStore(str(tmp_path / "agent.sqlite3"))
@@ -39,20 +62,18 @@ def test_worker_claims_generates_validated_result_and_persists(tmp_path, parent_
     assert store.list_for_task(task["task_id"], account_id=task["owner_user_id"])[0]["status"] == "completed"
 
 
-def test_worker_persists_provider_failure_without_leaking_exception(tmp_path, parent_task):
-    task = parent_task
+def test_worker_persists_provider_failure_without_leaking_exception(tmp_path):
+    task = parent_task()
     order = make_order(task, max_attempts=2)
     store = SpecialistWorkOrderStore(str(tmp_path / "agent.sqlite3"))
     store.assign(order, task=task, now=NOW)
 
     class BrokenClient:
-        class Chat:
-            class Completions:
-                @staticmethod
-                def create(**kwargs):
-                    raise RuntimeError("provider secret-bearing error")
-            completions = Completions()
-        chat = Chat()
+        def __init__(self):
+            self.chat = SimpleNamespace(completions=SimpleNamespace(create=self.fail))
+        @staticmethod
+        def fail(**kwargs):
+            raise RuntimeError("provider secret-bearing error")
 
     result = run_specialist_work_order(
         store=store, task=task, work_order=order, worker_id="worker-one",
@@ -63,9 +84,9 @@ def test_worker_persists_provider_failure_without_leaking_exception(tmp_path, pa
     assert result["deliverables"] == {}
 
 
-def test_worker_rejects_undeclared_proposal_and_records_failure(tmp_path, parent_task):
+def test_worker_rejects_undeclared_proposal_and_records_failure(tmp_path):
     import json
-    task = parent_task
+    task = parent_task()
     order = make_order(task, max_attempts=2)
     store = SpecialistWorkOrderStore(str(tmp_path / "agent.sqlite3"))
     store.assign(order, task=task, now=NOW)
