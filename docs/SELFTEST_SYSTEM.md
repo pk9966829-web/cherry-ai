@@ -1,0 +1,57 @@
+# CHERRY AI SelfTest System
+
+## Purpose
+
+This repository-level quality system validates CHERRY AI across its backend, browser frontend, desktop executor, Android companion and integration contracts. It is deliberately separate from production task execution: test runs must not use production accounts, production credentials or real user data.
+
+## Automated checks
+
+The `.github/workflows/cherry-ai-selftest.yml` workflow runs on pull requests to `main` and `integration/open-source-agent-upgrades`, pushes to the integration and SelfTest branches, and manual workflow dispatch.
+
+| Area | Automated coverage | What it proves |
+|---|---|---|
+| Backend/API | Root, backend and desktop Python pytest suites | Unit and integration contracts, API behavior, account isolation, task lifecycle, model routing, connectors and voice transcript pipeline |
+| Python source | compileall | Python modules compile |
+| Frontend | npm ci + npm run build | TypeScript typecheck and production Vite build |
+| Android | Gradle unit tests + debug APK | Android source compiles and local JVM tests pass |
+| Android UI | Connected instrumentation tests on API 35 emulator | Instrumented Android UI tests execute in an emulator |
+| Windows desktop | Windows pytest suite + Tauri cargo check | Desktop Python behavior and Rust/Tauri compile check on Windows |
+| Repository hygiene | JSON parsing, inline JS syntax and git diff check | Selected manifests and inline scripts are syntactically valid |
+
+## Test classifications
+
+Every future SelfTest result must use one of these statuses:
+
+- **PASS**: the exact test executed and all assertions passed.
+- **FAIL**: the test executed and one or more assertions failed.
+- **BLOCKED**: a required service, device, permission, credential or environment was unavailable.
+- **NOT RUN**: no execution evidence exists.
+- **MANUAL REQUIRED**: the test needs a physical device, human observation or hardware unavailable in CI.
+
+Never translate BLOCKED, NOT RUN or MANUAL REQUIRED into PASS.
+
+## Voice and multimodal testing boundary
+
+CI currently verifies the backend voice transcript contract and related account-scoped behavior. It does not prove microphone capture, acoustic speech recognition quality, speaker output, latency, interruption handling or audio quality on a physical machine. Those require a dedicated local hardware test harness and explicit microphone/speaker permission.
+
+## Physical device testing boundary
+
+Android emulator tests do not prove pairing and behavior on the owner's actual phone, OEM background restrictions, Bluetooth/audio routing, cellular calling, camera/microphone hardware or Windows-to-phone LAN connectivity. Keep these as explicit manual/device-lab tests until a controlled device runner is configured.
+
+## Safety requirements
+
+- Use synthetic test accounts and disposable test data.
+- Do not store provider keys, OAuth tokens, phone numbers or recordings in test artifacts.
+- Do not run destructive computer actions against the developer's daily-use desktop.
+- Do not allow the test dashboard to accept arbitrary shell commands.
+- Keep test execution allowlisted and isolated.
+- Do not automatically merge code repaired by an AI agent.
+- Preserve the CHERRY AI name, existing UI, branding and Android application ID.
+
+## Next implementation stages
+
+1. Add a machine-readable capability inventory mapping features to automated, integration, emulator and manual tests.
+2. Add a local test runner with named, allowlisted test profiles and structured result artifacts.
+3. Add voice hardware tests with opt-in microphone capture and synthetic audio fixtures.
+4. Add a SelfTest dashboard that displays CI/local results and evidence without changing the existing product shell.
+5. Add failure triage and AI-assisted repair in a separate branch, followed by mandatory regression tests and human review.
