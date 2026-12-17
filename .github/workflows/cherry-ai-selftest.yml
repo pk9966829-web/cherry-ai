@@ -45,6 +45,18 @@ jobs:
           PYTHONPATH: backend:desktop
         run: |
           python -m pytest -q tests backend/tests desktop/tests
+      - name: Run cross-component SelfTest integration profile
+        env:
+          PYTHONPATH: backend:desktop
+        run: |
+          python scripts/selftest.py --profile integration --report artifacts/selftest/integration.json
+      - name: Upload integration evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cherry-ai-selftest-integration-evidence
+          path: artifacts/selftest/integration.json
+          if-no-files-found: ignore
 
   frontend-build:
     name: Frontend typecheck and production build
