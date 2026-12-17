@@ -1,3 +1,6 @@
+import pytest
+from fastapi import HTTPException
+
 import agent_api
 
 
@@ -39,6 +42,8 @@ def test_skill_proposal_api_requires_linked_account_and_owner_review(monkeypatch
         agent_api, "_authorize_device",
         lambda _authorization: {"device_id": "paired-2", "user_id": "account-2"},
     )
-    assert agent_api.get_agent_skill_proposal(
-        proposal_id, authorization="Bearer other-device",
-    )["proposal"] is None if False else True
+    with pytest.raises(HTTPException) as exc:
+        agent_api.get_agent_skill_proposal(
+            proposal_id, authorization="Bearer other-device",
+        )
+    assert exc.value.status_code == 404
