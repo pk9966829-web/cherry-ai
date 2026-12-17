@@ -84,3 +84,27 @@ py -3.12 scripts/selftest.py --profile backend --report artifacts/selftest/backe
 ```
 
 Evidence deliberately excludes the process environment, credentials, raw stdout/stderr, recordings and user data. A failed command points to the live console or CI logs rather than copying potentially sensitive output into a report. Keep `artifacts/selftest/` local and do not commit raw run artifacts.
+
+
+## Opt-in voice hardware smoke tests
+
+Install the optional audio backend:
+
+```powershell
+py -3.12 -m pip install sounddevice numpy
+py -3.12 scripts/voice_hardware_selftest.py --list-devices
+```
+
+Microphone capture is never automatic. Ask the device owner to grant OS microphone permission, then run:
+
+```powershell
+py -3.12 scripts/voice_hardware_selftest.py --allow-microphone --seconds 2
+```
+
+The sample is held in memory only; the script stores no recording and prints only an RMS level. A quiet/zero sample fails and may indicate muted input, wrong device or missing permission. Speaker test:
+
+```powershell
+py -3.12 scripts/voice_hardware_selftest.py --allow-speaker --seconds 2
+```
+
+This plays a low-amplitude synthetic 440 Hz tone. The result remains `MANUAL REQUIRED` until a person confirms audibility. Run on a safe volume setting. The utility does not initiate calls, upload audio, or change system audio settings.
