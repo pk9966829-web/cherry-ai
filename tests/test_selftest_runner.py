@@ -104,3 +104,36 @@ def test_environment_metadata_never_exposes_environment_variables(tmp_path, monk
     assert "CHERRY_TEST_SECRET" not in str(metadata)
     assert "must-not-appear" not in str(metadata)
     assert metadata["python_version"]
+
+
+def test_run_profile_emits_unique_versioned_evidence(monkeypatch):
+    from scripts import selftest
+    from scripts.selftest_evidence import SCHEMA_VERSION
+
+    monkeypatch.setattr(selftest, "run_step", lambda step, env: {
+        "name": step["name"], "status": "PASS", "exit_code": 0,
+        "duration_seconds": 0.01,
+    })
+    first = selftest.run_profile("backend")
+    second = selftest.run_profile("backend")
+    assert first["schema_version"] == SCHEMA_VERSION
+    assert first["status"] == "PASS"
+    assert first["run_id"] != second["run_id"]
+    assert first["environment"]["python_version"]
+
+
+def test_run_step_classifies_missing_executable_as_blocked(monkeypatch):
+    import subprocess
+    from scripts.selftest import run_step
+
+    def missing(*args, **kwargs):
+        raise FileNotFoundError("not installed")
+
+    monkeypatch.setattr(subprocess, "run", missing)
+    result = run_step({
+        "name": "missing-tool", "command": ["not-a-real-tool"],
+        "cwd": ".", "timeout": 1,
+    }, {})
+    assert result["status"] == "BLOCKED"
+    assert result["exit_code"] is None
+    assert "missing" in result["output_summary"].lower()
