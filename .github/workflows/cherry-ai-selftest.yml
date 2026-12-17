@@ -169,7 +169,7 @@ jobs:
               json.loads(manifest.read_text(encoding="utf-8"))
 
           html = Path("screen ai/index.html").read_text(encoding="utf-8")
-          scripts = re.findall(r"<script\b[^>]*>([\s\\S]*?)</script>", html, re.IGNORECASE)
+          scripts = re.findall(r"<script\b[^>]*>([\s\S]*?)</script>", html, re.IGNORECASE)
           with tempfile.TemporaryDirectory() as temp:
               for index, script in enumerate(scripts):
                   if not script.strip():
