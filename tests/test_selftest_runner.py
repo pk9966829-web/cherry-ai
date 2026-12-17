@@ -435,3 +435,44 @@ def test_evidence_rejects_non_object_report_and_step():
             "schema_version": 2, "run_id": "r-step", "product": "CHERRY AI",
             "status": "PASS", "steps": [[]],
         })
+
+def test_evidence_rejects_empty_steps_and_inconsistent_pass(tmp_path):
+    import pytest
+    from scripts.selftest_evidence import validate_report
+
+    base = {
+        "schema_version": 2, "run_id": "r-inconsistent", "product": "CHERRY AI",
+        "profile": "backend", "status": "PASS",
+        "steps": [{"name": "unit-tests", "status": "PASS"}],
+    }
+    with pytest.raises(ValueError, match="non-empty"):
+        validate_report({**base, "steps": []})
+    with pytest.raises(ValueError, match="every evidence step"):
+        validate_report({
+            **base,
+            "steps": [
+                {"name": "unit-tests", "status": "PASS"},
+                {"name": "desktop-tests", "status": "BLOCKED"},
+            ],
+        })
+
+
+def test_evidence_rejects_duplicate_step_names_and_false_fail_status():
+    import pytest
+    from scripts.selftest_evidence import validate_report
+
+    base = {
+        "schema_version": 2, "run_id": "r-duplicate", "product": "CHERRY AI",
+        "profile": "backend", "status": "PASS",
+        "steps": [
+            {"name": "unit-tests", "status": "PASS"},
+            {"name": "unit-tests", "status": "PASS"},
+        ],
+    }
+    with pytest.raises(ValueError, match="unique"):
+        validate_report(base)
+    with pytest.raises(ValueError, match="failed evidence step"):
+        validate_report({
+            **base, "status": "FAIL",
+            "steps": [{"name": "unit-tests", "status": "PASS"}],
+        })
