@@ -50,22 +50,40 @@ def validate_report(report: dict[str, Any]) -> None:
         raise ValueError("Evidence product must be CHERRY AI")
     if not isinstance(report.get("status"), str) or report["status"] not in VALID_STATUSES:
         raise ValueError("Invalid SelfTest status")
-    if not isinstance(report.get("run_id"), str) or not report["run_id"]:
+    if not isinstance(report.get("run_id"), str) or not report["run_id"].strip():
         raise ValueError("Evidence run_id is required")
-    if not isinstance(report.get("steps"), list):
-        raise ValueError("Evidence steps must be a list")
+    if not isinstance(report.get("profile"), str) or not report["profile"].strip():
+        raise ValueError("Evidence profile is required")
+    if not isinstance(report.get("steps"), list) or not report["steps"]:
+        raise ValueError("Evidence steps must be a non-empty list")
+    step_names: set[str] = set()
     for step in report["steps"]:
         if not isinstance(step, dict):
             raise ValueError("Every evidence step must be an object")
         if not isinstance(step.get("status"), str) or step["status"] not in VALID_STATUSES:
             raise ValueError("Every evidence step must have a valid status")
-        if not isinstance(step.get("name"), str) or not step["name"]:
+        if not isinstance(step.get("name"), str) or not step["name"].strip():
             raise ValueError("Every evidence step must have a name")
+        if step["name"] in step_names:
+            raise ValueError("Evidence step names must be unique")
+        step_names.add(step["name"])
         failure_code = step.get("failure_code")
         if failure_code is not None and (
             not isinstance(failure_code, str) or failure_code not in VALID_FAILURE_CODES
         ):
             raise ValueError("Every evidence failure_code must be recognized")
+
+    step_statuses = {step["status"] for step in report["steps"]}
+    if report["status"] == "PASS" and step_statuses != {"PASS"}:
+        raise ValueError("A PASS report requires every evidence step to PASS")
+    if report["status"] == "FAIL" and "FAIL" not in step_statuses:
+        raise ValueError("A FAIL report requires at least one failed evidence step")
+    if report["status"] == "BLOCKED" and "BLOCKED" not in step_statuses:
+        raise ValueError("A BLOCKED report requires at least one blocked evidence step")
+    if report["status"] == "MANUAL REQUIRED" and "MANUAL REQUIRED" not in step_statuses:
+        raise ValueError("A MANUAL REQUIRED report needs a manual evidence step")
+    if report["status"] == "NOT RUN" and step_statuses != {"NOT RUN"}:
+        raise ValueError("A NOT RUN report may contain only NOT RUN evidence steps")
 
 def write_report_atomic(report: dict[str, Any], destination: Path) -> Path:
     """Validate then atomically replace a local JSON report."""
