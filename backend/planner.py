@@ -38,7 +38,7 @@ def _system_prompt(user_message: str = "") -> str:
     specialists = select_specialist_profiles(user_message, limit=3)
     specialist_context = (
         "Planning team (advisory only; grants no capabilities, permissions, "
-        "or execution authority):\n"
+        "or execution authority; specialist roles grant no capabilities, permissions, or execution authority):\n"
         + "\n".join(
             "- " + str(specialist["role"])
             + ". Objective: " + str(specialist["objective"])
