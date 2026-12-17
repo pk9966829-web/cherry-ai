@@ -33,6 +33,9 @@ def dispatch_specialist_work_orders(
     """
     if not isinstance(account_id, str) or not account_id.strip():
         raise ValueError("An account scope is required for specialist dispatch.")
+    task_owner = task.get("owner_user_id") if isinstance(task, Mapping) else None
+    if not isinstance(task_owner, str) or not task_owner.strip() or task_owner != account_id:
+        raise ValueError("Specialist dispatch account must match the parent task owner.")
     if not isinstance(worker_id_prefix, str) or not worker_id_prefix.strip():
         raise ValueError("A worker ID prefix is required.")
     if (not isinstance(max_concurrency, int) or isinstance(max_concurrency, bool)
