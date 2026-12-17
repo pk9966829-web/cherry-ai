@@ -1,0 +1,81 @@
+from datetime import timedelta
+from types import SimpleNamespace
+
+from specialist_work_orders import SpecialistWorkOrderStore
+from specialist_worker import run_specialist_work_order
+
+from test_specialist_work_orders import NOW, make_order, parent_task
+
+
+class FakeClient:
+    def __init__(self, content):
+        self.chat = SimpleNamespace(completions=SimpleNamespace(
+            create=lambda **kwargs: SimpleNamespace(choices=[
+                SimpleNamespace(message=SimpleNamespace(content=content))
+            ])
+        ))
+
+
+def test_worker_claims_generates_validated_result_and_persists(tmp_path, parent_task):
+    import json
+    task = parent_task
+    task = {**task, "goal": "Set desktop volume to 25"}
+    order = make_order(task, max_attempts=2)
+    store = SpecialistWorkOrderStore(str(tmp_path / "agent.sqlite3"))
+    store.assign(order, task=task, now=NOW)
+    payload = {
+        "status": "completed",
+        "summary": "Prepared a bounded implementation proposal.",
+        "deliverables": {"implementation notes": "Use the existing desktop volume adapter.", "test report": "Tests were not run."},
+        "proposed_actions": [{"capability": "device.volume.set", "target_platform": "desktop", "arguments": {"volume": 25}}],
+    }
+    result = run_specialist_work_order(
+        store=store, task=task, work_order=order, worker_id="worker-one",
+        client=FakeClient(json.dumps(payload)), model="test-model", now=NOW,
+    )
+    assert result["status"] == "completed"
+    assert result["execution_authority"] == "none"
+    assert result["proposed_actions_untrusted"] is True
+    assert store.list_for_task(task["task_id"], account_id=task["owner_user_id"])[0]["status"] == "completed"
+
+
+def test_worker_persists_provider_failure_without_leaking_exception(tmp_path, parent_task):
+    task = parent_task
+    order = make_order(task, max_attempts=2)
+    store = SpecialistWorkOrderStore(str(tmp_path / "agent.sqlite3"))
+    store.assign(order, task=task, now=NOW)
+
+    class BrokenClient:
+        class Chat:
+            class Completions:
+                @staticmethod
+                def create(**kwargs):
+                    raise RuntimeError("provider secret-bearing error")
+            completions = Completions()
+        chat = Chat()
+
+    result = run_specialist_work_order(
+        store=store, task=task, work_order=order, worker_id="worker-one",
+        client=BrokenClient(), model="test-model", now=NOW,
+    )
+    assert result["status"] == "failed"
+    assert "provider secret" not in result["summary"]
+    assert result["deliverables"] == {}
+
+
+def test_worker_rejects_undeclared_proposal_and_records_failure(tmp_path, parent_task):
+    import json
+    task = parent_task
+    order = make_order(task, max_attempts=2)
+    store = SpecialistWorkOrderStore(str(tmp_path / "agent.sqlite3"))
+    store.assign(order, task=task, now=NOW)
+    payload = {
+        "status": "completed", "summary": "Done",
+        "deliverables": {"unexpected": "not permitted"}, "proposed_actions": [],
+    }
+    result = run_specialist_work_order(
+        store=store, task=task, work_order=order, worker_id="worker-one",
+        client=FakeClient(json.dumps(payload)), model="test-model", now=NOW,
+    )
+    assert result["status"] == "failed"
+    assert result["deliverables"] == {}
