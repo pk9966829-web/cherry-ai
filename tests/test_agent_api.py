@@ -1555,6 +1555,34 @@ def test_specialist_expired_order_is_terminalized_instead_of_requeued(tmp_path):
     assert claim["claim_token"]
 
 
+def test_specialist_claim_with_missing_lease_metadata_fails_closed(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    from agent_runtime import CAPABILITIES
+    from specialist_work_orders import SpecialistWorkOrderStore, WorkOrderValidationError, create_work_order
+
+    now = datetime.now(timezone.utc)
+    platform = sorted(CAPABILITIES["device.volume.set"]["platforms"])[0]
+    task = {
+        "task_id": "missing-lease-task",
+        "owner_user_id": "missing-lease-owner",
+        "steps": [{"step_id": "step-1", "capability": "device.volume.set", "target_platform": platform}],
+    }
+    order = create_work_order(
+        task, specialist="device_operator",
+        requested_capabilities=["device.volume.set"], deliverables=["summary"],
+        expires_at=(now + timedelta(minutes=5)).isoformat(), max_attempts=2, now=now,
+    )
+    store = SpecialistWorkOrderStore(str(tmp_path / "missing-lease.sqlite3"))
+    store.assign(order, task=task, now=now)
+    store.claim(order["work_order_id"], specialist="device_operator", worker_id="lease-worker", task=task, now=now)
+    with sqlite3.connect(store.database_path) as db:
+        db.execute("UPDATE specialist_work_orders SET lease_until=NULL WHERE work_order_id=?", (order["work_order_id"],))
+    with pytest.raises(WorkOrderValidationError, match="requires integrity review"):
+        store.recover_expired_claims(task["task_id"], account_id=task["owner_user_id"], now=now + timedelta(minutes=1))
+    with pytest.raises(WorkOrderValidationError, match="requires integrity review"):
+        store.list_for_task(task["task_id"], account_id=task["owner_user_id"])
+
+
 def test_specialist_worker_end_to_end_claims_generates_and_persists_result(tmp_path):
     from datetime import datetime, timedelta, timezone
     from types import SimpleNamespace
