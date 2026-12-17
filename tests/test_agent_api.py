@@ -1,4 +1,5 @@
 import sqlite3
+import pytest
 import sys
 import time
 import uuid
