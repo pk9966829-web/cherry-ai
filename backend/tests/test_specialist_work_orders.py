@@ -390,3 +390,23 @@ def test_unconfigured_specialist_worker_role_is_disabled(monkeypatch):
     with pytest.raises(HTTPException) as error:
         agent_api._authorize_specialist("writer", "Bearer any-token")
     assert error.value.status_code == 503
+
+
+def test_durable_queue_rejects_stale_result_from_prior_claim_generation(parent_task, tmp_path):
+    from specialist_work_orders import SpecialistWorkOrderStore
+
+    store = SpecialistWorkOrderStore(str(tmp_path / "agent.sqlite3"))
+    order = make_order(parent_task, max_attempts=2)
+    store.assign(order, task=parent_task, now=NOW)
+    store.claim(order["work_order_id"], specialist="software_engineer", worker_id="same-worker", task=parent_task, lease_seconds=30, now=NOW)
+    store.claim(
+        order["work_order_id"], specialist="software_engineer",
+        worker_id="same-worker", task=parent_task, lease_seconds=30,
+        now=NOW + timedelta(seconds=31),
+    )
+    with pytest.raises(WorkOrderValidationError, match="attempt does not match"):
+        store.submit_result(
+            order["work_order_id"], worker_id="same-worker",
+            result=valid_result(order), task=parent_task,
+            now=NOW + timedelta(seconds=32),
+        )
