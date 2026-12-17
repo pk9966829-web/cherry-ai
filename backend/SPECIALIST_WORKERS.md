@@ -1,0 +1,52 @@
+# CHERRY AI specialist work-order workers
+
+The specialist queue is a bounded delegation interface, not a second device executor.
+Work orders are persisted in the same SQLite database as the agent task ledger. Every
+assignment is bound to one existing account-owned parent task, one allow-listed role,
+a subset of the parent's capabilities, declared deliverables, a short expiry, and bounded
+attempt/step counts.
+
+## Enable a specialist role
+
+Set a different high-entropy secret for each worker role in the backend deployment:
+
+- `VOSI_SPECIALIST_TOKEN_RESEARCHER`
+- `VOSI_SPECIALIST_TOKEN_SOFTWARE_ENGINEER`
+- `VOSI_SPECIALIST_TOKEN_PRODUCTIVITY`
+- `VOSI_SPECIALIST_TOKEN_DEVICE_OPERATOR`
+- `VOSI_SPECIALIST_TOKEN_WRITER`
+
+A role without its secret configured is disabled (HTTP 503). Worker endpoints require
+the matching role token as a Bearer token; the general `VOSI_AGENT_TOKEN` is not accepted
+for worker claim/result operations. Never reuse a device token or the general API token.
+
+## API lifecycle
+
+1. A trusted CHERRY service creates a work order for an existing account-owned task:
+   `POST /agent/tasks/{task_id}/specialist-work-orders`.
+2. A worker claims its role's assignment:
+   `POST /agent/specialist-work-orders/{work_order_id}/claim`.
+   Claim leases are 30–300 seconds. Claims are serialized in SQLite; expired leases may
+   be reclaimed only within the order's attempt limit.
+3. The worker submits a schema-checked result:
+   `POST /agent/specialist-work-orders/{work_order_id}/result`.
+4. The trusted service can inspect assignments for the parent task:
+   `GET /agent/tasks/{task_id}/specialist-work-orders`.
+
+The assignment endpoint and task listing use the trusted service API token. Claim and
+result endpoints use the role-specific specialist token.
+
+## Security boundary
+
+- A worker cannot change the parent task/account binding or add capabilities/platforms.
+- A worker cannot submit for another worker's active lease or after lease expiry.
+- Result fields, deliverable names, sizes, attempt counts, and proposed actions are bounded.
+- Proposed actions are untrusted suggestions only. They are not executed by this queue.
+- Any real device/browser action must still be created and processed through the existing
+  task runtime, paired-device permissions, approval checks, executor validation, and
+  signed execution receipts.
+- This queue does not give a worker arbitrary shell, filesystem, browser, or connector access.
+
+The queue is an integration foundation. A production worker scheduler/agent process and
+human review of proposed actions remain separate work before describing delegation as
+fully autonomous.
