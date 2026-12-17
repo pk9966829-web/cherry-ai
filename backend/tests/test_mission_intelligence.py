@@ -90,7 +90,7 @@ def test_ready_steps_require_satisfied_dependencies_and_active_task():
             {**step("c", "pending"), "dependencies_satisfied": True, "depends_on": ["a"]},
         ]),
     })
-    assert snapshot["ready_step_ids"] == ["a", "c"]
+    assert snapshot["ready_step_ids"] == ["a"]
 
 
 def test_verified_progress_is_distinct_from_state_progress():
@@ -100,3 +100,43 @@ def test_verified_progress_is_distinct_from_state_progress():
     ]))
     assert snapshot["progress"]["percent"] == 100
     assert snapshot["progress"]["verified_percent"] == 50
+
+
+
+def test_readiness_does_not_trust_cached_dependency_flags():
+    snapshot = build_mission_snapshot(task=task("running", [
+        {**step("first", "ready"), "depends_on": []},
+        {**step("second", "ready"), "depends_on": ["first"], "dependencies_satisfied": True},
+    ]))
+    assert snapshot["ready_step_ids"] == ["first"]
+
+
+def test_dependency_is_ready_only_after_successful_execution_receipt():
+    snapshot = build_mission_snapshot(task=task("running", [
+        step("first", "completed", {"execution_success": True}),
+        {**step("second", "ready"), "depends_on": ["first"]},
+    ]))
+    assert snapshot["ready_step_ids"] == ["second"]
+
+
+def test_inconsistent_dependency_graph_is_rejected():
+    invalid_tasks = [
+        task("running", [
+            step("first", "ready"),
+            {**step("second", "ready"), "depends_on": ["missing"]},
+        ]),
+        task("running", [
+            step("first", "ready"),
+            {**step("second", "ready"), "depends_on": ["second"]},
+        ]),
+        task("running", [
+            step("same", "ready"),
+            step("same", "pending"),
+        ]),
+    ]
+    for invalid in invalid_tasks:
+        try:
+            build_mission_snapshot(task=invalid)
+        except ValueError:
+            continue
+        raise AssertionError("Inconsistent mission dependency data was accepted")
