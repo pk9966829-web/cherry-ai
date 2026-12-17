@@ -16,6 +16,8 @@ from receipt_security import ReceiptVerificationError, arguments_sha256, verify_
 from execution_limits import claim_slot
 from task_presentation import task_presentation
 from specialist_review import build_specialist_review
+from specialist_dispatcher import dispatch_specialist_work_orders
+from specialist_provider import configured_specialist_runner
 from specialist_work_orders import (
     SpecialistWorkOrderStore, WorkOrderValidationError, create_work_order,
 )
@@ -127,6 +129,10 @@ class TaskScheduleRequest(BaseModel):
     scheduled_at: str = Field(min_length=20, max_length=64)
 
 
+
+
+class SpecialistDispatchRequest(BaseModel):
+    max_concurrency: int = Field(default=3, ge=1, le=3)
 
 
 class SpecialistWorkOrderCreateRequest(BaseModel):
@@ -1064,6 +1070,42 @@ def list_specialist_work_orders(
     if not account_id:
         raise HTTPException(status_code=403, detail="Specialist delegation requires an account-owned task.")
     return {"success": True, "work_orders": specialist_work_orders.list_for_task(task_id, account_id=account_id)}
+
+
+@router.post("/tasks/{task_id}/specialist-dispatch")
+def dispatch_task_specialists(
+    task_id: str,
+    request: SpecialistDispatchRequest,
+    authorization: str | None = Header(default=None),
+):
+    """Dispatch assigned specialist work through configured server-side providers."""
+    _authorize(authorization)
+    task = _runtime_call(runtime.get_task, task_id)
+    account_id = task.get("owner_user_id")
+    if not account_id:
+        raise HTTPException(status_code=403, detail="Specialist delegation requires an account-owned task.")
+    if task.get("state") in {"completed", "failed", "cancelled"}:
+        raise HTTPException(status_code=409, detail="Terminal tasks cannot dispatch specialist work.")
+    try:
+        runner, provider_info = configured_specialist_runner(
+            store=specialist_work_orders, task=task,
+        )
+        result = dispatch_specialist_work_orders(
+            store=specialist_work_orders,
+            task=task,
+            account_id=account_id,
+            worker_runner=runner,
+            max_concurrency=request.max_concurrency,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail="Specialist model provider is unavailable or not configured.") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Specialist dispatch request is invalid.") from exc
+    return {
+        "success": True,
+        **result,
+        "provider": {key: value for key, value in provider_info.items() if key != "model"},
+    }
 
 
 @router.get("/tasks/{task_id}/specialist-review")
