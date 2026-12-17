@@ -42,7 +42,8 @@ def build_specialist_review(work_orders: Sequence[Mapping[str, Any]]) -> dict[st
                 raise ValueError("Stored specialist result is missing its safety boundary.")
             result_status = result.get("status")
             summary = result.get("summary")
-            if result_status not in {"completed", "blocked", "failed"} or not isinstance(summary, str):
+            if (result_status not in {"completed", "blocked", "failed"} or not isinstance(summary, str)
+                    or status != result_status):
                 raise ValueError("Stored specialist result status or summary is invalid.")
             outputs = result.get("deliverables", {})
             if not isinstance(outputs, Mapping):
