@@ -1241,3 +1241,66 @@ def test_specialist_order_rejects_duplicate_deliverables_case_insensitively():
         pass
     else:
         raise AssertionError("Duplicate deliverables must be rejected by the work-order validator.")
+
+
+def test_specialist_dispatch_rejects_account_different_from_parent_owner():
+    from specialist_dispatcher import dispatch_specialist_work_orders
+
+    class MustNotBeTouched:
+        def recover_expired_claims(self, *args, **kwargs):
+            raise AssertionError("Recovery must not run for a mismatched account.")
+
+        def list_for_task(self, *args, **kwargs):
+            raise AssertionError("Queue must not be read for a mismatched account.")
+
+    task = {"task_id": "owned-task", "owner_user_id": "account-owner"}
+    try:
+        dispatch_specialist_work_orders(
+            store=MustNotBeTouched(),
+            task=task,
+            account_id="different-account",
+            worker_runner=lambda **kwargs: None,
+        )
+    except ValueError as exc:
+        assert "must match the parent task owner" in str(exc)
+    else:
+        raise AssertionError("Dispatch must reject an account that does not own the task.")
+
+
+def test_specialist_claim_rejects_database_scope_mismatch(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    import pytest
+    from agent_runtime import CAPABILITIES
+    from specialist_work_orders import SpecialistWorkOrderStore, WorkOrderValidationError, create_work_order
+
+    platform = sorted(CAPABILITIES["device.volume.set"]["platforms"])[0]
+    task = {
+        "task_id": "scope-task",
+        "owner_user_id": "scope-owner",
+        "steps": [{
+            "step_id": "step-1",
+            "capability": "device.volume.set",
+            "target_platform": platform,
+        }],
+    }
+    order = create_work_order(
+        task,
+        specialist="device_operator",
+        requested_capabilities=["device.volume.set"],
+        deliverables=["summary"],
+        expires_at=(datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat(),
+    )
+    store = SpecialistWorkOrderStore(str(tmp_path / "specialists.sqlite3"))
+    store.assign(order, task=task)
+    with sqlite3.connect(store.database_path) as db:
+        db.execute(
+            "UPDATE specialist_work_orders SET account_id=? WHERE work_order_id=?",
+            ("different-owner", order["work_order_id"]),
+        )
+    with pytest.raises(WorkOrderValidationError, match="Stored work-order scope"):
+        store.claim(
+            order["work_order_id"],
+            specialist="device_operator",
+            worker_id="scope-worker",
+            task=task,
+        )
