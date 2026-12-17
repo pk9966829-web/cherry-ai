@@ -41,6 +41,20 @@ def _authorize(authorization: str | None) -> None:
         raise HTTPException(status_code=401, detail="Invalid VOSI agent token.")
 
 
+def _authorize_specialist(specialist: str, authorization: str | None) -> None:
+    """Require a distinct secret for each specialist role; the general API token is insufficient."""
+    if not isinstance(specialist, str) or specialist not in {
+        "researcher", "software_engineer", "productivity", "device_operator", "writer"
+    }:
+        raise HTTPException(status_code=403, detail="Specialist role is not allow-listed.")
+    expected = os.getenv("VOSI_SPECIALIST_TOKEN_" + specialist.upper(), "").strip()
+    if not expected:
+        raise HTTPException(status_code=503, detail="This specialist worker is disabled until its role token is configured.")
+    supplied = _bearer(authorization)
+    if not supplied or not hmac.compare_digest(supplied, expected):
+        raise HTTPException(status_code=401, detail="Invalid specialist worker token.")
+
+
 def _authorize_device(authorization: str | None) -> dict[str, Any]:
     try:
         return devices.authenticate(_bearer(authorization))
@@ -1057,9 +1071,9 @@ def claim_specialist_work_order(
     request: SpecialistWorkOrderClaimRequest,
     authorization: str | None = Header(default=None),
 ):
-    _authorize(authorization)
+    order = specialist_work_orders.get_order(work_order_id)
+    _authorize_specialist(order["specialist"], authorization)
     try:
-        order = specialist_work_orders.get_order(work_order_id)
         task = _runtime_call(runtime.get_task, order["task_id"])
         claimed = specialist_work_orders.claim(
             work_order_id,
@@ -1079,9 +1093,9 @@ def submit_specialist_work_order_result(
     request: SpecialistWorkOrderResultRequest,
     authorization: str | None = Header(default=None),
 ):
-    _authorize(authorization)
+    order = specialist_work_orders.get_order(work_order_id)
+    _authorize_specialist(order["specialist"], authorization)
     try:
-        order = specialist_work_orders.get_order(work_order_id)
         task = _runtime_call(runtime.get_task, order["task_id"])
         submitted = specialist_work_orders.submit_result(
             work_order_id,
