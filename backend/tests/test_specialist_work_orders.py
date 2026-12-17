@@ -366,3 +366,27 @@ def test_specialist_api_refuses_accountless_parent_task(monkeypatch):
     with pytest.raises(HTTPException) as error:
         agent_api.create_specialist_work_order("legacy-task", request, authorization="Bearer service-token")
     assert error.value.status_code == 403
+
+
+def test_specialist_worker_auth_uses_role_specific_secret(monkeypatch):
+    import agent_api
+    from fastapi import HTTPException
+
+    monkeypatch.setenv("VOSI_SPECIALIST_TOKEN_RESEARCHER", "researcher-secret")
+    agent_api._authorize_specialist("researcher", "Bearer researcher-secret")
+    with pytest.raises(HTTPException) as error:
+        agent_api._authorize_specialist("researcher", "Bearer general-agent-secret")
+    assert error.value.status_code == 401
+    with pytest.raises(HTTPException) as error:
+        agent_api._authorize_specialist("root_operator", "Bearer researcher-secret")
+    assert error.value.status_code == 403
+
+
+def test_unconfigured_specialist_worker_role_is_disabled(monkeypatch):
+    import agent_api
+    from fastapi import HTTPException
+
+    monkeypatch.delenv("VOSI_SPECIALIST_TOKEN_WRITER", raising=False)
+    with pytest.raises(HTTPException) as error:
+        agent_api._authorize_specialist("writer", "Bearer any-token")
+    assert error.value.status_code == 503
