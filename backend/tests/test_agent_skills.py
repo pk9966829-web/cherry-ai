@@ -56,7 +56,7 @@ def test_discovery_custom_skills_override_bundled(monkeypatch, tmp_path):
     custom = tmp_path / "custom"
     _write_skill(bundled, "research", "---\nname: research\ndescription: Bundled research\n---\nBundled")
     _write_skill(custom, "research", "---\nname: research\ndescription: Custom research\n---\nCustom")
-    monkeypatch.setattr(agent_skills, "_skill_roots", lambda: [bundled, custom])
+    monkeypatch.setattr(agent_skills, "_skill_roots", lambda user_id=None: [bundled, custom])
     result = discover_skills()
     assert result["research"].description == "Custom research"
     assert result["research"].instructions == "Custom"
@@ -73,7 +73,7 @@ def test_only_relevant_skill_instructions_are_injected(monkeypatch, tmp_path):
         tmp_path, "meal-planning",
         "---\nname: meal-planning\ndescription: Plan meals and grocery lists\n---\nAvoid allergens.",
     )
-    monkeypatch.setattr(agent_skills, "_skill_roots", lambda: [tmp_path])
+    monkeypatch.setattr(agent_skills, "_skill_roots", lambda user_id=None: [tmp_path])
     prompt = relevant_skill_instructions("Research web sources and cite the findings")
     assert "Cite primary sources" in prompt
     assert "Avoid allergens" not in prompt
