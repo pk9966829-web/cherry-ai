@@ -150,7 +150,7 @@ def validate_work_order(
         raise WorkOrderValidationError("Work order fields do not match the supported schema.")
     if order["schema_version"] != 1 or order["execution_policy"] != "propose-through-agent-runtime-only":
         raise WorkOrderValidationError("Work order schema or execution policy is unsupported.")
-    if order["status"] != "assigned":
+    if order["status"] not in {"assigned", "claimed"}:
         raise WorkOrderValidationError("Work order is not available for execution.")
     if not isinstance(order["work_order_id"], str) or not re.fullmatch(r"[a-f0-9]{32}", order["work_order_id"]):
         raise WorkOrderValidationError("Work order ID is invalid.")
@@ -239,3 +239,94 @@ def validate_work_result(
         "execution_authority": "none",
         "requires_parent_runtime_revalidation": True,
     }
+
+class SpecialistWorkOrderStore:
+    """Durable assignment queue sharing the agent runtime SQLite database."""
+
+    def __init__(self, database_path: str):
+        import sqlite3
+        from pathlib import Path
+        self.database_path = str(database_path)
+        Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(self.database_path) as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS specialist_work_orders (
+                work_order_id TEXT PRIMARY KEY, task_id TEXT NOT NULL, account_id TEXT NOT NULL,
+                specialist TEXT NOT NULL, status TEXT NOT NULL, order_json TEXT NOT NULL,
+                result_json TEXT, claimed_by TEXT, claimed_at TEXT, lease_until TEXT,
+                attempts INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+            )""")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_specialist_orders_task ON specialist_work_orders(account_id, task_id, created_at)")
+
+    def assign(self, order: Mapping[str, Any], *, task: Mapping[str, Any], now: datetime | None = None) -> dict[str, Any]:
+        import sqlite3
+        valid = validate_work_order(order, task=task, now=now)
+        current = _now(now).isoformat()
+        with sqlite3.connect(self.database_path) as db:
+            try:
+                db.execute("INSERT INTO specialist_work_orders (work_order_id, task_id, account_id, specialist, status, order_json, created_at, updated_at) VALUES (?, ?, ?, ?, 'assigned', ?, ?, ?)",
+                    (valid['work_order_id'], valid['task_id'], valid['account_id'], valid['specialist'], json.dumps(valid, ensure_ascii=False, sort_keys=True), current, current))
+            except sqlite3.IntegrityError as exc:
+                raise WorkOrderValidationError("Work order has already been assigned.") from exc
+        return {**valid, 'status': 'assigned'}
+
+    def claim(self, work_order_id: str, *, specialist: str, worker_id: str, task: Mapping[str, Any], lease_seconds: int = 120, now: datetime | None = None) -> dict[str, Any]:
+        import sqlite3
+        if not isinstance(worker_id, str) or not _ID.fullmatch(worker_id):
+            raise WorkOrderValidationError("Worker ID is invalid.")
+        if not isinstance(lease_seconds, int) or isinstance(lease_seconds, bool) or not 30 <= lease_seconds <= 300:
+            raise WorkOrderValidationError("Worker lease must be between 30 and 300 seconds.")
+        current = _now(now)
+        with sqlite3.connect(self.database_path, timeout=10) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM specialist_work_orders WHERE work_order_id = ?", (work_order_id,)).fetchone()
+            if row is None:
+                raise WorkOrderValidationError("Work order not found.")
+            order = json.loads(row['order_json'])
+            status = row['status']
+            if status == 'claimed' and row['lease_until'] and _timestamp(row['lease_until'], 'lease_until') <= current:
+                status = 'assigned'
+            order['status'] = status
+            validate_work_order(order, task=task, now=current)
+            if order['specialist'] != specialist:
+                raise WorkOrderValidationError("Work order is assigned to a different specialist role.")
+            if status != 'assigned':
+                raise WorkOrderValidationError("Work order is not available to claim.")
+            attempts = int(row['attempts']) + 1
+            if attempts > order['max_attempts']:
+                raise WorkOrderValidationError("Work order has exhausted its allowed attempts.")
+            claimed_at = current.isoformat()
+            lease_until = (current + timedelta(seconds=lease_seconds)).isoformat()
+            db.execute("UPDATE specialist_work_orders SET status='claimed', claimed_by=?, claimed_at=?, lease_until=?, attempts=?, updated_at=? WHERE work_order_id=?",
+                (worker_id, claimed_at, lease_until, attempts, claimed_at, work_order_id))
+            db.commit()
+        return {**order, 'status':'claimed', 'claimed_by':worker_id, 'claimed_at':claimed_at, 'lease_until':lease_until, 'attempts':attempts}
+
+    def submit_result(self, work_order_id: str, *, worker_id: str, result: Mapping[str, Any], task: Mapping[str, Any], now: datetime | None = None) -> dict[str, Any]:
+        import sqlite3
+        current = _now(now)
+        with sqlite3.connect(self.database_path, timeout=10) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM specialist_work_orders WHERE work_order_id = ?", (work_order_id,)).fetchone()
+            if row is None:
+                raise WorkOrderValidationError("Work order not found.")
+            if row['status'] != 'claimed' or row['claimed_by'] != worker_id:
+                raise WorkOrderValidationError("Only the active worker holding this claim may submit a result.")
+            if not row['lease_until'] or _timestamp(row['lease_until'], 'lease_until') <= current:
+                raise WorkOrderValidationError("Specialist work-order claim lease has expired.")
+            order = json.loads(row['order_json'])
+            order['status'] = 'claimed'
+            validated = validate_work_result(result, order=order, task=task, now=current)
+            status = result['status']
+            db.execute("UPDATE specialist_work_orders SET status=?, result_json=?, updated_at=? WHERE work_order_id=? AND status='claimed' AND claimed_by=?",
+                (status, json.dumps(validated, ensure_ascii=False, sort_keys=True), current.isoformat(), work_order_id, worker_id))
+            db.commit()
+        return {'work_order_id':work_order_id, 'status':status, 'result':validated}
+
+    def list_for_task(self, task_id: str, *, account_id: str) -> list[dict[str, Any]]:
+        import sqlite3
+        with sqlite3.connect(self.database_path) as db:
+            db.row_factory = sqlite3.Row
+            rows = db.execute("SELECT work_order_id, task_id, account_id, specialist, status, claimed_by, claimed_at, lease_until, attempts, created_at, updated_at FROM specialist_work_orders WHERE task_id=? AND account_id=? ORDER BY created_at", (task_id, account_id)).fetchall()
+        return [dict(row) for row in rows]
