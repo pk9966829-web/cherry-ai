@@ -1177,3 +1177,67 @@ def test_mission_status_reports_verified_audit_chain(monkeypatch):
     response = make_client().get("/agent/tasks/mission-audit-valid/mission-status", headers={"Authorization": "Bearer mission-secret"})
     assert response.status_code == 200
     assert response.json()["audit_chain"] == {"valid": True, "event_count": 7}
+
+
+def _valid_specialist_order_for_validation():
+    from datetime import datetime, timedelta, timezone
+    from agent_runtime import CAPABILITIES
+    from specialist_work_orders import create_work_order
+
+    platform = sorted(CAPABILITIES["device.volume.set"]["platforms"])[0]
+    task = {
+        "task_id": "validation-task-1",
+        "owner_user_id": "validation-account-1",
+        "steps": [{
+            "step_id": "step-1",
+            "capability": "device.volume.set",
+            "target_platform": platform,
+        }],
+    }
+    order = create_work_order(
+        task,
+        specialist="device_operator",
+        requested_capabilities=["device.volume.set"],
+        deliverables=["summary"],
+        expires_at=(datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat(),
+    )
+    return task, order
+
+
+def test_specialist_order_rejects_unhashable_status_as_validation_error():
+    from specialist_work_orders import WorkOrderValidationError, validate_work_order
+
+    task, order = _valid_specialist_order_for_validation()
+    order["status"] = []
+    try:
+        validate_work_order(order, task=task)
+    except WorkOrderValidationError:
+        pass
+    else:
+        raise AssertionError("Malformed status must be rejected by the work-order validator.")
+
+
+def test_specialist_order_rejects_unhashable_capability_as_validation_error():
+    from specialist_work_orders import WorkOrderValidationError, validate_work_order
+
+    task, order = _valid_specialist_order_for_validation()
+    order["allowed_capabilities"] = [[]]
+    try:
+        validate_work_order(order, task=task)
+    except WorkOrderValidationError:
+        pass
+    else:
+        raise AssertionError("Malformed capability entries must be rejected by the work-order validator.")
+
+
+def test_specialist_order_rejects_duplicate_deliverables_case_insensitively():
+    from specialist_work_orders import WorkOrderValidationError, validate_work_order
+
+    task, order = _valid_specialist_order_for_validation()
+    order["deliverables"] = ["Summary", " summary "]
+    try:
+        validate_work_order(order, task=task)
+    except WorkOrderValidationError:
+        pass
+    else:
+        raise AssertionError("Duplicate deliverables must be rejected by the work-order validator.")
