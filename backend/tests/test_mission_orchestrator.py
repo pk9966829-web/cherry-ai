@@ -152,3 +152,18 @@ def test_invalid_schedule_integrity_precedes_paused_checkpoint():
     assert result["recommended_action"] == "review_schedule_integrity"
     assert result["ready_step_ids"] == []
     assert result["owner_decision_required"] is True
+
+
+def test_completion_ledger_mismatch_requires_integrity_review():
+    snapshot = mission("completed", "resolve_completion_integrity", ready=["step-a"])
+    snapshot.update({
+        "completion_integrity_error": True,
+        "completion_claim_verified": False,
+        "blockers": [{"type": "completion_integrity"}],
+    })
+    result = build_parent_mission_decision(mission=snapshot)
+    assert result["status"] == "integrity_review"
+    assert result["recommended_action"] == "review_completion_integrity"
+    assert result["ready_step_ids"] == []
+    assert result["completion_verified"] is False
+    assert result["automatic_retry"] is False
