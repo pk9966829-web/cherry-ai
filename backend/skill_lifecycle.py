@@ -236,7 +236,20 @@ def review_skill_proposal(
                 os.replace(target, backup)
             try:
                 os.replace(staging, target)
+                # Run a real loader + relevance smoke test before marking approval
+                # successful. A skill that cannot be selected is not activated.
+                from agent_skills import get_skill, relevant_skill_instructions
+                loaded = get_skill(parsed.name, user_id=user_id)
+                trigger_query = " ".join([
+                    parsed.name.replace("-", " "), parsed.description, *parsed.keywords,
+                ])
+                selected = relevant_skill_instructions(trigger_query, user_id=user_id)
+                if loaded is None or loaded.instructions != parsed.instructions or parsed.instructions not in selected:
+                    raise SkillLifecycleError("Approved skill failed loader or relevance smoke tests.")
             except Exception:
+                import shutil
+                if target.exists():
+                    shutil.rmtree(target, ignore_errors=True)
                 if backup and backup.exists():
                     os.replace(backup, target)
                 raise
