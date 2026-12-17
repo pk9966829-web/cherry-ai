@@ -14,6 +14,7 @@ from specialist_work_orders import (
     SpecialistWorkOrderStore,
     WorkOrderValidationError,
     validate_work_order,
+    validate_work_result,
 )
 
 
@@ -102,6 +103,7 @@ def run_specialist_work_order(
             "attempt": attempt,
             **generated,
         }
+        validate_work_result(result, order=order, task=task, now=now)
     except Exception as exc:
         # Fail closed and persist a bounded failure receipt. Do not leak provider
         # messages, prompts, credentials, or exception text into the result.
