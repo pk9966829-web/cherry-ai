@@ -50,8 +50,8 @@ Android emulator tests do not prove pairing and behavior on the owner's actual p
 
 ## Next implementation stages
 
-1. Add a machine-readable capability inventory mapping features to automated, integration, emulator and manual tests.
-2. Add a local test runner with named, allowlisted test profiles and structured result artifacts.
-3. Add voice hardware tests with opt-in microphone capture and synthetic audio fixtures.
-4. Add a SelfTest dashboard that displays CI/local results and evidence without changing the existing product shell.
-5. Add failure triage and AI-assisted repair in a separate branch, followed by mandatory regression tests and human review.
+1. **Implemented:** machine-readable capability inventory at `testing/capability-inventory.json`, validated against every named SelfTest profile. Hardware/provider checks remain explicitly `MANUAL REQUIRED`.
+2. **Implemented:** local CLI runner with named, allowlisted test profiles and optional JSON result reports.
+3. **Implemented:** SelfTest dashboard and CI status display; the dashboard does not execute arbitrary commands or claim local tests ran.
+4. **Next:** add opt-in voice hardware tests using synthetic audio fixtures and explicit microphone/speaker permissions.
+5. **Next:** add structured local evidence storage and failure triage, then AI-assisted repair in a separate branch with mandatory regression tests and human review.
