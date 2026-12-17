@@ -847,6 +847,17 @@ class AgentRuntime:
     def is_claim_stale(step: dict[str, Any]) -> bool:
         return step.get("state") == "running" and _claim_timestamp_is_stale(step.get("claimed_at"))
 
+    @staticmethod
+    def can_recover_stale_claim(step: dict[str, Any]) -> bool:
+        """Only stale, allow-listed idempotent steps with attempts remaining can be reclaimed."""
+        return bool(
+            AgentRuntime.is_claim_stale(step)
+            and step.get("capability") in RETRYABLE_CAPABILITIES
+            and isinstance(step.get("attempt_count"), int)
+            and isinstance(step.get("max_attempts"), int)
+            and step["attempt_count"] < step["max_attempts"]
+        )
+
     def claim_next_step(self, task_id: str, device_id: str, device_platform: str, granted_capabilities: set[str]) -> dict[str, Any] | None:
         if not device_id or len(device_id) > 100:
             raise AgentRuntimeError("A valid device ID is required.")
@@ -1701,14 +1712,34 @@ class AgentRuntime:
             if isinstance(item.get("error"), str)
             and "external outcome is unknown" in item["error"].casefold()
         ]
+        stale_steps = [item for item in step_items if self.is_claim_stale(item)]
+        unsafe_stale_steps = [
+            item for item in stale_steps if not self.can_recover_stale_claim(item)
+        ]
+        safe_stale_steps = [
+            item for item in stale_steps if self.can_recover_stale_claim(item)
+        ]
+        owner_check_steps = interrupted_steps + [
+            item for item in unsafe_stale_steps
+            if item["step_id"] not in {entry["step_id"] for entry in interrupted_steps}
+        ]
         recovery = {
-            "required": bool(interrupted_steps),
-            "status": "owner_verification_required" if interrupted_steps else "no_interrupted_action",
-            "affected_step_ids": [item["step_id"] for item in interrupted_steps],
+            "required": bool(owner_check_steps or safe_stale_steps),
+            "status": (
+                "owner_verification_required" if owner_check_steps else
+                "safe_retry_available" if safe_stale_steps else
+                "no_interrupted_action"
+            ),
+            "affected_step_ids": [
+                item["step_id"] for item in owner_check_steps + safe_stale_steps
+            ],
+            "safe_retry_step_ids": [item["step_id"] for item in safe_stale_steps],
             "automatic_replay": False,
             "guidance": (
                 "Check the real device/app state before creating a new task for any affected action."
-                if interrupted_steps else None
+                if owner_check_steps else
+                "A paired device may reclaim only the allow-listed idempotent step within its attempt budget."
+                if safe_stale_steps else None
             ),
         }
         return {
