@@ -223,7 +223,10 @@ def test_durable_queue_assigns_claims_and_persists_results(parent_task, tmp_path
     )
     assert result["status"] == "completed"
     assert result["result"]["execution_authority"] == "none"
-    assert store.list_for_task(parent_task["task_id"], account_id="account-abc")[0]["status"] == "completed"
+    listed = store.list_for_task(parent_task["task_id"], account_id="account-abc")
+    assert listed[0]["status"] == "completed"
+    assert listed[0]["result"]["summary"] == "Completed the assigned analysis."
+    assert listed[0]["result"]["execution_authority"] == "none"
     assert store.list_for_task(parent_task["task_id"], account_id="other-account") == []
 
 
