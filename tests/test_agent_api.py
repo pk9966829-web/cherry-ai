@@ -1608,3 +1608,50 @@ def test_specialist_worker_end_to_end_claims_generates_and_persists_result(tmp_p
     assert queued[0]["status"] == "completed"
     assert queued[0]["result"]["summary"] == "Analysis complete."
     assert queued[0]["claimed_by"] is None
+
+
+def test_specialist_claim_is_atomic_under_competing_workers(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import datetime, timedelta, timezone
+    from agent_runtime import CAPABILITIES
+    from specialist_work_orders import SpecialistWorkOrderStore, WorkOrderValidationError, create_work_order
+
+    now = datetime.now(timezone.utc)
+    platform = sorted(CAPABILITIES["device.volume.set"]["platforms"])[0]
+    task = {
+        "task_id": "competing-claim-task",
+        "owner_user_id": "competing-claim-owner",
+        "steps": [{
+            "step_id": "step-1",
+            "capability": "device.volume.set",
+            "target_platform": platform,
+        }],
+    }
+    order = create_work_order(
+        task,
+        specialist="device_operator",
+        requested_capabilities=["device.volume.set"],
+        deliverables=["summary"],
+        expires_at=(now + timedelta(minutes=5)).isoformat(),
+        now=now,
+    )
+    store = SpecialistWorkOrderStore(str(tmp_path / "competing-claims.sqlite3"))
+    store.assign(order, task=task, now=now)
+
+    def attempt(worker_id):
+        try:
+            return store.claim(
+                order["work_order_id"], specialist="device_operator",
+                worker_id=worker_id, task=task, now=now,
+            )
+        except WorkOrderValidationError:
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(attempt, ["racing-worker-a", "racing-worker-b"]))
+    winners = [item for item in results if item is not None]
+    assert len(winners) == 1
+    assert len(winners[0]["claim_token"]) >= 32
+    queued = store.list_for_task(task["task_id"], account_id=task["owner_user_id"])
+    assert queued[0]["status"] == "claimed"
+    assert queued[0]["attempts"] == 1
