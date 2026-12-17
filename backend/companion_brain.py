@@ -21,6 +21,7 @@ from openai import OpenAI
 from task_decomposition import DecompositionValidationError, decompose_goal_plan
 from autonomous_task_intelligence import assess_plan
 from agent_skills import relevant_skill_instructions, select_specialist_profiles
+from model_routing import order_providers_for_task
 
 BACKEND_DIR = Path(__file__).resolve().parent
 MEMORY_DB = Path(os.getenv("VOSI_COMPANION_DB_PATH", str(BACKEND_DIR / "vosi_companion.sqlite3")))
@@ -936,6 +937,7 @@ def answer_companion(
     memory_enabled = bool(user_id and get_memory_settings(user_id).get("enabled"))
     memories = get_companion_memories(user_id=user_id) if memory_enabled else []
     providers = _provider_candidates()
+    providers, model_route_category, routed_provider = order_providers_for_task(message, providers)
     if not providers:
         return {
             "success": False,
@@ -1093,6 +1095,8 @@ Do not put markdown fences around JSON."""
                 "action": "planned" if planned_task else "answer",
                 "confidence": 0.9,
                 "provider": provider["name"],
+                "model_route_category": model_route_category,
+                "model_route_selected": routed_provider,
                 "memory_count": len(memories),
                 "memories_updated": memory_saved,
                 "task_plan": planned_task,
