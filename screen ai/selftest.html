@@ -45,6 +45,13 @@
     <article class="test-card"><h3>Android emulator UI tests</h3><p>Connected instrumentation tests. Requires an already running emulator or connected test device.</p><code class="cmd">py -3.12 scripts/selftest.py --profile android-instrumentation</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile android-instrumentation">Copy command</button></article>
     <article class="test-card"><h3>Complete automated suite</h3><p>Runs backend, desktop, frontend and Android unit/build checks in sequence.</p><code class="cmd">py -3.12 scripts/selftest.py --profile full</code><button class="btn primary" data-copy="py -3.12 scripts/selftest.py --profile full">Copy full-suite command</button></article>
   </div>
+  <h2 class="section-title">Capability coverage inventory</h2>
+  <p class="section-sub">Loaded from the version-controlled inventory. Automated profiles and physical/provider checks are shown separately.</p>
+  <section class="panel" id="coverage-panel" aria-live="polite">
+    <div class="runbar"><h2 id="coverage-summary">Loading capability inventory…</h2><a href="./../testing/capability-inventory.json" class="btn" target="_blank" rel="noopener">Open raw inventory ↗</a></div>
+    <div class="grid" id="coverage-grid"></div>
+    <p class="hint" id="coverage-hardware-summary"></p>
+  </section>
   <h2 class="section-title">Hardware and real-world checks</h2>
   <p class="section-sub">These checks require your actual PC, phone, microphone, speakers, permissions or network. Mark them only after you perform and verify them.</p>
   <section class="panel"><div class="manual-list">
@@ -103,7 +110,38 @@
       window.prompt("Copy this command:", command);
     }
   }));
+  async function loadCoverageInventory() {
+    const summary = document.getElementById("coverage-summary");
+    const grid = document.getElementById("coverage-grid");
+    const hardwareSummary = document.getElementById("coverage-hardware-summary");
+    try {
+      const response = await fetch("./../testing/capability-inventory.json", {cache:"no-store"});
+      if (!response.ok) throw new Error("Inventory request returned " + response.status);
+      const inventory = await response.json();
+      const capabilities = inventory.capabilities || [];
+      const hardware = inventory.hardware_suites || [];
+      summary.textContent = capabilities.length + " capability areas · " + hardware.length + " hardware/provider checks";
+      grid.replaceChildren();
+      for (const item of capabilities) {
+        const card = document.createElement("article");
+        card.className = "test-card";
+        const title = document.createElement("h3");
+        title.textContent = item.name;
+        const profile = document.createElement("p");
+        profile.textContent = "Automated profile: " + (item.profiles || []).join(", ");
+        const manual = document.createElement("p");
+        manual.textContent = "Real-world verification: " + ((item.manual_required || []).join(" ") || "No additional manual check listed.");
+        card.append(title, profile, manual);
+        grid.append(card);
+      }
+      hardwareSummary.textContent = "Hardware/provider checks remain MANUAL REQUIRED until performed with real devices, services and recorded evidence.";
+    } catch (error) {
+      summary.textContent = "Capability inventory unavailable";
+      hardwareSummary.textContent = error.message;
+    }
+  }
   refreshCI();
+  loadCoverageInventory();
 </script>
 </body>
 </html>
