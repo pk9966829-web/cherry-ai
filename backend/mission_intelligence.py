@@ -150,6 +150,7 @@ def build_mission_snapshot(
         "safe_retry_step_ids": list((task.get("recovery") or {}).get("safe_retry_step_ids", []))[:10] if isinstance(task.get("recovery"), Mapping) else [],
         "blockers": blockers[:60],
         "next_action": next_action,
+        "scheduled_wait": schedule_is_future,
         "completion_claim_verified": state == "completed" and completed_with_receipts == total,
         "execution_authority": "none",
         "read_only": True,
