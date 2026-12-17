@@ -45,7 +45,7 @@ from companion import router as companion_router
 app.include_router(companion_router)
 from companion_core_api import router as companion_core_router
 app.include_router(companion_core_router)
-from agent_api import router as agent_router, devices as agent_devices, runtime as agent_runtime
+from agent_api import router as agent_router, devices as agent_devices, runtime as agent_runtime, specialist_work_orders as agent_specialist_work_orders
 from agent_runtime import AgentRuntimeError
 from local_command import route_local_command
 from voice_api import router as voice_router
@@ -88,7 +88,7 @@ app.include_router(mcp_compat_router)
 # Optional durable specialist polling; disabled unless explicitly enabled in .env.
 from specialist_supervisor import build_configured_supervisor
 _specialist_supervisor = build_configured_supervisor(
-    store=agent_router and __import__("agent_api").specialist_work_orders,
+    store=agent_specialist_work_orders,
     runtime=agent_runtime,
 )
 
