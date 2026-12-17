@@ -126,6 +126,7 @@ def build_mission_snapshot(
     total = len(steps)
     scheduled_at = task.get("scheduled_at")
     schedule_is_future = False
+    schedule_invalid = False
     if isinstance(scheduled_at, str) and scheduled_at:
         try:
             scheduled = datetime.fromisoformat(scheduled_at.replace("Z", "+00:00"))
@@ -133,11 +134,14 @@ def build_mission_snapshot(
                 scheduled = scheduled.replace(tzinfo=timezone.utc)
             schedule_is_future = scheduled > datetime.now(timezone.utc)
         except ValueError:
+            schedule_invalid = True
             blockers.append({"type": "invalid_schedule", "step_id": "", "title": "Stored schedule requires integrity review."})
+    if schedule_invalid:
+        next_action = "resolve_schedule_integrity"
     # A step can be independently dependency-ready while its parent task is
     # awaiting owner action. Do not publish runnable IDs unless the task itself
     # is in an execution-capable lifecycle state.
-    if schedule_is_future or state not in {"planned", "ready", "running"}:
+    if schedule_invalid or schedule_is_future or state not in {"planned", "ready", "running"}:
         ready_step_ids = []
     recovery = task.get("recovery")
     safe_retry_ids = recovery.get("safe_retry_step_ids", []) if isinstance(recovery, Mapping) else []
@@ -149,7 +153,7 @@ def build_mission_snapshot(
         raise ValueError("Mission safe-retry identifiers must reference currently claimed steps.")
     # Recovery is a capability, not a general task action. Never advertise it
     # for terminal, paused, approval-gated, or not-yet-scheduled missions.
-    if schedule_is_future or state != "running":
+    if schedule_invalid or schedule_is_future or state != "running":
         safe_retry_ids = []
     return {
         "task_id": task.get("task_id"),
@@ -169,6 +173,7 @@ def build_mission_snapshot(
         "blockers": blockers[:60],
         "next_action": next_action,
         "scheduled_wait": schedule_is_future,
+        "schedule_invalid": schedule_invalid,
         "completion_claim_verified": state == "completed" and completed_with_receipts == total,
         "execution_authority": "none",
         "read_only": True,
