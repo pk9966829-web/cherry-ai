@@ -303,6 +303,7 @@ def test_authenticated_api_routes_assign_claim_and_submit_work_order(monkeypatch
     }
     store = SpecialistWorkOrderStore(str(tmp_path / "agent.sqlite3"))
     monkeypatch.setattr(agent_api, "_authorize", lambda _authorization: None)
+    monkeypatch.setattr(agent_api, "_authorize_specialist", lambda _specialist, _authorization: None)
     monkeypatch.setattr(agent_api, "specialist_work_orders", store)
     monkeypatch.setattr(agent_api, "_runtime_call", lambda callback, *_a, **_k: task)
     expires = (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()
