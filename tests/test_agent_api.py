@@ -1304,3 +1304,35 @@ def test_specialist_claim_rejects_database_scope_mismatch(tmp_path):
             worker_id="scope-worker",
             task=task,
         )
+
+
+def test_specialist_store_rejects_corrupt_persisted_work_order(tmp_path):
+    import pytest
+    from specialist_work_orders import SpecialistWorkOrderStore, WorkOrderValidationError
+
+    task, order = _valid_specialist_order_for_validation()
+    store = SpecialistWorkOrderStore(str(tmp_path / "corrupt-order.sqlite3"))
+    store.assign(order, task=task)
+    with sqlite3.connect(store.database_path) as db:
+        db.execute(
+            "UPDATE specialist_work_orders SET order_json=? WHERE work_order_id=?",
+            ("{not-json", order["work_order_id"]),
+        )
+    with pytest.raises(WorkOrderValidationError, match="corrupt"):
+        store.get_order(order["work_order_id"])
+
+
+def test_specialist_store_rejects_corrupt_persisted_result(tmp_path):
+    import pytest
+    from specialist_work_orders import SpecialistWorkOrderStore, WorkOrderValidationError
+
+    task, order = _valid_specialist_order_for_validation()
+    store = SpecialistWorkOrderStore(str(tmp_path / "corrupt-result.sqlite3"))
+    store.assign(order, task=task)
+    with sqlite3.connect(store.database_path) as db:
+        db.execute(
+            "UPDATE specialist_work_orders SET status='completed', result_json=? WHERE work_order_id=?",
+            ("not-json", order["work_order_id"]),
+        )
+    with pytest.raises(WorkOrderValidationError, match="corrupt"):
+        store.list_for_task(task["task_id"], account_id=task["owner_user_id"])
