@@ -162,7 +162,7 @@ def validate_work_order(
     }
     if set(order) != required:
         raise WorkOrderValidationError("Work order fields do not match the supported schema.")
-    if order["schema_version"] != 1 or order["execution_policy"] != "propose-through-agent-runtime-only":
+    if type(order["schema_version"]) is not int or order["schema_version"] != 1 or order["execution_policy"] != "propose-through-agent-runtime-only":
         raise WorkOrderValidationError("Work order schema or execution policy is unsupported.")
     if not isinstance(order["status"], str) or order["status"] not in {"assigned", "claimed"}:
         raise WorkOrderValidationError("Work order is not available for execution.")
