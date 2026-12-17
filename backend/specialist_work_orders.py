@@ -446,6 +446,10 @@ class SpecialistWorkOrderStore:
                 raise WorkOrderValidationError("Terminal specialist work order has no stored result.")
             if item["status"] not in {"assigned", "claimed", "completed", "blocked", "failed"}:
                 raise WorkOrderValidationError("Stored specialist work order has an unknown status.")
+            if result is not None and result.get("status") != item["status"]:
+                raise WorkOrderValidationError("Stored specialist result status does not match its queue status.")
+            if item["status"] in {"assigned", "claimed"} and result is not None:
+                raise WorkOrderValidationError("Non-terminal specialist work order unexpectedly contains a result.")
             item["result"] = result
             items.append(item)
         return items
