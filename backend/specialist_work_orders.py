@@ -33,6 +33,17 @@ class WorkOrderValidationError(ValueError):
     """Raised when a delegated work order or result violates its contract."""
 
 
+def _stored_object(raw: Any, field: str) -> dict[str, Any]:
+    """Decode persisted JSON defensively; corrupted rows must fail closed."""
+    try:
+        value = json.loads(raw) if isinstance(raw, str) else None
+    except (json.JSONDecodeError, TypeError, ValueError) as exc:
+        raise WorkOrderValidationError(f"Stored {field} is corrupt and requires integrity review.") from exc
+    if not isinstance(value, dict):
+        raise WorkOrderValidationError(f"Stored {field} is not a valid object and requires integrity review.")
+    return value
+
+
 def _timestamp(value: Any, field: str) -> datetime:
     if not isinstance(value, str) or len(value) > 64:
         raise WorkOrderValidationError(f"{field} must be an ISO-8601 timestamp.")
@@ -284,7 +295,7 @@ class SpecialistWorkOrderStore:
             row = db.execute("SELECT * FROM specialist_work_orders WHERE work_order_id = ?", (work_order_id,)).fetchone()
             if row is None:
                 raise WorkOrderValidationError("Work order not found.")
-            order = json.loads(row['order_json'])
+            order = _stored_object(row['order_json'], "work order")
             status = row['status']
             if status == 'claimed' and row['lease_until'] and _timestamp(row['lease_until'], 'lease_until') <= current:
                 status = 'assigned'
@@ -356,7 +367,7 @@ class SpecialistWorkOrderStore:
             for row in rows:
                 if not row["lease_until"] or _timestamp(row["lease_until"], "lease_until") > current:
                     continue
-                order = json.loads(row["order_json"])
+                order = _stored_object(row["order_json"], "work order")
                 attempts = int(row["attempts"])
                 if attempts < int(order["max_attempts"]):
                     db.execute(
@@ -416,7 +427,26 @@ class SpecialistWorkOrderStore:
         for row in rows:
             item = dict(row)
             raw_result = item.pop("result_json", None)
-            item["result"] = json.loads(raw_result) if raw_result else None
+            stored_order = self.get_order(item["work_order_id"])
+            if (stored_order.get("task_id") != item["task_id"]
+                    or stored_order.get("account_id") != item["account_id"]
+                    or stored_order.get("specialist") != item["specialist"]):
+                raise WorkOrderValidationError("Stored work-order scope does not match its queue metadata.")
+            result = _stored_object(raw_result, "specialist result") if raw_result else None
+            if result is not None and (
+                result.get("work_order_id") != item["work_order_id"]
+                or result.get("task_id") != item["task_id"]
+                or result.get("account_id") != item["account_id"]
+                or result.get("execution_authority") != "none"
+                or result.get("proposed_actions_untrusted") is not True
+                or result.get("requires_parent_runtime_revalidation") is not True
+            ):
+                raise WorkOrderValidationError("Stored specialist result failed its identity or trust-boundary check.")
+            if item["status"] in {"completed", "blocked", "failed"} and result is None:
+                raise WorkOrderValidationError("Terminal specialist work order has no stored result.")
+            if item["status"] not in {"assigned", "claimed", "completed", "blocked", "failed"}:
+                raise WorkOrderValidationError("Stored specialist work order has an unknown status.")
+            item["result"] = result
             items.append(item)
         return items
 
@@ -426,4 +456,4 @@ class SpecialistWorkOrderStore:
             row = db.execute("SELECT order_json FROM specialist_work_orders WHERE work_order_id = ?", (work_order_id,)).fetchone()
         if row is None:
             raise WorkOrderValidationError("Work order not found.")
-        return json.loads(row[0])
+        return _stored_object(row[0], "work order")
