@@ -189,3 +189,12 @@ def test_rejects_result_after_work_order_expiry(parent_task):
             valid_result(order), order=order, task=parent_task,
             now=NOW + timedelta(minutes=11),
         )
+
+
+def test_rejects_capability_on_platform_not_granted_by_parent(parent_task):
+    order = make_order(parent_task)
+    result = valid_result(order)
+    # volume.set supports Android generally, but this parent task granted desktop only.
+    result["proposed_actions"][0]["target_platform"] = "android"
+    with pytest.raises(WorkOrderValidationError, match="outside"):
+        validate_work_result(result, order=order, task=parent_task, now=NOW)
