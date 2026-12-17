@@ -150,3 +150,22 @@ def test_blocked_pending_steps_are_not_reported_as_runnable():
     ]))
     assert snapshot["ready_step_ids"] == []
     assert snapshot["next_action"] == "resolve_dependency_blockers"
+
+
+
+def test_task_lifecycle_gates_ready_steps_even_when_step_is_independent():
+    for state in ("scheduled", "awaiting_approval", "awaiting_verification", "paused", "completed", "failed", "cancelled"):
+        snapshot = build_mission_snapshot(task=task(state, [
+            {**step("needs-owner", "awaiting_approval"), "depends_on": []},
+            {**step("independent", "ready"), "depends_on": []},
+        ]))
+        assert snapshot["ready_step_ids"] == [], state
+
+
+def test_unknown_task_state_is_rejected():
+    try:
+        build_mission_snapshot(task=task("mystery", [step("a", "ready")]))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Unknown task lifecycle state was accepted")
