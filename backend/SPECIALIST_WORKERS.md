@@ -50,3 +50,10 @@ result endpoints use the role-specific specialist token.
 The queue is an integration foundation. A production worker scheduler/agent process and
 human review of proposed actions remain separate work before describing delegation as
 fully autonomous.
+
+
+## Provider-backed worker primitive
+
+`backend/specialist_worker.py` provides a provider-backed worker function for one durable specialist work order. The caller supplies the live account-owned parent task, stored work-order contract, configured OpenAI-compatible client, and worker identity. The worker revalidates the contract, claims it through the atomic lease queue, requests only declared deliverables, validates the exact JSON response, and persists a bounded result. Provider errors or malformed output are recorded as failure results without exposing provider exception text.
+
+This is a callable worker primitive, not a background scheduler or hosted worker fleet. It does not discover tasks, create work orders, execute tools, approve actions, or bypass AgentRuntime. A supervisor must still supply the live parent task and dispatch work. Proposed actions remain untrusted and require independent parent-runtime revalidation and existing approval/receipt gates.
