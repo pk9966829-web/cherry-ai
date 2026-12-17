@@ -353,6 +353,10 @@ class AgentRuntime:
                 db.execute("ALTER TABLE agent_tasks ADD COLUMN owner_user_id TEXT")
             if "checkpoint_step_id" not in columns:
                 db.execute("ALTER TABLE agent_tasks ADD COLUMN checkpoint_step_id TEXT")
+            if "audit_event_count" not in columns:
+                db.execute("ALTER TABLE agent_tasks ADD COLUMN audit_event_count INTEGER NOT NULL DEFAULT 0")
+            if "audit_head_hash" not in columns:
+                db.execute("ALTER TABLE agent_tasks ADD COLUMN audit_head_hash TEXT NOT NULL DEFAULT ''")
             db.execute("CREATE INDEX IF NOT EXISTS idx_agent_tasks_owner_created ON agent_tasks(owner_user_id, created_at)")
             step_columns = {row["name"] for row in db.execute("PRAGMA table_info(agent_steps)").fetchall()}
             if "attempt_count" not in step_columns:
@@ -428,6 +432,25 @@ class AgentRuntime:
                     previous_by_task[event["task_id"]] = digest
                 else:
                     previous_by_task[event["task_id"]] = event["event_hash"]
+            # Backfill the checkpoint once for databases created before audit anchors.
+            # Existing non-empty checkpoints are never silently recalculated at startup.
+            for task_row in db.execute(
+                "SELECT task_id, audit_event_count, audit_head_hash FROM agent_tasks"
+            ).fetchall():
+                if task_row["audit_event_count"] == 0 and not task_row["audit_head_hash"]:
+                    anchor = db.execute(
+                        """SELECT COUNT(*) AS event_count, COALESCE(
+                               (SELECT event_hash FROM agent_audit_events
+                                WHERE task_id = ? ORDER BY event_id DESC LIMIT 1), ''
+                           ) AS head_hash
+                           FROM agent_audit_events WHERE task_id = ?""",
+                        (task_row["task_id"], task_row["task_id"]),
+                    ).fetchone()
+                    if anchor["event_count"]:
+                        db.execute(
+                            "UPDATE agent_tasks SET audit_event_count = ?, audit_head_hash = ? WHERE task_id = ?",
+                            (anchor["event_count"], anchor["head_hash"], task_row["task_id"]),
+                        )
             db.execute(
                 """CREATE TRIGGER IF NOT EXISTS agent_audit_events_no_update
                    BEFORE UPDATE ON agent_audit_events
@@ -551,6 +574,12 @@ class AgentRuntime:
         db.execute(
             "UPDATE agent_audit_events SET event_hash = ? WHERE event_id = ? AND event_hash = ''",
             (digest, event_id),
+        )
+        db.execute(
+            """UPDATE agent_tasks
+               SET audit_event_count = audit_event_count + 1, audit_head_hash = ?
+               WHERE task_id = ?""",
+            (digest, task_id),
         )
 
     @staticmethod
@@ -1562,6 +1591,16 @@ class AgentRuntime:
                    FROM agent_audit_events WHERE task_id = ? ORDER BY event_id""",
                 (task_id,),
             ).fetchall()
+            anchor = db.execute(
+                "SELECT audit_event_count, audit_head_hash FROM agent_tasks WHERE task_id = ?",
+                (task_id,),
+            ).fetchone()
+        if anchor is None or anchor["audit_event_count"] != len(rows):
+            return {
+                "valid": False, "event_count": len(rows),
+                "invalid_event_id": rows[-1]["event_id"] if rows else None,
+                "integrity_error": "event_count_mismatch",
+            }
         previous = ""
         for row in rows:
             expected = self._audit_event_digest(
@@ -1571,6 +1610,12 @@ class AgentRuntime:
             if row["prev_hash"] != previous or row["event_hash"] != expected:
                 return {"valid": False, "event_count": len(rows), "invalid_event_id": row["event_id"]}
             previous = row["event_hash"]
+        if anchor["audit_head_hash"] != previous:
+            return {
+                "valid": False, "event_count": len(rows),
+                "invalid_event_id": rows[-1]["event_id"] if rows else None,
+                "integrity_error": "head_hash_mismatch",
+            }
         return {"valid": True, "event_count": len(rows), "invalid_event_id": None}
 
     def list_audit_events(
