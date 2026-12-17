@@ -377,6 +377,19 @@ class SpecialistWorkOrderStore:
             db.commit()
         return {"requeued": requeued, "exhausted": exhausted}
 
+    def list_pending_task_scopes(self, *, limit: int = 50) -> list[dict[str, str]]:
+        """Return bounded account/task scopes that still have assigned or claimed work."""
+        import sqlite3
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 200:
+            raise ValueError("Pending task scope limit must be between 1 and 200.")
+        with sqlite3.connect(self.database_path) as db:
+            rows = db.execute(
+                "SELECT DISTINCT task_id, account_id FROM specialist_work_orders "
+                "WHERE status IN ('assigned', 'claimed') ORDER BY MIN(created_at) LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [{"task_id": row[0], "account_id": row[1]} for row in rows]
+
     def list_for_task(self, task_id: str, *, account_id: str) -> list[dict[str, Any]]:
         """List delegated work for one account, including validated completed output."""
         import sqlite3
