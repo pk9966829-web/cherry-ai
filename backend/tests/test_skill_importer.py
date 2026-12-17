@@ -40,7 +40,7 @@ def test_import_writes_skill_license_and_provenance(tmp_path):
     ]
     provenance_path = installed / "PROVENANCE.json"
     provenance_raw = provenance_path.read_text(encoding="utf-8")
-    assert provenance_raw.endswith("\\n")
+    assert provenance_raw.endswith(chr(10))
     provenance = json.loads(provenance_raw)
     assert provenance["source_repository"] == "https://github.com/example/agent-skills"
     assert provenance["source_path"] == "skills/research/SKILL.md"
