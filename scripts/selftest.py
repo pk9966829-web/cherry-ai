@@ -272,6 +272,7 @@ def run_step(step: dict[str, Any], env: dict[str, str]) -> dict[str, Any]:
         "exit_code": None,
         "duration_seconds": None,
         "error": None,
+        "failure_code": None,
         "output_summary": "Detailed stdout/stderr is intentionally not stored in evidence.",
     }
     try:
@@ -285,17 +286,25 @@ def run_step(step: dict[str, Any], env: dict[str, str]) -> dict[str, Any]:
         )
         result["exit_code"] = completed.returncode
         result["status"] = "PASS" if completed.returncode == 0 else "FAIL"
-        result["output_summary"] = "Command completed successfully." if completed.returncode == 0 else "Non-zero exit code; inspect live console or CI logs."
-    except FileNotFoundError as exc:
+        if completed.returncode == 0:
+            result["output_summary"] = "Command completed successfully."
+        else:
+            result["failure_code"] = "NONZERO_EXIT"
+            result["error"] = f"Test process exited with code {completed.returncode}."
+            result["output_summary"] = "Non-zero exit code; inspect live console or CI logs."
+    except FileNotFoundError:
         result["status"] = "BLOCKED"
-        result["error"] = f"Required executable is unavailable: {exc.filename}"
+        result["failure_code"] = "MISSING_EXECUTABLE"
+        result["error"] = f"Required executable is unavailable: {command[0]}"
         result["output_summary"] = "Blocked: required executable is missing."
     except subprocess.TimeoutExpired:
         result["status"] = "BLOCKED"
+        result["failure_code"] = "TIMEOUT"
         result["error"] = f"Timed out after {step['timeout']} seconds."
         result["output_summary"] = "Blocked: configured timeout was reached."
     except OSError as exc:
         result["status"] = "BLOCKED"
+        result["failure_code"] = "PROCESS_START_ERROR"
         result["error"] = f"Could not start test process: {type(exc).__name__}"
         result["output_summary"] = "Blocked before the test process could start."
     result["duration_seconds"] = round(time.monotonic() - started, 3)
