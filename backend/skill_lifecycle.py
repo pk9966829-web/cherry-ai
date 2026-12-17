@@ -124,6 +124,7 @@ def create_skill_proposal(
     regression_risk: str,
     test_plan: str,
 ) -> dict[str, Any]:
+    _account_root(user_id)  # Validate that the proposal is tied to an authenticated account.
     parsed = _validate_markdown(skill_markdown)
     fields = {
         "evidence": evidence, "expected_benefit": expected_benefit,
@@ -157,6 +158,7 @@ def create_skill_proposal(
 
 
 def list_skill_proposals(user_id: str, *, limit: int = 30) -> list[dict[str, Any]]:
+    _account_root(user_id)
     _initialize()
     safe_limit = max(1, min(int(limit), 50))
     with _connect() as db:
@@ -170,6 +172,7 @@ def list_skill_proposals(user_id: str, *, limit: int = 30) -> list[dict[str, Any
 
 
 def get_skill_proposal(user_id: str, proposal_id: str) -> dict[str, Any] | None:
+    _account_root(user_id)
     _initialize()
     with _connect() as db:
         row = db.execute("""
@@ -184,6 +187,7 @@ def get_skill_proposal(user_id: str, proposal_id: str) -> dict[str, Any] | None:
 def review_skill_proposal(
     *, user_id: str, proposal_id: str, approve: bool,
 ) -> dict[str, Any]:
+    _account_root(user_id)
     if not isinstance(approve, bool):
         raise SkillLifecycleError("A clear approve or reject decision is required.")
     _initialize()
