@@ -1343,7 +1343,9 @@ def test_specialist_result_requires_per_claim_secret_and_is_single_use(tmp_path)
     import pytest
     from specialist_work_orders import SpecialistWorkOrderStore, WorkOrderValidationError, create_work_order
 
-    platform = sorted(agent_api.runtime.__class__.__module__ and __import__("agent_runtime").CAPABILITIES["device.volume.set"]["platforms"])[0]
+    from agent_runtime import CAPABILITIES
+
+    platform = sorted(CAPABILITIES["device.volume.set"]["platforms"])[0]
     task = {
         "task_id": "claim-secret-task",
         "owner_user_id": "claim-secret-owner",
