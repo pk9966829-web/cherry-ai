@@ -346,6 +346,16 @@ def test_authenticated_api_routes_assign_claim_and_submit_work_order(monkeypatch
     )
     assert submitted["work_order"]["status"] == "completed"
 
+    parent_view = agent_api.list_specialist_work_orders(
+        "task-api-1", authorization="Bearer service-token",
+    )
+    assert len(parent_view["work_orders"]) == 1
+    stored = parent_view["work_orders"][0]
+    assert stored["account_id"] == "account-api-1"
+    assert stored["result"]["summary"] == "Completed delegated review."
+    assert stored["result"]["proposed_actions_untrusted"] is True
+    assert stored["result"]["execution_authority"] == "none"
+
 
 def test_specialist_api_refuses_accountless_parent_task(monkeypatch):
     import agent_api
