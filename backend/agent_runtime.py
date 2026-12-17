@@ -912,11 +912,41 @@ class AgentRuntime:
             ).fetchall()
             row = None
             stale_running_claim = False
+            stale_claim_failed = False
             for candidate in candidates:
                 candidate_stale = (
                     candidate["state"] == "running"
                     and _claim_timestamp_is_stale(candidate["claimed_at"])
                 )
+                if candidate_stale and (
+                    candidate["capability"] not in RETRYABLE_CAPABILITIES
+                    or candidate["attempt_count"] >= candidate["max_attempts"]
+                ):
+                    # A crashed worker may have completed a real-world action
+                    # before losing its lease. Never replay non-idempotent work,
+                    # or an idempotent action that exhausted its retry budget.
+                    failure_message = (
+                        "Execution claim expired; external outcome is unknown. "
+                        "The action was not replayed. Verify the real-world state "
+                        "before creating a new task."
+                    )
+                    db.execute(
+                        """UPDATE agent_steps SET state='failed', finished_at=?,
+                           error=?, claimed_by=NULL, claimed_at=NULL
+                           WHERE task_id=? AND step_id=? AND state='running'""",
+                        (_now(), failure_message, task_id, candidate["step_id"]),
+                    )
+                    self._record_audit_event(
+                        db, task_id, "step_interrupted_outcome_unknown",
+                        step_id=candidate["step_id"], actor_device_id=device_id,
+                        metadata={
+                            "capability": candidate["capability"],
+                            "state": "failed",
+                            "outcome": "stale_claim_not_replayed",
+                        },
+                    )
+                    stale_claim_failed = True
+                    continue
                 if candidate["state"] not in {"pending", "ready"} and not candidate_stale:
                     continue
                 if candidate["state"] == "pending" and candidate["retry_at"] and candidate["retry_at"] > _now():
@@ -957,6 +987,32 @@ class AgentRuntime:
                 stale_running_claim = candidate_stale
                 break
             if not row:
+                if stale_claim_failed:
+                    active = db.execute(
+                        "SELECT COUNT(*) AS count FROM agent_steps WHERE task_id=? AND state='running'",
+                        (task_id,),
+                    ).fetchone()["count"]
+                    if not active:
+                        now = _now()
+                        db.execute(
+                            """UPDATE agent_steps SET state='skipped', finished_at=?,
+                               error='Skipped because an interrupted step has an unknown external outcome.'
+                               WHERE task_id=? AND state IN ('pending','ready','awaiting_approval')""",
+                            (now, task_id),
+                        )
+                        db.execute(
+                            "UPDATE agent_tasks SET state='failed', error=?, updated_at=? WHERE task_id=?",
+                            ("An interrupted action has an unknown external outcome; owner verification is required.", now, task_id),
+                        )
+                        self._record_task_state_change(
+                            db, task_id, task["state"], "failed",
+                            actor_device_id=device_id, outcome="interrupted_action_outcome_unknown",
+                        )
+                    else:
+                        db.execute(
+                            "UPDATE agent_tasks SET state='running', updated_at=? WHERE task_id=?",
+                            (_now(), task_id),
+                        )
                 db.commit()
                 return None
             db.execute(
