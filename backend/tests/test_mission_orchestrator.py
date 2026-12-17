@@ -123,3 +123,18 @@ def test_blockers_must_be_structured_objects():
         pass
     else:
         raise AssertionError("Malformed mission blocker was accepted")
+
+
+
+def test_invalid_schedule_takes_precedence_over_scheduled_wait():
+    snapshot = mission(ready=["step-a"])
+    snapshot.update({
+        "task_state": "scheduled",
+        "next_action": "wait_until_scheduled",
+        "schedule_invalid": True,
+        "blockers": [{"type": "invalid_schedule"}],
+    })
+    result = build_parent_mission_decision(mission=snapshot)
+    assert result["status"] == "integrity_review"
+    assert result["recommended_action"] == "review_schedule_integrity"
+    assert result["ready_step_ids"] == []
