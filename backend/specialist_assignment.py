@@ -6,6 +6,7 @@ suggestions never choose roles, grants, or execution authority.
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import re
 from typing import Any, Mapping
 
 from specialist_work_orders import (
@@ -72,9 +73,18 @@ def select_specialist_roles(request_text: str, *, limit: int = MAX_AUTO_SPECIALI
     if not isinstance(limit, int) or isinstance(limit, bool) or not 0 <= limit <= MAX_AUTO_SPECIALISTS:
         raise ValueError("Specialist assignment limit must be between 0 and 3.")
     normalized = " ".join(request_text.casefold().split())
+    def matches(keyword: str) -> bool:
+        # Match whole words/phrases so e.g. "report" cannot accidentally
+        # trigger the "repo" software-engineering keyword.
+        phrase = " ".join(keyword.casefold().split())
+        return bool(re.search(
+            r"(?<![a-z0-9])" + re.escape(phrase) + r"(?![a-z0-9])",
+            normalized,
+        ))
+
     selected = [
         role for role, keywords in _ROLE_RULES
-        if any(keyword in normalized for keyword in keywords)
+        if any(matches(keyword) for keyword in keywords)
     ]
     return [role for role in selected if role in SPECIALIST_ROLES][:limit]
 
