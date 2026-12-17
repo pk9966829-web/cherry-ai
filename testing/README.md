@@ -126,3 +126,16 @@ Each SelfTest command step now includes a stable `failure_code` when it does not
 | `MANUAL_CONFIRMATION_REQUIRED` | Software cannot prove physical speaker audibility | Confirm the synthetic tone was heard in person |
 
 Evidence validation rejects unrecognized failure codes. Codes are diagnostic labels, not repair instructions; SelfTest never runs commands suggested by a failure code.
+
+
+## End-to-end agent acceptance
+
+Run the deterministic acceptance profile:
+
+```powershell
+py -3.12 scripts/selftest.py --profile e2e --report artifacts/selftest/e2e.json
+```
+
+The acceptance tests exercise CHERRY AI's real persisted agent runtime: task planning, capability grants, platform-bound claims, independent verification, dependency-gated owner approval, execution receipts, restart persistence and audit-chain integrity. External action adapters are inert synthetic fixtures. In particular, the email scenario verifies the approval and receipt contract but never sends a message. This profile is not evidence that a real model provider, browser session, email account, Windows UI, Android device, microphone or speaker works. Those remain separate provider/hardware/manual checks.
+
+The `full` profile also runs this acceptance suite as a dedicated step.
