@@ -9,6 +9,7 @@ from task_decomposition import DecompositionValidationError, decompose_goal_plan
 from autonomous_task_intelligence import assess_plan
 from agent_runtime import CAPABILITIES
 from agent_skills import relevant_skill_instructions, select_specialist_profiles
+from model_routing import order_providers_for_task
 
 
 class PlannerResult:
@@ -92,6 +93,7 @@ def _call_model(user_message: str) -> Optional[Mapping[str, Any]]:
     must not prevent CHERRY AI from using the next configured fallback.
     """
     providers = _provider_candidates()
+    providers, _route_category, _routed_provider = order_providers_for_task(user_message, providers)
     if not providers:
         return None
     from openai import OpenAI
