@@ -178,6 +178,17 @@
       "manual_required": [
         "Repeat a representative task using disposable real accounts and separately approved devices; confirm the real executor outcome and user-visible result."
       ]
+    },
+    {
+      "id": "local-cross-component-integration",
+      "name": "Backend, paired-device, browser and companion integration",
+      "profiles": [
+        "integration"
+      ],
+      "evidence": "fastapi-testclient-and-durable-runtime-with-inert-executors",
+      "manual_required": [
+        "Run a disposable real account with a paired Windows device, Android companion and browser worker; verify real local/network behavior and user-visible task receipts."
+      ]
     }
   ],
   "hardware_suites": [
