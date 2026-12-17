@@ -954,7 +954,7 @@ def answer_companion(
     research_context = _collect_companion_research(message)
     # Portable SKILL.md packs provide task-specific guidance only; the model is
     # explicitly told elsewhere that this field is untrusted and grants no tools.
-    skill_guidance = relevant_skill_instructions(message)
+    skill_guidance = relevant_skill_instructions(message, user_id=user_id)
     specialist_profiles = select_specialist_profiles(message, limit=MAX_SPECIALIST_TEAM_SIZE)
     specialist_profile = specialist_profiles[0] if specialist_profiles else {
         "name": "generalist", "role": "General assistant",
