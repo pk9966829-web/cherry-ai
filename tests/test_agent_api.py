@@ -1553,3 +1553,58 @@ def test_specialist_expired_order_is_terminalized_instead_of_requeued(tmp_path):
     assert item["claimed_by"] is None
     assert item["result"]["execution_authority"] == "none"
     assert claim["claim_token"]
+
+
+def test_specialist_worker_end_to_end_claims_generates_and_persists_result(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    from agent_runtime import CAPABILITIES
+    from specialist_work_orders import SpecialistWorkOrderStore, create_work_order
+    from specialist_worker import run_specialist_work_order
+
+    now = datetime.now(timezone.utc)
+    platform = sorted(CAPABILITIES["device.volume.set"]["platforms"])[0]
+    task = {
+        "task_id": "worker-e2e-task",
+        "owner_user_id": "worker-e2e-owner",
+        "goal": "Analyze the requested volume change.",
+        "steps": [{
+            "step_id": "step-1",
+            "capability": "device.volume.set",
+            "target_platform": platform,
+        }],
+    }
+    order = create_work_order(
+        task,
+        specialist="device_operator",
+        requested_capabilities=["device.volume.set"],
+        deliverables=["summary"],
+        expires_at=(now + timedelta(minutes=5)).isoformat(),
+        now=now,
+    )
+    store = SpecialistWorkOrderStore(str(tmp_path / "worker-e2e.sqlite3"))
+    store.assign(order, task=task, now=now)
+
+    class FakeCompletions:
+        def create(self, **kwargs):
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(
+                content='{"status":"completed","summary":"Analysis complete.","deliverables":{"summary":"No action executed."},"proposed_actions":[]}'
+            ))])
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=FakeCompletions()))
+    result = run_specialist_work_order(
+        store=store,
+        task=task,
+        work_order=order,
+        worker_id="worker-e2e",
+        client=client,
+        model="test-model",
+        now=now,
+    )
+    assert result["status"] == "completed"
+    assert result["execution_authority"] == "none"
+    queued = store.list_for_task(task["task_id"], account_id=task["owner_user_id"])
+    assert len(queued) == 1
+    assert queued[0]["status"] == "completed"
+    assert queued[0]["result"]["summary"] == "Analysis complete."
+    assert queued[0]["claimed_by"] is None
