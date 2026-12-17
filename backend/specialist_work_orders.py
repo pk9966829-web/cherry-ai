@@ -304,8 +304,11 @@ class SpecialistWorkOrderStore:
                 raise WorkOrderValidationError("Work order not found.")
             order = _stored_object(row['order_json'], "work order")
             status = row['status']
-            if status == 'claimed' and row['lease_until'] and _timestamp(row['lease_until'], 'lease_until') <= current:
-                status = 'assigned'
+            if status == 'claimed':
+                if not row['lease_until'] or not row['claimed_by'] or not row['claim_token_hash']:
+                    raise WorkOrderValidationError("Claimed specialist work order is missing lease or credential metadata and requires integrity review.")
+                if _timestamp(row['lease_until'], 'lease_until') <= current:
+                    status = 'assigned'
             order['status'] = status
             valid_order = validate_work_order(order, task=task, now=current)
             if (row['task_id'] != valid_order['task_id']
@@ -383,7 +386,9 @@ class SpecialistWorkOrderStore:
                 (task_id, account_id),
             ).fetchall()
             for row in rows:
-                if not row["lease_until"] or _timestamp(row["lease_until"], "lease_until") > current:
+                if not row["lease_until"] or not row["claimed_by"] or not row["claim_token_hash"]:
+                    raise WorkOrderValidationError("Expired specialist claim is missing lease or credential metadata and requires integrity review.")
+                if _timestamp(row["lease_until"], "lease_until") > current:
                     continue
                 order = _stored_object(row["order_json"], "work order")
                 if (order.get("work_order_id") != row["work_order_id"]
@@ -452,7 +457,7 @@ class SpecialistWorkOrderStore:
             db.row_factory = sqlite3.Row
             rows = db.execute(
                 "SELECT work_order_id, task_id, account_id, specialist, status, claimed_by, "
-                "claimed_at, lease_until, attempts, created_at, updated_at, result_json "
+                "claimed_at, lease_until, attempts, created_at, updated_at, result_json, claim_token_hash "
                 "FROM specialist_work_orders WHERE task_id=? AND account_id=? ORDER BY created_at",
                 (task_id, account_id),
             ).fetchall()
@@ -466,6 +471,14 @@ class SpecialistWorkOrderStore:
                     or stored_order.get("specialist") != item["specialist"]):
                 raise WorkOrderValidationError("Stored work-order scope does not match its queue metadata.")
             result = _stored_object(raw_result, "specialist result") if raw_result else None
+            if item["status"] == "claimed" and (
+                not item.get("claimed_by") or not item.get("claimed_at")
+                or not item.get("lease_until") or not item.get("claim_token_hash")
+            ):
+                raise WorkOrderValidationError("Claimed specialist work order is missing lease or credential metadata and requires integrity review.")
+            if item["status"] != "claimed" and item.get("claim_token_hash"):
+                raise WorkOrderValidationError("Non-claimed specialist work order unexpectedly retains a claim credential.")
+            item.pop("claim_token_hash", None)
             if result is not None and (
                 result.get("work_order_id") != item["work_order_id"]
                 or result.get("task_id") != item["task_id"]
