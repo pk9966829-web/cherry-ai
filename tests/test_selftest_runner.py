@@ -135,6 +135,7 @@ def test_run_step_classifies_missing_executable_as_blocked(monkeypatch):
         "cwd": ".", "timeout": 1,
     }, {})
     assert result["status"] == "BLOCKED"
+    assert result["failure_code"] == "MISSING_EXECUTABLE"
     assert result["exit_code"] is None
     assert "missing" in result["output_summary"].lower()
 
@@ -231,3 +232,40 @@ def test_voice_hardware_microphone_low_level_has_failure_code(monkeypatch):
     assert result["status"] == "FAIL"
     assert result["failure_code"] == "LOW_INPUT_LEVEL"
     assert result["audio_saved"] is False
+
+
+def test_run_step_classifies_timeout_and_nonzero_exit(monkeypatch):
+    import subprocess
+    from scripts.selftest import run_step
+
+    step = {"name": "sample", "command": ["pytest"], "cwd": ".", "timeout": 2}
+
+    def timeout(*_args, **_kwargs):
+        raise subprocess.TimeoutExpired("pytest", 2)
+
+    monkeypatch.setattr(subprocess, "run", timeout)
+    timed_out = run_step(step, {})
+    assert timed_out["status"] == "BLOCKED"
+    assert timed_out["failure_code"] == "TIMEOUT"
+
+    class Completed:
+        returncode = 7
+
+    monkeypatch.setattr(subprocess, "run", lambda *_args, **_kwargs: Completed())
+    failed = run_step(step, {})
+    assert failed["status"] == "FAIL"
+    assert failed["failure_code"] == "NONZERO_EXIT"
+    assert "7" in failed["error"]
+
+
+def test_evidence_rejects_unknown_failure_code():
+    import pytest
+    from scripts.selftest_evidence import validate_report
+
+    report = {
+        "schema_version": 2, "run_id": "r2", "product": "CHERRY AI",
+        "status": "FAIL",
+        "steps": [{"name": "check", "status": "FAIL", "failure_code": "EXECUTE_ANYTHING"}],
+    }
+    with pytest.raises(ValueError, match="failure_code"):
+        validate_report(report)
