@@ -223,3 +223,21 @@ whose attempt budget is exhausted) as runnable work. Task reads expose
 to claim the step. A stale idempotent retry is still performed only inside the
 atomic claim transaction after the paired device presents its current
 capability grant.
+
+## Relevant personal-memory retrieval
+
+The account-scoped personal-memory store remains opt-in and is still the source
+of truth for saved facts. When consent is enabled, companion requests now pass
+stored records through `memory_retrieval.select_relevant_memories` before
+building model context. Retrieval uses deterministic lexical overlap and
+category hints, preserves recency order for ties, and caps each model request
+at 12 memories. If there is no meaningful match, it supplies at most five
+recent records rather than all 50.
+
+This is retrieval-only: it does not rewrite, merge, expire, or delete saved
+records, and the memory manager continues to list the durable account records.
+When memory consent is off, no records are loaded or passed to the model. The
+existing account partitioning, sensitive-content filters, expiry deletion,
+manual-record protection, and untrusted-data prompt boundary remain in force.
+The implementation does not create embeddings, send memory content to an
+external vector database, or introduce a second store.
