@@ -269,3 +269,16 @@ def test_evidence_rejects_unknown_failure_code():
     }
     with pytest.raises(ValueError, match="failure_code"):
         validate_report(report)
+
+
+def test_selftest_dashboard_documents_failure_diagnosis():
+    from scripts.selftest import ROOT
+
+    dashboard = (ROOT / "screen ai" / "selftest.html").read_text(encoding="utf-8")
+    for code in (
+        "MISSING_EXECUTABLE", "TIMEOUT", "NONZERO_EXIT", "PROCESS_START_ERROR",
+        "AUDIO_BACKEND_MISSING", "MICROPHONE_PERMISSION_OR_DEVICE",
+        "LOW_INPUT_LEVEL", "MANUAL_CONFIRMATION_REQUIRED",
+    ):
+        assert code in dashboard
+    assert "Codes never trigger automatic repairs." in dashboard
