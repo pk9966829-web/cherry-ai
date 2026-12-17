@@ -167,6 +167,17 @@
       "manual_required": [
         "Review every individual job; a full-suite result does not replace hardware or provider checks."
       ]
+    },
+    {
+      "id": "end-to-end-acceptance",
+      "name": "End-to-end agent acceptance workflow",
+      "profiles": [
+        "e2e"
+      ],
+      "evidence": "real-agent-runtime-with-inert-synthetic-executor",
+      "manual_required": [
+        "Repeat a representative task using disposable real accounts and separately approved devices; confirm the real executor outcome and user-visible result."
+      ]
     }
   ],
   "hardware_suites": [
