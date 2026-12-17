@@ -63,7 +63,7 @@ def test_clean_review_is_ready_for_parent_review():
     plan = build_parent_follow_up_plan(
         task={"state": "running"},
         work_orders=[order("researcher")],
-        review(),
+        review=review(),
     )
     assert plan["status"] == "ready_for_parent_review"
     assert plan["recommendations"] == []
