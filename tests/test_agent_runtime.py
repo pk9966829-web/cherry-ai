@@ -199,6 +199,47 @@ def test_stale_idempotent_claim_is_not_replayed_after_attempt_budget_exhausted(t
     assert recovered["steps"][0]["state"] == "failed"
 
 
+def test_unknown_interrupted_action_waits_for_other_active_claim_to_settle(tmp_path):
+    agent = runtime(tmp_path)
+    first = {
+        "step_id": "alarm",
+        "capability": "device.alarm.create",
+        "target_platform": "android",
+        "title": "Create alarm",
+        "arguments": {"hour": 7, "minute": 30},
+    }
+    second = {
+        "step_id": "volume",
+        "capability": "device.volume.set",
+        "target_platform": "android",
+        "title": "Set volume",
+        "arguments": {"level": 30},
+    }
+    task = agent.create_task("Create alarm and set volume", [first, second])
+    alarm_claim = agent.claim_next_step(task["task_id"], "phone-1", "android", {"device.alarm.create", "device.volume.set"})
+    volume_claim = agent.claim_next_step(task["task_id"], "phone-2", "android", {"device.alarm.create", "device.volume.set"})
+    assert alarm_claim["step_id"] == "alarm"
+    assert volume_claim["step_id"] == "volume"
+
+    with sqlite3.connect(agent.database_path) as db:
+        db.execute(
+            "UPDATE agent_steps SET claimed_at = ? WHERE task_id = ? AND step_id = ?",
+            ("2000-01-01T00:00:00+00:00", task["task_id"], "alarm"),
+        )
+
+    assert agent.claim_next_step(task["task_id"], "phone-3", "android", {"device.alarm.create", "device.volume.set"}) is None
+    waiting = agent.get_task(task["task_id"])
+    assert waiting["state"] == "running"
+    assert waiting["recovery"]["required"] is True
+
+    settled = agent.record_step_result(
+        task["task_id"], "volume", "phone-2",
+        success=True, verified=True, receipt={"status": "volume_set"},
+    )
+    assert settled["state"] == "failed"
+    assert settled["steps"][0]["state"] == "failed"
+
+
 def test_explicit_retry_is_bounded_for_allowlisted_idempotent_actions(tmp_path, monkeypatch):
     monkeypatch.setattr(agent_runtime, "RETRY_BACKOFF_SECONDS", (0, 0))
     agent = runtime(tmp_path)
