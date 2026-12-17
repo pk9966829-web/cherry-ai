@@ -316,3 +316,44 @@ def test_retryable_failure_can_finish_on_verified_second_attempt(tmp_path, monke
     assert done["state"] == "completed"
     assert done["steps"][0]["attempt_count"] == 2
     assert done["steps"][0]["error"] is None
+
+
+def test_audit_chain_checkpoint_detects_deleted_tail_event_after_trigger_bypass(tmp_path):
+    agent = runtime(tmp_path)
+    task = agent.create_task("Verify audit history", [step()])
+    before = agent.verify_audit_chain(task["task_id"])
+    assert before["valid"] is True
+    assert before["event_count"] >= 1
+
+    with sqlite3.connect(agent.database_path) as db:
+        db.execute("DROP TRIGGER agent_audit_events_no_delete")
+        db.execute(
+            "DELETE FROM agent_audit_events WHERE event_id = "
+            "(SELECT MAX(event_id) FROM agent_audit_events WHERE task_id = ?)",
+            (task["task_id"],),
+        )
+
+    after = agent.verify_audit_chain(task["task_id"])
+    assert after["valid"] is False
+    assert after["integrity_error"] == "event_count_mismatch"
+
+
+def test_audit_chain_checkpoint_survives_restart_and_detects_missing_events(tmp_path):
+    agent = runtime(tmp_path)
+    task = agent.create_task("Persist audit checkpoint", [step()])
+    task_id = task["task_id"]
+    checkpoint = agent.verify_audit_chain(task_id)
+    assert checkpoint["valid"] is True
+
+    with sqlite3.connect(agent.database_path) as db:
+        db.execute("DROP TRIGGER agent_audit_events_no_delete")
+        db.execute(
+            "DELETE FROM agent_audit_events WHERE task_id = ? "
+            "AND event_id = (SELECT MAX(event_id) FROM agent_audit_events WHERE task_id = ?)",
+            (task_id, task_id),
+        )
+
+    restarted = runtime(tmp_path)
+    result = restarted.verify_audit_chain(task_id)
+    assert result["valid"] is False
+    assert result["integrity_error"] == "event_count_mismatch"
