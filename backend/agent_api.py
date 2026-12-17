@@ -18,6 +18,7 @@ from task_presentation import task_presentation
 from specialist_review import build_specialist_review
 from specialist_dispatcher import dispatch_specialist_work_orders
 from specialist_provider import configured_specialist_runner
+from specialist_assignment import auto_assign_specialists
 from specialist_work_orders import (
     SpecialistWorkOrderStore, WorkOrderValidationError, create_work_order,
 )
@@ -236,8 +237,17 @@ def plan_nl_task(request_body: dict, authorization: str | None = Header(default=
     )
     if result.error:
         raise HTTPException(status_code=422, detail=result.error)
-    # ``result.task`` is the durable task dict expected by the client API
-    return {"success": True, "task": result.task}
+    # Specialist routing is deterministic and bounded. It creates proposal-only
+    # work orders; the opt-in supervisor may dispatch them without granting tools.
+    assigned_specialists = auto_assign_specialists(
+        result.task, request.strip(), specialist_work_orders, limit=3,
+    )
+    # ``result.task`` remains the durable task dict expected by the client API.
+    return {
+        "success": True,
+        "task": result.task,
+        "specialist_work_orders": assigned_specialists,
+    }
 
 
 @router.get("/tasks")
