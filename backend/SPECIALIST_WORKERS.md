@@ -145,3 +145,28 @@ SQLite work-order claim transaction remains the authority for one active worker
 per order. Provider/model output remains untrusted proposal data and never gains
 execution authority. This supervisor does not schedule new parent tasks or
 invent work orders; it only processes work orders already assigned by the parent.
+
+## Automatic specialist assignment
+
+Natural-language task planning now calls `backend/specialist_assignment.py`
+after AgentRuntime has accepted and persisted the parent task. A deterministic,
+allow-listed keyword policy may assign up to three relevant roles (software
+engineer, researcher, writer, productivity, and/or device operator). The policy
+does not consume model-generated role suggestions, and it creates no work for
+unowned or terminal tasks.
+
+Assignments are idempotent per task and role, expire after 15 minutes, and are
+limited to two proposed steps and one attempt. Requested capabilities are the
+intersection of a role's narrow capability set and the already validated
+parent-task capabilities; a specialist never receives a capability that the
+parent task does not already contain. Roles with no matching parent capability
+may still prepare analysis or written deliverables with an empty capability
+grant. The worker queue and optional background supervisor then process these
+assignments. All output remains untrusted and requires parent review; no
+specialist result can directly execute a device action.
+
+The `POST /agent/tasks/plan` response includes a
+`specialist_work_orders` array describing any assignments created. Existing
+clients can continue to use the `task` field unchanged. This is conservative
+routing rather than a general-purpose autonomous planner; ambiguous requests
+may receive no specialist assignment.
