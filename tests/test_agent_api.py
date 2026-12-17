@@ -1096,3 +1096,58 @@ def test_mission_status_waits_for_assigned_specialist_work(monkeypatch):
     payload = response.json()
     assert payload["specialist_next_steps"]["status"] == "waiting_for_specialists"
     assert payload["specialist_next_steps"]["recommendations"] == []
+
+
+def test_mission_status_exposes_safe_parent_decision(monkeypatch):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "mission-secret")
+    task = {
+        "task_id": "mission-parent-decision", "goal": "Complete work", "state": "running",
+        "owner_user_id": "account-1",
+        "steps": [{
+            "step_id": "step-ready", "state": "pending", "title": "Ready",
+            "depends_on": [], "receipt": None,
+        }],
+    }
+    monkeypatch.setattr(agent_api.runtime, "get_task", lambda task_id: task)
+    monkeypatch.setattr(
+        agent_api.specialist_work_orders, "list_for_task",
+        lambda task_id, account_id=None: [],
+    )
+    response = make_client().get(
+        "/agent/tasks/mission-parent-decision/mission-status",
+        headers={"Authorization": "Bearer mission-secret"},
+    )
+    assert response.status_code == 200
+    decision = response.json()["parent_decision"]
+    assert decision["status"] == "steps_ready"
+    assert decision["ready_step_ids"] == ["step-ready"]
+    assert decision["automatic_execution"] is False
+    assert decision["automatic_approval"] is False
+    assert decision["automatic_retry"] is False
+    assert decision["execution_authority"] == "none"
+
+
+def test_mission_status_parent_decision_does_not_bypass_owner_approval(monkeypatch):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "mission-secret")
+    task = {
+        "task_id": "mission-approval", "goal": "Approve work", "state": "awaiting_approval",
+        "owner_user_id": "account-1",
+        "steps": [{
+            "step_id": "step-approval", "state": "awaiting_approval", "title": "Approval",
+            "depends_on": [], "receipt": None,
+        }],
+    }
+    monkeypatch.setattr(agent_api.runtime, "get_task", lambda task_id: task)
+    monkeypatch.setattr(
+        agent_api.specialist_work_orders, "list_for_task",
+        lambda task_id, account_id=None: [],
+    )
+    response = make_client().get(
+        "/agent/tasks/mission-approval/mission-status",
+        headers={"Authorization": "Bearer mission-secret"},
+    )
+    assert response.status_code == 200
+    decision = response.json()["parent_decision"]
+    assert decision["status"] == "approval_required"
+    assert decision["recommended_action"] == "request_owner_approval"
+    assert decision["automatic_approval"] is False
