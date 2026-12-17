@@ -1071,7 +1071,10 @@ def claim_specialist_work_order(
     request: SpecialistWorkOrderClaimRequest,
     authorization: str | None = Header(default=None),
 ):
-    order = specialist_work_orders.get_order(work_order_id)
+    try:
+        order = specialist_work_orders.get_order(work_order_id)
+    except WorkOrderValidationError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     _authorize_specialist(order["specialist"], authorization)
     try:
         task = _runtime_call(runtime.get_task, order["task_id"])
@@ -1093,7 +1096,10 @@ def submit_specialist_work_order_result(
     request: SpecialistWorkOrderResultRequest,
     authorization: str | None = Header(default=None),
 ):
-    order = specialist_work_orders.get_order(work_order_id)
+    try:
+        order = specialist_work_orders.get_order(work_order_id)
+    except WorkOrderValidationError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     _authorize_specialist(order["specialist"], authorization)
     try:
         task = _runtime_call(runtime.get_task, order["task_id"])
