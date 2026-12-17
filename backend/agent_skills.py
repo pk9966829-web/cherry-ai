@@ -5,6 +5,7 @@ Skills never grant capabilities, execute bundled scripts, or bypass task approva
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 from dataclasses import dataclass
@@ -29,11 +30,20 @@ class AgentSkill:
     when_to_use: str = ""
 
 
-def _skill_roots() -> list[Path]:
+def _skill_roots(user_id: str | None = None) -> list[Path]:
     roots = [Path(__file__).resolve().parent / "skills"]
     custom = os.getenv("CHERRY_AI_SKILLS_DIR", "").strip()
     if custom:
         roots.append(Path(custom).expanduser())
+    # Account-approved skill overlays are isolated by a one-way account hash.
+    # They never write into or override another account's directory.
+    if isinstance(user_id, str) and user_id.strip():
+        account_root = Path(os.getenv(
+            "CHERRY_AI_ACCOUNT_SKILLS_DIR",
+            str(Path(__file__).resolve().parent / "account_skills"),
+        )).expanduser()
+        account_key = hashlib.sha256(user_id.encode("utf-8")).hexdigest()
+        roots.append(account_root / account_key)
     return roots
 
 
@@ -115,10 +125,10 @@ def parse_skill_file(path: Path) -> AgentSkill:
     )
 
 
-def discover_skills() -> dict[str, AgentSkill]:
+def discover_skills(user_id: str | None = None) -> dict[str, AgentSkill]:
     """Discover bundled and user skills; user definitions override bundled names."""
     skills: dict[str, AgentSkill] = {}
-    for root in _skill_roots():
+    for root in _skill_roots(user_id):
         try:
             folders = sorted(root.iterdir()) if root.is_dir() else []
         except OSError:
@@ -137,13 +147,13 @@ def discover_skills() -> dict[str, AgentSkill]:
     return skills
 
 
-def relevant_skill_instructions(request: str, *, limit: int = 3) -> str:
+def relevant_skill_instructions(request: str, *, limit: int = 3, user_id: str | None = None) -> str:
     """Return only lexically relevant instructions, explicitly marked untrusted."""
     query_words = set(_WORDS.findall(request.lower()))
     if not query_words:
         return ""
     ranked: list[tuple[int, str, AgentSkill]] = []
-    for skill in discover_skills().values():
+    for skill in discover_skills(user_id).values():
         searchable = " ".join([skill.name, skill.description, skill.when_to_use, *skill.keywords]).lower()
         score = len(query_words.intersection(_WORDS.findall(searchable)))
         # Require at least two meaningful token matches to avoid injecting generic skills.
@@ -233,17 +243,17 @@ def select_specialist_profile(request: str) -> dict[str, object]:
     return select_specialist_profiles(request, limit=1)[0]
 
 
-def skill_catalog() -> list[dict[str, object]]:
+def skill_catalog(user_id: str | None = None) -> list[dict[str, object]]:
     """Return safe metadata only; full instructions are fetched separately."""
     return [
         {"name": skill.name, "description": skill.description,
          "category": skill.category, "keywords": list(skill.keywords)}
-        for skill in sorted(discover_skills().values(), key=lambda item: item.name)
+        for skill in sorted(discover_skills(user_id).values(), key=lambda item: item.name)
     ]
 
 
-def get_skill(name: str) -> AgentSkill | None:
+def get_skill(name: str, user_id: str | None = None) -> AgentSkill | None:
     """Resolve one validated skill by its stable name."""
     if not _NAME.fullmatch(name):
         return None
-    return discover_skills().get(name)
+    return discover_skills(user_id).get(name)
