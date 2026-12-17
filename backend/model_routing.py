@@ -23,7 +23,12 @@ def classify_task(message: str) -> str:
     text = re.sub(r"\s+", " ", str(message or "").lower()).strip()
     if not text:
         return "general"
-    scores = {category: sum(1 for term in terms if term in text) for category, terms in _KEYWORDS.items()}
+    def matches(term: str) -> bool:
+        if " " in term:
+            return term in text
+        return re.search(r"(?<![a-z0-9])" + re.escape(term) + r"(?![a-z0-9])", text) is not None
+
+    scores = {category: sum(1 for term in terms if matches(term)) for category, terms in _KEYWORDS.items()}
     best = max(scores, key=scores.get)
     return best if scores[best] >= 1 else "general"
 
