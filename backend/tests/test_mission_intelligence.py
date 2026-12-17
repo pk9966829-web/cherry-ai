@@ -213,3 +213,16 @@ def test_safe_retry_ids_must_reference_a_current_running_claim():
         except ValueError:
             continue
         raise AssertionError("Retry recommendation not tied to a running claim was accepted")
+
+
+
+def test_invalid_schedule_suppresses_ready_and_safe_retry_recommendations():
+    snapshot = build_mission_snapshot(task={
+        **task("running", [step("a", "running"), step("b", "ready")]),
+        "scheduled_at": "not-a-valid-timestamp",
+        "recovery": {"safe_retry_step_ids": ["a"]},
+    })
+    assert snapshot["next_action"] == "resolve_schedule_integrity"
+    assert snapshot["ready_step_ids"] == []
+    assert snapshot["safe_retry_step_ids"] == []
+    assert snapshot["schedule_invalid"] is True
