@@ -329,11 +329,23 @@ class SpecialistWorkOrderStore:
         return {'work_order_id':work_order_id, 'status':status, 'result':validated}
 
     def list_for_task(self, task_id: str, *, account_id: str) -> list[dict[str, Any]]:
+        """List delegated work for one account, including validated completed output."""
         import sqlite3
         with sqlite3.connect(self.database_path) as db:
             db.row_factory = sqlite3.Row
-            rows = db.execute("SELECT work_order_id, task_id, account_id, specialist, status, claimed_by, claimed_at, lease_until, attempts, created_at, updated_at FROM specialist_work_orders WHERE task_id=? AND account_id=? ORDER BY created_at", (task_id, account_id)).fetchall()
-        return [dict(row) for row in rows]
+            rows = db.execute(
+                "SELECT work_order_id, task_id, account_id, specialist, status, claimed_by, "
+                "claimed_at, lease_until, attempts, created_at, updated_at, result_json "
+                "FROM specialist_work_orders WHERE task_id=? AND account_id=? ORDER BY created_at",
+                (task_id, account_id),
+            ).fetchall()
+        items = []
+        for row in rows:
+            item = dict(row)
+            raw_result = item.pop("result_json", None)
+            item["result"] = json.loads(raw_result) if raw_result else None
+            items.append(item)
+        return items
 
     def get_order(self, work_order_id: str) -> dict[str, Any]:
         import sqlite3
