@@ -299,7 +299,7 @@ def test_android_adb_probe_requires_one_authorized_device(monkeypatch):
 
     class Completed:
         returncode = 0
-        stdout = "List of devices attached\\nZX1G22 device product:test model:test\\n"
+        stdout = "List of devices attached\nZX1G22 device product:test model:test\n"
         stderr = ""
 
     monkeypatch.setattr(android_adb_probe.shutil, "which", lambda _name: "adb")
@@ -316,7 +316,7 @@ def test_android_adb_probe_blocks_when_no_device_is_connected(monkeypatch):
 
     class Completed:
         returncode = 0
-        stdout = "List of devices attached\\n"
+        stdout = "List of devices attached\n"
         stderr = ""
 
     monkeypatch.setattr(android_adb_probe.shutil, "which", lambda _name: "adb")
@@ -331,12 +331,12 @@ def test_android_adb_probe_blocks_unauthorized_and_ambiguous_targets(monkeypatch
 
     class Unauthorized:
         returncode = 0
-        stdout = "List of devices attached\\nZX1G unauthorized usb:1\\n"
+        stdout = "List of devices attached\nZX1G unauthorized usb:1\n"
         stderr = ""
 
     class Multiple:
         returncode = 0
-        stdout = "List of devices attached\\nZX1G device\\nemulator-5554 device\\n"
+        stdout = "List of devices attached\nZX1G device\nemulator-5554 device\n"
         stderr = ""
 
     monkeypatch.setattr(android_adb_probe.shutil, "which", lambda _name: "adb")
@@ -360,12 +360,12 @@ def test_android_adb_probe_blocks_offline_and_no_permission_targets(monkeypatch)
 
     class Offline:
         returncode = 0
-        stdout = "List of devices attached\\nZX1G offline transport_id:1\\n"
+        stdout = "List of devices attached\nZX1G offline transport_id:1\n"
         stderr = ""
 
     class NoPermissions:
         returncode = 0
-        stdout = "List of devices attached\\n???????????? no permissions (user in plugdev group; are your udev rules wrong?)\\n"
+        stdout = "List of devices attached\n???????????? no permissions (user in plugdev group; are your udev rules wrong?)\n"
         stderr = ""
 
     monkeypatch.setattr(android_adb_probe.shutil, "which", lambda _name: "adb")
