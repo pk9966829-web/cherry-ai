@@ -2,7 +2,7 @@ from scripts.selftest import PROFILES, build_environment, run_profile
 
 
 def test_selftest_profiles_are_named_and_allowlisted():
-    assert {"backend", "desktop", "voice", "agents", "browser", "memory", "connectors", "security", "pairing", "models", "frontend", "android", "android-instrumentation", "e2e", "full"} <= set(PROFILES)
+    assert {"backend", "desktop", "voice", "agents", "browser", "memory", "connectors", "security", "pairing", "models", "frontend", "android", "android-instrumentation", "e2e", "integration", "full"} <= set(PROFILES)
     for profile in PROFILES.values():
         for step in profile["steps"]:
             assert isinstance(step["command"], list)
@@ -29,7 +29,7 @@ def test_focused_pytest_profiles_reference_existing_test_files():
     from pathlib import Path
     from scripts.selftest import ROOT
 
-    for name in ("voice", "agents", "browser", "memory", "connectors", "security", "pairing", "models", "e2e"):
+    for name in ("voice", "agents", "browser", "memory", "connectors", "security", "pairing", "models", "e2e", "integration"):
         for step in PROFILES[name]["steps"]:
             command = step["command"]
             assert "-m" in command and "pytest" in command
