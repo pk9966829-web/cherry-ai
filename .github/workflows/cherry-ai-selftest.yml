@@ -44,7 +44,7 @@ jobs:
         env:
           PYTHONPATH: backend:desktop
         run: |
-          python -m pytest -q tests backend/tests desktop/tests
+          python -m pytest --import-mode=importlib -q tests backend/tests desktop/tests
       - name: Run cross-component SelfTest integration profile
         env:
           PYTHONPATH: backend:desktop
@@ -125,9 +125,12 @@ jobs:
       - name: Run instrumentation tests on an emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 35
+          api-level: 34
+          target: google_apis
           arch: x86_64
           profile: pixel_2
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
           script: gradle -p android --no-daemon :app:connectedDebugAndroidTest
 
   windows-desktop:
