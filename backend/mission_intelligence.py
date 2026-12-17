@@ -6,6 +6,7 @@ actions; receipts and the runtime remain authoritative.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any, Mapping
 
 _TERMINAL_TASKS = {"completed", "failed", "cancelled"}
@@ -30,6 +31,7 @@ def build_mission_snapshot(
     )}
     blockers: list[dict[str, str]] = []
     completed_with_receipts = 0
+    ready_step_ids: list[str] = []
     for step in steps:
         if not isinstance(step, Mapping):
             raise ValueError("Mission step data is invalid.")
@@ -38,8 +40,12 @@ def build_mission_snapshot(
             raise ValueError("Mission step has an unsupported state.")
         step_counts[state] += 1
         receipt = step.get("receipt")
-        if state == "completed" and isinstance(receipt, Mapping) and receipt.get("execution_success") is True:
+        receipt_verified = state == "completed" and isinstance(receipt, Mapping) and receipt.get("execution_success") is True
+        if receipt_verified:
             completed_with_receipts += 1
+        dependencies_satisfied = step.get("dependencies_satisfied") is True or (not step.get("depends_on") and not step.get("blocked_by"))
+        if state in {"pending", "ready"} and dependencies_satisfied:
+            ready_step_ids.append(str(step.get("step_id", "")))
         if state == "awaiting_approval":
             blockers.append({"type": "approval", "step_id": str(step.get("step_id", "")), "title": str(step.get("title", ""))[:200]})
         elif state == "awaiting_verification":
@@ -56,7 +62,11 @@ def build_mission_snapshot(
             order_counts[state] += 1
 
     state = task.get("state")
-    if state not in _TERMINAL_TASKS and step_counts["awaiting_approval"]:
+    if state == "paused":
+        next_action = "owner_checkpoint_confirmation"
+    elif state == "scheduled":
+        next_action = "wait_until_scheduled"
+    elif state not in _TERMINAL_TASKS and step_counts["awaiting_approval"]:
         next_action = "owner_approval_required"
     elif state not in _TERMINAL_TASKS and step_counts["awaiting_verification"]:
         next_action = "verify_step_outcomes"
@@ -76,6 +86,18 @@ def build_mission_snapshot(
         next_action = "parent_review_required"
 
     total = len(steps)
+    scheduled_at = task.get("scheduled_at")
+    schedule_is_future = False
+    if isinstance(scheduled_at, str) and scheduled_at:
+        try:
+            scheduled = datetime.fromisoformat(scheduled_at.replace("Z", "+00:00"))
+            if scheduled.tzinfo is None:
+                scheduled = scheduled.replace(tzinfo=timezone.utc)
+            schedule_is_future = scheduled > datetime.now(timezone.utc)
+        except ValueError:
+            blockers.append({"type": "invalid_schedule", "step_id": "", "title": "Stored schedule requires integrity review."})
+    if schedule_is_future:
+        ready_step_ids = []
     return {
         "task_id": task.get("task_id"),
         "goal": str(task.get("goal", ""))[:2000],
@@ -83,11 +105,14 @@ def build_mission_snapshot(
         "progress": {
             "completed_steps": step_counts["completed"],
             "verified_execution_receipts": completed_with_receipts,
+            "verified_percent": round(completed_with_receipts * 100 / total),
             "total_steps": total,
             "percent": round(step_counts["completed"] * 100 / total),
             "steps": step_counts,
         },
         "specialists": order_counts,
+        "ready_step_ids": ready_step_ids[:10] if state not in _TERMINAL_TASKS | {"paused", "scheduled"} else [],
+        "safe_retry_step_ids": list((task.get("recovery") or {}).get("safe_retry_step_ids", []))[:10] if isinstance(task.get("recovery"), Mapping) else [],
         "blockers": blockers[:60],
         "next_action": next_action,
         "completion_claim_verified": state == "completed" and completed_with_receipts == total,
