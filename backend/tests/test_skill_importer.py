@@ -38,7 +38,10 @@ def test_import_writes_skill_license_and_provenance(tmp_path):
     assert sorted(item.name for item in installed.iterdir()) == [
         "LICENSE", "NOTICE", "PROVENANCE.json", "SKILL.md"
     ]
-    provenance = json.loads((installed / "PROVENANCE.json").read_text(encoding="utf-8"))
+    provenance_path = installed / "PROVENANCE.json"
+    provenance_raw = provenance_path.read_text(encoding="utf-8")
+    assert provenance_raw.endswith("\\n")
+    provenance = json.loads(provenance_raw)
     assert provenance["source_repository"] == "https://github.com/example/agent-skills"
     assert provenance["source_path"] == "skills/research/SKILL.md"
     assert provenance["license_spdx"] == "MIT"
