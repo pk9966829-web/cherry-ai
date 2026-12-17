@@ -98,13 +98,13 @@ py -3.12 scripts/voice_hardware_selftest.py --list-devices
 Microphone capture is never automatic. Ask the device owner to grant OS microphone permission, then run:
 
 ```powershell
-py -3.12 scripts/voice_hardware_selftest.py --allow-microphone --seconds 2
+py -3.12 scripts/voice_hardware_selftest.py --allow-microphone --seconds 2 --report artifacts/selftest/microphone.json
 ```
 
-The sample is held in memory only; the script stores no recording and prints only an RMS level. A quiet/zero sample fails and may indicate muted input, wrong device or missing permission. Speaker test:
+The sample is held in memory only; the script stores no recording and prints only an RMS level. A quiet/zero sample fails and may indicate muted input, wrong device or missing permission. Hardware runs write a schema-v2 evidence report to `artifacts/selftest/voice-hardware.json` by default; use `--report` to choose a different local path. The report contains only status, a microphone RMS metric, timestamps and non-secret runtime metadata—never audio bytes, device names, credentials or raw logs. Failure codes distinguish missing audio dependencies, unavailable/denied devices, low input level and required human confirmation. Speaker test:
 
 ```powershell
-py -3.12 scripts/voice_hardware_selftest.py --allow-speaker --seconds 2
+py -3.12 scripts/voice_hardware_selftest.py --allow-speaker --seconds 2 --report artifacts/selftest/speaker.json
 ```
 
 This plays a low-amplitude synthetic 440 Hz tone. The result remains `MANUAL REQUIRED` until a person confirms audibility. Run on a safe volume setting. The utility does not initiate calls, upload audio, or change system audio settings.
