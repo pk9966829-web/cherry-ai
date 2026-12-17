@@ -407,5 +407,5 @@ def test_legacy_database_migrates_audit_checkpoint_without_changing_event_histor
         ).fetchone()
 
     assert [tuple(row) for row in migrated_events] == [tuple(row) for row in original_events]
-    assert anchor["audit_event_count"] == len(original_events)
-    assert anchor["audit_head_hash"] == original_events[-1][1]
+    assert anchor[0] == len(original_events)
+    assert anchor[1] == original_events[-1][1]
