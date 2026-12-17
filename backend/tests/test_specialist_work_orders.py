@@ -478,3 +478,28 @@ def test_expired_claim_recovery_is_account_scoped(parent_task, tmp_path):
     assert result == {"requeued": 0, "exhausted": 0}
     listed = store.list_for_task("task-123", account_id=parent_task["owner_user_id"])
     assert listed[0]["status"] == "claimed"
+
+
+def test_pending_task_scopes_are_bounded_and_account_scoped(parent_task, tmp_path):
+    from specialist_work_orders import SpecialistWorkOrderStore
+
+    store = SpecialistWorkOrderStore(str(tmp_path / "agent.sqlite3"))
+    first = make_order(parent_task)
+    store.assign(first, task=parent_task, now=NOW)
+    assert store.list_pending_task_scopes(limit=1) == [{
+        "task_id": parent_task["task_id"],
+        "account_id": parent_task["owner_user_id"],
+    }]
+    store.claim(
+        first["work_order_id"], specialist="software_engineer",
+        worker_id="worker-one", task=parent_task, lease_seconds=30, now=NOW,
+    )
+    # Active claims remain discoverable so the supervisor can recover them
+    # after lease expiry; terminal results leave the polling index.
+    assert len(store.list_pending_task_scopes(limit=10)) == 1
+    result = valid_result(first)
+    store.submit_result(
+        first["work_order_id"], worker_id="worker-one",
+        result=result, task=parent_task, now=NOW + timedelta(seconds=1),
+    )
+    assert store.list_pending_task_scopes(limit=10) == []
