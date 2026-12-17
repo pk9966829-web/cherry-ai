@@ -1,6 +1,6 @@
 ---
 name: multi-agent-coordination
-description: Coordinate bounded specialist work for compound requests, combine results, and verify the final outcome.
+description: Coordinate bounded specialist work and independent reviews for compound requests, combine results, and verify the final outcome.
 category: agent-orchestration
 keywords: [multi-agent, specialists, delegate, parallel, coordination, review, verification, tasks]
 ---
