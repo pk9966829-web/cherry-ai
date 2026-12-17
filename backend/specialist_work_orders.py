@@ -150,7 +150,7 @@ def validate_work_order(
         raise WorkOrderValidationError("Work order fields do not match the supported schema.")
     if order["schema_version"] != 1 or order["execution_policy"] != "propose-through-agent-runtime-only":
         raise WorkOrderValidationError("Work order schema or execution policy is unsupported.")
-    if order["status"] not in {"assigned", "claimed"}:
+    if not isinstance(order["status"], str) or order["status"] not in {"assigned", "claimed"}:
         raise WorkOrderValidationError("Work order is not available for execution.")
     if not isinstance(order["work_order_id"], str) or not re.fullmatch(r"[a-f0-9]{32}", order["work_order_id"]):
         raise WorkOrderValidationError("Work order ID is invalid.")
@@ -168,13 +168,15 @@ def validate_work_order(
     if not isinstance(order["max_attempts"], int) or isinstance(order["max_attempts"], bool) or not 1 <= order["max_attempts"] <= MAX_ATTEMPTS:
         raise WorkOrderValidationError("Work order attempt limit is invalid.")
     capabilities = order["allowed_capabilities"]
-    if (not isinstance(capabilities, list) or len(set(capabilities)) != len(capabilities)
+    if (not isinstance(capabilities, list)
             or any(not isinstance(item, str) for item in capabilities)
+            or len(set(capabilities)) != len(capabilities)
             or not set(capabilities).issubset({capability for capability, _platform in _parent_capability_targets(task)})):
         raise WorkOrderValidationError("Work order capability grant exceeds the parent task.")
     deliverables = order["deliverables"]
     if (not isinstance(deliverables, list) or not 1 <= len(deliverables) <= MAX_DELIVERABLES
-            or any(not isinstance(item, str) or not item.strip() or len(item) > 200 for item in deliverables)):
+            or any(not isinstance(item, str) or not item.strip() or len(item.strip()) > 200 for item in deliverables)
+            or len({item.strip().casefold() for item in deliverables}) != len(deliverables)):
         raise WorkOrderValidationError("Work order deliverables are invalid.")
     return dict(order)
 
