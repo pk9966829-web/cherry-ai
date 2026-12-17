@@ -138,3 +138,17 @@ def test_invalid_schedule_takes_precedence_over_scheduled_wait():
     assert result["status"] == "integrity_review"
     assert result["recommended_action"] == "review_schedule_integrity"
     assert result["ready_step_ids"] == []
+
+
+
+def test_invalid_schedule_integrity_precedes_paused_checkpoint():
+    snapshot = mission("paused", "owner_checkpoint_confirmation", ready=["step-a"])
+    snapshot.update({
+        "schedule_invalid": True,
+        "blockers": [{"type": "invalid_schedule"}],
+    })
+    result = build_parent_mission_decision(mission=snapshot)
+    assert result["status"] == "integrity_review"
+    assert result["recommended_action"] == "review_schedule_integrity"
+    assert result["ready_step_ids"] == []
+    assert result["owner_decision_required"] is True
