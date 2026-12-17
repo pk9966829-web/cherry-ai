@@ -50,7 +50,7 @@ Android emulator tests do not prove pairing and behavior on the owner's actual p
 
 ## Next implementation stages
 
-1. **Implemented:** machine-readable capability inventory at `testing/capability-inventory.json`, validated against every named SelfTest profile. Hardware/provider checks remain explicitly `MANUAL REQUIRED`.
+1. **Implemented:** machine-readable capability inventory at `screen ai/public/capability-inventory.json`, validated against every named SelfTest profile. Hardware/provider checks remain explicitly `MANUAL REQUIRED`.
 2. **Implemented:** local CLI runner with named, allowlisted test profiles and optional JSON result reports.
 3. **Implemented:** SelfTest dashboard and CI status display; the dashboard does not execute arbitrary commands or claim local tests ran.
 4. **Next:** add opt-in voice hardware tests using synthetic audio fixtures and explicit microphone/speaker permissions.
