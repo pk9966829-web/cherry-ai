@@ -118,7 +118,10 @@ def run_specialist_work_order(
             "proposed_actions": [],
         }
 
-    return store.submit_result(
+    submitted = store.submit_result(
         order["work_order_id"], worker_id=worker_id, result=result,
         task=task, now=now,
     )
+    # Expose the persisted, safety-enriched result as the worker's return value;
+    # the queue wrapper is an internal storage/API detail.
+    return submitted["result"]
