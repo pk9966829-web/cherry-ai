@@ -48,7 +48,7 @@
   <h2 class="section-title">Capability coverage inventory</h2>
   <p class="section-sub">Loaded from the version-controlled inventory. Automated profiles and physical/provider checks are shown separately.</p>
   <section class="panel" id="coverage-panel" aria-live="polite">
-    <div class="runbar"><h2 id="coverage-summary">Loading capability inventory…</h2><a href="./../testing/capability-inventory.json" class="btn" target="_blank" rel="noopener">Open raw inventory ↗</a></div>
+    <div class="runbar"><h2 id="coverage-summary">Loading capability inventory…</h2><a href="./capability-inventory.json" class="btn" target="_blank" rel="noopener">Open raw inventory ↗</a></div>
     <div class="grid" id="coverage-grid"></div>
     <p class="hint" id="coverage-hardware-summary"></p>
   </section>
@@ -115,7 +115,7 @@
     const grid = document.getElementById("coverage-grid");
     const hardwareSummary = document.getElementById("coverage-hardware-summary");
     try {
-      const response = await fetch("./../testing/capability-inventory.json", {cache:"no-store"});
+      const response = await fetch("./capability-inventory.json", {cache:"no-store"});
       if (!response.ok) throw new Error("Inventory request returned " + response.status);
       const inventory = await response.json();
       const capabilities = inventory.capabilities || [];
