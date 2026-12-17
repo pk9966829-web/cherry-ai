@@ -431,3 +431,39 @@ def test_malformed_source_and_non_finite_confidence_are_safely_normalized(tmp_pa
     assert len(memories) == 2
     assert all(item["source"] == "model" for item in memories)
     assert all(item["confidence"] == 0.7 for item in memories)
+
+def test_opted_in_companion_retrieves_relevant_memories_with_bounded_context(tmp_path, monkeypatch):
+    monkeypatch.setattr(brain, "MEMORY_DB", tmp_path / "memory.sqlite3")
+    brain.set_memory_enabled("account-a", True)
+    brain._save_memory_candidates([{
+        "key": "cherry_android_project",
+        "category": "project",
+        "content": "CHERRY AI Android pairing and device orchestration project",
+        "source": "manual",
+        "confidence": 1.0,
+    }], user_id="account-a")
+    brain._save_memory_candidates([{
+        "key": "unrelated_cooking_preference",
+        "category": "preference",
+        "content": "Prefers homemade vegetarian recipes",
+        "source": "manual",
+        "confidence": 1.0,
+    }], user_id="account-a")
+    captured = {}
+    _fake_provider(monkeypatch, captured)
+
+    result = brain.answer_companion(
+        "Continue work on CHERRY AI Android pairing",
+        recent_interactions=[],
+        user_id="account-a",
+    )
+
+    payload = json.loads(captured["messages"][1]["content"])
+    recalled = payload["stored_memories"]
+    assert result["success"] is True
+    assert len(recalled) == 1
+    assert recalled[0]["memory_key"] == "cherry_android_project"
+    assert "homemade vegetarian recipes" not in json.dumps(recalled)
+    # Relevance ranking is retrieval-only: both durable records remain available
+    # in the user's memory manager and neither is rewritten or deleted.
+    assert len(brain.get_companion_memories(user_id="account-a")) == 2
