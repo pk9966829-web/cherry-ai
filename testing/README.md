@@ -30,3 +30,38 @@ These require dedicated hardware/provider tests and should be recorded as **MANU
 ## CI
 
 The GitHub Actions workflow `.github/workflows/cherry-ai-selftest.yml` runs the main automated suites on pull requests and pushes. Review each job independently; a green build is not a substitute for physical-device verification.
+
+## Focused test profiles
+
+Use one profile to isolate a subsystem:
+
+| Profile | Coverage |
+|---|---|
+| `backend` | Root application and backend API test suites |
+| `agents` | Planner, runtime, specialist workers, delegation and skills |
+| `browser` | Browser agent, approvals, authentication and cloud browser |
+| `memory` | Personal memory APIs, consent and lifecycle |
+| `connectors` | Gmail, Calendar, Drive, OAuth, MCP and connector dispatch |
+| `models` | Provider routing, fallback and planner model selection |
+| `voice` | Voice API and account-scoped transcript pipeline contracts |
+| `pairing` | QR pairing, device authentication and capability registration |
+| `security` | Account isolation, approvals, secrets, audit, privacy and receipt security |
+| `desktop` | Desktop execution and screen/UI verification |
+| `frontend` | Frontend typecheck and production build |
+| `android` | Android unit tests and debug APK |
+| `android-instrumentation` | Connected emulator/device instrumentation tests |
+| `full` | Backend, desktop, frontend and Android unit/build suites |
+
+Example:
+
+```powershell
+py -3.12 scripts/selftest.py --profile agents
+py -3.12 scripts/selftest.py --profile browser
+py -3.12 scripts/selftest.py --profile memory
+py -3.12 scripts/selftest.py --profile connectors
+py -3.12 scripts/selftest.py --profile models
+py -3.12 scripts/selftest.py --profile security
+py -3.12 scripts/selftest.py --profile pairing
+```
+
+Each profile is an allowlisted fixed command. The profile list is also validated by `tests/test_selftest_runner.py` so renamed or missing test files are caught by CI.
