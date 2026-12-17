@@ -36,6 +36,8 @@ def build_parent_mission_decision(
     status, action, reason, step_ids = "owner_decision_required", "review_mission", "Review the mission state before continuing.", []
     if mission.get("schedule_invalid") is True or next_action == "resolve_schedule_integrity" or any(item.get("type") == "invalid_schedule" for item in blockers if isinstance(item, Mapping)):
         status, action, reason = "integrity_review", "review_schedule_integrity", "Stored scheduling data is invalid; do not continue automatically."
+    elif mission.get("completion_integrity_error") is True or next_action == "resolve_completion_integrity" or any(item.get("type") == "completion_integrity" for item in blockers if isinstance(item, Mapping)):
+        status, action, reason = "integrity_review", "review_completion_integrity", "The completed task conflicts with its durable step receipts; do not report success or replay work."
     elif state == "paused":
         status, action, reason = "paused", "confirm_resume", "The mission is paused and needs owner confirmation."
     elif state == "scheduled" or next_action == "wait_until_scheduled" or mission.get("scheduled_wait") is True:
