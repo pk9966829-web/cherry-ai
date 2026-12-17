@@ -187,3 +187,31 @@ dispatch workers, approve proposed actions, or execute device operations. The
 parent task owner must decide whether to create any additional work. This
 prevents autonomous retry loops and keeps specialist output behind the existing
 AgentRuntime approval and receipt boundaries.
+
+## Interrupted parent-task recovery
+
+The durable AgentRuntime task ledger is the source of truth for mission
+recovery. When a device claim expires after a worker crash, the runtime now
+retries only the existing allow-listed idempotent capabilities
+(`device.volume.set` and `browser.search_products`) and only while their
+attempt budget remains. The retry is recorded in the append-only audit chain.
+Non-idempotent actions (for example alarm creation, calls, messages, or other
+external side effects), and idempotent actions whose retry budget is exhausted,
+are failed with an explicit unknown-outcome message instead of being replayed.
+
+If an interrupted action has an unknown external outcome and no other execution
+claim remains active, the parent task is failed, unstarted downstream steps are
+skipped, and the task response exposes a `recovery` object with
+`owner_verification_required`, affected step IDs, and
+`automatic_replay: false`. The owner must inspect the real device/app state
+before issuing a new task. Late receipts from the invalidated claim are rejected
+because the step and parent task are no longer active. This deliberately favors
+avoiding duplicate real-world actions over silently resuming an uncertain side
+effect.
+
+A safely retried idempotent action emits `step_stale_claim_recovered`; an
+unsafe or exhausted interrupted action emits
+`step_interrupted_outcome_unknown`. Both events are part of the task's
+append-only, hash-chained audit history. Task state, step state, and recovery
+guidance survive process restarts in the existing SQLite ledger; no parallel
+memory database or frontend redesign is introduced.
