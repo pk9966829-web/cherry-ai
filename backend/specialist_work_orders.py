@@ -291,6 +291,8 @@ class SpecialistWorkOrderStore:
             if order['specialist'] != specialist:
                 raise WorkOrderValidationError("Work order is assigned to a different specialist role.")
             if status != 'assigned':
+                if status == 'claimed' and row['claimed_by']:
+                    raise WorkOrderValidationError("Work order is already claimed by an active worker.")
                 raise WorkOrderValidationError("Work order is not available to claim.")
             attempts = int(row['attempts']) + 1
             if attempts > order['max_attempts']:
