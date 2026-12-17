@@ -52,19 +52,21 @@ def _now(value: datetime | None = None) -> datetime:
     return current.astimezone(timezone.utc)
 
 
-def _parent_capabilities(task: Mapping[str, Any]) -> set[str]:
+def _parent_capability_targets(task: Mapping[str, Any]) -> set[tuple[str, str]]:
     steps = task.get("steps")
     if not isinstance(steps, list) or not steps or len(steps) > 30:
         raise WorkOrderValidationError("Parent task must contain 1 to 30 validated steps.")
-    capabilities: set[str] = set()
+    grants: set[tuple[str, str]] = set()
     for step in steps:
         if not isinstance(step, Mapping):
             raise WorkOrderValidationError("Parent task contains an invalid step.")
         capability = step.get("capability")
-        if not isinstance(capability, str) or capability not in CAPABILITIES:
-            raise WorkOrderValidationError("Parent task contains an unsupported capability.")
-        capabilities.add(capability)
-    return capabilities
+        platform = step.get("target_platform")
+        if (not isinstance(capability, str) or capability not in CAPABILITIES
+                or not isinstance(platform, str) or platform not in CAPABILITIES[capability]["platforms"]):
+            raise WorkOrderValidationError("Parent task contains an unsupported capability/platform pair.")
+        grants.add((capability, platform))
+    return grants
 
 
 def create_work_order(
@@ -87,14 +89,14 @@ def create_work_order(
         raise WorkOrderValidationError("Parent task ID is invalid.")
     if not isinstance(account_id, str) or not account_id.strip() or len(account_id) > 128:
         raise WorkOrderValidationError("Delegated work requires an account-bound parent task.")
-    if specialist not in SPECIALIST_ROLES:
+    if not isinstance(specialist, str) or specialist not in SPECIALIST_ROLES:
         raise WorkOrderValidationError("Specialist role is not allow-listed.")
     if not isinstance(max_steps, int) or isinstance(max_steps, bool) or not 1 <= max_steps <= MAX_STEPS:
         raise WorkOrderValidationError("max_steps must be between 1 and 5.")
     if not isinstance(max_attempts, int) or isinstance(max_attempts, bool) or not 1 <= max_attempts <= MAX_ATTEMPTS:
         raise WorkOrderValidationError("max_attempts must be between 1 and 2.")
 
-    parent_capabilities = _parent_capabilities(task)
+    parent_capabilities = {capability for capability, _platform in _parent_capability_targets(task)}
     if (not isinstance(requested_capabilities, list) or len(requested_capabilities) > len(CAPABILITIES)
             or any(not isinstance(item, str) for item in requested_capabilities)
             or len(set(requested_capabilities)) != len(requested_capabilities)):
@@ -154,7 +156,7 @@ def validate_work_order(
         raise WorkOrderValidationError("Work order ID is invalid.")
     if order["task_id"] != task.get("task_id") or order["account_id"] != task.get("owner_user_id"):
         raise WorkOrderValidationError("Work order does not belong to this parent task and account.")
-    if order["specialist"] not in SPECIALIST_ROLES:
+    if not isinstance(order["specialist"], str) or order["specialist"] not in SPECIALIST_ROLES:
         raise WorkOrderValidationError("Specialist role is not allow-listed.")
     issued = _timestamp(order["issued_at"], "issued_at")
     expiry = _timestamp(order["expires_at"], "expires_at")
@@ -168,7 +170,7 @@ def validate_work_order(
     capabilities = order["allowed_capabilities"]
     if (not isinstance(capabilities, list) or len(set(capabilities)) != len(capabilities)
             or any(not isinstance(item, str) for item in capabilities)
-            or not set(capabilities).issubset(_parent_capabilities(task))):
+            or not set(capabilities).issubset({capability for capability, _platform in _parent_capability_targets(task)})):
         raise WorkOrderValidationError("Work order capability grant exceeds the parent task.")
     deliverables = order["deliverables"]
     if (not isinstance(deliverables, list) or not 1 <= len(deliverables) <= MAX_DELIVERABLES
@@ -198,7 +200,7 @@ def validate_work_result(
     attempt = result["attempt"]
     if not isinstance(attempt, int) or isinstance(attempt, bool) or not 1 <= attempt <= valid_order["max_attempts"]:
         raise WorkOrderValidationError("Specialist result exceeds the allowed attempt count.")
-    if result["status"] not in {"completed", "blocked", "failed"}:
+    if not isinstance(result["status"], str) or result["status"] not in {"completed", "blocked", "failed"}:
         raise WorkOrderValidationError("Specialist result status is invalid.")
     summary = result["summary"]
     if not isinstance(summary, str) or not summary.strip() or len(summary) > MAX_RESULT_CHARS:
@@ -212,13 +214,16 @@ def validate_work_result(
     if not isinstance(actions, list) or len(actions) > valid_order["max_steps"]:
         raise WorkOrderValidationError("Specialist proposed too many actions.")
     allowed = set(valid_order["allowed_capabilities"])
+    parent_targets = _parent_capability_targets(task)
     for action in actions:
         if not isinstance(action, dict) or set(action) != {"capability", "target_platform", "arguments"}:
             raise WorkOrderValidationError("Each proposed action must match the exact action schema.")
         capability = action["capability"]
         platform = action["target_platform"]
         arguments = action["arguments"]
-        if capability not in allowed or platform not in CAPABILITIES[capability]["platforms"]:
+        if (not isinstance(capability, str) or not isinstance(platform, str)
+                or capability not in allowed or platform not in CAPABILITIES[capability]["platforms"]
+                or (capability, platform) not in parent_targets):
             raise WorkOrderValidationError("Specialist proposed an action outside its delegated capability scope.")
         if not isinstance(arguments, dict):
             raise WorkOrderValidationError("Proposed action arguments must be an object.")
