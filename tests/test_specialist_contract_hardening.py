@@ -4,6 +4,7 @@ import pytest
 
 from agent_runtime import CAPABILITIES
 from specialist_work_orders import (
+    SpecialistWorkOrderStore,
     WorkOrderValidationError,
     create_work_order,
     validate_work_order,
