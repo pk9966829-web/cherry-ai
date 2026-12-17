@@ -145,7 +145,7 @@ def test_rejects_action_outside_work_order_capabilities(parent_task):
 def test_rejects_action_with_wrong_platform(parent_task):
     order = make_order(parent_task)
     result = valid_result(order)
-    result["proposed_actions"][0]["target_platform"] = "android"
+    result["proposed_actions"][0]["target_platform"] = "browser"
     with pytest.raises(WorkOrderValidationError, match="outside"):
         validate_work_result(result, order=order, task=parent_task, now=NOW)
 
