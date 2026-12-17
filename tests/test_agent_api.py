@@ -1053,6 +1053,7 @@ def test_mission_status_includes_specialist_parent_next_steps(monkeypatch):
         }],
     }
     monkeypatch.setattr(agent_api.runtime, "get_task", lambda task_id: task)
+    monkeypatch.setattr(agent_api.runtime, "verify_audit_chain", lambda task_id: {"valid": True, "event_count": 1})
     monkeypatch.setattr(
         agent_api.specialist_work_orders, "list_for_task",
         lambda task_id, account_id=None: [],
@@ -1084,6 +1085,7 @@ def test_mission_status_waits_for_assigned_specialist_work(monkeypatch):
         "status": "assigned", "result": None,
     }]
     monkeypatch.setattr(agent_api.runtime, "get_task", lambda task_id: task)
+    monkeypatch.setattr(agent_api.runtime, "verify_audit_chain", lambda task_id: {"valid": True, "event_count": 1})
     monkeypatch.setattr(
         agent_api.specialist_work_orders, "list_for_task",
         lambda task_id, account_id=None: orders,
@@ -1109,6 +1111,7 @@ def test_mission_status_exposes_safe_parent_decision(monkeypatch):
         }],
     }
     monkeypatch.setattr(agent_api.runtime, "get_task", lambda task_id: task)
+    monkeypatch.setattr(agent_api.runtime, "verify_audit_chain", lambda task_id: {"valid": True, "event_count": 1})
     monkeypatch.setattr(
         agent_api.specialist_work_orders, "list_for_task",
         lambda task_id, account_id=None: [],
@@ -1138,6 +1141,7 @@ def test_mission_status_parent_decision_does_not_bypass_owner_approval(monkeypat
         }],
     }
     monkeypatch.setattr(agent_api.runtime, "get_task", lambda task_id: task)
+    monkeypatch.setattr(agent_api.runtime, "verify_audit_chain", lambda task_id: {"valid": True, "event_count": 1})
     monkeypatch.setattr(
         agent_api.specialist_work_orders, "list_for_task",
         lambda task_id, account_id=None: [],
@@ -1151,3 +1155,25 @@ def test_mission_status_parent_decision_does_not_bypass_owner_approval(monkeypat
     assert decision["status"] == "approval_required"
     assert decision["recommended_action"] == "request_owner_approval"
     assert decision["automatic_approval"] is False
+
+
+def test_mission_status_rejects_tampered_audit_chain(monkeypatch):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "mission-secret")
+    task = {"task_id": "mission-audit-tampered", "goal": "Complete work", "state": "completed", "owner_user_id": "account-1", "steps": [{"step_id": "step-1", "state": "completed", "title": "Done", "depends_on": [], "receipt": {"execution_success": True}}]}
+    monkeypatch.setattr(agent_api.runtime, "get_task", lambda task_id: task)
+    monkeypatch.setattr(agent_api.runtime, "verify_audit_chain", lambda task_id: {"valid": False, "event_count": 2, "invalid_event_id": 2})
+    monkeypatch.setattr(agent_api.specialist_work_orders, "list_for_task", lambda task_id, account_id=None: [])
+    response = make_client().get("/agent/tasks/mission-audit-tampered/mission-status", headers={"Authorization": "Bearer mission-secret"})
+    assert response.status_code == 409
+    assert "audit history failed integrity verification" in response.json()["detail"]
+
+
+def test_mission_status_reports_verified_audit_chain(monkeypatch):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "mission-secret")
+    task = {"task_id": "mission-audit-valid", "goal": "Continue work", "state": "running", "owner_user_id": "account-1", "steps": [{"step_id": "step-1", "state": "pending", "title": "Work", "depends_on": [], "receipt": None}]}
+    monkeypatch.setattr(agent_api.runtime, "get_task", lambda task_id: task)
+    monkeypatch.setattr(agent_api.runtime, "verify_audit_chain", lambda task_id: {"valid": True, "event_count": 7, "invalid_event_id": None})
+    monkeypatch.setattr(agent_api.specialist_work_orders, "list_for_task", lambda task_id, account_id=None: [])
+    response = make_client().get("/agent/tasks/mission-audit-valid/mission-status", headers={"Authorization": "Bearer mission-secret"})
+    assert response.status_code == 200
+    assert response.json()["audit_chain"] == {"valid": True, "event_count": 7}
