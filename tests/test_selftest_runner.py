@@ -174,3 +174,60 @@ def test_voice_hardware_script_requires_explicit_permission():
     with pytest.raises(SystemExit) as exc:
         main([])
     assert exc.value.code == 2
+
+
+def test_voice_hardware_evidence_keeps_speaker_manual_and_writes_report(tmp_path, monkeypatch):
+    import json
+    from scripts import voice_hardware_selftest as voice
+
+    monkeypatch.setattr(voice, "load_audio_backend", lambda: object())
+    monkeypatch.setattr(voice, "check_speaker", lambda *_args: {
+        "status": "MANUAL REQUIRED",
+        "tone_hz": 440,
+        "duration_seconds": 1,
+        "amplitude": 0.08,
+        "audio_saved": False,
+        "failure_code": "MANUAL_CONFIRMATION_REQUIRED",
+        "note": "Human confirmation required.",
+    })
+    report_path = tmp_path / "voice.json"
+    assert voice.main(["--allow-speaker", "--seconds", "1", "--report", str(report_path)]) == 0
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["profile"] == "voice-hardware"
+    assert report["status"] == "MANUAL REQUIRED"
+    assert report["steps"][0]["failure_code"] == "MANUAL_CONFIRMATION_REQUIRED"
+    assert "audio_saved" not in report["limitations"]
+    assert "device names" in report["limitations"][-1].lower()
+
+
+def test_voice_hardware_failure_codes_are_stable():
+    from scripts.voice_hardware_selftest import failure_code_for
+
+    assert failure_code_for(RuntimeError("Optional audio dependency missing")) == "AUDIO_BACKEND_MISSING"
+    assert failure_code_for(PermissionError("denied")) == "MICROPHONE_PERMISSION_OR_DEVICE"
+    assert failure_code_for(OSError("device unavailable")) == "MICROPHONE_PERMISSION_OR_DEVICE"
+    assert failure_code_for(ValueError("bad duration")) == "INVALID_TEST_CONFIGURATION"
+
+
+def test_voice_hardware_microphone_low_level_has_failure_code(monkeypatch):
+    import sys
+    import types
+    from scripts.voice_hardware_selftest import check_microphone
+
+    class FakeArray(list):
+        def reshape(self, *_args):
+            return self
+
+    monkeypatch.setitem(sys.modules, "numpy", types.SimpleNamespace(asarray=lambda value: FakeArray(value)))
+
+    class SilentSoundDevice:
+        def rec(self, *args, **kwargs):
+            return [0.0, 0.0, 0.0, 0.0]
+
+        def wait(self):
+            pass
+
+    result = check_microphone(SilentSoundDevice(), 1)
+    assert result["status"] == "FAIL"
+    assert result["failure_code"] == "LOW_INPUT_LEVEL"
+    assert result["audio_saved"] is False
