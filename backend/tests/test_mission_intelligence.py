@@ -244,3 +244,27 @@ def test_absent_schedule_remains_valid():
     snapshot = build_mission_snapshot(task=task("running", [step("a", "ready")]))
     assert snapshot["schedule_invalid"] is False
     assert snapshot["ready_step_ids"] == ["a"]
+
+
+def test_completed_task_with_missing_or_failed_receipt_is_integrity_error():
+    for steps in (
+        [step("a", "completed", {"execution_success": True}), step("b", "ready")],
+        [step("a", "completed", {"execution_success": True}), step("b", "completed", {"execution_success": False})],
+        [step("a", "completed", None)],
+    ):
+        snapshot = build_mission_snapshot(task=task("completed", steps))
+        assert snapshot["completion_claim_verified"] is False
+        assert snapshot["completion_integrity_error"] is True
+        assert snapshot["next_action"] == "resolve_completion_integrity"
+        assert snapshot["ready_step_ids"] == []
+        assert any(item["type"] == "completion_integrity" for item in snapshot["blockers"])
+
+
+def test_completed_task_with_successful_receipt_for_every_step_has_no_integrity_error():
+    snapshot = build_mission_snapshot(task=task("completed", [
+        step("a", "completed", {"execution_success": True}),
+        step("b", "completed", {"execution_success": True}),
+    ]))
+    assert snapshot["completion_claim_verified"] is True
+    assert snapshot["completion_integrity_error"] is False
+    assert snapshot["next_action"] == "review_verified_completion"
