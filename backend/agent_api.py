@@ -289,7 +289,10 @@ def list_available_device_tasks(authorization: str | None = Header(default=None)
                 step["state"] in {"pending", "ready", "awaiting_approval", "running"}
                 and step["target_platform"] == device["platform"]
                 and step["capability"] in device["capabilities"]
-                and (step["state"] in {"pending", "ready"} or runtime.is_claim_stale(step))
+                and (
+                    step["state"] in {"pending", "ready"}
+                    or runtime.can_recover_stale_claim(step)
+                )
                 and (not step["approval_required"] or step["state"] == "ready")
                 and all(
                     next((
