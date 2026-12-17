@@ -95,6 +95,9 @@ def build_mission_snapshot(
             order_counts[state] += 1
 
     state = task.get("state")
+    allowed_task_states = {"scheduled", "planned", "awaiting_approval", "awaiting_verification", "ready", "running", "paused", "completed", "failed", "cancelled"}
+    if state not in allowed_task_states:
+        raise ValueError("Mission task has an unsupported state.")
     if state == "paused":
         next_action = "owner_checkpoint_confirmation"
     elif state == "scheduled":
@@ -131,7 +134,10 @@ def build_mission_snapshot(
             schedule_is_future = scheduled > datetime.now(timezone.utc)
         except ValueError:
             blockers.append({"type": "invalid_schedule", "step_id": "", "title": "Stored schedule requires integrity review."})
-    if schedule_is_future:
+    # A step can be independently dependency-ready while its parent task is
+    # awaiting owner action. Do not publish runnable IDs unless the task itself
+    # is in an execution-capable lifecycle state.
+    if schedule_is_future or state not in {"planned", "ready", "running"}:
         ready_step_ids = []
     return {
         "task_id": task.get("task_id"),
