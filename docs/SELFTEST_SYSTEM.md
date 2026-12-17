@@ -53,5 +53,5 @@ Android emulator tests do not prove pairing and behavior on the owner's actual p
 1. **Implemented:** machine-readable capability inventory at `screen ai/public/capability-inventory.json`, validated against every named SelfTest profile. Hardware/provider checks remain explicitly `MANUAL REQUIRED`.
 2. **Implemented:** local CLI runner with named, allowlisted test profiles and optional JSON result reports.
 3. **Implemented:** SelfTest dashboard and CI status display; the dashboard does not execute arbitrary commands or claim local tests ran.
-4. **Next:** add opt-in voice hardware tests using synthetic audio fixtures and explicit microphone/speaker permissions.
-5. **Next:** add structured local evidence storage and failure triage, then AI-assisted repair in a separate branch with mandatory regression tests and human review.
+4. **Implemented:** opt-in microphone/speaker smoke utility. Microphone capture requires an explicit flag, is limited to 1–5 seconds, stays in memory and stores only an RMS metric. Speaker test plays a quiet synthetic tone and remains `MANUAL REQUIRED` until a person confirms audibility.
+5. **Implemented:** schema-v2 structured local evidence with validation and atomic writes. **Next:** integrate voice smoke results into evidence reports, add failure triage, then AI-assisted repair in a separate branch with mandatory regression tests and human review.
