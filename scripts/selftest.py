@@ -210,6 +210,19 @@ PROFILES: dict[str, dict[str, Any]] = {
             }
         ],
     },
+    "integration": {
+        "description": "Local cross-component integration: FastAPI agent API, paired-device authorization, browser worker queue, companion API, approval policy and durable end-to-end acceptance. All external executors are inert fixtures.",
+        "steps": [{
+            "name": "backend-device-browser-integration",
+            "command": [sys.executable, "-m", "pytest", "-q",
+                "tests/test_selftest_e2e.py", "tests/test_agent_api.py",
+                "tests/test_companion.py", "tests/test_browser_agent_api.py",
+                "tests/test_browser_agent_approval.py", "tests/test_browser_bridge_auth.py",
+                "tests/test_device_registry.py"],
+            "cwd": ".",
+            "timeout": 900,
+        }],
+    },
     "e2e": {
         "description": "End-to-end agent acceptance: persisted planning, approval gates, capability-scoped claims, independent verification, execution receipts and audit integrity using inert synthetic adapters.",
         "steps": [{
