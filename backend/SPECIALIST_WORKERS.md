@@ -267,3 +267,8 @@ not grant tools, device permissions, execution authority, or bypass existing
 task approvals and receipts. Proposal creation/review requires an authenticated
 paired device linked to an account. The API exposes list, detail, create, and
 review operations under `/agent/skill-proposals`.
+
+
+## Unified mission status projection
+
+`GET /agent/tasks/{task_id}/mission-status` combines the durable task step ledger and account-scoped specialist queue into one read-only progress packet. It reports step counts, successful execution receipts, blockers (approval, verification, failed steps, and dependencies), specialist queue counts, and one deterministic next-action hint. It does not approve, resume, dispatch, retry, or execute anything. The underlying AgentRuntime state and verified receipts remain authoritative; a completed task is marked as having a verified completion claim only when every step has a successful execution receipt. The endpoint returns HTTP 409 if stored mission data cannot be safely interpreted.
