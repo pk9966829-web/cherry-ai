@@ -21,7 +21,9 @@
         "backend"
       ],
       "evidence": "pytest",
-      "manual_required": []
+      "manual_required": [
+        "Start the backend with isolated test configuration and verify health, authentication and one safe API request."
+      ]
     },
     {
       "id": "agent-runtime",
