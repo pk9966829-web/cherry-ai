@@ -16,6 +16,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from scripts.selftest_evidence import SCHEMA_VERSION, environment_metadata, make_run_id, write_report_atomic
+
 ROOT = Path(__file__).resolve().parents[1]
 
 PROFILES: dict[str, dict[str, Any]] = {
@@ -262,6 +264,7 @@ def run_step(step: dict[str, Any], env: dict[str, str]) -> dict[str, Any]:
     cwd = ROOT / step["cwd"]
     result: dict[str, Any] = {
         "name": step["name"],
+        "command_label": step["name"],
         "command": command,
         "working_directory": str(cwd.relative_to(ROOT)),
         "started_at": started_at,
@@ -269,6 +272,7 @@ def run_step(step: dict[str, Any], env: dict[str, str]) -> dict[str, Any]:
         "exit_code": None,
         "duration_seconds": None,
         "error": None,
+        "output_summary": "Detailed stdout/stderr is intentionally not stored in evidence.",
     }
     try:
         completed = subprocess.run(
@@ -281,15 +285,19 @@ def run_step(step: dict[str, Any], env: dict[str, str]) -> dict[str, Any]:
         )
         result["exit_code"] = completed.returncode
         result["status"] = "PASS" if completed.returncode == 0 else "FAIL"
+        result["output_summary"] = "Command completed successfully." if completed.returncode == 0 else "Non-zero exit code; inspect live console or CI logs."
     except FileNotFoundError as exc:
         result["status"] = "BLOCKED"
         result["error"] = f"Required executable is unavailable: {exc.filename}"
+        result["output_summary"] = "Blocked: required executable is missing."
     except subprocess.TimeoutExpired:
         result["status"] = "BLOCKED"
         result["error"] = f"Timed out after {step['timeout']} seconds."
+        result["output_summary"] = "Blocked: configured timeout was reached."
     except OSError as exc:
         result["status"] = "BLOCKED"
         result["error"] = f"Could not start test process: {type(exc).__name__}"
+        result["output_summary"] = "Blocked before the test process could start."
     result["duration_seconds"] = round(time.monotonic() - started, 3)
     result["finished_at"] = datetime.now(timezone.utc).isoformat()
     return result
@@ -309,12 +317,13 @@ def run_profile(name: str) -> dict[str, Any]:
     else:
         status = "BLOCKED"
     return {
-        "schema_version": 1,
+        "schema_version": SCHEMA_VERSION,
+        "run_id": make_run_id(),
         "product": "CHERRY AI",
         "profile": name,
         "description": profile["description"],
         "status": status,
-        "platform": platform.platform(),
+        "environment": environment_metadata(ROOT),
         "started_at": steps[0]["started_at"] if steps else datetime.now(timezone.utc).isoformat(),
         "finished_at": datetime.now(timezone.utc).isoformat(),
         "steps": steps,
@@ -335,9 +344,7 @@ def main() -> int:
     report = run_profile(args.profile)
     rendered = json.dumps(report, indent=2)
     if args.report:
-        destination = args.report.resolve()
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_text(rendered + "\n", encoding="utf-8")
+        destination = write_report_atomic(report, args.report)
         print(f"Report written to {destination}")
     print(rendered)
     return 0 if report["status"] == "PASS" else 1
