@@ -118,6 +118,8 @@ def failure_code_for(exc: BaseException) -> str:
         return "MICROPHONE_PERMISSION_OR_DEVICE"
     if isinstance(exc, ValueError):
         return "INVALID_TEST_CONFIGURATION"
+    if isinstance(exc, RuntimeError):
+        return "MICROPHONE_PERMISSION_OR_DEVICE"
     return "AUDIO_TEST_ERROR"
 
 
@@ -198,14 +200,14 @@ def main(argv: list[str] | None = None) -> int:
                 "summary": "Synthetic tone played; human audibility confirmation is still required.",
             })
             print(f"Speaker: {result['status']} — {result['note']}")
-    except (RuntimeError, ValueError, OSError) as exc:
+    except Exception as exc:
         code = failure_code_for(exc)
         steps.append({
             "name": "audio-hardware-check",
             "started_at": started,
             "status": "BLOCKED",
             "failure_code": code,
-            "error": str(exc),
+            "error": "Audio check could not complete; inspect the local console for details.",
             "summary": "Audio check could not complete; inspect local device permissions and dependencies.",
         })
         print(f"BLOCKED [{code}]: {exc}", file=sys.stderr)
