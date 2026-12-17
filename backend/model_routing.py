@@ -20,7 +20,7 @@ _KEYWORDS = {
 
 def classify_task(message: str) -> str:
     """Choose a model preference category; this never grants execution permissions."""
-    text = re.sub(r"\\s+", " ", str(message or "").lower()).strip()
+    text = re.sub(r"\s+", " ", str(message or "").lower()).strip()
     if not text:
         return "general"
     scores = {category: sum(1 for term in terms if term in text) for category, terms in _KEYWORDS.items()}
