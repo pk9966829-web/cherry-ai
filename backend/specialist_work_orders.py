@@ -289,7 +289,11 @@ class SpecialistWorkOrderStore:
             if status == 'claimed' and row['lease_until'] and _timestamp(row['lease_until'], 'lease_until') <= current:
                 status = 'assigned'
             order['status'] = status
-            validate_work_order(order, task=task, now=current)
+            valid_order = validate_work_order(order, task=task, now=current)
+            if (row['task_id'] != valid_order['task_id']
+                    or row['account_id'] != valid_order['account_id']
+                    or row['specialist'] != valid_order['specialist']):
+                raise WorkOrderValidationError("Stored work-order scope does not match its validated contract.")
             if order['specialist'] != specialist:
                 raise WorkOrderValidationError("Work order is assigned to a different specialist role.")
             if status != 'assigned':
@@ -321,6 +325,11 @@ class SpecialistWorkOrderStore:
                 raise WorkOrderValidationError("Specialist work-order claim lease has expired.")
             order = json.loads(row['order_json'])
             order['status'] = 'claimed'
+            valid_order = validate_work_order(order, task=task, now=current)
+            if (row['task_id'] != valid_order['task_id']
+                    or row['account_id'] != valid_order['account_id']
+                    or row['specialist'] != valid_order['specialist']):
+                raise WorkOrderValidationError("Stored work-order scope does not match its validated contract.")
             validated = validate_work_result(result, order=order, task=task, now=current)
             if result.get('attempt') != row['attempts']:
                 raise WorkOrderValidationError("Specialist result attempt does not match the active claim generation.")
