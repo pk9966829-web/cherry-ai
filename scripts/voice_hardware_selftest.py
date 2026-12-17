@@ -1,7 +1,7 @@
 """Explicit, opt-in microphone and speaker smoke checks.
 
 Audio is processed in memory only. This utility never writes or uploads recordings.
-Install optional dependencies with: py -3.12 -m pip install sounddevice
+Install optional dependencies with: py -3.12 -m pip install sounddevice numpy
 """
 from __future__ import annotations
 
@@ -9,7 +9,19 @@ import argparse
 import math
 import sys
 from array import array
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
+
+from scripts.selftest_evidence import (
+    environment_metadata, make_run_id, write_report_atomic,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
 
 
 def rms_level(samples: Any) -> float:
@@ -25,7 +37,13 @@ def load_audio_backend():
         import sounddevice as sd
     except ImportError as exc:
         raise RuntimeError(
-            "Optional dependency missing. Install with: py -3.12 -m pip install sounddevice"
+            "Optional audio dependency missing. Install sounddevice and numpy."
+        ) from exc
+    try:
+        import numpy  # noqa: F401
+    except ImportError as exc:
+        raise RuntimeError(
+            "Optional NumPy dependency missing. Install sounddevice and numpy."
         ) from exc
     return sd
 
@@ -60,6 +78,7 @@ def check_microphone(sd, seconds: float, device: int | None = None) -> dict[str,
         "sample_rate": 16000,
         "duration_seconds": seconds,
         "audio_saved": False,
+        "failure_code": None if level > 0.0001 else "LOW_INPUT_LEVEL",
     }
 
 
@@ -83,7 +102,44 @@ def check_speaker(sd, seconds: float, device: int | None = None) -> dict[str, An
         "duration_seconds": seconds,
         "amplitude": 0.08,
         "audio_saved": False,
+        "failure_code": "MANUAL_CONFIRMATION_REQUIRED",
         "note": "Confirm the tone was audible; software playback cannot verify physical speaker output.",
+    }
+
+
+def failure_code_for(exc: BaseException) -> str:
+    if isinstance(exc, ImportError) or (
+        isinstance(exc, RuntimeError) and "dependency missing" in str(exc).lower()
+    ):
+        return "AUDIO_BACKEND_MISSING"
+    if isinstance(exc, PermissionError):
+        return "MICROPHONE_PERMISSION_OR_DEVICE"
+    if isinstance(exc, OSError):
+        return "MICROPHONE_PERMISSION_OR_DEVICE"
+    if isinstance(exc, ValueError):
+        return "INVALID_TEST_CONFIGURATION"
+    return "AUDIO_TEST_ERROR"
+
+
+def build_evidence(steps: list[dict[str, Any]], status: str) -> dict[str, Any]:
+    started_at = steps[0].get("started_at", utc_now()) if steps else utc_now()
+    return {
+        "schema_version": 2,
+        "run_id": make_run_id(),
+        "product": "CHERRY AI",
+        "profile": "voice-hardware",
+        "description": "Explicit local microphone and/or speaker smoke checks.",
+        "status": status,
+        "environment": environment_metadata(ROOT),
+        "started_at": started_at,
+        "finished_at": utc_now(),
+        "steps": steps,
+        "limitations": [
+            "Audio samples are processed in memory and are never included in evidence.",
+            "Speaker playback remains MANUAL REQUIRED until a person confirms audibility.",
+            "A microphone PASS proves only that a non-silent sample was captured; it does not certify speech recognition quality.",
+            "Device names, audio samples, credentials and environment variables are not stored in this report.",
+        ],
     }
 
 
@@ -96,27 +152,84 @@ def main(argv: list[str] | None = None) -> int:
                         help="Explicitly authorize playback of a quiet synthetic 440 Hz tone.")
     parser.add_argument("--seconds", type=float, default=2.0)
     parser.add_argument("--device", type=int)
+    parser.add_argument("--report", type=Path,
+                        help="Optional JSON evidence path (defaults to artifacts/selftest/voice-hardware.json).")
     args = parser.parse_args(argv)
 
     if not (args.list_devices or args.allow_microphone or args.allow_speaker):
         parser.error("Choose --list-devices, --allow-microphone, or --allow-speaker.")
+    if args.list_devices and not (args.allow_microphone or args.allow_speaker):
+        try:
+            sd = load_audio_backend()
+            for item in list_devices(sd):
+                print(f"[{item['index']}] {item['name']} (in={item['inputs']}, out={item['outputs']})")
+            return 0
+        except (RuntimeError, ValueError, OSError) as exc:
+            print(f"BLOCKED: {exc}", file=sys.stderr)
+            return 2
+
+    steps: list[dict[str, Any]] = []
+    started = utc_now()
+    exit_code = 0
     try:
         sd = load_audio_backend()
         if args.list_devices:
             for item in list_devices(sd):
                 print(f"[{item['index']}] {item['name']} (in={item['inputs']}, out={item['outputs']})")
         if args.allow_microphone:
+            started_at = utc_now()
             result = check_microphone(sd, args.seconds, args.device)
+            steps.append({
+                "name": "microphone-capture",
+                "started_at": started_at,
+                **result,
+                "summary": "Short sample captured in memory; audio bytes discarded.",
+            })
             print(f"Microphone: {result['status']} (RMS={result['rms_level']})")
             if result["status"] != "PASS":
-                return 1
+                exit_code = 1
         if args.allow_speaker:
+            started_at = utc_now()
             result = check_speaker(sd, min(args.seconds, 3), args.device)
+            steps.append({
+                "name": "speaker-playback",
+                "started_at": started_at,
+                **result,
+                "summary": "Synthetic tone played; human audibility confirmation is still required.",
+            })
             print(f"Speaker: {result['status']} — {result['note']}")
-        return 0
     except (RuntimeError, ValueError, OSError) as exc:
-        print(f"BLOCKED: {exc}", file=sys.stderr)
+        code = failure_code_for(exc)
+        steps.append({
+            "name": "audio-hardware-check",
+            "started_at": started,
+            "status": "BLOCKED",
+            "failure_code": code,
+            "error": str(exc),
+            "summary": "Audio check could not complete; inspect local device permissions and dependencies.",
+        })
+        print(f"BLOCKED [{code}]: {exc}", file=sys.stderr)
+        exit_code = 2
+
+    statuses = {step["status"] for step in steps}
+    if exit_code == 2:
+        overall = "BLOCKED"
+    elif exit_code == 1 or "FAIL" in statuses:
+        overall = "FAIL"
+    elif "MANUAL REQUIRED" in statuses:
+        overall = "MANUAL REQUIRED"
+    else:
+        overall = "PASS"
+
+    report = build_evidence(steps, overall)
+    destination = args.report or (ROOT / "artifacts" / "selftest" / "voice-hardware.json")
+    try:
+        written = write_report_atomic(report, destination)
+        print(f"Evidence: {written}")
+    except (OSError, ValueError) as exc:
+        print(f"Could not write evidence report: {type(exc).__name__}", file=sys.stderr)
         return 2
+    return exit_code
 
 
 if __name__ == "__main__":
