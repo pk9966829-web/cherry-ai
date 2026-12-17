@@ -176,7 +176,7 @@ def test_safe_retry_ids_are_hidden_when_task_cannot_resume_execution():
     recovery = {"safe_retry_step_ids": ["retry-me"]}
     for state in ("scheduled", "awaiting_approval", "awaiting_verification", "paused", "completed", "failed", "cancelled"):
         snapshot = build_mission_snapshot(task={
-            **task(state, [step("retry-me", "failed")]),
+            **task(state, [step("retry-me", "running")]),
             "recovery": recovery,
         })
         assert snapshot["safe_retry_step_ids"] == [], state
@@ -186,7 +186,7 @@ def test_safe_retry_ids_are_validated_and_bounded():
     for invalid in ([7], ["x" * 101], ["same", "same"], [""]):
         try:
             build_mission_snapshot(task={
-                **task("running", [step("a", "failed")]),
+                **task("running", [step("a", "running")]),
                 "recovery": {"safe_retry_step_ids": invalid},
             })
         except ValueError:
@@ -196,7 +196,20 @@ def test_safe_retry_ids_are_validated_and_bounded():
 
 def test_running_task_can_surface_only_runtime_authorized_safe_retries():
     snapshot = build_mission_snapshot(task={
-        **task("running", [step("retry-me", "failed")]),
+        **task("running", [step("retry-me", "running")]),
         "recovery": {"safe_retry_step_ids": ["retry-me"]},
     })
     assert snapshot["safe_retry_step_ids"] == ["retry-me"]
+
+
+
+def test_safe_retry_ids_must_reference_a_current_running_claim():
+    for task_steps, retry_ids in (([step("a", "failed")], ["a"]), ([step("a", "running")], ["missing"])):
+        try:
+            build_mission_snapshot(task={
+                **task("running", task_steps),
+                "recovery": {"safe_retry_step_ids": retry_ids},
+            })
+        except ValueError:
+            continue
+        raise AssertionError("Retry recommendation not tied to a running claim was accepted")
