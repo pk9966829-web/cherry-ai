@@ -120,3 +120,28 @@ has been exhausted, it is terminalized as a failed result with the same
 non-executable/untrusted-proposal safety metadata used by normal worker results.
 A stale worker cannot submit after its lease expires, and recovery never changes
 another account's work orders.
+
+
+## Optional background supervisor
+
+The API process can poll the durable specialist queue and dispatch eligible work
+without a manual call to `POST /agent/tasks/{task_id}/specialist-dispatch`.
+It is opt-in and remains disabled by default:
+
+```env
+VOSI_SPECIALIST_SUPERVISOR_ENABLED=false
+VOSI_SPECIALIST_SUPERVISOR_INTERVAL_SECONDS=15
+VOSI_SPECIALIST_SUPERVISOR_SCOPE_LIMIT=50
+VOSI_SPECIALIST_SUPERVISOR_CONCURRENCY=3
+```
+
+Set `VOSI_SPECIALIST_SUPERVISOR_ENABLED=true` only after configuring a supported
+provider. The supervisor checks at most 50 pending account/task scopes per poll
+(by default), skips tasks whose live owner does not match the queue account or
+whose task is terminal, and dispatches no more than three specialists at once.
+The interval is bounded to 5–300 seconds. Startup and shutdown are tied to the
+FastAPI process lifecycle. Multiple API processes may poll the same queue; the
+SQLite work-order claim transaction remains the authority for one active worker
+per order. Provider/model output remains untrusted proposal data and never gains
+execution authority. This supervisor does not schedule new parent tasks or
+invent work orders; it only processes work orders already assigned by the parent.
