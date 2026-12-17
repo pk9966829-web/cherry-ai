@@ -1423,3 +1423,89 @@ def test_specialist_result_requires_per_claim_secret_and_is_single_use(tmp_path)
             task=task,
             now=now,
         )
+
+
+def test_specialist_expired_claim_rotates_credential_before_retry(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    import pytest
+    from agent_runtime import CAPABILITIES
+    from specialist_work_orders import SpecialistWorkOrderStore, WorkOrderValidationError, create_work_order
+
+    now = datetime.now(timezone.utc)
+    platform = sorted(CAPABILITIES["device.volume.set"]["platforms"])[0]
+    task = {
+        "task_id": "claim-rotation-task",
+        "owner_user_id": "claim-rotation-owner",
+        "steps": [{
+            "step_id": "step-1",
+            "capability": "device.volume.set",
+            "target_platform": platform,
+        }],
+    }
+    order = create_work_order(
+        task,
+        specialist="device_operator",
+        requested_capabilities=["device.volume.set"],
+        deliverables=["summary"],
+        expires_at=(now + timedelta(minutes=5)).isoformat(),
+        max_attempts=2,
+        now=now,
+    )
+    store = SpecialistWorkOrderStore(str(tmp_path / "claim-rotation.sqlite3"))
+    store.assign(order, task=task, now=now)
+    first = store.claim(
+        order["work_order_id"], specialist="device_operator",
+        worker_id="worker-one", task=task, lease_seconds=30, now=now,
+    )
+    second = store.claim(
+        order["work_order_id"], specialist="device_operator",
+        worker_id="worker-two", task=task, lease_seconds=30,
+        now=now + timedelta(seconds=31),
+    )
+    assert second["attempts"] == 2
+    assert first["claim_token"] != second["claim_token"]
+    result = {
+        "work_order_id": order["work_order_id"],
+        "task_id": task["task_id"],
+        "account_id": task["owner_user_id"],
+        "attempt": 2,
+        "status": "completed",
+        "summary": "Retry completed.",
+        "deliverables": {"summary": "The stale worker was fenced out."},
+        "proposed_actions": [],
+    }
+    with pytest.raises(WorkOrderValidationError, match="active worker"):
+        store.submit_result(
+            order["work_order_id"], worker_id="worker-one",
+            claim_token=first["claim_token"], result=result, task=task,
+            now=now + timedelta(seconds=32),
+        )
+    with pytest.raises(WorkOrderValidationError, match="invalid or has been rotated"):
+        store.submit_result(
+            order["work_order_id"], worker_id="worker-two",
+            claim_token=first["claim_token"], result=result, task=task,
+            now=now + timedelta(seconds=32),
+        )
+    saved = store.submit_result(
+        order["work_order_id"], worker_id="worker-two",
+        claim_token=second["claim_token"], result=result, task=task,
+        now=now + timedelta(seconds=32),
+    )
+    assert saved["status"] == "completed"
+
+
+def test_specialist_store_migrates_legacy_queue_with_claim_secret_column(tmp_path):
+    from specialist_work_orders import SpecialistWorkOrderStore
+
+    database = tmp_path / "legacy-specialists.sqlite3"
+    with sqlite3.connect(database) as db:
+        db.execute("""CREATE TABLE specialist_work_orders (
+            work_order_id TEXT PRIMARY KEY, task_id TEXT NOT NULL, account_id TEXT NOT NULL,
+            specialist TEXT NOT NULL, status TEXT NOT NULL, order_json TEXT NOT NULL,
+            result_json TEXT, claimed_by TEXT, claimed_at TEXT, lease_until TEXT,
+            attempts INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+        )""")
+    SpecialistWorkOrderStore(str(database))
+    with sqlite3.connect(database) as db:
+        columns = {row[1] for row in db.execute("PRAGMA table_info(specialist_work_orders)")}
+    assert "claim_token_hash" in columns
