@@ -56,3 +56,8 @@ def test_empty_provider_list_is_safe():
     assert ordered == []
     assert category == "research"
     assert selected is None
+
+
+def test_classifier_uses_word_boundaries_to_avoid_substring_false_positives():
+    assert classify_task("Please encode this file") == "general"
+    assert classify_task("The screen is frozen") == "vision"
