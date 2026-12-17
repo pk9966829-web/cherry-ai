@@ -65,3 +65,17 @@ def test_supervisor_is_single_flight_and_validates_bounds():
 def test_supervisor_is_disabled_by_default(monkeypatch):
     monkeypatch.delenv("VOSI_SPECIALIST_SUPERVISOR_ENABLED", raising=False)
     assert build_configured_supervisor(store=FakeStore(), runtime=FakeRuntime()) is None
+
+
+def test_supervisor_run_once_does_not_overlap():
+    supervisor = SpecialistSupervisor(
+        store=FakeStore(), runtime=FakeRuntime(),
+        runner_factory=lambda **kwargs: (lambda **kw: None, {}),
+    )
+    supervisor._run_lock.acquire()
+    try:
+        assert supervisor.run_once() == {
+            "scopes_seen": 0, "dispatched": 0, "skipped": 0, "errors": 0,
+        }
+    finally:
+        supervisor._run_lock.release()
