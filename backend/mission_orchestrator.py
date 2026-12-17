@@ -28,6 +28,10 @@ def build_parent_mission_decision(
         raise ValueError("Mission snapshot structure is invalid.")
     if not isinstance(specialists, Mapping) or not isinstance(ready_ids, list):
         raise ValueError("Mission readiness data is invalid.")
+    if len(ready_ids) > 30 or any(not isinstance(item, str) or not item.strip() or len(item) > 100 for item in ready_ids):
+        raise ValueError("Mission ready-step identifiers are invalid.")
+    if any(not isinstance(item, Mapping) for item in blockers):
+        raise ValueError("Mission blockers are invalid.")
 
     status, action, reason, step_ids = "owner_decision_required", "review_mission", "Review the mission state before continuing.", []
     if state == "paused":
@@ -78,5 +82,8 @@ def build_parent_mission_decision(
         "automatic_retry": False,
         "automatic_dispatch": False,
         "execution_authority": "none",
-        "owner_decision_required": True,
+        "owner_decision_required": status not in {
+            "scheduled", "execution_in_progress", "waiting_for_specialists",
+            "verified_complete",
+        },
     }
