@@ -21,6 +21,7 @@ from specialist_provider import configured_specialist_runner
 from specialist_assignment import auto_assign_specialists
 from specialist_orchestrator import build_parent_follow_up_plan
 from mission_intelligence import build_mission_snapshot
+from mission_orchestrator import build_parent_mission_decision
 from specialist_work_orders import (
     SpecialistWorkOrderStore, WorkOrderValidationError, create_work_order,
 )
@@ -1269,6 +1270,11 @@ def get_mission_status(task_id: str, authorization: str | None = Header(default=
         specialist_next_steps = build_parent_follow_up_plan(
             task=task, work_orders=work_orders, review=specialist_review,
         )
+        parent_decision = build_parent_mission_decision(
+            mission=mission,
+            specialist_next_steps=specialist_next_steps,
+            specialist_review=specialist_review if work_orders else None,
+        )
     except (ValueError, TypeError) as exc:
         raise HTTPException(status_code=409, detail="Mission ledger data requires integrity review.") from exc
     return {
@@ -1276,6 +1282,7 @@ def get_mission_status(task_id: str, authorization: str | None = Header(default=
         "mission": mission,
         "specialist_review": specialist_review if work_orders else None,
         "specialist_next_steps": specialist_next_steps,
+        "parent_decision": parent_decision,
     }
 
 
