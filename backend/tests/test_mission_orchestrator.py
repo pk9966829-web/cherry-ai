@@ -93,3 +93,33 @@ def test_future_schedule_waits_even_when_task_state_is_running():
     assert result["status"] == "scheduled"
     assert result["recommended_action"] == "wait_until_scheduled"
     assert result["ready_step_ids"] == []
+
+
+def test_waiting_states_do_not_claim_owner_decision_is_needed():
+    snapshot = mission(ready=["step-a"])
+    scheduled = build_parent_mission_decision(
+        mission={**snapshot, "scheduled_wait": True},
+    )
+    running = build_parent_mission_decision(
+        mission=mission(next_action="wait_for_execution_receipt"),
+    )
+    assert scheduled["owner_decision_required"] is False
+    assert running["owner_decision_required"] is False
+
+
+def test_ready_step_identifiers_are_strictly_validated():
+    for invalid in (["ok", 7], ["x" * 101], [""]):
+        try:
+            build_parent_mission_decision(mission=mission(ready=invalid))
+        except ValueError:
+            continue
+        raise AssertionError("Invalid ready-step identifiers were accepted")
+
+
+def test_blockers_must_be_structured_objects():
+    try:
+        build_parent_mission_decision(mission=mission(blockers=["bad-blocker"]))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Malformed mission blocker was accepted")
