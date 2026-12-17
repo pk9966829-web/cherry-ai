@@ -114,3 +114,41 @@ def test_approval_rechecks_baseline_before_replacing_account_overlay(tmp_path, m
         lifecycle.review_skill_proposal(
             user_id="account-a", proposal_id=second["proposal_id"], approve=True,
         )
+
+def test_approved_overlay_can_improve_bundled_skill_without_mutating_global_copy(tmp_path, monkeypatch):
+    _configure(tmp_path, monkeypatch)
+    original = agent_skills.get_skill("safe-task-breakdown")
+    assert original is not None
+    replacement = _skill(
+        name="safe-task-breakdown",
+        body="Break a request into ordered steps and verify each observable outcome.",
+    )
+    proposal = _proposal(markdown=replacement)
+    lifecycle.review_skill_proposal(
+        user_id="account-a", proposal_id=proposal["proposal_id"], approve=True,
+    )
+
+    account_version = agent_skills.get_skill("safe-task-breakdown", user_id="account-a")
+    shared_version = agent_skills.get_skill("safe-task-breakdown")
+    assert account_version.instructions == "Break a request into ordered steps and verify each observable outcome."
+    assert shared_version.instructions == original.instructions
+    assert agent_skills.get_skill("safe-task-breakdown", user_id="account-b").instructions == original.instructions
+
+
+def test_account_approved_skill_is_injected_only_for_its_owner(tmp_path, monkeypatch):
+    _configure(tmp_path, monkeypatch)
+    proposal = _proposal()
+    lifecycle.review_skill_proposal(
+        user_id="account-a", proposal_id=proposal["proposal_id"], approve=True,
+    )
+
+    account_prompt = agent_skills.relevant_skill_instructions(
+        "Help me improve this personal workflow using repeatable steps",
+        user_id="account-a",
+    )
+    other_prompt = agent_skills.relevant_skill_instructions(
+        "Help me improve this personal workflow using repeatable steps",
+        user_id="account-b",
+    )
+    assert "Use clear, bounded steps" in account_prompt
+    assert "Use clear, bounded steps" not in other_prompt
