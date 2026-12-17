@@ -32,9 +32,36 @@ def build_mission_snapshot(
     blockers: list[dict[str, str]] = []
     completed_with_receipts = 0
     ready_step_ids: list[str] = []
-    for step in steps:
+
+    # Build and validate the complete dependency graph before deriving readiness.
+    # Never trust cached/model-supplied dependencies_satisfied flags: the durable
+    # step states and successful execution receipts are the source of truth.
+    step_by_id: dict[str, Mapping[str, Any]] = {}
+    step_position: dict[str, int] = {}
+    for index, step in enumerate(steps):
         if not isinstance(step, Mapping):
             raise ValueError("Mission step data is invalid.")
+        step_id = step.get("step_id")
+        if not isinstance(step_id, str) or not step_id.strip() or len(step_id) > 100:
+            raise ValueError("Mission step ID is invalid.")
+        if step_id in step_by_id:
+            raise ValueError("Mission step IDs must be unique.")
+        step_by_id[step_id] = step
+        step_position[step_id] = index
+
+    dependencies_by_id: dict[str, list[str]] = {}
+    for step_id, step in step_by_id.items():
+        dependencies = step.get("depends_on", [])
+        if (not isinstance(dependencies, list) or len(dependencies) > 5
+                or any(not isinstance(dep, str) or not dep.strip() for dep in dependencies)
+                or len(set(dependencies)) != len(dependencies)):
+            raise ValueError("Mission step dependencies are invalid.")
+        for dependency in dependencies:
+            if dependency not in step_by_id or step_position[dependency] >= step_position[step_id]:
+                raise ValueError("Mission step dependency graph is inconsistent.")
+        dependencies_by_id[step_id] = dependencies
+
+    for step in steps:
         state = step.get("state")
         if state not in step_counts:
             raise ValueError("Mission step has an unsupported state.")
@@ -43,9 +70,15 @@ def build_mission_snapshot(
         receipt_verified = state == "completed" and isinstance(receipt, Mapping) and receipt.get("execution_success") is True
         if receipt_verified:
             completed_with_receipts += 1
-        dependencies_satisfied = step.get("dependencies_satisfied") is True or (not step.get("depends_on") and not step.get("blocked_by"))
+        step_id = str(step.get("step_id"))
+        dependencies_satisfied = all(
+            step_by_id[dependency].get("state") == "completed"
+            and isinstance(step_by_id[dependency].get("receipt"), Mapping)
+            and step_by_id[dependency]["receipt"].get("execution_success") is True
+            for dependency in dependencies_by_id[step_id]
+        )
         if state in {"pending", "ready"} and dependencies_satisfied:
-            ready_step_ids.append(str(step.get("step_id", "")))
+            ready_step_ids.append(step_id)
         if state == "awaiting_approval":
             blockers.append({"type": "approval", "step_id": str(step.get("step_id", "")), "title": str(step.get("title", ""))[:200]})
         elif state == "awaiting_verification":
