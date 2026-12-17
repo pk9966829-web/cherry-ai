@@ -357,3 +357,16 @@ def test_audit_chain_checkpoint_survives_restart_and_detects_missing_events(tmp_
     result = restarted.verify_audit_chain(task_id)
     assert result["valid"] is False
     assert result["integrity_error"] == "event_count_mismatch"
+
+
+def test_audit_chain_verifier_detects_checkpoint_head_mismatch(tmp_path):
+    agent = runtime(tmp_path)
+    task = agent.create_task("Check audit head", [step()])
+    with sqlite3.connect(agent.database_path) as db:
+        db.execute(
+            "UPDATE agent_tasks SET audit_head_hash = ? WHERE task_id = ?",
+            ("0" * 64, task["task_id"]),
+        )
+    result = agent.verify_audit_chain(task["task_id"])
+    assert result["valid"] is False
+    assert result["integrity_error"] == "head_hash_mismatch"
