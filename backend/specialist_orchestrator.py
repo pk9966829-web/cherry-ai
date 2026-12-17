@@ -56,6 +56,9 @@ def build_parent_follow_up_plan(
     if task_state in _TERMINAL_TASK_STATES:
         status = "parent_task_terminal"
         reason = "The parent task is terminal; no further specialist work should be assigned."
+    elif not work_orders:
+        status = "no_specialist_work"
+        reason = "No specialist work has been assigned to this mission."
     elif pending:
         status = "waiting_for_specialists"
         reason = "Existing specialist work is still assigned or claimed; wait for its result before branching."
