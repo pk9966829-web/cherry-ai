@@ -108,3 +108,21 @@ py -3.12 scripts/voice_hardware_selftest.py --allow-speaker --seconds 2 --report
 ```
 
 This plays a low-amplitude synthetic 440 Hz tone. The result remains `MANUAL REQUIRED` until a person confirms audibility. Run on a safe volume setting. The utility does not initiate calls, upload audio, or change system audio settings.
+
+
+## Failure diagnosis codes
+
+Each SelfTest command step now includes a stable `failure_code` when it does not pass:
+
+| Code | Meaning | First safe diagnostic |
+|---|---|---|
+| `MISSING_EXECUTABLE` | Required program is not installed or not on PATH | Install the documented project tool and reopen the terminal |
+| `TIMEOUT` | The configured test deadline was reached | Inspect live test output and environment load; do not blindly increase timeouts |
+| `NONZERO_EXIT` | The test process ran but failed | Review the corresponding local console or GitHub Actions log |
+| `PROCESS_START_ERROR` | The operating system could not start the process | Check permissions, working directory and executable availability |
+| `AUDIO_BACKEND_MISSING` | Optional audio dependencies are unavailable | Install the documented optional audio packages |
+| `MICROPHONE_PERMISSION_OR_DEVICE` | Audio device access failed | Check OS permission, device selection and whether another app owns it |
+| `LOW_INPUT_LEVEL` | Captured microphone signal was effectively silent | Check mute, input gain and selected microphone |
+| `MANUAL_CONFIRMATION_REQUIRED` | Software cannot prove physical speaker audibility | Confirm the synthetic tone was heard in person |
+
+Evidence validation rejects unrecognized failure codes. Codes are diagnostic labels, not repair instructions; SelfTest never runs commands suggested by a failure code.
