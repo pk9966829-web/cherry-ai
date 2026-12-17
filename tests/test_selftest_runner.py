@@ -42,7 +42,7 @@ def test_capability_inventory_covers_every_profile_and_manual_check():
     import json
     from scripts.selftest import ROOT, PROFILES
 
-    inventory_path = ROOT / "testing" / "capability-inventory.json"
+    inventory_path = ROOT / "screen ai" / "public" / "capability-inventory.json"
     inventory = json.loads(inventory_path.read_text(encoding="utf-8"))
     assert inventory["product"] == "CHERRY AI"
     assert inventory["policy"]["pass_requires_execution_evidence"] is True
