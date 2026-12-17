@@ -328,6 +328,55 @@ class SpecialistWorkOrderStore:
             db.commit()
         return {'work_order_id':work_order_id, 'status':status, 'result':validated}
 
+    def recover_expired_claims(
+        self, task_id: str, *, account_id: str, now: datetime | None = None,
+    ) -> dict[str, int]:
+        """Requeue expired leases within the attempt budget; terminalize exhausted work."""
+        import sqlite3
+        current = _now(now)
+        requeued = exhausted = 0
+        with sqlite3.connect(self.database_path, timeout=10) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("BEGIN IMMEDIATE")
+            rows = db.execute(
+                "SELECT * FROM specialist_work_orders WHERE task_id=? AND account_id=? AND status='claimed'",
+                (task_id, account_id),
+            ).fetchall()
+            for row in rows:
+                if not row["lease_until"] or _timestamp(row["lease_until"], "lease_until") > current:
+                    continue
+                order = json.loads(row["order_json"])
+                attempts = int(row["attempts"])
+                if attempts < int(order["max_attempts"]):
+                    db.execute(
+                        "UPDATE specialist_work_orders SET status='assigned', claimed_by=NULL, "
+                        "claimed_at=NULL, lease_until=NULL, updated_at=? WHERE work_order_id=? AND status='claimed'",
+                        (current.isoformat(), row["work_order_id"]),
+                    )
+                    requeued += 1
+                    continue
+                failure = {
+                    "work_order_id": row["work_order_id"],
+                    "task_id": row["task_id"],
+                    "account_id": row["account_id"],
+                    "attempt": attempts,
+                    "status": "failed",
+                    "summary": "Specialist lease expired after the allowed attempts were used.",
+                    "deliverables": {},
+                    "proposed_actions": [],
+                    "proposed_actions_untrusted": True,
+                    "execution_authority": "none",
+                    "requires_parent_runtime_revalidation": True,
+                }
+                db.execute(
+                    "UPDATE specialist_work_orders SET status='failed', result_json=?, "
+                    "claimed_by=NULL, lease_until=NULL, updated_at=? WHERE work_order_id=? AND status='claimed'",
+                    (json.dumps(failure, ensure_ascii=False, sort_keys=True), current.isoformat(), row["work_order_id"]),
+                )
+                exhausted += 1
+            db.commit()
+        return {"requeued": requeued, "exhausted": exhausted}
+
     def list_for_task(self, task_id: str, *, account_id: str) -> list[dict[str, Any]]:
         """List delegated work for one account, including validated completed output."""
         import sqlite3
