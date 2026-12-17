@@ -226,3 +226,21 @@ def test_invalid_schedule_suppresses_ready_and_safe_retry_recommendations():
     assert snapshot["ready_step_ids"] == []
     assert snapshot["safe_retry_step_ids"] == []
     assert snapshot["schedule_invalid"] is True
+
+
+
+def test_non_string_or_empty_schedule_values_are_rejected_as_integrity_errors():
+    for value in ("", "   ", 123, [], {}):
+        snapshot = build_mission_snapshot(task={
+            **task("running", [step("a", "ready")]),
+            "scheduled_at": value,
+        })
+        assert snapshot["schedule_invalid"] is True
+        assert snapshot["next_action"] == "resolve_schedule_integrity"
+        assert snapshot["ready_step_ids"] == []
+
+
+def test_absent_schedule_remains_valid():
+    snapshot = build_mission_snapshot(task=task("running", [step("a", "ready")]))
+    assert snapshot["schedule_invalid"] is False
+    assert snapshot["ready_step_ids"] == ["a"]
