@@ -62,6 +62,9 @@ def run_specialist_work_order(
         task=task, lease_seconds=lease_seconds, now=now,
     )
     attempt = claim["attempts"]
+    claim_token = claim.get("claim_token")
+    if not isinstance(claim_token, str) or len(claim_token) < 32:
+        raise WorkOrderValidationError("Claim did not return a valid per-claim credential.")
     prompt = {
         "task_goal": str(task.get("goal", ""))[:2000],
         "specialist_role": role,
@@ -119,8 +122,8 @@ def run_specialist_work_order(
         }
 
     submitted = store.submit_result(
-        order["work_order_id"], worker_id=worker_id, result=result,
-        task=task, now=now,
+        order["work_order_id"], worker_id=worker_id, claim_token=claim_token,
+        result=result, task=task, now=now,
     )
     # Expose the persisted, safety-enriched result as the worker's return value;
     # the queue wrapper is an internal storage/API detail.
