@@ -63,3 +63,6 @@ Android emulator tests do not prove pairing and behavior on the owner's actual p
 
 
 7. **Implemented:** deterministic end-to-end agent acceptance profile against the real durable AgentRuntime. It verifies task persistence, platform/capability grants, explicit approval for high-risk actions, dependency ordering, independent outcome verification, executor receipts, restart recovery and audit-chain integrity. External executors are inert test fixtures; real provider, browser, email, desktop and Android behavior remains manual/provider validation.
+
+
+8. **Implemented:** local cross-component integration profile joins authenticated FastAPI task requests, durable task storage, paired-device platform/capability authorization, browser worker claims, synthetic execution receipts, independent verification, origin-device updates, trust summaries and cross-account denial. The integration suite is fixture-only; live browser, desktop, Android network and OEM behavior remain separately required.
