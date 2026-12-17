@@ -139,6 +139,16 @@ def build_mission_snapshot(
     # is in an execution-capable lifecycle state.
     if schedule_is_future or state not in {"planned", "ready", "running"}:
         ready_step_ids = []
+    recovery = task.get("recovery")
+    safe_retry_ids = recovery.get("safe_retry_step_ids", []) if isinstance(recovery, Mapping) else []
+    if (not isinstance(safe_retry_ids, list) or len(safe_retry_ids) > 30
+            or any(not isinstance(item, str) or not item.strip() or len(item) > 100 for item in safe_retry_ids)
+            or len(set(safe_retry_ids)) != len(safe_retry_ids)):
+        raise ValueError("Mission safe-retry identifiers are invalid.")
+    # Recovery is a capability, not a general task action. Never advertise it
+    # for terminal, paused, approval-gated, or not-yet-scheduled missions.
+    if schedule_is_future or state not in {"planned", "ready", "running"}:
+        safe_retry_ids = []
     return {
         "task_id": task.get("task_id"),
         "goal": str(task.get("goal", ""))[:2000],
@@ -153,7 +163,7 @@ def build_mission_snapshot(
         },
         "specialists": order_counts,
         "ready_step_ids": ready_step_ids[:10] if state not in _TERMINAL_TASKS | {"paused", "scheduled"} else [],
-        "safe_retry_step_ids": list((task.get("recovery") or {}).get("safe_retry_step_ids", []))[:10] if isinstance(task.get("recovery"), Mapping) else [],
+        "safe_retry_step_ids": safe_retry_ids[:10],
         "blockers": blockers[:60],
         "next_action": next_action,
         "scheduled_wait": schedule_is_future,
