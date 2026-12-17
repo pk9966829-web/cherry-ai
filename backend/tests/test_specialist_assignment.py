@@ -55,6 +55,11 @@ def test_role_selection_rejects_invalid_limits(limit):
         select_specialist_roles("research", limit=limit)
 
 
+def test_role_selection_uses_word_boundaries_not_substrings():
+    assert select_specialist_roles("Write a report") == ["writer"]
+    assert select_specialist_roles("Open Chrome") == ["device_operator"]
+
+
 def test_auto_assignment_creates_at_most_three_scoped_proposal_orders():
     store = FakeStore()
     assigned = auto_assign_specialists(
