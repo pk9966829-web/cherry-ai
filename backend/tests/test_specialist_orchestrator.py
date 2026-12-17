@@ -76,3 +76,14 @@ def test_invalid_inputs_are_rejected():
         pass
     else:
         raise AssertionError("Invalid orchestration input was accepted")
+
+
+
+def test_no_assigned_specialists_is_not_misreported_as_parent_review_ready():
+    plan = build_parent_follow_up_plan(
+        task={"state": "running"},
+        work_orders=[],
+        review=review(),
+    )
+    assert plan["status"] == "no_specialist_work"
+    assert plan["recommendations"] == []
