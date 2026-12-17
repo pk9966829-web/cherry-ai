@@ -1,0 +1,226 @@
+{
+  "schema_version": 1,
+  "product": "CHERRY AI",
+  "policy": {
+    "statuses": [
+      "PASS",
+      "FAIL",
+      "BLOCKED",
+      "NOT RUN",
+      "MANUAL REQUIRED"
+    ],
+    "pass_requires_execution_evidence": true,
+    "hardware_tests_never_inferred_from_builds": true,
+    "production_credentials_or_user_data_allowed": false
+  },
+  "capabilities": [
+    {
+      "id": "backend-api",
+      "name": "Backend and APIs",
+      "profiles": [
+        "backend"
+      ],
+      "evidence": "pytest",
+      "manual_required": []
+    },
+    {
+      "id": "agent-runtime",
+      "name": "AI agent runtime, planning and specialist delegation",
+      "profiles": [
+        "agents"
+      ],
+      "evidence": "pytest",
+      "manual_required": [
+        "Verify a real multi-step task with explicit approval and inspect its execution receipt."
+      ]
+    },
+    {
+      "id": "browser-automation",
+      "name": "Browser automation and approvals",
+      "profiles": [
+        "browser"
+      ],
+      "evidence": "pytest",
+      "manual_required": [
+        "Verify a real browser task in a disposable test account and confirm approval gates."
+      ]
+    },
+    {
+      "id": "memory",
+      "name": "Personal memory and lifecycle",
+      "profiles": [
+        "memory"
+      ],
+      "evidence": "pytest",
+      "manual_required": [
+        "Verify consent, retrieval and deletion behavior using synthetic test data."
+      ]
+    },
+    {
+      "id": "connectors",
+      "name": "External connectors and MCP",
+      "profiles": [
+        "connectors"
+      ],
+      "evidence": "pytest",
+      "manual_required": [
+        "Authorize a dedicated test account and verify read/write scopes separately."
+      ]
+    },
+    {
+      "id": "model-routing",
+      "name": "LLM providers, routing and fallback",
+      "profiles": [
+        "models"
+      ],
+      "evidence": "pytest",
+      "manual_required": [
+        "Verify each configured provider with a non-sensitive prompt and confirm quota/fallback behavior."
+      ]
+    },
+    {
+      "id": "voice-pipeline",
+      "name": "Voice API and transcript pipeline",
+      "profiles": [
+        "voice"
+      ],
+      "evidence": "pytest",
+      "manual_required": [
+        "Record opt-in microphone capture, transcription quality, playback, latency and interruption outcomes."
+      ]
+    },
+    {
+      "id": "device-pairing",
+      "name": "Android companion pairing and registration",
+      "profiles": [
+        "pairing"
+      ],
+      "evidence": "pytest",
+      "manual_required": [
+        "Pair a physical Android phone using both six-digit code and QR approval; verify device identity and revocation."
+      ]
+    },
+    {
+      "id": "security-privacy",
+      "name": "Security, privacy and account isolation",
+      "profiles": [
+        "security"
+      ],
+      "evidence": "pytest",
+      "manual_required": [
+        "Run two-account isolation checks and confirm no cross-account data or credentials appear in logs."
+      ]
+    },
+    {
+      "id": "desktop-execution",
+      "name": "Windows desktop execution and screen observation",
+      "profiles": [
+        "desktop"
+      ],
+      "evidence": "pytest",
+      "manual_required": [
+        "Run approved non-destructive actions on a disposable Windows profile and verify before/after state."
+      ]
+    },
+    {
+      "id": "frontend",
+      "name": "Web frontend and SelfTest dashboard",
+      "profiles": [
+        "frontend"
+      ],
+      "evidence": "typecheck-and-production-build",
+      "manual_required": [
+        "Open the built dashboard in supported browsers and verify keyboard/mobile accessibility."
+      ]
+    },
+    {
+      "id": "android-build",
+      "name": "Android application build and JVM tests",
+      "profiles": [
+        "android"
+      ],
+      "evidence": "gradle-unit-tests-and-debug-apk",
+      "manual_required": [
+        "Install the generated APK on the supported physical phone and smoke-test sign-in and navigation."
+      ]
+    },
+    {
+      "id": "android-ui",
+      "name": "Android UI and device instrumentation",
+      "profiles": [
+        "android-instrumentation"
+      ],
+      "evidence": "connected-instrumentation-tests",
+      "manual_required": [
+        "Verify OEM battery restrictions, screen lock, background reconnect and permission prompts on the physical phone."
+      ]
+    },
+    {
+      "id": "full-regression",
+      "name": "Full automated regression",
+      "profiles": [
+        "full"
+      ],
+      "evidence": "all-configured-automated-profiles",
+      "manual_required": [
+        "Review every individual job; a full-suite result does not replace hardware or provider checks."
+      ]
+    }
+  ],
+  "hardware_suites": [
+    {
+      "id": "microphone-capture",
+      "area": "Voice",
+      "requirement": "Physical microphone capture and permission",
+      "status": "MANUAL REQUIRED"
+    },
+    {
+      "id": "speech-recognition",
+      "area": "Voice",
+      "requirement": "Speech recognition accuracy in quiet and noisy environments",
+      "status": "MANUAL REQUIRED"
+    },
+    {
+      "id": "speaker-playback",
+      "area": "Voice",
+      "requirement": "Speech playback, output routing and interruption",
+      "status": "MANUAL REQUIRED"
+    },
+    {
+      "id": "six-digit-pairing",
+      "area": "Android pairing",
+      "requirement": "Six-digit pairing with physical phone and backend",
+      "status": "MANUAL REQUIRED"
+    },
+    {
+      "id": "qr-owner-approval",
+      "area": "Android pairing",
+      "requirement": "QR scan, owner approval and device identity",
+      "status": "MANUAL REQUIRED"
+    },
+    {
+      "id": "lan-connectivity",
+      "area": "Network",
+      "requirement": "Windows-to-Android LAN connectivity and reconnect",
+      "status": "MANUAL REQUIRED"
+    },
+    {
+      "id": "android-background",
+      "area": "Android",
+      "requirement": "Background execution and OEM power management",
+      "status": "MANUAL REQUIRED"
+    },
+    {
+      "id": "real-provider",
+      "area": "AI providers",
+      "requirement": "Real provider availability, quota and fallback using test credentials",
+      "status": "MANUAL REQUIRED"
+    },
+    {
+      "id": "windows-ui",
+      "area": "Desktop",
+      "requirement": "Approved real Windows UI actions and state verification",
+      "status": "MANUAL REQUIRED"
+    }
+  ]
+}
