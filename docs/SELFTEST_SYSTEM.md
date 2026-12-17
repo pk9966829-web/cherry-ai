@@ -30,6 +30,10 @@ Every future SelfTest result must use one of these statuses:
 
 Never translate BLOCKED, NOT RUN or MANUAL REQUIRED into PASS.
 
+## Failure diagnosis
+
+SelfTest evidence uses stable, validated failure codes such as `MISSING_EXECUTABLE`, `TIMEOUT`, `NONZERO_EXIT` and `PROCESS_START_ERROR`. Voice hardware checks add explicit dependency, device/permission, low-input and human-confirmation categories. These codes help operators locate the relevant logs or environment issue; they never trigger automatic repair or arbitrary command execution.
+
 ## Voice and multimodal testing boundary
 
 CI currently verifies the backend voice transcript contract and related account-scoped behavior. It does not prove microphone capture, acoustic speech recognition quality, speaker output, latency, interruption handling or audio quality on a physical machine. Those require a dedicated local hardware test harness and explicit microphone/speaker permission.
@@ -55,4 +59,4 @@ Android emulator tests do not prove pairing and behavior on the owner's actual p
 3. **Implemented:** SelfTest dashboard and CI status display; the dashboard does not execute arbitrary commands or claim local tests ran.
 4. **Implemented:** opt-in microphone/speaker smoke utility. Microphone capture requires an explicit flag, is limited to 1–5 seconds, stays in memory and stores only an RMS metric. Speaker test plays a quiet synthetic tone and remains `MANUAL REQUIRED` until a person confirms audibility.
 5. **Implemented:** schema-v2 structured local evidence with validation and atomic writes, including voice hardware reports that omit recordings, device names, credentials and raw logs.
-6. **Implemented:** stable voice-test failure categories for missing audio dependencies, permission/device errors, low input level, invalid test configuration and human speaker confirmation. These categories guide diagnosis only; the SelfTest runner never executes repair commands.
+6. **Implemented:** stable, schema-validated failure categories for missing executables, timeouts, non-zero exits, process-start errors and voice hardware conditions. Categories guide diagnosis only; the SelfTest runner never executes repair commands.
