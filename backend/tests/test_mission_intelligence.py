@@ -140,3 +140,13 @@ def test_inconsistent_dependency_graph_is_rejected():
         except ValueError:
             continue
         raise AssertionError("Inconsistent mission dependency data was accepted")
+
+
+
+def test_blocked_pending_steps_are_not_reported_as_runnable():
+    snapshot = build_mission_snapshot(task=task("running", [
+        step("first", "completed", {"execution_success": False}),
+        {**step("second", "pending"), "depends_on": ["first"]},
+    ]))
+    assert snapshot["ready_step_ids"] == []
+    assert snapshot["next_action"] == "resolve_dependency_blockers"
