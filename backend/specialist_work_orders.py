@@ -318,6 +318,8 @@ class SpecialistWorkOrderStore:
             order = json.loads(row['order_json'])
             order['status'] = 'claimed'
             validated = validate_work_result(result, order=order, task=task, now=current)
+            if result.get('attempt') != row['attempts']:
+                raise WorkOrderValidationError("Specialist result attempt does not match the active claim generation.")
             status = result['status']
             db.execute("UPDATE specialist_work_orders SET status=?, result_json=?, updated_at=? WHERE work_order_id=? AND status='claimed' AND claimed_by=?",
                 (status, json.dumps(validated, ensure_ascii=False, sort_keys=True), current.isoformat(), work_order_id, worker_id))
