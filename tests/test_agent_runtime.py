@@ -370,3 +370,42 @@ def test_audit_chain_verifier_detects_checkpoint_head_mismatch(tmp_path):
     result = agent.verify_audit_chain(task["task_id"])
     assert result["valid"] is False
     assert result["integrity_error"] == "head_hash_mismatch"
+
+
+def test_legacy_database_migrates_audit_checkpoint_without_changing_event_history(tmp_path):
+    agent = runtime(tmp_path)
+    task = agent.create_task("Migrate legacy audit database", [step()])
+    task_id = task["task_id"]
+    original = agent.verify_audit_chain(task_id)
+    assert original["valid"] is True
+    assert original["event_count"] >= 1
+
+    # Simulate a database created before task-level audit checkpoints existed.
+    with sqlite3.connect(agent.database_path) as db:
+        db.execute("ALTER TABLE agent_tasks DROP COLUMN audit_event_count")
+        db.execute("ALTER TABLE agent_tasks DROP COLUMN audit_head_hash")
+        original_events = db.execute(
+            "SELECT event_id, event_hash FROM agent_audit_events "
+            "WHERE task_id = ? ORDER BY event_id",
+            (task_id,),
+        ).fetchall()
+
+    migrated = runtime(tmp_path)
+    integrity = migrated.verify_audit_chain(task_id)
+    assert integrity["valid"] is True
+    assert integrity["event_count"] == len(original_events)
+
+    with sqlite3.connect(agent.database_path) as db:
+        migrated_events = db.execute(
+            "SELECT event_id, event_hash FROM agent_audit_events "
+            "WHERE task_id = ? ORDER BY event_id",
+            (task_id,),
+        ).fetchall()
+        anchor = db.execute(
+            "SELECT audit_event_count, audit_head_hash FROM agent_tasks WHERE task_id = ?",
+            (task_id,),
+        ).fetchone()
+
+    assert [tuple(row) for row in migrated_events] == [tuple(row) for row in original_events]
+    assert anchor["audit_event_count"] == len(original_events)
+    assert anchor["audit_head_hash"] == original_events[-1][1]
