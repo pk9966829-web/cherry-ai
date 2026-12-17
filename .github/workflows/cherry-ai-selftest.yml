@@ -14,9 +14,11 @@ on:
 permissions:
   contents: read
 
+# Keep each commit's evidence run intact. Cancelling a test run on every new push
+# can leave the dashboard with incomplete or misleading results.
 concurrency:
-  group: cherry-ai-selftest-${{ github.ref }}
-  cancel-in-progress: true
+  group: cherry-ai-selftest-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
 
 jobs:
   backend-and-desktop-python:
