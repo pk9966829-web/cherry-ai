@@ -127,13 +127,15 @@ def build_mission_snapshot(
     scheduled_at = task.get("scheduled_at")
     schedule_is_future = False
     schedule_invalid = False
-    if isinstance(scheduled_at, str) and scheduled_at:
+    if scheduled_at is not None:
         try:
-            scheduled = datetime.fromisoformat(scheduled_at.replace("Z", "+00:00"))
+            if not isinstance(scheduled_at, str) or not scheduled_at.strip():
+                raise ValueError("Scheduled timestamp must be a non-empty ISO datetime.")
+            scheduled = datetime.fromisoformat(scheduled_at.strip().replace("Z", "+00:00"))
             if scheduled.tzinfo is None:
                 scheduled = scheduled.replace(tzinfo=timezone.utc)
             schedule_is_future = scheduled > datetime.now(timezone.utc)
-        except ValueError:
+        except (TypeError, ValueError):
             schedule_invalid = True
             blockers.append({"type": "invalid_schedule", "step_id": "", "title": "Stored schedule requires integrity review."})
     if schedule_invalid:
