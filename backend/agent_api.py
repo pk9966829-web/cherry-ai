@@ -1265,6 +1265,9 @@ def get_mission_status(task_id: str, authorization: str | None = Header(default=
     account_id = task.get("owner_user_id")
     work_orders = specialist_work_orders.list_for_task(task_id, account_id=account_id) if account_id else []
     try:
+        audit_chain = runtime.verify_audit_chain(task_id)
+        if not isinstance(audit_chain, Mapping) or audit_chain.get("valid") is not True:
+            raise HTTPException(status_code=409, detail="Mission audit history failed integrity verification; completion cannot be trusted.")
         mission = build_mission_snapshot(task=task, work_orders=work_orders)
         specialist_review = build_specialist_review(work_orders)
         specialist_next_steps = build_parent_follow_up_plan(
@@ -1280,6 +1283,7 @@ def get_mission_status(task_id: str, authorization: str | None = Header(default=
     return {
         "success": True,
         "mission": mission,
+        "audit_chain": {"valid": True, "event_count": audit_chain.get("event_count", 0)},
         "specialist_review": specialist_review if work_orders else None,
         "specialist_next_steps": specialist_next_steps,
         "parent_decision": parent_decision,
