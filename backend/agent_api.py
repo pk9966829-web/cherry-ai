@@ -157,6 +157,18 @@ class SpecialistWorkOrderResultRequest(BaseModel):
     result: dict[str, Any]
 
 
+class SkillProposalCreateRequest(BaseModel):
+    skill_markdown: str = Field(min_length=1, max_length=24000)
+    evidence: str = Field(min_length=1, max_length=2000)
+    expected_benefit: str = Field(min_length=1, max_length=2000)
+    regression_risk: str = Field(min_length=1, max_length=2000)
+    test_plan: str = Field(min_length=1, max_length=2000)
+
+
+class SkillProposalReviewRequest(BaseModel):
+    approve: bool
+
+
 @router.get("/skills")
 def list_agent_skills(authorization: str | None = Header(default=None)):
     """List installed skill metadata for an authenticated paired device."""
@@ -184,6 +196,81 @@ def get_agent_skill(skill_name: str, authorization: str | None = Header(default=
         },
         "execution": "instruction_only",
     }
+
+
+@router.get("/skill-proposals")
+def list_agent_skill_proposals(authorization: str | None = Header(default=None)):
+    """List only the authenticated device owner's skill improvement proposals."""
+    device = _authorize_device(authorization)
+    user_id = device.get("user_id")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Device is not linked to an account.")
+    from skill_lifecycle import list_skill_proposals
+    return {"success": True, "proposals": list_skill_proposals(user_id)}
+
+
+@router.post("/skill-proposals")
+def create_agent_skill_proposal(
+    request: SkillProposalCreateRequest,
+    authorization: str | None = Header(default=None),
+):
+    """Create an inert proposal; creation never changes the active skill library."""
+    device = _authorize_device(authorization)
+    user_id = device.get("user_id")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Device is not linked to an account.")
+    from skill_lifecycle import SkillLifecycleError, create_skill_proposal
+    try:
+        proposal = create_skill_proposal(
+            user_id=user_id,
+            skill_markdown=request.skill_markdown,
+            evidence=request.evidence,
+            expected_benefit=request.expected_benefit,
+            regression_risk=request.regression_risk,
+            test_plan=request.test_plan,
+        )
+    except SkillLifecycleError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"success": True, "proposal": proposal}
+
+
+@router.get("/skill-proposals/{proposal_id}")
+def get_agent_skill_proposal(
+    proposal_id: str,
+    authorization: str | None = Header(default=None),
+):
+    device = _authorize_device(authorization)
+    user_id = device.get("user_id")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Device is not linked to an account.")
+    from skill_lifecycle import get_skill_proposal
+    proposal = get_skill_proposal(user_id, proposal_id)
+    if proposal is None:
+        raise HTTPException(status_code=404, detail="Skill proposal not found.")
+    return {"success": True, "proposal": proposal}
+
+
+@router.post("/skill-proposals/{proposal_id}/review")
+def review_agent_skill_proposal(
+    proposal_id: str,
+    request: SkillProposalReviewRequest,
+    authorization: str | None = Header(default=None),
+):
+    """Approve or reject a proposal as the same account that created it."""
+    device = _authorize_device(authorization)
+    user_id = device.get("user_id")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Device is not linked to an account.")
+    from skill_lifecycle import SkillLifecycleError, review_skill_proposal
+    try:
+        result = review_skill_proposal(
+            user_id=user_id, proposal_id=proposal_id, approve=request.approve,
+        )
+    except SkillLifecycleError as exc:
+        message = str(exc)
+        status = 404 if message == "Skill proposal not found." else 409 if "changed after" in message or "Only pending" in message else 422
+        raise HTTPException(status_code=status, detail=message) from exc
+    return {"success": True, "review": result}
 
 
 @router.get("/capabilities")
