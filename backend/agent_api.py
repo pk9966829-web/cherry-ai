@@ -19,6 +19,7 @@ from specialist_review import build_specialist_review
 from specialist_dispatcher import dispatch_specialist_work_orders
 from specialist_provider import configured_specialist_runner
 from specialist_assignment import auto_assign_specialists
+from specialist_orchestrator import build_parent_follow_up_plan
 from specialist_work_orders import (
     SpecialistWorkOrderStore, WorkOrderValidationError, create_work_order,
 )
@@ -1135,6 +1136,33 @@ def review_specialist_work_orders(
     except ValueError as exc:
         raise HTTPException(status_code=409, detail="Stored specialist results require integrity review.") from exc
     return {"success": True, "task_id": task_id, "review": review}
+
+
+@router.get("/tasks/{task_id}/specialist-next-steps")
+def get_specialist_parent_next_steps(
+    task_id: str,
+    authorization: str | None = Header(default=None),
+):
+    """Recommend bounded follow-up decisions from specialist results; no work is auto-created."""
+    _authorize(authorization)
+    task = _runtime_call(runtime.get_task, task_id)
+    account_id = task.get("owner_user_id")
+    if not account_id:
+        raise HTTPException(status_code=403, detail="Specialist delegation requires an account-owned task.")
+    work_orders = specialist_work_orders.list_for_task(task_id, account_id=account_id)
+    try:
+        review = build_specialist_review(work_orders)
+        next_steps = build_parent_follow_up_plan(
+            task=task, work_orders=work_orders, review=review,
+        )
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=409, detail="Stored specialist results require integrity review.") from exc
+    return {
+        "success": True,
+        "task_id": task_id,
+        "review": review,
+        "next_steps": next_steps,
+    }
 
 
 @router.post("/specialist-work-orders/{work_order_id}/claim")
