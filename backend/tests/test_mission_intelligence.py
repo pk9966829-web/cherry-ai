@@ -169,3 +169,34 @@ def test_unknown_task_state_is_rejected():
         pass
     else:
         raise AssertionError("Unknown task lifecycle state was accepted")
+
+
+
+def test_safe_retry_ids_are_hidden_when_task_cannot_resume_execution():
+    recovery = {"safe_retry_step_ids": ["retry-me"]}
+    for state in ("scheduled", "awaiting_approval", "awaiting_verification", "paused", "completed", "failed", "cancelled"):
+        snapshot = build_mission_snapshot(task={
+            **task(state, [step("retry-me", "failed")]),
+            "recovery": recovery,
+        })
+        assert snapshot["safe_retry_step_ids"] == [], state
+
+
+def test_safe_retry_ids_are_validated_and_bounded():
+    for invalid in ([7], ["x" * 101], ["same", "same"], [""]):
+        try:
+            build_mission_snapshot(task={
+                **task("running", [step("a", "failed")]),
+                "recovery": {"safe_retry_step_ids": invalid},
+            })
+        except ValueError:
+            continue
+        raise AssertionError("Invalid safe-retry identifiers were accepted")
+
+
+def test_running_task_can_surface_only_runtime_authorized_safe_retries():
+    snapshot = build_mission_snapshot(task={
+        **task("running", [step("retry-me", "failed")]),
+        "recovery": {"safe_retry_step_ids": ["retry-me"]},
+    })
+    assert snapshot["safe_retry_step_ids"] == ["retry-me"]
