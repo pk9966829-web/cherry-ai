@@ -57,3 +57,19 @@ fully autonomous.
 `backend/specialist_worker.py` provides a provider-backed worker function for one durable specialist work order. The caller supplies the live account-owned parent task, stored work-order contract, configured OpenAI-compatible client, and worker identity. The worker revalidates the contract, claims it through the atomic lease queue, requests only declared deliverables, validates the exact JSON response, and persists a bounded result. Provider errors or malformed output are recorded as failure results without exposing provider exception text.
 
 This is a callable worker primitive, not a background scheduler or hosted worker fleet. It does not discover tasks, create work orders, execute tools, approve actions, or bypass AgentRuntime. A supervisor must still supply the live parent task and dispatch work. Proposed actions remain untrusted and require independent parent-runtime revalidation and existing approval/receipt gates.
+
+
+## Parent-side review packet
+
+The trusted service can request a deterministic aggregation of the account-owned
+work-order results with:
+
+`GET /agent/tasks/{task_id}/specialist-review`
+
+The response groups declared deliverables by name, identifies differing outputs
+for the same deliverable, summarizes pending/completed/blocked/failed assignments,
+and deduplicates identical proposed actions while retaining their specialist
+provenance. It does not ask a model to decide whether an action is safe and does
+not execute, approve, or convert proposals into runtime steps. The parent task
+must make an independent decision; any accepted action must be rebuilt and
+revalidated through AgentRuntime and its existing approval and receipt controls.
