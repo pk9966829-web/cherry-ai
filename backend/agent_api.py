@@ -156,6 +156,7 @@ class SpecialistWorkOrderClaimRequest(BaseModel):
 
 class SpecialistWorkOrderResultRequest(BaseModel):
     worker_id: str = Field(min_length=1, max_length=100)
+    claim_token: str = Field(min_length=32, max_length=128)
     result: dict[str, Any]
 
 
@@ -1331,6 +1332,7 @@ def submit_specialist_work_order_result(
         submitted = specialist_work_orders.submit_result(
             work_order_id,
             worker_id=request.worker_id,
+            claim_token=request.claim_token,
             result=request.result,
             task=task,
         )
