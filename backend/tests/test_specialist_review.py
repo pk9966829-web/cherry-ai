@@ -1,6 +1,9 @@
 from specialist_review import build_specialist_review
 
 
+_DEFAULT = object()
+
+
 def result(summary="Completed", deliverables=None, actions=None, status="completed"):
     return {
         "status": status,
@@ -13,12 +16,12 @@ def result(summary="Completed", deliverables=None, actions=None, status="complet
     }
 
 
-def order(role, status="completed", payload=None, order_id=None):
+def order(role, status="completed", payload=_DEFAULT, order_id=None):
     return {
         "work_order_id": order_id or f"work-{role}",
         "specialist": role,
         "status": status,
-        "result": payload if payload is not None else result(),
+        "result": result() if payload is _DEFAULT else payload,
     }
 
 
