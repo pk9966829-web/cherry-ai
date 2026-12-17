@@ -289,3 +289,79 @@ def test_durable_queue_rejects_result_after_lease_expiry(parent_task, tmp_path):
             result=valid_result(order), task=parent_task,
             now=NOW + timedelta(seconds=31),
         )
+
+
+def test_authenticated_api_routes_assign_claim_and_submit_work_order(monkeypatch, tmp_path):
+    import agent_api
+    from specialist_work_orders import SpecialistWorkOrderStore
+
+    task = {
+        "task_id": "task-api-1",
+        "owner_user_id": "account-api-1",
+        "state": "ready",
+        "steps": [{"step_id": "step-1", "capability": "device.volume.set", "target_platform": "desktop"}],
+    }
+    store = SpecialistWorkOrderStore(str(tmp_path / "agent.sqlite3"))
+    monkeypatch.setattr(agent_api, "_authorize", lambda _authorization: None)
+    monkeypatch.setattr(agent_api, "specialist_work_orders", store)
+    monkeypatch.setattr(agent_api, "_runtime_call", lambda callback, *_a, **_k: task)
+    expires = (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()
+    request = agent_api.SpecialistWorkOrderCreateRequest(
+        specialist="software_engineer",
+        requested_capabilities=["device.volume.set"],
+        deliverables=["test report"],
+        expires_at=expires,
+    )
+    created = agent_api.create_specialist_work_order("task-api-1", request, authorization="Bearer service-token")
+    order = created["work_order"]
+    assert order["status"] == "assigned"
+
+    claim = agent_api.SpecialistWorkOrderClaimRequest(
+        specialist="software_engineer", worker_id="api-worker",
+    )
+    claimed = agent_api.claim_specialist_work_order(
+        order["work_order_id"], claim, authorization="Bearer service-token",
+    )
+    assert claimed["work_order"]["status"] == "claimed"
+
+    result_request = agent_api.SpecialistWorkOrderResultRequest(
+        worker_id="api-worker",
+        result={
+            "work_order_id": order["work_order_id"],
+            "task_id": "task-api-1",
+            "account_id": "account-api-1",
+            "attempt": 1,
+            "status": "completed",
+            "summary": "Completed delegated review.",
+            "deliverables": {"test report": "No device action was executed."},
+            "proposed_actions": [],
+        },
+    )
+    submitted = agent_api.submit_specialist_work_order_result(
+        order["work_order_id"], result_request, authorization="Bearer service-token",
+    )
+    assert submitted["work_order"]["status"] == "completed"
+
+
+def test_specialist_api_refuses_accountless_parent_task(monkeypatch):
+    import agent_api
+
+    task = {
+        "task_id": "legacy-task",
+        "owner_user_id": None,
+        "state": "ready",
+        "steps": [{"step_id": "step-1", "capability": "device.volume.set", "target_platform": "desktop"}],
+    }
+    monkeypatch.setattr(agent_api, "_authorize", lambda _authorization: None)
+    monkeypatch.setattr(agent_api, "_runtime_call", lambda *_a, **_k: task)
+    expires = (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()
+    request = agent_api.SpecialistWorkOrderCreateRequest(
+        specialist="software_engineer",
+        requested_capabilities=["device.volume.set"],
+        deliverables=["test report"],
+        expires_at=expires,
+    )
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException) as error:
+        agent_api.create_specialist_work_order("legacy-task", request, authorization="Bearer service-token")
+    assert error.value.status_code == 403
