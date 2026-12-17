@@ -15,6 +15,7 @@ from device_registry import DeviceRegistry
 from receipt_security import ReceiptVerificationError, arguments_sha256, verify_receipt
 from execution_limits import claim_slot
 from task_presentation import task_presentation
+from specialist_review import build_specialist_review
 from specialist_work_orders import (
     SpecialistWorkOrderStore, WorkOrderValidationError, create_work_order,
 )
@@ -1063,6 +1064,25 @@ def list_specialist_work_orders(
     if not account_id:
         raise HTTPException(status_code=403, detail="Specialist delegation requires an account-owned task.")
     return {"success": True, "work_orders": specialist_work_orders.list_for_task(task_id, account_id=account_id)}
+
+
+@router.get("/tasks/{task_id}/specialist-review")
+def review_specialist_work_orders(
+    task_id: str,
+    authorization: str | None = Header(default=None),
+):
+    """Return a deterministic parent review packet; proposals remain non-executable."""
+    _authorize(authorization)
+    task = _runtime_call(runtime.get_task, task_id)
+    account_id = task.get("owner_user_id")
+    if not account_id:
+        raise HTTPException(status_code=403, detail="Specialist delegation requires an account-owned task.")
+    work_orders = specialist_work_orders.list_for_task(task_id, account_id=account_id)
+    try:
+        review = build_specialist_review(work_orders)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail="Stored specialist results require integrity review.") from exc
+    return {"success": True, "task_id": task_id, "review": review}
 
 
 @router.post("/specialist-work-orders/{work_order_id}/claim")
