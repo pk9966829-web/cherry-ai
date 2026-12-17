@@ -170,3 +170,20 @@ The `POST /agent/tasks/plan` response includes a
 clients can continue to use the `task` field unchanged. This is conservative
 routing rather than a general-purpose autonomous planner; ambiguous requests
 may receive no specialist assignment.
+
+## Parent-task follow-up orchestration
+
+The authenticated endpoint
+`GET /agent/tasks/{task_id}/specialist-next-steps` returns the current
+specialist review plus a deterministic parent follow-up recommendation. It
+waits while assigned/claimed work remains, identifies conflicting deliverables,
+and can suggest up to two unused specialist roles for independent conflict
+review. Failed or blocked results are surfaced for a parent decision rather
+than silently retried. Terminal parent tasks never receive follow-up
+recommendations.
+
+This endpoint is advisory only: it does not create work orders, call a model,
+dispatch workers, approve proposed actions, or execute device operations. The
+parent task owner must decide whether to create any additional work. This
+prevents autonomous retry loops and keeps specialist output behind the existing
+AgentRuntime approval and receipt boundaries.
