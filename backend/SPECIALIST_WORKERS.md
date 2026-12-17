@@ -73,3 +73,20 @@ provenance. It does not ask a model to decide whether an action is safe and does
 not execute, approve, or convert proposals into runtime steps. The parent task
 must make an independent decision; any accepted action must be rebuilt and
 revalidated through AgentRuntime and its existing approval and receipt controls.
+
+
+## Bounded specialist dispatcher
+
+`specialist_dispatcher.dispatch_specialist_work_orders` is the parent-side
+dispatch primitive. It reads only work orders belonging to the supplied
+`task_id` and `account_id`, dispatches currently assigned orders through an
+injected worker runner, and caps concurrent workers at three (configurable down
+to one or two). Per-worker exceptions are isolated and only the exception type
+is returned; provider error text is not copied into the parent response.
+
+The dispatcher refreshes the account-scoped queue after workers finish and
+returns the deterministic parent review packet. Queue claim leases and attempt
+limits remain enforced by the existing store and worker. The runner is injected
+rather than constructing a provider client here: the application integration
+must resolve credentials from server configuration and pass a trusted runner.
+This module is not a background scheduler and does not execute proposed actions.
