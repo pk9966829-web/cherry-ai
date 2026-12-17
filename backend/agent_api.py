@@ -172,17 +172,17 @@ class SkillProposalReviewRequest(BaseModel):
 @router.get("/skills")
 def list_agent_skills(authorization: str | None = Header(default=None)):
     """List installed skill metadata for an authenticated paired device."""
-    _authorize_device(authorization)
+    device = _authorize_device(authorization)
     from agent_skills import skill_catalog
-    return {"success": True, "skills": skill_catalog()}
+    return {"success": True, "skills": skill_catalog(user_id=device.get("user_id"))}
 
 
 @router.get("/skills/{skill_name}")
 def get_agent_skill(skill_name: str, authorization: str | None = Header(default=None)):
     """Fetch one installed skill's instructions; content remains untrusted guidance."""
-    _authorize_device(authorization)
+    device = _authorize_device(authorization)
     from agent_skills import get_skill
-    skill = get_skill(skill_name)
+    skill = get_skill(skill_name, user_id=device.get("user_id"))
     if skill is None:
         raise HTTPException(status_code=404, detail="Skill not found.")
     return {
