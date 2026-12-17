@@ -1,9 +1,9 @@
 from specialist_review import build_specialist_review
 
 
-def result(summary="Completed", deliverables=None, actions=None):
+def result(summary="Completed", deliverables=None, actions=None, status="completed"):
     return {
-        "status": "completed",
+        "status": status,
         "summary": summary,
         "deliverables": deliverables or {"notes": "Use the existing runtime."},
         "proposed_actions": actions or [],
@@ -50,7 +50,7 @@ def test_parent_review_detects_conflicting_deliverables():
 def test_parent_review_marks_pending_and_failed_work():
     review = build_specialist_review([
         order("researcher", status="claimed", payload=None),
-        order("writer", status="failed", payload=None),
+        order("writer", status="failed", payload=result(status="failed")),
     ])
     assert review["review_status"] == "incomplete"
     assert review["counts"]["claimed"] == 1
