@@ -65,3 +65,9 @@ py -3.12 scripts/selftest.py --profile pairing
 ```
 
 Each profile is an allowlisted fixed command. The profile list is also validated by `tests/test_selftest_runner.py` so renamed or missing test files are caught by CI.
+
+## Capability inventory
+
+The machine-readable inventory lives at `testing/capability-inventory.json`. It maps each SelfTest profile to a CHERRY AI capability, states what evidence is required, and lists hardware/provider checks that cannot be proven by hosted CI. The test suite validates that every named profile is represented and that all hardware checks remain explicitly `MANUAL REQUIRED` until real evidence is recorded.
+
+Do not mark a capability complete from a successful build alone. Record the exact build/commit, environment, test steps, result status and relevant sanitized evidence. Never attach API keys, OAuth tokens, personal recordings or production user data.
