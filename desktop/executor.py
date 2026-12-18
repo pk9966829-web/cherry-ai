@@ -629,7 +629,18 @@ class DesktopExecutor:
                 raise UnsupportedCapability("Mouse actions require coordinates bound to a fresh task observation session and foreground window identity.")
             if (isinstance(x, bool) or not isinstance(x, int) or isinstance(y, bool) or not isinstance(y, int)
                     or not (0 <= x <= 32767 and 0 <= y <= 32767)
-                    or not isinstance(session_id, str) or not re.fullmatch(r"[0-9a-f]{32}", session_id)
+                    or not isinstance(session_id, str) or not isinstance(window_identity, str)):
+                raise UnsupportedCapability("Mouse target coordinates or observation identity are invalid.")
+            if session_id == "latest" and window_identity == "latest":
+                if not self._active_task_id:
+                    raise UnsupportedCapability("Latest observation can only be resolved inside an active task.")
+                latest = self._screen_observation_sessions.latest(self._active_task_id)
+                if not isinstance(latest, dict):
+                    raise UnsupportedCapability("No fresh screen observation exists for this task; inspect the screen first.")
+                session_id = latest["session_id"]
+                foreground = latest.get("observation", {}).get("foreground_window", {})
+                window_identity = foreground.get("window_identity")
+            if (not re.fullmatch(r"[0-9a-f]{32}", session_id)
                     or not isinstance(window_identity, str) or not re.fullmatch(r"[0-9a-f]{24}", window_identity)):
                 raise UnsupportedCapability("Mouse target coordinates or observation identity are invalid.")
             self._validate_mouse_observation(session_id, window_identity, x, y)
