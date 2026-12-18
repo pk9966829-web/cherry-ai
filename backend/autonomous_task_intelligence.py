@@ -177,11 +177,13 @@ def evaluate_execution_evidence(
         pending = len(records) - verified - failed
         total = len(records)
 
+    attention_codes = {"invalid_expected_step_ids", "missing_step_id",
+                       "duplicate_step_results", "unexpected_step_results"}
     if not total:
-        state = "no_evidence"
-    elif issues or failed:
+        state = "needs_attention" if issues else "no_evidence"
+    elif any(issue["code"] in attention_codes for issue in issues) or failed:
         state = "needs_attention"
-    elif pending:
+    elif pending or issues:
         state = "incomplete_or_unverified"
     else:
         state = "verified_complete"
