@@ -275,3 +275,33 @@ def test_verification_required_is_not_available_for_non_desktop_steps(tmp_path):
     )
     with pytest.raises(AgentRuntimeError, match="desktop steps only"):
         agent.create_task("Search", [action])
+
+def test_raw_mouse_action_must_depend_on_prior_screen_context_step(tmp_path):
+    agent = runtime(tmp_path)
+    mouse = {
+        "step_id": "click",
+        "capability": "device.mouse.click",
+        "target_platform": "desktop",
+        "title": "Click observed point",
+        "arguments": {
+            "x": 200, "y": 300, "button": "left",
+            "observation_session_id": "latest",
+            "window_identity": "latest",
+            "coordinate_space": "absolute_screen_pixels",
+        },
+    }
+    with pytest.raises(AgentRuntimeError, match="screen.inspect_context"):
+        agent.create_task("Click a visible control", [mouse])
+
+    inspection = {
+        "step_id": "inspect",
+        "capability": "screen.inspect_context",
+        "target_platform": "desktop",
+        "title": "Inspect foreground window",
+        "arguments": {},
+    }
+    task = agent.create_task(
+        "Inspect then click a visible point",
+        [inspection, {**mouse, "depends_on": ["inspect"]}],
+    )
+    assert task["steps"][1]["depends_on"] == ["inspect"]
