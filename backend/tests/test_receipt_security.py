@@ -148,3 +148,24 @@ def test_successful_but_not_independently_verified_receipt_is_still_signed():
         "args_sha256": arguments_sha256({"app": "notepad"}),
         "verified": False,
     })
+
+
+
+def test_receipt_rejects_empty_execution_evidence():
+    private, public = key_pair()
+    receipt = valid_receipt(private)
+    payload = {key: value for key, value in receipt.items() if key != "signature"}
+    payload["evidence"] = {}
+    empty_evidence_receipt = sign_receipt(payload, private)
+    with pytest.raises(ReceiptVerificationError, match="non-empty object"):
+        verify_receipt(empty_evidence_receipt, public, {})
+
+
+def test_receipt_rejects_boolean_version_even_though_true_equals_one():
+    private, public = key_pair()
+    receipt = valid_receipt(private)
+    payload = {key: value for key, value in receipt.items() if key != "signature"}
+    payload["version"] = True
+    malformed_receipt = sign_receipt(payload, private)
+    with pytest.raises(ReceiptVerificationError, match="version"):
+        verify_receipt(malformed_receipt, public, {})
