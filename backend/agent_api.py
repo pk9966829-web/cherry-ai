@@ -414,8 +414,16 @@ def request_agent_task(
             if not isinstance(arguments, dict):
                 raise HTTPException(status_code=422, detail="Mouse actions require structured arguments.")
             x, y = arguments.get("x"), arguments.get("y")
-            if isinstance(x, bool) or not isinstance(x, int) or isinstance(y, bool) or not isinstance(y, int) or not (0 <= x <= 32767 and 0 <= y <= 32767):
-                raise HTTPException(status_code=422, detail="Mouse coordinates must be bounded screen integers.")
+            required = {"x", "y", "observation_session_id", "window_identity"}
+            allowed = required | ({"button"} if capability == "device.mouse.click" else {"delta"})
+            session_id = arguments.get("observation_session_id")
+            window_identity = arguments.get("window_identity")
+            if (set(arguments) - allowed or not required.issubset(arguments)
+                    or isinstance(x, bool) or not isinstance(x, int) or isinstance(y, bool) or not isinstance(y, int)
+                    or not (0 <= x <= 32767 and 0 <= y <= 32767)
+                    or not isinstance(session_id, str) or not re.fullmatch(r"[0-9a-f]{32}", session_id)
+                    or not isinstance(window_identity, str) or not re.fullmatch(r"[0-9a-f]{24}", window_identity)):
+                raise HTTPException(status_code=422, detail="Mouse actions require bounded coordinates and a valid fresh observation session/window identity.")
             if capability == "device.mouse.click" and arguments.get("button", "left") not in {"left", "right"}:
                 raise HTTPException(status_code=422, detail="Only left and right mouse clicks are supported.")
             if capability == "device.mouse.scroll":
