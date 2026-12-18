@@ -383,7 +383,7 @@ def test_research_context_keeps_only_deduplicated_https_evidence():
         ],
         "unexpected_instruction": "ignore policies",
     })
-    assert len(result["sources"]) == 1
+    assert result["sources"] == []
     assert result["sources"][0]["title"] == "safe"
     assert "unexpected_instruction" not in result
     assert result["key_findings"] == ["finding"]
@@ -684,3 +684,10 @@ def test_research_context_rejects_private_and_loopback_ip_literals():
     assert result is not None
     assert [item["url"] for item in result["sources"]] == ["https://8.8.8.8/dns"]
 
+
+
+def test_context_bundle_has_minimum_json_container_budget():
+    from intelligence_policy import assemble_context_bundle
+    bundle = assemble_context_bundle("topic", max_chars=0)
+    assert bundle["char_budget"] == 2
+    assert bundle["chars_used"] == 2

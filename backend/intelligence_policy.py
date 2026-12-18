@@ -537,7 +537,7 @@ def sanitize_research_context(context: object, *, max_sources: int = 4) -> dict[
         ]
     sources = context.get("sources")
     if type(max_sources) is not int:
-        source_limit = 4
+        source_limit = 0
     else:
         source_limit = max(0, min(max_sources, 8))
     if source_limit and isinstance(sources, Sequence) and not isinstance(sources, (str, bytes)):
@@ -548,7 +548,7 @@ def sanitize_research_context(context: object, *, max_sources: int = 4) -> dict[
             raw_url = source.get("url")
             if (not isinstance(raw_url, str) or len(raw_url) > 2048
                     or raw_url != raw_url.strip()
-                    or re.search(r"[\\x00-\\x20\\x7f]", raw_url)):
+                    or re.search(r"[\x00-\x20\x7f]", raw_url)):
                 continue
             try:
                 parsed = urlsplit(raw_url)
@@ -603,9 +603,9 @@ def assemble_context_bundle(
 ) -> dict[str, object]:
     """Build a deterministic context window with an exact serialized-entry budget."""
     if type(max_chars) is not int or type(memory_limit) is not int or type(interaction_limit) is not int:
-        budget, memory_limit, interaction_limit = 0, 0, 0
+        budget, memory_limit, interaction_limit = 2, 0, 0
     else:
-        budget = max(0, min(max_chars, 24000))
+        budget = max(2, min(max_chars, 24000))
         memory_limit = max(0, min(memory_limit, 20))
         interaction_limit = max(0, min(interaction_limit, 20))
 
@@ -635,11 +635,11 @@ def assemble_context_bundle(
             entries.append({"kind": "memory", "content": content.strip()[:2000]})
 
     packed: list[dict[str, str]] = []
-    used = 0
+    used = 2
 
     def serialized_size(items: list[dict[str, str]]) -> int:
         # Count JSON escaping, quotes, keys and separators exactly as serialized.
-        return len(json.dumps(items, ensure_ascii=False, separators=(",", ":"))) - 2
+        return len(json.dumps(items, ensure_ascii=False, separators=(",", ":")))
 
     truncated = False
     for entry in entries:
@@ -793,7 +793,7 @@ def sanitize_task_state(value: object, *, max_chars: int = 2000) -> dict[str, ob
         if key in string_fields:
             if not isinstance(item, str):
                 continue
-            projected: object = re.sub(r"[\\x00-\\x1f\\x7f]", "", item).strip()[:500]
+            projected: object = re.sub(r"[\x00-\x1f\x7f]", "", item).strip()[:500]
             if not projected:
                 continue
         elif key == "progress":
@@ -805,7 +805,7 @@ def sanitize_task_state(value: object, *, max_chars: int = 2000) -> dict[str, ob
             if not isinstance(item, (list, tuple)):
                 continue
             projected = [
-                re.sub(r"[\\x00-\\x1f\\x7f]", "", part).strip()[:120]
+                re.sub(r"[\x00-\x1f\x7f]", "", part).strip()[:120]
                 for part in item[:10]
                 if isinstance(part, str) and part.strip()
             ]
