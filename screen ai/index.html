@@ -2295,8 +2295,10 @@
                         setVoiceStatus(mode === 'handsfree'
                             ? 'Speech service connection lost. CHERRY AI will retry with a short backoff.'
                             : 'Speech service connection lost. Check your internet connection and try again.');
-                    } else if (event.error === 'no-speech' || event.error === 'aborted') {
-                        // Empty or cancelled recognition is recoverable; onend owns cleanup.
+                    } else if (event.error === 'no-speech') {
+                        if (mode === 'push') setVoiceStatus('No speech was detected. Check your microphone and try again.');
+                    } else if (event.error === 'aborted') {
+                        // Explicit cancellation is recoverable; onend owns cleanup.
                     } else {
                         setVoiceStatus('Voice input stopped unexpectedly. Check your microphone and try again.');
                     }
