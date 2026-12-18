@@ -22,6 +22,10 @@ from intelligence_policy import (
     assemble_context_bundle, order_provider_candidates, sanitize_research_context,
     sanitize_task_state, task_resource_budget, classify_task,
 )
+from reasoning_quality import (
+    assess_reasoning_confidence, detect_instruction_conflicts,
+    detect_plan_ambiguities, evaluate_goal_coverage, evaluate_plan_coherence,
+)
 
 BACKEND_DIR = Path(__file__).resolve().parent
 MEMORY_DB = Path(os.getenv("VOSI_COMPANION_DB_PATH", str(BACKEND_DIR / "vosi_companion.sqlite3")))
@@ -802,9 +806,28 @@ Do not put markdown fences around JSON."""
                 raise ValueError("The AI returned an empty answer.")
             memory_saved = _save_memory_candidates(payload.get("memory_candidates"), user_id=user_id) if memory_enabled else 0
             planned_task = None
+            reasoning_quality = None
             if runtime is not None and payload.get("task_plan") is not None:
                 planned_task = _safe_task_plan(payload.get("task_plan"), message, runtime, paired_devices, origin_device_id, user_id, max_steps=resource_budget["max_plan_steps"])
                 if planned_task:
+                    safe_steps = planned_task.get("steps", [])
+                    coverage = evaluate_goal_coverage(planned_task.get("goal", message), safe_steps)
+                    coherence = evaluate_plan_coherence(safe_steps)
+                    ambiguities = detect_plan_ambiguities(safe_steps)
+                    conflicts = detect_instruction_conflicts(message)
+                    evidence_count = len(research_context.get("sources", [])) if isinstance(research_context, dict) else 0
+                    reasoning_quality = {
+                        "goal_coverage": coverage,
+                        "plan_coherence": coherence,
+                        "ambiguities": ambiguities,
+                        "instruction_conflicts": conflicts,
+                        "confidence": assess_reasoning_confidence(
+                            goal_coverage=coverage, plan_coherence=coherence,
+                            ambiguities=ambiguities, instruction_conflicts=conflicts,
+                            evidence_count=evidence_count,
+                        ),
+                        "execution_authorized": False,
+                    }
                     if planned_task.get("state") == "awaiting_approval":
                         answer += "\n\nThis action is waiting for the required approval on the authorized device."
                     elif planned_task.get("state") == "scheduled":
@@ -822,6 +845,7 @@ Do not put markdown fences around JSON."""
                 "memory_count": len(memory_records),
                 "memories_updated": memory_saved,
                 "task_plan": planned_task,
+                "reasoning_quality": reasoning_quality,
                 "workflow_update": {},
             }
         except Exception as exc:
