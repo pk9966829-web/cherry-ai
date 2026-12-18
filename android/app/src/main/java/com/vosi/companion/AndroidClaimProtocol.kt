@@ -94,6 +94,7 @@ internal object AndroidClaimProtocol {
                 ?: throw IllegalArgumentException("Task updates contain a malformed item.")
             val taskId = strictString(task, "task_id", 1, 128)
             strictString(task, "goal", 1, 2000)
+            validateOptionalText(task, "error", 1500)
             val state = strictString(task, "state", 1, 40)
             require(state in setOf("pending", "scheduled", "ready", "running",
                 "awaiting_approval", "awaiting_verification", "paused",
@@ -104,11 +105,40 @@ internal object AndroidClaimProtocol {
             val steps = task.opt("steps") as? JSONArray
                 ?: throw IllegalArgumentException("Task update is missing its steps array.")
             require(steps.length() <= MAX_TASK_STEPS) { "Task update contains too many steps." }
+            val seenStepIds = HashSet<String>()
             for (stepIndex in 0 until steps.length()) {
-                require(steps.opt(stepIndex) is JSONObject) { "Task update contains a malformed step." }
+                val step = steps.opt(stepIndex) as? JSONObject
+                    ?: throw IllegalArgumentException("Task update contains a malformed step.")
+                val stepId = strictString(step, "step_id", 1, 128)
+                strictString(step, "title", 1, 200)
+                strictString(step, "capability", 1, 100)
+                val stepState = strictString(step, "state", 1, 40)
+                require(stepState in setOf("pending", "ready", "running", "awaiting_approval",
+                    "awaiting_verification", "completed", "failed", "cancelled", "skipped")) {
+                    "Task update contains an unknown step state."
+                }
+                require(seenStepIds.add(stepId)) { "Task update contains a duplicate step ID." }
+                validateOptionalText(step, "error", 1500)
+                val receipt = step.opt("receipt")
+                require(receipt == null || receipt === JSONObject.NULL || receipt is JSONObject) {
+                    "Task update contains a malformed receipt."
+                }
+                if (receipt is JSONObject) validateOptionalText(receipt, "confirmation", 1500)
             }
         }
         return updates
+    }
+
+    private fun validateOptionalText(value: JSONObject, key: String, max: Int) {
+        val raw = value.opt(key)
+        require(raw == null || raw === JSONObject.NULL || (raw is String && raw.length <= max)) {
+            "Backend field '$key' is malformed or too long."
+        }
+        if (raw is String) {
+            require(raw.none { it.code < 32 && it != '\n' && it != '\t' || it.code in 127..159 }) {
+                "Backend field '$key' contains unsupported control characters."
+            }
+        }
     }
 
     private fun strictString(
