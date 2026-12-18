@@ -147,4 +147,18 @@ class AndroidClaimProtocolTest {
         }
     }
 
+    @Test fun acceptsWellFormedTaskUpdateStepAndReceipt() {
+        val step = """{"step_id":"step-1","title":"Set volume","capability":"device.volume.set","state":"completed","receipt":{"confirmation":"Volume updated"},"error":null}"""
+        val updates = AndroidClaimProtocol.parseUpdates(updateWithStep(step))
+        assertEquals("step-1", updates.getJSONObject(0).getJSONArray("steps").getJSONObject(0).getString("step_id"))
+    }
+
+    @Test fun rejectsOversizedReceiptConfirmation() {
+        val confirmation = "x".repeat(1501)
+        val step = """{"step_id":"step-1","title":"Task","capability":"device.volume.set","state":"completed","receipt":{"confirmation":"$confirmation"},"error":null}"""
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidClaimProtocol.parseUpdates(updateWithStep(step))
+        }
+    }
+
 }
