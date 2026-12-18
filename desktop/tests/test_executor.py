@@ -894,3 +894,27 @@ def test_poll_once_skips_claim_without_active_claim_id_before_local_execution(mo
     assert executor.poll_once() == 0
     assert len(session.calls) == 2
     assert session.calls[-1]["url"].endswith("/agent/tasks/task-claim-gap/claim")
+
+
+def test_submit_failure_result_includes_active_claim_id():
+    executor, session, _ = make_executor([
+        FakeResponse(200, {"success": True, "task": {"state": "failed"}}),
+    ])
+    executor.submit_result(
+        "task-result", "step-result",
+        {"success": False, "verified": False, "receipt": {}, "error": "temporary"},
+        step={"receipt_context": {"claim_id": "d" * 32}},
+    )
+    assert session.calls[0]["json"]["claim_id"] == "d" * 32
+    assert session.calls[0]["json"]["success"] is False
+
+
+def test_submit_result_refuses_missing_claim_id_before_network_call():
+    executor, session, _ = make_executor([])
+    with pytest.raises(ExecutorError, match="active execution claim ID"):
+        executor.submit_result(
+            "task-result", "step-result",
+            {"success": False, "verified": False, "receipt": {}},
+            step={"receipt_context": {"claim_id": " "}},
+        )
+    assert session.calls == []
