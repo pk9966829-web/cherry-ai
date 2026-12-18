@@ -174,6 +174,30 @@ def test_verified_receipt_completes_task(tmp_path):
     assert result["steps"][0]["receipt"]["outcome_verified"] is True
 
 
+
+def test_expired_execution_claim_cannot_submit_a_late_result(tmp_path):
+    agent = runtime(tmp_path)
+    task = agent.create_task("Set phone volume", [step("device.volume.set", "android")])
+    agent.claim_next_step(task["task_id"], "phone-1", "android", {"device.volume.set"})
+
+    with sqlite3.connect(agent.database_path) as db:
+        db.execute(
+            "UPDATE agent_steps SET claimed_at = ? WHERE task_id = ? AND step_id = ?",
+            ("2000-01-01T00:00:00+00:00", task["task_id"], "search"),
+        )
+
+    with pytest.raises(AgentRuntimeError, match="execution claim has expired"):
+        agent.record_step_result(
+            task["task_id"], "search", "phone-1",
+            success=True, verified=True,
+            receipt={"status": "late success from expired worker"},
+        )
+
+    saved = agent.get_task(task["task_id"])
+    assert saved["steps"][0]["state"] == "running"
+    assert saved["steps"][0]["receipt"] is None
+
+
 def test_stale_execution_claim_can_be_recovered_after_worker_crash(tmp_path):
     agent = runtime(tmp_path)
     task = agent.create_task("Set phone volume", [step("device.volume.set", "android")])
