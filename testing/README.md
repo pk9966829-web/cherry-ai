@@ -198,3 +198,11 @@ The profile writes sanitized evidence to `artifacts/selftest/android-adb.json`. 
 - Android private-network HTTP endpoint validation parses four numeric IPv4 octets before accepting loopback/private ranges. A hostname that merely begins with `127.` is not treated as loopback.
 - The Windows executor rejects backend URLs containing embedded credentials, query strings, or fragments, and clears task-bound screen-observation state for skipped tasks as well as other terminal states.
 - These are automated source/unit regression checks. Android OEM networking and Windows runtime behavior still require device/host acceptance.
+
+
+## Execution claim fencing and Android lifecycle hardening
+- Every device execution result now carries the attempt generation returned by the claim endpoint. The API requires it, the runtime checks it inside the same SQLite write transaction as the result, and successful device receipts cryptographically bind the same generation. A delayed result from an earlier claim is rejected even when the same device ID later reclaims the step.
+- Desktop, Android foreground, and Android WorkManager clients include the generation in both signed receipts and result requests.
+- Skipped parent tasks are terminal for claim/result handling. Android background notifications now surface skipped terminal outcomes.
+- Android backend URL configuration rejects query strings in addition to credentials/fragments, and private HTTP host validation uses numeric IPv4 parsing.
+- Regression tests cover stale same-device result rejection, signed claim-generation binding, desktop request propagation, Android source contracts, and skipped-task terminal behavior. Physical Android/Windows execution remains a separate acceptance requirement.
