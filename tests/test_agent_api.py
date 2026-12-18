@@ -110,6 +110,51 @@ def test_device_task_queue_is_scoped_to_paired_platform_and_capabilities(monkeyp
     assert client.get("/agent/tasks/available", headers=browser_headers).json()["tasks"] == []
 
 
+def test_worker_lease_renewal_is_account_device_and_capability_scoped(monkeypatch, tmp_path):
+    runtime = AgentRuntime(tmp_path / "lease-renewal-api.sqlite3")
+    agent_api.runtime = runtime
+    task = runtime.create_task(
+        "Run a browser lookup",
+        origin_device_id="origin-phone",
+        owner_user_id="owner-account",
+        steps=[{
+            "step_id": "lookup",
+            "capability": "browser.search_products",
+            "target_platform": "browser",
+            "title": "Search products",
+            "arguments": {"query": "desk lamp"},
+        }],
+    )
+    runtime.claim_next_step(
+        task["task_id"], "browser-worker", "browser", {"browser.search_products"},
+    )
+    authenticated = {
+        "device_id": "browser-worker",
+        "user_id": "owner-account",
+        "platform": "browser",
+        "capabilities": ["browser.search_products"],
+    }
+    monkeypatch.setattr(agent_api, "_authorize_device", lambda _authorization: authenticated)
+    client = make_client()
+    path = f"/agent/tasks/{task['task_id']}/steps/lookup/lease"
+    headers = {"Authorization": "Bearer worker-token"}
+
+    renewed = client.post(path, headers=headers)
+    assert renewed.status_code == 200, renewed.text
+    assert renewed.json()["lease"]["claimed_by"] == "browser-worker"
+
+    authenticated["device_id"] = "different-worker"
+    denied = client.post(path, headers=headers)
+    assert denied.status_code == 409, denied.text
+
+    authenticated.update({
+        "device_id": "browser-worker",
+        "user_id": "different-account",
+    })
+    denied_account = client.post(path, headers=headers)
+    assert denied_account.status_code == 403, denied_account.text
+
+
 def test_available_queue_hides_stale_non_idempotent_actions(monkeypatch, tmp_path):
     monkeypatch.setenv("VOSI_AGENT_TOKEN", "admin-secret")
     db_path = tmp_path / "stale-action-queue.sqlite3"
