@@ -15,6 +15,7 @@ def test_claim_returns_server_derived_account_receipt_context(monkeypatch):
         "step_id": "step-1",
         "capability": "device.app.launch",
         "arguments": {"app": "notepad"},
+        "claim_id": "a" * 32,
     }
 
     monkeypatch.setattr(agent_api, "_authorize_device", lambda _authorization: device)
@@ -33,5 +34,5 @@ def test_claim_returns_server_derived_account_receipt_context(monkeypatch):
         authorization="Bearer device-token",
     )
 
-    assert result["step"]["receipt_context"] == {"account_id": "account-1"}
+    assert result["step"]["receipt_context"] == {"account_id": "account-1", "claim_id": "a" * 32}
     assert "receipt_context" not in claimed_step
