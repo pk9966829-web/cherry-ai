@@ -3,6 +3,7 @@
 This checklist is deliberately separate from hosted CI. Mark a check complete only after a person performs it on the intended hardware or a dedicated test account. Do not use production customer data, real customer phone numbers, or secrets in screenshots/logs.
 
 ## Windows desktop
+- [ ] Run the automated desktop safety profile before physical checks: `py -3.12 scripts/selftest.py --profile desktop-safety`.
 - [ ] Install the exact tested CHERRY AI build on a disposable Windows profile.
 - [ ] Verify sign-in, account isolation, screen observation permission and explicit approval prompts.
 - [ ] Run one harmless allowlisted action (for example, open Calculator), verify the foreground app and resulting state, then inspect the execution receipt.
@@ -10,6 +11,9 @@ This checklist is deliberately separate from hosted CI. Mark a check complete on
 - [ ] Disconnect/reconnect the backend and verify the task reports a safe blocked/recovery state rather than claiming success.
 
 ## Android companion and pairing
+
+- [ ] Run the non-invasive connection preflight: `py -3.12 scripts/selftest.py --profile android-device`; continue only when exactly one authorized target is detected.
+- [ ] Record the Android build identifier and run the Android unit/build profile: `py -3.12 scripts/selftest.py --profile android`.
 - [ ] Install the current debug/release candidate on the supported physical phone.
 - [ ] Pair with the six-digit code; verify the web UI shows the correct device identity.
 - [ ] Repeat with QR and owner approval; verify expired/replayed codes are rejected.
