@@ -79,7 +79,7 @@ Android emulator tests do not prove pairing and behavior on the owner's actual p
 
 ## Android companion contract profile
 
-The `android-companion` profile runs source-contract regression tests for Android manifest permissions and exported service bindings, optional capability gates, password/editable-field screen privacy, bounded accessibility collection, exact unique enabled-target click safeguards, Android Keystore credential encryption/clearing, HTTPS/private-LAN backend URL policy, bounded WorkManager task/retry behavior, and voice-session single-flight, speech-service availability, microphone-permission recovery and stale network-callback suppression.
+The `android-companion` profile runs source-contract regression tests for Android manifest permissions and exported service bindings, optional capability gates, password/editable-field screen privacy, bounded accessibility collection, exact unique enabled-target click safeguards, Android Keystore credential encryption/clearing, HTTPS/private-LAN backend URL policy, bounded WorkManager task/retry behavior, and voice-session single-flight, speech-service availability, microphone-permission recovery, cancellation/empty-transcript recovery, bounded network timeouts, stale network-callback suppression, Activity lifecycle cleanup and TTS shutdown.
 
 These checks are static integration contracts, not runtime proof. The Android Gradle unit/build and emulator instrumentation jobs remain separate, and physical phone permission prompts, pairing, HyperOS background behavior, LAN reconnect and real screen interaction remain manual/device-lab acceptance items.
 
