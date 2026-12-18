@@ -1,3 +1,4 @@
+import pytest
 from types import SimpleNamespace
 
 from specialist_work_orders import SpecialistWorkOrderStore
@@ -290,3 +291,73 @@ def test_long_provider_call_renews_claim_before_persisting(tmp_path):
     saved = store.list_for_task(task["task_id"], account_id=task["owner_user_id"])[0]
     assert saved["status"] == "completed"
     assert datetime.fromisoformat(saved["lease_until"]) > started + timedelta(seconds=30)
+
+
+def test_heartbeat_failure_prevents_accepting_provider_result(tmp_path):
+    import json
+    import time
+    started = datetime.now(timezone.utc)
+    task = {**parent_task(), "goal": "Prepare implementation notes"}
+    order = make_order(
+        task, max_attempts=2,
+        expires_at=(started + timedelta(minutes=10)).isoformat(),
+        now=started,
+    )
+    store = SpecialistWorkOrderStore(str(tmp_path / "heartbeat-failure.sqlite3"))
+    store.assign(order, task=task, now=started)
+    renew_calls = []
+
+    def lost_lease(*args, **kwargs):
+        renew_calls.append(True)
+        raise WorkOrderValidationError("synthetic lease lost")
+
+    store.renew_claim = lost_lease
+    payload = {
+        "status": "completed",
+        "summary": "This output must not be accepted.",
+        "deliverables": {
+            "implementation notes": "Untrusted synthetic output.",
+            "test report": "Synthetic only.",
+        },
+        "proposed_actions": [],
+    }
+
+    class SlowClient:
+        def __init__(self):
+            self.chat = SimpleNamespace(completions=SimpleNamespace(create=self.generate))
+
+        @staticmethod
+        def generate(**kwargs):
+            time.sleep(0.25)
+            return SimpleNamespace(choices=[
+                SimpleNamespace(message=SimpleNamespace(content=json.dumps(payload)))
+            ])
+
+    result = run_specialist_work_order(
+        store=store, task=task, work_order=order, worker_id="heartbeat-failure-worker",
+        client=SlowClient(), model="test-model", lease_seconds=30,
+        now=started, heartbeat_interval_seconds=0.1,
+    )
+    assert renew_calls
+    assert result["status"] == "retrying"
+    saved = store.list_for_task(task["task_id"], account_id=task["owner_user_id"])[0]
+    assert saved["status"] == "assigned"
+    assert saved["result"] is None
+    assert saved["attempts"] == 1
+
+
+def test_invalid_heartbeat_configuration_does_not_claim_work(tmp_path):
+    task = parent_task()
+    order = make_order(task, max_attempts=2)
+    store = SpecialistWorkOrderStore(str(tmp_path / "heartbeat-invalid.sqlite3"))
+    store.assign(order, task=task, now=NOW)
+
+    with pytest.raises(WorkOrderValidationError, match="Heartbeat interval"):
+        run_specialist_work_order(
+            store=store, task=task, work_order=order, worker_id="worker-one",
+            client=FakeClient("{}"), model="test-model", now=NOW,
+            heartbeat_interval_seconds=0,
+        )
+    saved = store.list_for_task(task["task_id"], account_id=task["owner_user_id"])[0]
+    assert saved["status"] == "assigned"
+    assert saved["attempts"] == 0
