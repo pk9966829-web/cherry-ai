@@ -351,7 +351,7 @@ def test_run_step_rejects_unsafe_or_unbounded_configuration_without_launch(monke
         "name": "too-long", "command": ["pytest"], "cwd": ".", "timeout": 3601,
     }, {})
     invalid_argument = selftest.run_step({
-        "name": "control-char", "command": ["pytest\\n--help"], "cwd": ".", "timeout": 10,
+        "name": "control-char", "command": ["pytest\n--help"], "cwd": ".", "timeout": 10,
     }, {})
     for result in (outside_repo, excessive_timeout, invalid_argument):
         assert result["status"] == "BLOCKED"
@@ -788,7 +788,7 @@ def test_evidence_rejects_malformed_command_and_unbounded_metadata():
         "profile": "backend", "status": "PASS",
         "steps": [{"name": "check", "status": "PASS"}],
     }
-    for command in ("pytest", [], ["pytest\\n--help"], ["x" * 501], ["pytest"] * 65):
+    for command in ("pytest", [], ["pytest\n--help"], ["x" * 501], ["pytest"] * 65):
         with pytest.raises(ValueError, match="command"):
             validate_report({
                 **base,
@@ -830,14 +830,14 @@ def test_evidence_rejects_control_characters_and_unbounded_identifiers():
         "steps": [{"name": "check", "status": "PASS"}],
     }
     for field, value in (
-        ("run_id", "run\\nforged"), ("run_id", "x" * 101),
-        ("profile", "backend\\x00hidden"), ("profile", "x" * 81),
+        ("run_id", "run\nforged"), ("run_id", "x" * 101),
+        ("profile", "backend\x00hidden"), ("profile", "x" * 81),
     ):
         with pytest.raises(ValueError):
             validate_report({**base, field: value})
 
     with pytest.raises(ValueError, match="step name"):
-        validate_report({**base, "steps": [{"name": "check\\x7f", "status": "PASS"}]})
+        validate_report({**base, "steps": [{"name": "check\x7f", "status": "PASS"}]})
 
 
 def test_evidence_bounds_description_and_limitation_text():
@@ -853,7 +853,7 @@ def test_evidence_bounds_description_and_limitation_text():
     with pytest.raises(ValueError, match="limitations"):
         validate_report({**base, "limitations": ["x"] * 21})
     with pytest.raises(ValueError, match="limitations"):
-        validate_report({**base, "limitations": ["bad\\x00text"]})
+        validate_report({**base, "limitations": ["bad\x00text"]})
 
 
 def test_evidence_rejects_step_timestamps_outside_report_window():
