@@ -51,3 +51,34 @@ def test_voice_status_distinguishes_speaking_from_microphone_listening():
     assert "const speaking = !!window.speechSynthesis?.speaking || /speaking/i.test(text);" in HTML
     assert "CHERRY AI speaking" in HTML
     assert "Microphone listening" in HTML
+
+
+def test_voice_recognition_retries_are_generation_scoped_and_backed_off():
+    assert "let recognitionGeneration = 0;" in HTML
+    assert "let handsFreeRetryTimer = null;" in HTML
+    assert "let handsFreeRetryDelay = 500;" in HTML
+    assert "recognitionGeneration += 1;" in HTML
+    assert "window.clearTimeout(handsFreeRetryTimer);" in HTML
+    assert "sessionGeneration !== recognitionGeneration" in HTML
+    assert "handsFreeRetryDelay = Math.min(handsFreeRetryDelay * 2, 8000);" in HTML
+    assert "handsFreeRetryTimer !== null" in HTML
+
+
+def test_voice_microphone_disconnect_stops_hands_free_without_retry_loop():
+    assert "event.error === 'audio-capture'" in HTML
+    assert "No microphone is available or the device was disconnected." in HTML
+    assert "saveCherryAISettings();" in HTML
+    assert "stopVoiceRecognition();" in HTML
+
+
+def test_voice_permission_and_network_errors_have_distinct_recovery_paths():
+    assert "event.error === 'not-allowed' || event.error === 'service-not-allowed'" in HTML
+    assert "Allow it in Windows Privacy settings and your browser site permissions." in HTML
+    assert "event.error === 'network'" in HTML
+    assert "Speech service connection lost. CHERRY AI will retry with a short backoff." in HTML
+
+
+def test_voice_start_failure_restores_mic_controls_and_placeholder():
+    assert "Could not start voice input. Check browser microphone permissions and reconnect your microphone." in HTML
+    assert "isListening = false;" in HTML
+    assert "userInput.placeholder = 'Ask CHERRY AI anything...';" in HTML
