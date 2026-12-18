@@ -28,6 +28,52 @@ internal object TaskStatusPresentation {
         return state !in setOf("completed", "failed", "cancelled", "canceled")
     }
 
+    /** Formats the privacy-minimized trust summary returned by the backend. */
+    fun trustSummary(summary: org.json.JSONObject): String {
+        val integrity = summary.optJSONObject("ledger_integrity")
+        val valid = integrity?.optBoolean("valid", false) == true
+        val eventCount = integrity?.optInt("event_count", 0)?.coerceAtLeast(0) ?: 0
+        val evidence = summary.optJSONArray("evidence_summary")
+        var executed = 0
+        var verified = 0
+        if (evidence != null) {
+            for (index in 0 until evidence.length()) {
+                val item = evidence.optJSONObject(index) ?: continue
+                if (item.optBoolean("execution_success", false)) executed++
+                if (item.optBoolean("outcome_verified", false)) verified++
+            }
+        }
+        val approvals = summary.optJSONArray("approval_history")?.length() ?: 0
+        val page = summary.optJSONObject("events_page")
+        return buildString {
+            append("Audit ledger: ").append(if (valid) "Integrity verified" else "Integrity check failed")
+            append("\nRecorded events: ").append(eventCount)
+            append("\nSteps executed: ").append(executed)
+            append("\nOutcomes verified: ").append(verified)
+            append("\nApproval decisions: ").append(approvals)
+            if (page?.optBoolean("has_more", false) == true) append("\nAdditional history is available.")
+        }
+    }
+
+    /** Creates a bounded, metadata-free activity list; raw event metadata is never displayed. */
+    fun eventLabels(events: org.json.JSONArray): List<String> {
+        return (0 until events.length()).mapNotNull { index ->
+            val event = events.optJSONObject(index) ?: return@mapNotNull null
+            val rawType = event.optString("event_type").trim()
+            val type = rawType.replace(Regex("[^A-Za-z0-9_.-]"), "").take(64)
+                .replace('_', ' ').ifBlank { "Task event" }
+            val step = event.optString("step_id").trim()
+                .replace(Regex("[^A-Za-z0-9_-]"), "").take(64)
+            val occurred = event.optString("occurred_at").trim()
+                .replace(Regex("[^A-Za-z0-9T:+.Z-]"), "").take(32)
+            buildString {
+                append(type)
+                if (step.isNotBlank()) append(" • ").append(step)
+                if (occurred.isNotBlank()) append("\n").append(occurred)
+            }
+        }
+    }
+
     /** Returns a step ID only when the authenticated device may manually confirm a pending result. */
     fun ownerConfirmationStepId(task: org.json.JSONObject): String? {
         if (!task.optBoolean("can_owner_confirm", false) ||
