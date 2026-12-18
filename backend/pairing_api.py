@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import html
+import ipaddress
 import os
 import secrets
 import smtplib
@@ -138,8 +139,40 @@ def _account(authorization: str | None) -> dict[str, Any]:
 def _api_base(request: Request) -> str:
     configured = os.getenv("VOSI_PUBLIC_API_URL", "").strip()
     base = configured or str(request.base_url).rstrip("/")
-    if not (base.startswith("https://") or base.startswith("http://")):
-        raise HTTPException(status_code=503, detail="Configure VOSI_PUBLIC_API_URL with the public HTTPS backend URL.")
+    try:
+        parsed = __import__("urllib.parse", fromlist=["urlsplit"]).urlsplit(base)
+        hostname = (parsed.hostname or "").lower().rstrip(".")
+        # Pairing secrets are sent by the phone to this origin. Never permit
+        # credentials in the URL, ambiguous URL components, or public cleartext
+        # HTTP endpoints that could expose the one-time QR token in transit.
+        if (parsed.scheme not in {"https", "http"} or not hostname
+                or parsed.username is not None or parsed.password is not None
+                or parsed.query or parsed.fragment):
+            raise ValueError("invalid API origin")
+        if parsed.port is not None and not 1 <= parsed.port <= 65535:
+            raise ValueError("invalid API port")
+        if parsed.scheme == "http":
+            lan_hostname = hostname.endswith(".local")
+            lan_address = False
+            try:
+                address = ipaddress.ip_address(hostname)
+                if address.version == 4:
+                    lan_address = any(address in network for network in (
+                        ipaddress.ip_network("10.0.0.0/8"),
+                        ipaddress.ip_network("172.16.0.0/12"),
+                        ipaddress.ip_network("192.168.0.0/16"),
+                    ))
+                else:
+                    lan_address = address in ipaddress.ip_network("fc00::/7")
+            except ValueError:
+                pass
+            if not (lan_hostname or lan_address):
+                raise ValueError("cleartext HTTP is permitted only on a private LAN")
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Configure VOSI_PUBLIC_API_URL with HTTPS, or use a private LAN HTTP address for local pairing.",
+        ) from exc
     return base.rstrip("/")
 
 
