@@ -65,10 +65,6 @@ try {
         let encoded_script = base64::engine::general_purpose::STANDARD.encode(
             script.encode_utf16().flat_map(|unit| unit.to_le_bytes()).collect::<Vec<u8>>()
         );
-        let captured_at_unix_ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|error| format!("System clock is unavailable: {error}"))?
-            .as_millis();
         let output = Command::new("powershell.exe")
             .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", &encoded_script])
             .output()
@@ -77,6 +73,10 @@ try {
             let detail = String::from_utf8_lossy(&output.stderr);
             return Err(format!("Windows screen capture failed: {}", detail.trim().chars().take(400).collect::<String>()));
         }
+        let captured_at_unix_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|error| format!("System clock is unavailable: {error}"))?
+            .as_millis();
         let output_text = String::from_utf8(output.stdout)
             .map_err(|_| "Windows screen capture returned invalid output.".to_string())?;
         let mut fields = output_text.trim().splitn(7, '|');
