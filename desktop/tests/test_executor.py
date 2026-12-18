@@ -205,6 +205,26 @@ def test_rejected_lease_prevents_desktop_success_receipt(monkeypatch):
     assert len(session.calls) == 1
 
 
+def test_poll_does_not_submit_success_after_worker_lease_is_lost(monkeypatch):
+    executor, session, _ = make_executor([
+        FakeResponse(200, {"success": True, "tasks": [{
+            "task_id": "task-long", "step_id": "step-long", "capability": "device.app.launch",
+        }]}),
+        FakeResponse(200, {"success": True, "step": {
+            "step_id": "step-long", "capability": "device.app.launch",
+            "arguments": {"app": "notepad"}, "target_platform": "desktop",
+        }}),
+    ])
+    monkeypatch.setattr(
+        executor, "_execute_with_lease_heartbeat",
+        lambda _task_id, _step: ({"success": True, "verified": True}, True),
+    )
+    assert executor.poll_once() == 1
+    paths = [call["url"].replace("http://127.0.0.1:8000", "") for call in session.calls]
+    assert paths == ["/agent/tasks/available", "/agent/tasks/task-long/claim"]
+    assert not any(path.endswith("/result") for path in paths)
+
+
 def test_claim_endpoint_does_not_include_step_id_in_path():
     executor, session, _ = make_executor([
         FakeResponse(200, {"success": True, "step": None}),
