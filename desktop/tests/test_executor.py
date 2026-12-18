@@ -1012,9 +1012,13 @@ def test_declared_control_outcome_rechecks_foreground_identity(monkeypatch):
     assert result["verified"] is True
     assert result["method"] == "windows_uia_exact_unique_visible_enabled_control"
 
+    identities = iter([
+        {"application_name": "notepad.exe", "window_identity": "a" * 24},
+        {"application_name": "notepad.exe", "window_identity": "c" * 24},
+    ])
     monkeypatch.setattr(
         "desktop.screen_context._read_foreground_window_metadata",
-        lambda: {"application_name": "notepad.exe", "window_identity": "c" * 24},
+        lambda: next(identities),
     )
     changed = executor._verify_declared_outcome({
         "verification_required": True,
