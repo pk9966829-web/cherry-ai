@@ -82,3 +82,9 @@ def test_voice_start_failure_restores_mic_controls_and_placeholder():
     assert "Could not start voice input. Check browser microphone permissions and reconnect your microphone." in HTML
     assert "isListening = false;" in HTML
     assert "userInput.placeholder = 'Ask CHERRY AI anything...';" in HTML
+
+
+def test_voice_recognition_constructor_failure_is_handled_without_crashing_ui():
+    assert "recognition = new SpeechRecognitionAPI();" in HTML
+    assert "Browser could not initialize speech recognition." in HTML
+    assert "Check Chrome or Edge microphone permissions and available input devices." in HTML
