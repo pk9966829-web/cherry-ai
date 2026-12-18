@@ -1,6 +1,8 @@
 from types import SimpleNamespace
 
-from specialist_work_orders import SpecialistWorkOrderStore
+import pytest
+
+from specialist_work_orders import SpecialistWorkOrderStore, WorkOrderValidationError
 from specialist_worker import run_specialist_work_order
 
 from datetime import datetime, timedelta, timezone
@@ -131,3 +133,36 @@ def test_worker_fails_over_on_transport_error_without_second_claim(tmp_path):
     saved = store.list_for_task(task["task_id"], account_id=task["owner_user_id"])[0]
     assert saved["attempts"] == 1
     assert saved["status"] == "completed"
+
+
+def test_worker_rejects_more_than_one_fallback_before_claiming(tmp_path):
+    task = parent_task()
+    order = make_order(task, max_attempts=2)
+    store = SpecialistWorkOrderStore(str(tmp_path / "agent.sqlite3"))
+    store.assign(order, task=task, now=NOW)
+    with pytest.raises(WorkOrderValidationError, match="At most one"):
+        run_specialist_work_order(
+            store=store, task=task, work_order=order, worker_id="worker-one",
+            client=FakeClient("{}"), model="primary",
+            fallback_clients=[(FakeClient("{}"), "fallback-1"),
+                              (FakeClient("{}"), "fallback-2")],
+            now=NOW,
+        )
+    saved = store.list_for_task(task["task_id"], account_id=task["owner_user_id"])[0]
+    assert saved["status"] == "assigned"
+    assert saved["attempts"] == 0
+
+
+def test_worker_rejects_invalid_primary_model_before_claiming(tmp_path):
+    task = parent_task()
+    order = make_order(task, max_attempts=2)
+    store = SpecialistWorkOrderStore(str(tmp_path / "agent.sqlite3"))
+    store.assign(order, task=task, now=NOW)
+    with pytest.raises(WorkOrderValidationError, match="Primary specialist model"):
+        run_specialist_work_order(
+            store=store, task=task, work_order=order, worker_id="worker-one",
+            client=FakeClient("{}"), model=" ", now=NOW,
+        )
+    saved = store.list_for_task(task["task_id"], account_id=task["owner_user_id"])[0]
+    assert saved["status"] == "assigned"
+    assert saved["attempts"] == 0
