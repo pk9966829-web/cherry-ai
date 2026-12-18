@@ -54,9 +54,14 @@ def update_task(owner_id: str, task_id: str, *, status: str|None=None, step: dic
     if status is not None and status not in TASK_STATES: raise ValueError("Unsupported task state.")
     now=_now()
     with _db() as db:
+        # Serialize read/validate/write so two API workers cannot both commit
+        # updates against the same browser-task version.
+        db.execute("BEGIN IMMEDIATE")
         row=db.execute("SELECT * FROM browser_tasks WHERE task_id=? AND owner_id=?",(task_id,owner_id)).fetchone()
         if not row: return None
         if expected_version is not None and row["version"]!=expected_version: raise ValueError("Task version conflict; reload before updating.")
+        if row["status"] in {"completed", "failed", "cancelled"}:
+            raise ValueError("Terminal task state cannot be modified.")
         steps=json.loads(row["steps_json"])
         if step is not None:
             if not isinstance(step,dict) or not isinstance(step.get("step_id"),str) or not step["step_id"] or len(step["step_id"])>100: raise ValueError("Step requires a stable step_id.")
@@ -68,8 +73,10 @@ def update_task(owner_id: str, task_id: str, *, status: str|None=None, step: dic
             if len(steps)>100: raise ValueError("Task step limit reached.")
         new_status=status or row["status"]
         if row["status"] in {"completed","failed","cancelled"} and new_status!=row["status"]: raise ValueError("Terminal task state cannot be reopened.")
-        db.execute("UPDATE browser_tasks SET status=?,updated_at=?,steps_json=?,result_json=?,verified=?,version=version+1 WHERE task_id=? AND owner_id=?",
-            (new_status,now,json.dumps(steps),json.dumps(result) if result is not None else row["result_json"],int(verified if verified is not None else row["verified"]),task_id,owner_id))
+        updated = db.execute("UPDATE browser_tasks SET status=?,updated_at=?,steps_json=?,result_json=?,verified=?,version=version+1 WHERE task_id=? AND owner_id=? AND version=?",
+            (new_status,now,json.dumps(steps),json.dumps(result) if result is not None else row["result_json"],int(verified if verified is not None else row["verified"]),task_id,owner_id,row["version"]))
+        if updated.rowcount != 1:
+            raise ValueError("Task version conflict; reload before updating.")
     return get_task(owner_id,task_id)
 
 def recoverable_tasks(owner_id: str):
