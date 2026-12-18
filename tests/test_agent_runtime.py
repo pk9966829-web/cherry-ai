@@ -135,6 +135,30 @@ def test_verification_method_must_support_the_target_platform(tmp_path):
             },
         )
 
+def test_supported_desktop_verification_method_completes_verification_step(tmp_path):
+    agent = runtime(tmp_path)
+    task = agent.create_task(
+        "Verify desktop app state",
+        [step("device.volume.action", "desktop", verification_required=True, expected_outcome="Desktop volume reflects the requested setting")],
+    )
+    agent.claim_next_step(task["task_id"], "desktop-1", "desktop", {"device.volume.action"})
+    agent.record_step_result(
+        task["task_id"], "search", "desktop-1",
+        success=True, verified=False,
+        receipt={"status": "desktop volume command accepted"},
+    )
+
+    result = agent.record_step_verification(
+        task["task_id"], "search", "desktop-1",
+        {
+            "method": "screen.verify_text",
+            "evidence": "Fresh OCR observed the expected desktop volume state",
+            "observed_at": agent_runtime._now(),
+        },
+    )
+    assert result["state"] == "completed"
+    assert result["steps"][0]["receipt"]["outcome_verified"] is True
+
 def test_verified_receipt_completes_task(tmp_path):
     agent = runtime(tmp_path)
     task = agent.create_task("Search", [step()])
