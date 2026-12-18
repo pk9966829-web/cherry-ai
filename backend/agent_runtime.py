@@ -1290,7 +1290,7 @@ class AgentRuntime:
             db.commit()
         return self.get_task(task_id)
 
-    def record_step_verification(self, task_id: str, step_id: str, device_id: str, evidence: dict[str, Any]) -> dict[str, Any]:
+    def record_step_verification(self, task_id: str, step_id: str, device_id: str, claim_id: str, evidence: dict[str, Any]) -> dict[str, Any]:
         """Accept independent, bounded outcome evidence for a step awaiting verification."""
         if not isinstance(evidence, dict) or len(json.dumps(evidence, ensure_ascii=False)) > 10000:
             raise AgentRuntimeError("Verification evidence must be an object under 10 KB.")
@@ -1314,7 +1314,7 @@ class AgentRuntime:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             task = db.execute("SELECT state FROM agent_tasks WHERE task_id = ?", (task_id,)).fetchone()
-            step = db.execute("SELECT state, claimed_by, claimed_at, receipt_json, verification_required, checkpoint_after, target_platform FROM agent_steps WHERE task_id = ? AND step_id = ?", (task_id, step_id)).fetchone()
+            step = db.execute("SELECT state, claimed_by, claimed_at, claim_id, receipt_json, verification_required, checkpoint_after, target_platform FROM agent_steps WHERE task_id = ? AND step_id = ?", (task_id, step_id)).fetchone()
             if not task or not step:
                 raise AgentRuntimeError("Task or step not found.")
             if task["state"] in {"failed", "cancelled", "completed"}:
@@ -1326,6 +1326,8 @@ class AgentRuntime:
                 raise AgentRuntimeError("This verification method is not supported for the step target platform.")
             if step["claimed_by"] != device_id:
                 raise AgentRuntimeError("Only the paired device holding the step claim can submit verification evidence.")
+            if not isinstance(claim_id, str) or not claim_id or step["claim_id"] != claim_id:
+                raise AgentRuntimeError("Verification evidence does not match the active execution claim.")
             if _claim_timestamp_is_stale(step["claimed_at"]):
                 raise AgentRuntimeError("The verification claim has expired; reclaim the step before submitting outcome evidence.")
             receipt = json.loads(step["receipt_json"] or "{}")
