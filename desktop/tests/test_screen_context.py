@@ -283,3 +283,19 @@ def test_freshness_withholds_foreground_identity_with_sensitive_non_title_metada
     assert observation["freshness"]["sources"]["ui_automation"]["status"] == "withheld_sensitive"
     assert "cherry.user@example.com" not in repr(observation)
 
+def test_freshness_withholds_foreground_record_when_only_application_name_is_sensitive():
+    now = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
+    timestamp = (now - timedelta(seconds=2)).isoformat()
+    fixture = _freshness_fixture(timestamp)
+    fixture["observation"]["application_name"] = "cherry.user@example.com"
+    fixture["observation"]["foreground_window"] = {
+        "application_name": "browser.exe",
+        "window_title": "Inbox",
+        "window_identity": "opaque-window-id",
+    }
+    observation = enforce_screen_context_freshness(fixture, now=now)["observation"]
+    assert observation["foreground_window"] is None
+    assert observation["application_name"] is None
+    assert observation["window_title"] is None
+    assert "cherry.user@example.com" not in repr(observation)
+
