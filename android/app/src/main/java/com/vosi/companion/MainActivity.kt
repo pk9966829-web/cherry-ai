@@ -34,6 +34,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
+import java.util.UUID
 import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
@@ -693,7 +694,23 @@ class MainActivity : Activity() {
         deviceStatus.text = "CHERRY AI is thinking…"
         thread {
             try {
-                val payload = JSONObject().put("transcript", transcript)
+                val voicePreferences = getSharedPreferences("vosi_companion_settings", MODE_PRIVATE)
+                val savedTranscript = voicePreferences.getString("pending_voice_transcript", null)
+                val savedRequestId = voicePreferences.getString("pending_voice_request_id", null)
+                val requestId = if (savedTranscript == transcript && !savedRequestId.isNullOrBlank()) {
+                    savedRequestId
+                } else {
+                    UUID.randomUUID().toString().also { newId ->
+                        val saved = voicePreferences.edit()
+                            .putString("pending_voice_transcript", transcript)
+                            .putString("pending_voice_request_id", newId)
+                            .commit()
+                        if (!saved) throw IllegalStateException("Could not safely save the voice retry ID.")
+                    }
+                }
+                val payload = JSONObject()
+                    .put("transcript", transcript)
+                    .put("request_id", requestId)
                 val (code, body) = requestDeviceApi(
                     credential.getString("backend_url"),
                     "/companion/voice",
@@ -709,6 +726,10 @@ class MainActivity : Activity() {
                         response.optString("response", "CHERRY AI could not answer this voice turn.")))
                 }
                 val answer = response.optString("response", "I am here.")
+                voicePreferences.edit()
+                    .remove("pending_voice_transcript")
+                    .remove("pending_voice_request_id")
+                    .commit()
                 runOnUiThread {
                     if (sessionGeneration != voiceSessionGeneration || isFinishing) return@runOnUiThread
                     voiceTurnInProgress = false
