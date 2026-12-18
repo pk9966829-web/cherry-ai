@@ -69,17 +69,24 @@ def validate_report(report: dict[str, Any]) -> None:
         raise ValueError("Evidence product must be CHERRY AI")
     if not isinstance(report.get("status"), str) or report["status"] not in VALID_STATUSES:
         raise ValueError("Invalid SelfTest status")
-    if not isinstance(report.get("run_id"), str) or not report["run_id"].strip() or len(report["run_id"]) > 100:
-        raise ValueError("Evidence run_id is required")
-    if not isinstance(report.get("profile"), str) or not report["profile"].strip() or len(report["profile"]) > 80:
-        raise ValueError("Evidence profile is required")
+    if (not isinstance(report.get("run_id"), str) or not report["run_id"].strip()
+            or len(report["run_id"]) > 100
+            or any(ord(character) < 32 or ord(character) == 127 for character in report["run_id"])):
+        raise ValueError("Evidence run_id is required and must be bounded plain text")
+    if (not isinstance(report.get("profile"), str) or not report["profile"].strip()
+            or len(report["profile"]) > 80
+            or any(ord(character) < 32 or ord(character) == 127 for character in report["profile"])):
+        raise ValueError("Evidence profile is required and must be bounded plain text")
     description = report.get("description")
-    if description is not None and (not isinstance(description, str) or len(description) > 500):
+    if description is not None and (not isinstance(description, str) or len(description) > 500
+                                    or any(ord(character) < 32 and character not in "\\t\\n\\r" for character in description)):
         raise ValueError("Evidence description must be a bounded string")
     limitations = report.get("limitations")
     if limitations is not None and (
         not isinstance(limitations, list) or len(limitations) > 20
-        or any(not isinstance(item, str) or len(item) > 500 for item in limitations)
+        or any(not isinstance(item, str) or len(item) > 500
+                   or any(ord(character) < 32 and character not in "\\t\\n\\r" for character in item)
+                   for item in limitations)
     ):
         raise ValueError("Evidence limitations must be a bounded list of strings")
     if not isinstance(report.get("steps"), list) or not report["steps"] or len(report["steps"]) > MAX_EVIDENCE_STEPS:
@@ -106,7 +113,8 @@ def validate_report(report: dict[str, Any]) -> None:
             raise ValueError("Every evidence step must be an object")
         if not isinstance(step.get("status"), str) or step["status"] not in VALID_STATUSES:
             raise ValueError("Every evidence step must have a valid status")
-        if not isinstance(step.get("name"), str) or not step["name"].strip() or len(step["name"]) > 120:
+        if (not isinstance(step.get("name"), str) or not step["name"].strip() or len(step["name"]) > 120
+                or any(ord(character) < 32 or ord(character) == 127 for character in step["name"])):
             raise ValueError("Every evidence step must have a name")
         if step["name"] in step_names:
             raise ValueError("Evidence step names must be unique")
@@ -121,8 +129,13 @@ def validate_report(report: dict[str, Any]) -> None:
                 _validate_timestamp(step[field], f"step {field}")
         if ("started_at" in step) != ("finished_at" in step):
             raise ValueError("Evidence step must include both started_at and finished_at")
-        if "started_at" in step and _validate_timestamp(step["finished_at"], "step finished_at") < _validate_timestamp(step["started_at"], "step started_at"):
-            raise ValueError("Evidence step finished_at cannot precede started_at")
+        if "started_at" in step:
+            step_started = _validate_timestamp(step["started_at"], "step started_at")
+            step_finished = _validate_timestamp(step["finished_at"], "step finished_at")
+            if step_finished < step_started:
+                raise ValueError("Evidence step finished_at cannot precede started_at")
+            if report_started is not None and (step_started < report_started or step_finished > report_finished):
+                raise ValueError("Evidence step timestamps must fall within the report timeline")
         exit_code = step.get("exit_code")
         if exit_code is not None and (type(exit_code) is not int or not -255 <= exit_code <= 255):
             raise ValueError("Evidence exit_code must be an integer between -255 and 255")
@@ -148,7 +161,7 @@ def validate_report(report: dict[str, Any]) -> None:
             raise ValueError("Evidence step command must be a bounded list of plain strings")
         duration = step.get("duration_seconds")
         if duration is not None and (
-            type(duration) not in (int, float) or not math.isfinite(duration) or duration < 0
+            type(duration) not in (int, float) or not math.isfinite(duration) or duration < 0 or duration > 86400
         ):
             raise ValueError("Every evidence duration_seconds must be a finite non-negative number")
 
