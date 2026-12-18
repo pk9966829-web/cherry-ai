@@ -21,6 +21,7 @@ from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import HTMLResponse
@@ -140,7 +141,7 @@ def _api_base(request: Request) -> str:
     configured = os.getenv("VOSI_PUBLIC_API_URL", "").strip()
     base = configured or str(request.base_url).rstrip("/")
     try:
-        parsed = __import__("urllib.parse", fromlist=["urlsplit"]).urlsplit(base)
+        parsed = urlsplit(base)
         hostname = (parsed.hostname or "").lower().rstrip(".")
         # Pairing secrets are sent by the phone to this origin. Never permit
         # credentials in the URL, ambiguous URL components, or public cleartext
