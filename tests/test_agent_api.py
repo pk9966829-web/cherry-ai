@@ -1107,3 +1107,39 @@ def test_final_step_verification_invalidates_pending_specialist_work(monkeypatch
 
     assert response["task"]["state"] == "completed"
     assert invalidated == [("task-a", "completed")]
+
+
+def test_skipped_parent_task_invalidates_pending_specialist_work(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        agent_api.specialist_work_orders,
+        "cancel_pending_for_task",
+        lambda task_id, *, account_id: calls.append((task_id, account_id)) or 2,
+    )
+
+    cancelled = agent_api._invalidate_specialist_work({
+        "task_id": "task-skipped",
+        "owner_user_id": "account-a",
+        "state": "skipped",
+    })
+
+    assert cancelled == 2
+    assert calls == [("task-skipped", "account-a")]
+
+
+def test_nonterminal_parent_task_does_not_invalidate_specialist_work(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        agent_api.specialist_work_orders,
+        "cancel_pending_for_task",
+        lambda *args, **kwargs: calls.append((args, kwargs)) or 0,
+    )
+
+    cancelled = agent_api._invalidate_specialist_work({
+        "task_id": "task-running",
+        "owner_user_id": "account-a",
+        "state": "running",
+    })
+
+    assert cancelled == 0
+    assert calls == []
