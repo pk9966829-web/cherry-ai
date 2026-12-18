@@ -119,7 +119,7 @@ def test_background_worker_is_bounded_and_fails_safely_on_auth_loss():
     worker = source("java/com/vosi/companion/VosiBackgroundTaskWorker.kt")
     assert "DeviceCredentialStore.load(applicationContext) ?: return Result.success()" in worker
     assert "heartbeatCode == 401 || heartbeatCode == 403" in worker
-    assert "return Result.retry()" in worker
+    assert "Result.retry()" in worker
     assert "minOf(tasks.length(), 3)" in worker
     for capability in ('"device.alarm.create"', '"device.volume.set"',
                        '"device.android.app.launch"', '"screen.observe"',
