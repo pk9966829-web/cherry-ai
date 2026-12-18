@@ -357,3 +357,17 @@ def test_browser_task_store_rejects_non_finite_json_and_invalid_list_arguments(m
     else:
         raise AssertionError("Empty recovery owner was accepted")
     assert store.get_task("owner", task["task_id"])["version"] == 0
+
+
+def test_browser_approval_guard_rejects_non_string_and_oversized_tokens(monkeypatch):
+    from browser_agent_core import BrowserAgentError
+
+    monkeypatch.setenv("CHERRY_BROWSER_ACTION_APPROVAL_TOKEN", "valid-token")
+    for token in (123, [], "x" * 257, ""):
+        try:
+            actions._approval(token)
+        except BrowserAgentError:
+            pass
+        else:
+            raise AssertionError("Malformed browser approval token was accepted")
+    actions._approval("valid-token")
