@@ -88,7 +88,7 @@ def test_plan_ambiguity_detector_flags_vague_and_missing_actions():
     codes = [item["code"] for item in result["ambiguities"]]
     assert "vague_instruction" in codes
     assert "missing_step_description" in codes
-    assert "unclear_action" not in codes
+    assert "unclear_action" in codes
 
 
 def test_plan_coherence_detects_unknown_dependencies_and_cycles():
@@ -139,3 +139,25 @@ def test_reasoning_confidence_drops_for_conflicts_and_invalid_signal_types():
     assert result["requires_clarification"] is True
     assert "instructions_conflict" in result["reasons"]
     assert "plan_not_coherent" in result["reasons"]
+
+def test_requirement_extraction_reports_truncation_only_when_items_remain():
+    exact = extract_goal_requirements("Build desktop assistant; Verify desktop assistant", max_requirements=2)
+    assert exact["truncated"] is False
+    limited = extract_goal_requirements(
+        "Build desktop assistant; Verify desktop assistant; Document desktop assistant",
+        max_requirements=2,
+    )
+    assert limited["truncated"] is True
+    empty_limit = extract_goal_requirements("Build desktop assistant", max_requirements=0)
+    assert empty_limit["requirements"] == []
+    assert empty_limit["truncated"] is True
+
+
+def test_plan_diagnostics_bound_oversized_collections_and_reject_bad_dependency_types():
+    oversized = [{"step_id": str(i), "title": "Build component"} for i in range(1001)]
+    assert "plan_step_limit_exceeded" in evaluate_plan_coherence(oversized)["issues"]
+    ambiguous = detect_plan_ambiguities([
+        {"step_id": "bad", "title": "Build component", "depends_on": "not-a-list"},
+    ])
+    assert any(item["code"] == "invalid_dependencies" for item in ambiguous["ambiguities"])
+
