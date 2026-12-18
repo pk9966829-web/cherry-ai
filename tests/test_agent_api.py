@@ -856,11 +856,23 @@ def test_desktop_mouse_tasks_are_bounded_and_approval_gated(monkeypatch, tmp_pat
             "capability": "device.mouse.click",
             "target_platform": "desktop",
             "title": "Click the requested screen point",
-            "arguments": {"x": 640, "y": 360, "observation_session_id": "a" * 32, "window_identity": "b" * 24},
+            "arguments": {"x": 640, "y": 360, "observation_session_id": "latest", "window_identity": "latest"},
         }],
     })
     assert click.status_code == 200
     assert click.json()["task"]["state"] == "awaiting_approval"
+
+    ungrounded_click = client.post("/agent/tasks/request", headers=phone_headers, json={
+        "goal": "Reject ungrounded click",
+        "steps": [{
+            "step_id": "click-ungrounded",
+            "capability": "device.mouse.click",
+            "target_platform": "desktop",
+            "title": "Click without observation binding",
+            "arguments": {"x": 640, "y": 360, "button": "left"},
+        }],
+    })
+    assert ungrounded_click.status_code == 422
 
     scroll = client.post("/agent/tasks/request", headers=phone_headers, json={
         "goal": "Scroll the current app",
