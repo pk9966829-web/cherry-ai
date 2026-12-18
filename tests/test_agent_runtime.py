@@ -470,3 +470,30 @@ def test_cancelling_terminal_task_is_idempotent_and_preserves_completion(tmp_pat
     assert repeated["state"] == "completed"
     assert repeated["steps"][0]["state"] == "completed"
 
+def test_audit_chain_detects_tampering_and_cursor_pages_are_disjoint(tmp_path):
+    agent = runtime(tmp_path)
+    task = agent.create_task("Audit pagination", [step()])
+    agent.cancel_task(task["task_id"])
+
+    first = agent.list_audit_events(task["task_id"], limit=1)
+    assert len(first["events"]) == 1
+    assert first["has_more"] is True
+    second = agent.list_audit_events(
+        task["task_id"], limit=1, before_event_id=first["next_before_event_id"],
+    )
+    assert len(second["events"]) == 1
+    assert second["events"][0]["event_id"] < first["events"][0]["event_id"]
+    assert second["events"][0]["event_id"] != first["events"][0]["event_id"]
+    with pytest.raises(AgentRuntimeError, match="positive event ID"):
+        agent.list_audit_events(task["task_id"], limit=1, before_event_id=0)
+
+    assert agent.verify_audit_chain(task["task_id"])["valid"] is True
+    with sqlite3.connect(agent.database_path) as db:
+        db.execute(
+            "UPDATE agent_audit_events SET metadata_json = ? WHERE task_id = ? AND event_id = ?",
+            ('{"tampered":true}', task["task_id"], first["events"][0]["event_id"]),
+        )
+    integrity = agent.verify_audit_chain(task["task_id"])
+    assert integrity["valid"] is False
+    assert integrity["invalid_event_id"] == first["events"][0]["event_id"]
+
