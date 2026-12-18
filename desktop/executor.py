@@ -1133,11 +1133,11 @@ class DesktopExecutor:
                     # destination appears as a complete command-line argument.
                     # Host-substring matching can falsely verify example.com.evil.
                     exact_argument = re.search(
-                        r'(?<!\\S)(?:"' + re.escape(url) + r'"|' + re.escape(url) + r')(?!\\S)',
+                        r'(?<!\S)(?:"' + re.escape(url) + r'"|' + re.escape(url) + r')(?!\S)',
                         command_line,
                     )
                     app_argument = re.search(
-                        r'(?<!\\S)--app=(?:"' + re.escape(url) + r'"|' + re.escape(url) + r')(?!\\S)',
+                        r'(?<!\S)--app=(?:"' + re.escape(url) + r'"|' + re.escape(url) + r')(?!\S)',
                         command_line,
                     )
                     if not exact_argument and not app_argument:
