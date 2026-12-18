@@ -122,3 +122,32 @@ def test_memory_retrieval_ignores_malformed_records():
     memories = [None, "not a memory", {"category": "project", "content": "Python backend"}]
     selected = select_relevant_memories(memories, "Python backend")
     assert selected == [{"category": "project", "content": "Python backend"}]
+
+
+
+def test_memory_retrieval_matches_inflected_words():
+    memories = [
+        {"category": "project", "content": "The application is debugging network failures."},
+        {"category": "preference", "content": "Prefers concise writing."},
+    ]
+    selected = select_relevant_memories(memories, "debug application network failure")
+    assert selected
+    assert selected[0] == memories[0]
+
+
+def test_memory_retrieval_ranks_content_matches_above_category_only_matches():
+    memories = [
+        {"category": "backend", "content": "Uses a relational database."},
+        {"category": "project", "content": "The backend uses Python and FastAPI."},
+    ]
+    selected = select_relevant_memories(memories, "backend FastAPI")
+    assert selected[0] == memories[1]
+
+
+def test_memory_retrieval_handles_non_string_memory_fields():
+    memories = [
+        {"category": None, "content": None},
+        {"category": "project", "content": "Python application backend"},
+    ]
+    selected = select_relevant_memories(memories, "Python application")
+    assert selected == [memories[1]]
