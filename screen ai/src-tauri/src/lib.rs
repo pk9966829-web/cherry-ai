@@ -90,22 +90,44 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -TypeDefinition @'
 using System;
 using System.Text;
+using System.Collections.Generic;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
+public delegate bool VosiEnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 public static class VosiCaptureWindow {
-  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool EnumWindows(VosiEnumWindowsProc callback, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int count);
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+  public static string[] GetVisibleWindowDetails() {
+    var results = new List<string>();
+    EnumWindows(delegate(IntPtr hWnd, IntPtr lParam) {
+      if (!IsWindowVisible(hWnd)) return true;
+      var title = new StringBuilder(512);
+      GetWindowText(hWnd, title, title.Capacity);
+      uint processId = 0;
+      GetWindowThreadProcessId(hWnd, out processId);
+      string processName = "";
+      try { processName = Process.GetProcessById((int)processId).ProcessName; } catch { }
+      results.Add(processName + "\t" + title.ToString());
+      return true;
+    }, IntPtr.Zero);
+    return results.ToArray();
+  }
 }
 '@
-$foreground = [VosiCaptureWindow]::GetForegroundWindow()
-$foregroundPid = [uint32]0
-if ($foreground -ne [IntPtr]::Zero) { [void][VosiCaptureWindow]::GetWindowThreadProcessId($foreground, [ref]$foregroundPid) }
-$foregroundTitle = New-Object System.Text.StringBuilder 512
-if ($foreground -ne [IntPtr]::Zero) { [void][VosiCaptureWindow]::GetWindowText($foreground, $foregroundTitle, $foregroundTitle.Capacity) }
-$foregroundProcess = if ($foregroundPid -gt 0) { Get-Process -Id $foregroundPid -ErrorAction SilentlyContinue } else { $null }
-$processName = if ($foregroundProcess) { $foregroundProcess.ProcessName } else { "" }
-$titleText = $foregroundTitle.ToString()
-$sensitiveProcess = $processName -match '(?i)^(1password|bitwarden|keepass|keepassxc|lastpass|dashlane|nordpass|protonpass|winlogon|logonui|consent|credentialuibroker)if ($bounds.Width -lt 1 -or $bounds.Height -lt 1) { throw 'Primary display geometry is unavailable.' }
+$sensitiveProcessPattern = '(?i)^(1password|bitwarden|keepass|keepassxc|lastpass|dashlane|nordpass|protonpass|authy|keeper|enpass|roboform|winlogon|logonui|consent|credentialuibroker)$'
+$sensitiveTitlePattern = '(?i)(password|passphrase|recovery code|verification code|one.?time code|\botp\b|private key|seed phrase|secret key|credit card|debit card|payment|checkout|banking|wallet|sign.?in|log.?in|login|authentication|authenticator|windows security|credential|incognito|inprivate)'
+foreach ($detail in [VosiCaptureWindow]::GetVisibleWindowDetails()) {
+  $parts = $detail.Split([char]9, 2)
+  $windowProcess = if ($parts.Length -gt 0) { $parts[0] } else { "" }
+  $windowTitle = if ($parts.Length -gt 1) { $parts[1] } else { "" }
+  if ($windowProcess -match $sensitiveProcessPattern -or $windowTitle -match $sensitiveTitlePattern) {
+    throw 'Screen capture blocked because a visible window appears to contain credentials, payment details, private information, or a protected Windows security prompt. Close or hide it and try again.'
+  }
+}
+$bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+if ($bounds.Width -lt 1 -or $bounds.Height -lt 1) { throw 'Primary display geometry is unavailable.' }
 $source = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height)
 $graphics = [System.Drawing.Graphics]::FromImage($source)
 try {
