@@ -1028,7 +1028,7 @@ def test_unowned_phone_origin_task_can_be_verified_by_desktop_holding_claim(monk
         },
     )
 
-    response = make_client().post(
+    response = client.post(
         f"/agent/tasks/{task['task_id']}/steps/click-menu/verify",
         headers={"Authorization": "Bearer paired-desktop-token"},
         json={
@@ -1064,7 +1064,18 @@ def test_origin_device_manual_confirmation_route_unblocks_verified_step(monkeypa
         agent_api, "_authorize_device",
         lambda authorization: {"device_id": "phone-origin", "user_id": None, "capabilities": []},
     )
-    response = make_client().post(
+    client = make_client()
+    updates = client.get(
+        "/agent/tasks/updates",
+        headers={"Authorization": "Bearer phone-origin-token"},
+    )
+    visible_task = next(item for item in updates.json()["updates"] if item["task_id"] == task["task_id"])
+    assert visible_task["waiting_for_verification"] is True
+    assert visible_task["can_owner_confirm"] is True
+    assert visible_task["current_step"]["step_id"] == "click-menu"
+    assert visible_task["steps"][0]["expected_outcome"] == "text:Settings"
+
+    response = client.post(
         f"/agent/tasks/{task['task_id']}/steps/click-menu/verify",
         headers={"Authorization": "Bearer phone-origin-token"},
         json={
