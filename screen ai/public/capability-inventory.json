@@ -214,6 +214,19 @@
       "manual_required": [
         "After the probe passes, verify CHERRY AI installation, launch, pairing, LAN reconnect and OEM background behavior on the physical phone."
       ]
+    },
+    {
+      "id": "android-companion-runtime",
+      "name": "Android companion permissions, privacy, pairing credentials and background recovery",
+      "profiles": [
+        "android-companion"
+      ],
+      "evidence": "android-companion-static-contract-regression-tests",
+      "manual_required": [
+        "Install on the supported physical phone and verify permission prompts, denied-permission behavior and app relaunch.",
+        "Verify six-digit pairing, QR owner approval, secure disconnect/re-pair and backend URL validation.",
+        "Verify screen observation opt-in, password-screen clearing, exact-label click safeguards, background reconnect and OEM battery restrictions."
+      ]
     }
   ],
   "hardware_suites": [
