@@ -20,9 +20,13 @@ def assess_plan(plan: DecomposedPlan, capability_policy: Mapping[str, Mapping[st
     if not isinstance(steps, (list, tuple)):
         steps = ()
         blocked.append({"step_id": "", "reason": "invalid_plan_steps"})
+    if len(steps) > 1000:
+        blocked.append({"step_id": "", "reason": "plan_step_limit_exceeded"})
+        steps = steps[:1000]
     if not isinstance(capability_policy, Mapping):
         capability_policy = {}
         blocked.append({"step_id": "", "reason": "invalid_capability_policy"})
+    seen_step_ids: set[str] = set()
     for step in steps:
         raw_id = getattr(step, "step_id", "")
         step_id = raw_id.strip() if isinstance(raw_id, str) else ""
@@ -31,6 +35,10 @@ def assess_plan(plan: DecomposedPlan, capability_policy: Mapping[str, Mapping[st
         if not step_id:
             blocked.append({"step_id": "", "reason": "invalid_step_id"})
             continue
+        if step_id in seen_step_ids:
+            blocked.append({"step_id": step_id, "reason": "duplicate_step_id"})
+            continue
+        seen_step_ids.add(step_id)
         if not isinstance(capability, str) or not capability.strip():
             blocked.append({"step_id": step_id, "reason": "invalid_capability"})
             continue
@@ -252,6 +260,8 @@ def evaluate_execution_evidence(
         issues.append({"code": "invalid_receipt_record"})
     duplicates: set[str] = set()
     unexpected: set[str] = set()
+    verified_ids: set[str] = set()
+    failed_ids: set[str] = set()
 
     if expected_step_ids is not None:
         valid_expected_collection = (
@@ -291,6 +301,10 @@ def evaluate_execution_evidence(
             step_id for step_id in expected
             if step_id in by_id and by_id[step_id].get("status") == "completed"
             and by_id[step_id].get("verified") is True
+        }
+        failed_ids = {
+            step_id for step_id in expected
+            if step_id in by_id and by_id[step_id].get("status") in {"failed", "rejected"}
         }
         for step_id, item in by_id.items():
             status = item.get("status")
@@ -402,9 +416,18 @@ def evaluate_execution_evidence(
                 issues.append({"code": "invalid_verification_flag"})
         if duplicates:
             issues.append({"code": "duplicate_step_results"})
-        verified = sum(1 for item in records
-                       if item.get("status") == "completed" and item.get("verified") is True)
-        failed = sum(1 for item in records if item.get("status") in {"failed", "rejected"})
+        verified_ids = {
+            item["step_id"] for item in records
+            if isinstance(item.get("step_id"), str)
+            and item.get("status") == "completed" and item.get("verified") is True
+        }
+        failed_ids = {
+            item["step_id"] for item in records
+            if isinstance(item.get("step_id"), str)
+            and item.get("status") in {"failed", "rejected"}
+        }
+        verified = len(verified_ids)
+        failed = len(failed_ids)
         pending = len(records) - verified - failed
         total = len(records)
 
@@ -434,6 +457,13 @@ def evaluate_execution_evidence(
         "missing_step_ids": sorted(expected_set.difference(by_id)) if expected_step_ids is not None else [],
         "duplicate_step_ids": sorted(duplicates),
         "unexpected_step_ids": sorted(unexpected),
+        "verified_step_ids": sorted(verified_ids),
+        "failed_step_ids": sorted(failed_ids),
+        "unverified_step_ids": sorted(
+            (set(expected) if expected_step_ids is not None else
+             {item.get("step_id") for item in records if isinstance(item.get("step_id"), str)})
+            .difference(verified_ids).difference(failed_ids)
+        ),
         "issues": issues,
         "success_claim_allowed": bool(total) and state == "verified_complete",
     }
