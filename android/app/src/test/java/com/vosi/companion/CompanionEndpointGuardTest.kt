@@ -76,8 +76,8 @@ class AndroidExecutionClaimGuardTest {
 class AndroidBackgroundRetryPolicyTest {
     @org.junit.Test
     fun retryBudgetIsBoundedToFiveAttempts() {
-        assertTrue(MAX_EXECUTION_ATTEMPTS == 5)
-        assertTrue(4 < MAX_EXECUTION_ATTEMPTS)
-        assertTrue(5 >= MAX_EXECUTION_ATTEMPTS)
+        assertEquals(5, MAX_EXECUTION_ATTEMPTS)
+        assertEquals(true, 4 < MAX_EXECUTION_ATTEMPTS)
+        assertEquals(true, 5 >= MAX_EXECUTION_ATTEMPTS)
     }
 }
