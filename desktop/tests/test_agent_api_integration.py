@@ -170,6 +170,7 @@ def test_real_agent_api_pair_claim_and_result_contract(tmp_path, monkeypatch):
                 **receipt_payload,
                 "task_id": second_task_id,
                 "step_id": second_step["step_id"],
+                "claim_id": second_step["receipt_context"]["claim_id"],
                 "issued_at": int(time.time()),
                 "expires_at": int(time.time()) + 120,
             }
@@ -177,6 +178,7 @@ def test_real_agent_api_pair_claim_and_result_contract(tmp_path, monkeypatch):
                 f"/agent/tasks/{second_task_id}/steps/{second_step['step_id']}/result",
                 headers=device_headers,
                 json={
+                    "claim_id": second_step["receipt_context"]["claim_id"],
                     "success": True,
                     "verified": True,
                     "receipt": sign_receipt(replay_payload, private_key_pem),
