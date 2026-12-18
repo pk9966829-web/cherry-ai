@@ -316,7 +316,7 @@ def test_run_step_classifies_timeout_and_nonzero_exit(monkeypatch):
 
     timed_process = TimedOutProcess()
     monkeypatch.setattr(selftest.subprocess, "Popen", lambda *_a, **_k: timed_process)
-    monkeypatch.setattr(selftest.os, "killpg", lambda *_a, **_k: None)
+    monkeypatch.setattr(selftest.os, "killpg", lambda *_a, **_k: None, raising=False)
     timed_out = selftest.run_step(step, {})
     assert timed_out["status"] == "BLOCKED"
     assert timed_out["failure_code"] == "TIMEOUT"
