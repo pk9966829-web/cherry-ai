@@ -1356,7 +1356,9 @@ class MainActivity : Activity() {
                     .put("issued_at", issuedAt).put("expires_at", issuedAt + 120L)
                     .put("evidence", JSONObject().put("confirmation", confirmation))
                 receipt.put("signature", DeviceCredentialStore.signReceipt(receipt))
-                val result = JSONObject().put("success", true).put("verified", true).put("receipt", receipt)
+                val result = JSONObject().put("success", true).put("verified", true)
+                    .put("claim_attempt", step.optInt("attempt_count", 0))
+                    .put("receipt", receipt)
                 val (resultCode, _) = requestDeviceApi(
                     baseUrl,
                     "/agent/tasks/${Uri.encode(taskId)}/steps/${Uri.encode(stepId)}/result",
@@ -1369,6 +1371,7 @@ class MainActivity : Activity() {
                 val failed = JSONObject()
                     .put("success", false)
                     .put("verified", false)
+                    .put("claim_attempt", step.optInt("attempt_count", 0))
                     .put("receipt", JSONObject())
                     .put("error", (error.message ?: "Android task failed").take(1500))
                 requestDeviceApi(
