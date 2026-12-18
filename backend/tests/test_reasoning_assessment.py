@@ -124,3 +124,12 @@ def test_goal_satisfaction_rejects_missing_duplicate_failed_and_unexpected_recei
 def test_goal_satisfaction_fails_closed_on_invalid_inputs_and_limits():
     assert evaluate_goal_satisfaction("a", [])["satisfied"] is False
     assert "evaluation_limit_exceeded" in evaluate_goal_satisfaction(["a"] * 1001, [])["issues"]
+
+
+def test_evidence_quality_rejects_non_public_ip_literals():
+    result = evaluate_evidence_quality([
+        {"url": "https://127.0.0.1/private", "title": "Local", "snippet": "Not public"},
+        {"url": "https://8.8.8.8/reference", "title": "Public", "snippet": "Public evidence"},
+    ])
+    assert result["accepted_count"] == 1
+    assert result["accepted"][0]["domain"] == "8.8.8.8"
