@@ -95,8 +95,11 @@ internal object AndroidClaimProtocol {
             val taskId = strictString(task, "task_id", 1, 128)
             strictString(task, "goal", 1, 2000)
             val state = strictString(task, "state", 1, 40)
-            require(state in setOf("pending", "ready", "running", "awaiting_approval",
-                "completed", "failed", "cancelled", "skipped")) { "Task update contains an unknown state." }
+            require(state in setOf("pending", "scheduled", "ready", "running",
+                "awaiting_approval", "awaiting_verification", "paused",
+                "completed", "failed", "cancelled", "skipped")) {
+                "Task update contains an unknown state."
+            }
             require(seen.add(taskId)) { "Task updates contain a duplicate task." }
             val steps = task.opt("steps") as? JSONArray
                 ?: throw IllegalArgumentException("Task update is missing its steps array.")

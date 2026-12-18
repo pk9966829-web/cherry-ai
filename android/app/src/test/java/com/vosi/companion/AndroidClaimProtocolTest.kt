@@ -81,6 +81,17 @@ class AndroidClaimProtocolTest {
         }
     }
 
+    @Test fun acceptsAllBackendTaskLifecycleStates() {
+        val states = listOf(
+            "pending", "scheduled", "ready", "running", "awaiting_approval",
+            "awaiting_verification", "paused", "completed", "failed", "cancelled", "skipped"
+        )
+        for ((index, state) in states.withIndex()) {
+            val body = """{"success":true,"updates":[{"task_id":"task-$index","goal":"Task","state":"$state","steps":[]}]}"""
+            assertEquals(state, AndroidClaimProtocol.parseUpdates(body).getJSONObject(0).getString("state"))
+        }
+    }
+
     @Test fun rejectsMalformedTaskUpdatesInsteadOfDroppingThem() {
         val parsed = AndroidClaimProtocol.parseUpdates("""{"success":true,"updates":[{"task_id":"task-1","goal":"Set volume","state":"completed","steps":[]}]}""")
         assertEquals(1, parsed.length())
