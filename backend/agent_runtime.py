@@ -1221,13 +1221,22 @@ class AgentRuntime:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             task = db.execute("SELECT state, owner_user_id, origin_device_id FROM agent_tasks WHERE task_id = ?", (task_id,)).fetchone()
-            step = db.execute("SELECT state, claimed_by, receipt_json, verification_required, checkpoint_after FROM agent_steps WHERE task_id = ? AND step_id = ?", (task_id, step_id)).fetchone()
+            step = db.execute("SELECT state, claimed_by, receipt_json, verification_required, checkpoint_after, expected_outcome FROM agent_steps WHERE task_id = ? AND step_id = ?", (task_id, step_id)).fetchone()
             if not task or not step:
                 raise AgentRuntimeError("Task or step not found.")
             if task["state"] in {"failed", "cancelled", "completed"}:
                 raise AgentRuntimeError("Terminal tasks cannot accept verification evidence.")
             if step["state"] != "awaiting_verification" or not step["verification_required"]:
                 raise AgentRuntimeError("This step is not awaiting independent outcome verification.")
+            if not owner_confirmation:
+                expected_prefix = str(step["expected_outcome"] or "").partition(":")[0].strip().casefold()
+                required_method = {
+                    "text": "screen.verify_text",
+                    "control": "screen.verify_control",
+                    "change": "screen.verify_change",
+                }.get(expected_prefix)
+                if method != required_method:
+                    raise AgentRuntimeError("Verification evidence method does not match the step's declared expected outcome.")
             is_claimant = step["claimed_by"] == device_id
             is_owner = bool(
                 owner_confirmation
