@@ -1174,6 +1174,7 @@ class DesktopExecutor:
                     or (observation.get("source_captured_at") or {}).get("ui_automation")
                     or datetime.now(timezone.utc).isoformat()
                 )
+                result["observed_application_name"] = observation.get("application_name")
                 return result
 
             prefix, separator, expected = contract.partition(":")
@@ -1187,6 +1188,7 @@ class DesktopExecutor:
                     (observation.get("source_captured_at") or {}).get("ocr")
                     or datetime.now(timezone.utc).isoformat()
                 )
+                result["observed_application_name"] = observation.get("application_name")
                 return result
 
             from desktop.screen_context import _read_foreground_window_metadata
@@ -1200,6 +1202,7 @@ class DesktopExecutor:
             observation["application_name"] = after.get("application_name")
             result = verify_expected_control(observation, expected.strip())
             result["observed_at"] = datetime.now(timezone.utc).isoformat()
+            result["observed_application_name"] = after.get("application_name")
             return result
         except (ScreenContextError, UIAutomationError, ValueError) as exc:
             return {"verified": False, "method": "fresh_screen_outcome_verification", "detail": f"Fresh outcome verification was unavailable: {str(exc)[:300]}", "observed_at": datetime.now(timezone.utc).isoformat()}
