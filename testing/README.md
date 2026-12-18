@@ -322,3 +322,13 @@ The supervisor reports recovered and exhausted leases separately from dispatcher
 - Secure pairing and task execution use `py -3.12 -m desktop.executor --pair` and `py -3.12 -m desktop.executor` from the repository root.
 - Tauri reads only device ID/token metadata from the same Windows Credential Manager service/accounts as the Python executor; it never returns the private signing key to JavaScript. Disconnect clears token, device ID and signing-key entries together.
 - This is a fail-closed interim boundary, not a completed native in-app executor. The WebView must remain unable to execute tasks until it delegates to the native signed-receipt implementation.
+
+
+
+### SelfTest runner isolation and evidence bounds
+- Every named profile step is validated before process launch: argument arrays and individual arguments are bounded, control characters are rejected, the working directory must resolve inside the repository, and timeouts are restricted to 1–3600 seconds.
+- Profile commands continue to use argument arrays with `shell=False`; no profile accepts a caller-supplied shell command.
+- A timed-out test is stopped as a process group on POSIX and as a process tree on Windows. The runner waits for termination and falls back to killing the root process if the platform tree-stop command fails.
+- Evidence descriptions, limitations and command arguments have explicit field bounds. Atomic JSON output is refused if the serialized report exceeds 1 MB, matching the dashboard importer's file-size ceiling.
+- Regression tests cover path escape, excessive timeout, control characters, timeout cleanup, malformed evidence metadata and oversized reports.
+- These safeguards do not prove that a test command itself is correct or that its assertions pass. Run the named profile and inspect its exact-commit CI evidence; no passing result is inferred from adding the safeguards.
