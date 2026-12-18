@@ -17,6 +17,8 @@ struct ScreenObservation {
     height: u32,
     monitor_left: i32,
     monitor_top: i32,
+    display_width: u32,
+    display_height: u32,
     format: &'static str,
 }
 
@@ -55,7 +57,7 @@ try {
       $parameters = New-Object System.Drawing.Imaging.EncoderParameters(1)
       $parameters.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]65)
       $output.Save($stream, $encoder, $parameters)
-      [Console]::Out.WriteLine([Convert]::ToBase64String($stream.ToArray()))
+      [Console]::Out.WriteLine(\"$width|$height|$($bounds.Left)|$($bounds.Top)|$([Convert]::ToBase64String($stream.ToArray()))\")
     } finally { $stream.Dispose() }
   } finally { $outGraphics.Dispose(); $output.Dispose() }
 } finally { $graphics.Dispose(); $source.Dispose() }
@@ -75,30 +77,39 @@ try {
             let detail = String::from_utf8_lossy(&output.stderr);
             return Err(format!("Windows screen capture failed: {}", detail.trim().chars().take(400).collect::<String>()));
         }
-        let encoded_image = String::from_utf8(output.stdout)
-            .map_err(|_| "Windows screen capture returned invalid output.".to_string())?
-            .trim()
-            .to_string();
-        if encoded_image.is_empty() || encoded_image.len() > 5_500_000 {
-            return Err("Screen capture was empty or exceeded the 4 MB image transport limit.".into());
+        let output_text = String::from_utf8(output.stdout)
+            .map_err(|_| "Windows screen capture returned invalid output.".to_string())?;
+        let mut fields = output_text.trim().splitn(5, '|');
+        let width: u32 = fields.next().and_then(|v| v.parse().ok())
+            .ok_or("Windows screen capture returned invalid image width.")?;
+        let height: u32 = fields.next().and_then(|v| v.parse().ok())
+            .ok_or("Windows screen capture returned invalid image height.")?;
+        let monitor_left: i32 = fields.next().and_then(|v| v.parse().ok())
+            .ok_or("Windows screen capture returned invalid monitor origin.")?;
+        let monitor_top: i32 = fields.next().and_then(|v| v.parse().ok())
+            .ok_or("Windows screen capture returned invalid monitor origin.")?;
+        let encoded_image = fields.next().unwrap_or_default().trim();
+        if width == 0 || height == 0 || width > 1600 || height > 1000
+            || encoded_image.is_empty() || encoded_image.len() > 5_500_000 {
+            return Err("Screen capture was empty or exceeded the bounded image transport limits.".into());
         }
         // Validate that PowerShell returned base64 before exposing it to the frontend.
         let image_bytes = base64::engine::general_purpose::STANDARD
-            .decode(&encoded_image)
+            .decode(encoded_image)
             .map_err(|_| "Windows screen capture returned malformed image data.".to_string())?;
         if image_bytes.len() < 4 || image_bytes.len() > 4_000_000
             || image_bytes[0..2] != [0xFF, 0xD8] {
             return Err("Screen capture was not a valid bounded JPEG image.".into());
         }
-        // Geometry is returned separately; coordinates are not inferred from this downscaled
-        // image until a future grounding layer explicitly maps them back to desktop pixels.
         Ok(ScreenObservation {
             image_data_url: format!("data:image/jpeg;base64,{encoded_image}"),
             captured_at_unix_ms,
-            width: 0,
-            height: 0,
-            monitor_left: 0,
-            monitor_top: 0,
+            width,
+            height,
+            monitor_left,
+            monitor_top,
+            display_width: width,
+            display_height: height,
             format: "jpeg",
         })
     }
