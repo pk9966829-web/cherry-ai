@@ -264,6 +264,25 @@ def test_claim_rechecks_live_parent_and_cancels_terminal_work(parent_task, tmp_p
     assert saved["status"] == "cancelled"
 
 
+def test_claim_allows_matching_live_parent_account(parent_task, tmp_path):
+    import sqlite3
+    from specialist_work_orders import SpecialistWorkOrderStore
+
+    database = tmp_path / "parent-live.sqlite3"
+    store = SpecialistWorkOrderStore(str(database))
+    order = make_order(parent_task)
+    store.assign(order, task=parent_task, now=NOW)
+    with sqlite3.connect(database) as db:
+        db.execute("CREATE TABLE agent_tasks (task_id TEXT PRIMARY KEY, owner_user_id TEXT, state TEXT)")
+        db.execute("INSERT INTO agent_tasks VALUES (?, ?, ?)",
+                   (parent_task["task_id"], parent_task["owner_user_id"], "running"))
+
+    claimed = store.claim(order["work_order_id"], specialist="software_engineer",
+                          worker_id="worker-one", task=parent_task, now=NOW)
+    assert claimed["status"] == "claimed"
+    assert claimed["attempts"] == 1
+
+
 @pytest.mark.parametrize("parent_row", [None, ("task-123", "different-account", "running")])
 def test_claim_rejects_missing_or_cross_account_live_parent(parent_task, tmp_path, parent_row):
     import sqlite3
