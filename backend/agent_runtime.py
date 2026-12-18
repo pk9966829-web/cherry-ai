@@ -1002,8 +1002,8 @@ class AgentRuntime:
             ).fetchone()
             if not task:
                 raise AgentRuntimeError("Task not found.")
-            if task["state"] in {"completed", "failed", "cancelled", "skipped", "paused"}:
-                raise AgentRuntimeError("Terminal or paused tasks cannot renew execution claims.")
+            if task["state"] != "running":
+                raise AgentRuntimeError("Only running tasks can renew execution claims.")
             if task["expires_at"] and task["expires_at"] <= now:
                 raise AgentRuntimeError("Task has expired; execution claims cannot be renewed.")
             step = db.execute(
