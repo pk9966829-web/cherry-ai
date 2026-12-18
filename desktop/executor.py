@@ -235,6 +235,8 @@ class DesktopExecutor:
         parsed = urlsplit(value)
         if parsed.scheme not in {"http", "https"} or not parsed.hostname:
             raise ExecutorError("CHERRY_BACKEND_URL must be a valid HTTP or HTTPS URL.")
+        if parsed.username or parsed.password or parsed.query or parsed.fragment:
+            raise ExecutorError("CHERRY_BACKEND_URL must not contain credentials, a query, or a fragment.")
         if parsed.scheme == "http" and parsed.hostname not in {
             "127.0.0.1", "::1", "localhost"
         }:
