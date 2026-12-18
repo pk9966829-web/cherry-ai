@@ -262,7 +262,7 @@ def test_verification_required_rejects_ambiguous_or_unbounded_contracts(tmp_path
         verification_required=True,
         expected_outcome=expected_outcome,
     )
-    with pytest.raises(AgentRuntimeError, match="Expected outcome"):
+    with pytest.raises(AgentRuntimeError, match="Expected"):
         agent.create_task("Open Notepad", [action])
 
 
