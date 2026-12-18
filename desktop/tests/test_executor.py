@@ -158,6 +158,53 @@ def test_available_claim_and_result_use_actual_backend_routes(monkeypatch):
     assert result_payload["receipt"]["signature"]
 
 
+def test_long_running_desktop_action_renews_its_claim(monkeypatch):
+    executor, session, _ = make_executor([
+        FakeResponse(200, {"success": True, "lease": {
+            "task_id": "task-long", "step_id": "step-long", "claimed_by": "device-123",
+        }}),
+    ])
+    executor.lease_heartbeat_interval = 0.01
+    called = []
+
+    def execute(_step):
+        import time
+        time.sleep(0.04)
+        return {"success": True, "verified": True}
+
+    monkeypatch.setattr(executor, "execute_step", execute)
+    outcome, lease_lost = executor._execute_with_lease_heartbeat(
+        "task-long", {"step_id": "step-long", "capability": "device.app.launch"},
+    )
+    assert outcome["success"] is True
+    assert lease_lost is False
+    assert len(session.calls) >= 1
+    assert session.calls[0]["url"].endswith(
+        "/agent/tasks/task-long/steps/step-long/lease"
+    )
+
+
+def test_rejected_lease_prevents_desktop_success_receipt(monkeypatch):
+    from desktop.executor import ApiError
+    executor, session, _ = make_executor([
+        FakeResponse(409, {"detail": "claim expired"}),
+    ])
+    executor.lease_heartbeat_interval = 0.01
+    import time
+
+    def execute(_step):
+        time.sleep(0.04)
+        return {"success": True, "verified": True}
+
+    monkeypatch.setattr(executor, "execute_step", execute)
+    outcome, lease_lost = executor._execute_with_lease_heartbeat(
+        "task-long", {"step_id": "step-long", "capability": "device.app.launch"},
+    )
+    assert outcome["success"] is True
+    assert lease_lost is True
+    assert len(session.calls) == 1
+
+
 def test_claim_endpoint_does_not_include_step_id_in_path():
     executor, session, _ = make_executor([
         FakeResponse(200, {"success": True, "step": None}),
