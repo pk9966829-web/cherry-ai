@@ -271,3 +271,19 @@ def test_two_supervisor_instances_dispatch_one_provider_call_for_same_order(tmp_
     saved = setup_store.list_for_task(task["task_id"], account_id=task["owner_user_id"])[0]
     assert saved["status"] == "claimed"
     assert saved["attempts"] == 1
+
+def test_concurrent_supervisor_start_creates_only_one_polling_thread():
+    from concurrent.futures import ThreadPoolExecutor
+
+    supervisor = SpecialistSupervisor(
+        store=FakeStore(), runtime=FakeRuntime(),
+        runner_factory=lambda **kwargs: (lambda **kw: None, {}),
+    )
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(lambda _item: supervisor.start(), range(2)))
+    try:
+        assert sorted(outcomes) == [False, True]
+        assert supervisor.running is True
+    finally:
+        supervisor.stop(timeout=2)
+    assert supervisor.running is False
