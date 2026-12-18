@@ -306,5 +306,6 @@ def test_android_background_worker_validates_actual_claim_before_side_effects():
     assert "claimAttempt < 1" in claim_guard
     assert 'step.optString("target_platform") != "android"' in claim_guard
     assert "capability !in setOf(" in claim_guard
+    assert "val claimAttempt = step.optInt(\"attempt_count\", 0)" in claim_guard
     assert claim_guard.index("postStatus(") < len(claim_guard)
     assert claim_guard.index("if (stepId.isBlank()") < claim_guard.index("postStatus(")
