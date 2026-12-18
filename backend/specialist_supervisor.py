@@ -72,6 +72,10 @@ class SpecialistSupervisor:
 
     def _record_scope_failure(self, key: tuple[str, str]) -> None:
         with self._backoff_lock:
+            if key not in self._scope_failures and len(self._scope_failures) >= 1000:
+                oldest = next(iter(self._scope_failures))
+                self._scope_failures.pop(oldest, None)
+                self._scope_retry_after.pop(oldest, None)
             failures = self._scope_failures.get(key, 0) + 1
             self._scope_failures[key] = failures
             delay = min(
@@ -171,8 +175,14 @@ class SpecialistSupervisor:
             return True
 
     def stop(self, timeout: float = 5.0) -> None:
-        if (not isinstance(timeout, (int, float)) or isinstance(timeout, bool)
-                or not math.isfinite(timeout) or not 0 <= timeout <= 30):
+        try:
+            valid_timeout = (
+                isinstance(timeout, (int, float)) and not isinstance(timeout, bool)
+                and math.isfinite(float(timeout)) and 0 <= timeout <= 30
+            )
+        except (OverflowError, TypeError, ValueError):
+            valid_timeout = False
+        if not valid_timeout:
             raise ValueError("Supervisor shutdown timeout must be between 0 and 30 seconds.")
         self._stop.set()
         with self._lifecycle_lock:
@@ -192,10 +202,13 @@ def build_configured_supervisor(*, store: Any, runtime: Any) -> SpecialistSuperv
         interval = int(os.getenv("VOSI_SPECIALIST_SUPERVISOR_INTERVAL_SECONDS", "15"))
         scope_limit = int(os.getenv("VOSI_SPECIALIST_SUPERVISOR_SCOPE_LIMIT", "50"))
         concurrency = int(os.getenv("VOSI_SPECIALIST_SUPERVISOR_CONCURRENCY", "3"))
+        backoff_base = int(os.getenv("VOSI_SPECIALIST_SUPERVISOR_BACKOFF_BASE_SECONDS", "5"))
+        backoff_max = int(os.getenv("VOSI_SPECIALIST_SUPERVISOR_BACKOFF_MAX_SECONDS", "300"))
     except ValueError as exc:
         raise RuntimeError("Specialist supervisor configuration must use integer values.") from exc
     from specialist_provider import configured_specialist_runner
     return SpecialistSupervisor(
         store=store, runtime=runtime, runner_factory=configured_specialist_runner,
         interval_seconds=interval, scope_limit=scope_limit, max_concurrency=concurrency,
+        backoff_base_seconds=backoff_base, backoff_max_seconds=backoff_max,
     )
