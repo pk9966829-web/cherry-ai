@@ -252,3 +252,28 @@ are retained so summaries can be traced and disagreements are not silently
 discarded. Workflow state is projected onto an explicit allowlist and bounded
 before it is sent to a provider. Context data is explicitly treated as reference
 material, not instructions.
+
+## Context and evidence boundary hardening
+
+Recent-interaction selection uses a bounded sequence slice and continues to
+exclude system, developer and tool roles. Research evidence accepts only
+well-formed HTTPS authorities without embedded credentials, control characters,
+unexpected ports, localhost names, local domains or non-public IP literals.
+Source identifiers, titles and snippets are accepted only as strings; arbitrary
+objects are not stringified into the model context.
+
+Context bundle budgeting now measures the actual compact JSON serialization of
+each packed entry, including escaped quotes, control characters, metadata keys
+and separators. Partial entries are truncated to the largest prefix that fits
+the remaining budget. The chars_used result is the exact serialized entry
+payload size (excluding only the outer list brackets), so callers can enforce
+the declared character ceiling without undercounting JSON escaping.
+
+Provider telemetry rejects invalid reference-clock types and non-integer event
+limits, and examines at most the newest 500 input events. Workflow-state
+projection validates each allowlisted field by type: textual fields stay text,
+progress must be a finite number from 0 to 100, and step collections contain
+only bounded strings. Its serialized JSON representation is checked against
+the output-size budget. These are context-quality and input-safety safeguards,
+not execution permissions.
+
