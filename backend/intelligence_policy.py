@@ -10,8 +10,8 @@ from __future__ import annotations
 import math
 import os
 import re
-from datetime import datetime, timedelta, timezone
 from collections import Counter
+from datetime import datetime, timedelta, timezone
 from dataclasses import dataclass
 from typing import Mapping, Sequence
 
@@ -236,6 +236,11 @@ def order_provider_candidates(
     The cost ceiling affects preference only; it never removes a configured fallback.
     """
     env = os.environ if environ is None else environ
+    if (isinstance(max_cost_per_1k_tokens, bool)
+            or not isinstance(max_cost_per_1k_tokens, (int, float))
+            or not math.isfinite(float(max_cost_per_1k_tokens))
+            or float(max_cost_per_1k_tokens) < 0):
+        max_cost_per_1k_tokens = None
     profile = classify_task(message)
     indexed = list(enumerate(dict(provider) for provider in providers))
     indexed.sort(key=lambda item: (
@@ -255,6 +260,11 @@ def explain_provider_ranking(
 ) -> dict[str, object]:
     """Return a safe, deterministic routing trace without credentials or prompts."""
     env = os.environ if environ is None else environ
+    if (isinstance(max_cost_per_1k_tokens, bool)
+            or not isinstance(max_cost_per_1k_tokens, (int, float))
+            or not math.isfinite(float(max_cost_per_1k_tokens))
+            or float(max_cost_per_1k_tokens) < 0):
+        max_cost_per_1k_tokens = None
     profile = classify_task(message)
     indexed = list(enumerate(dict(provider) for provider in providers))
     scored = [
