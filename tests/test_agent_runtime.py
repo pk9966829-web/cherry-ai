@@ -482,3 +482,62 @@ def test_completed_task_cannot_renew_a_device_claim(tmp_path):
     )
     with pytest.raises(AgentRuntimeError, match="Only running tasks"):
         agent.renew_step_claim(task["task_id"], "search", "phone-1", claimed["attempt_count"])
+
+
+@pytest.mark.parametrize("operation", ["cancel", "expire"])
+def test_unverified_step_is_terminalized_and_audited_on_cancel_or_expiry(tmp_path, operation):
+    from datetime import datetime, timezone
+
+    agent = runtime(tmp_path)
+    task = agent.create_task(
+        "Open a page and verify its final state",
+        [step(verification_required=True, expected_outcome="The requested page is visible.")],
+    )
+    claim = agent.claim_next_step(
+        task["task_id"], "chrome-1", "browser", {"browser.search_products"},
+    )
+    assert claim["attempt_count"] == 1
+    waiting = agent.record_step_result(
+        task["task_id"], "search", "chrome-1",
+        success=True, verified=False,
+        receipt={"confirmation": "The browser accepted the action."},
+        claim_attempt=claim["attempt_count"],
+    )
+    assert waiting["steps"][0]["state"] == "awaiting_verification"
+
+    if operation == "cancel":
+        snapshot = agent.cancel_task(task["task_id"])
+        expected_task_state = "cancelled"
+        expected_audit_outcome = "cancelled_unverified"
+    else:
+        with sqlite3.connect(agent.database_path) as db:
+            db.execute(
+                "UPDATE agent_tasks SET expires_at = ? WHERE task_id = ?",
+                ("2000-01-01T00:00:00+00:00", task["task_id"]),
+            )
+        assert agent._expire_task_if_needed(task["task_id"]) is True
+        snapshot = agent.get_task(task["task_id"])
+        expected_task_state = "failed"
+        expected_audit_outcome = "expired_unverified"
+
+    assert snapshot["state"] == expected_task_state
+    assert snapshot["steps"][0]["state"] == "failed"
+    assert "external result may be unknown" in snapshot["steps"][0]["error"]
+    assert snapshot["progress"]["remaining"] == 0
+    assert snapshot["summary"]["remaining"] == 0
+
+    events = agent.list_audit_events(task["task_id"], limit=100)["events"]
+    abandoned = [event for event in events if event["event_type"] == "step_verification_abandoned"]
+    assert len(abandoned) == 1
+    assert abandoned[0]["metadata"]["outcome"] == expected_audit_outcome
+    assert agent.verify_audit_chain(task["task_id"])["valid"] is True
+
+    with pytest.raises(AgentRuntimeError, match="Terminal tasks cannot accept verification evidence"):
+        agent.record_step_verification(
+            task["task_id"], "search", "chrome-1",
+            {
+                "method": "screen.verify_text",
+                "evidence": "The page appears visible.",
+                "observed_at": datetime.now(timezone.utc).isoformat(),
+            },
+        )
