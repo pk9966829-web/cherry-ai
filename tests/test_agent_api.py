@@ -852,7 +852,14 @@ def test_desktop_mouse_tasks_are_bounded_and_approval_gated(monkeypatch, tmp_pat
     click = client.post("/agent/tasks/request", headers=phone_headers, json={
         "goal": "Click a UI control",
         "steps": [{
+            "step_id": "inspect-click-target",
+            "capability": "screen.inspect_context",
+            "target_platform": "desktop",
+            "title": "Inspect the current foreground window",
+            "arguments": {},
+        }, {
             "step_id": "click-one",
+            "depends_on": ["inspect-click-target"],
             "capability": "device.mouse.click",
             "target_platform": "desktop",
             "title": "Click the requested screen point",
@@ -877,7 +884,14 @@ def test_desktop_mouse_tasks_are_bounded_and_approval_gated(monkeypatch, tmp_pat
     scroll = client.post("/agent/tasks/request", headers=phone_headers, json={
         "goal": "Scroll the current app",
         "steps": [{
+            "step_id": "inspect-scroll-target",
+            "capability": "screen.inspect_context",
+            "target_platform": "desktop",
+            "title": "Inspect the current foreground window",
+            "arguments": {},
+        }, {
             "step_id": "scroll-down",
+            "depends_on": ["inspect-scroll-target"],
             "capability": "device.mouse.scroll",
             "target_platform": "desktop",
             "title": "Scroll down",
