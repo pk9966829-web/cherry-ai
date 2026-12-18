@@ -134,7 +134,12 @@ class SpecialistSupervisor:
                         max_concurrency=self.max_concurrency, worker_gate=worker_gate,
                     )
                     outcome["dispatched"] = int(result.get("dispatched_count", 0))
-                    if any(item.get("status") == "dispatcher_error" for item in result.get("outcomes", [])):
+                    failed_workers = sum(
+                        1 for item in result.get("outcomes", [])
+                        if isinstance(item, Mapping) and item.get("status") == "dispatcher_error"
+                    )
+                    if failed_workers:
+                        outcome["errors"] = failed_workers
                         self._record_scope_failure(key)
                     else:
                         self._record_scope_success(key)
