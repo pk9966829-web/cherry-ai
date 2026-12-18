@@ -302,3 +302,23 @@ def test_recovered_claim_rejects_late_result_from_same_device_attempt(tmp_path):
     )
     assert completed["state"] == "completed"
     assert completed["steps"][0]["receipt"]["confirmation"] == "current worker result"
+
+
+def test_skipped_parent_task_cannot_be_claimed_or_accept_late_results(tmp_path):
+    agent = runtime(tmp_path)
+    task = agent.create_task("Set phone volume", [step("device.volume.set", "android")])
+    claimed = agent.claim_next_step(task["task_id"], "phone-1", "android", {"device.volume.set"})
+    with sqlite3.connect(agent.database_path) as db:
+        db.execute(
+            "UPDATE agent_tasks SET state = 'skipped' WHERE task_id = ?",
+            (task["task_id"],),
+        )
+
+    assert agent.claim_next_step(task["task_id"], "phone-2", "android", {"device.volume.set"}) is None
+    with pytest.raises(AgentRuntimeError, match="Terminal tasks"):
+        agent.record_step_result(
+            task["task_id"], "search", "phone-1",
+            success=True, verified=True,
+            receipt={"confirmation": "late result"},
+            claim_attempt=claimed["attempt_count"],
+        )
