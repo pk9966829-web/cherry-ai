@@ -832,3 +832,68 @@ def test_capability_sync_rejects_backend_mismatch():
     ])
     with pytest.raises(ApiError, match="did not confirm"):
         executor.sync_capabilities_once()
+
+def test_verified_desktop_step_submits_fresh_screen_evidence_after_execution(monkeypatch):
+    executor, session, _ = make_executor([
+        FakeResponse(200, {"success": True, "tasks": [{"task_id": "task-verify", "step_id": "step-verify"}]}),
+        FakeResponse(200, {"success": True, "step": {
+            "step_id": "step-verify",
+            "capability": "device.ui.click_named_element",
+            "arguments": {"name": "Open menu", "control_type": "Button"},
+            "target_platform": "desktop",
+            "verification_required": True,
+            "expected_outcome": "text:Settings",
+            "receipt_context": {"account_id": "account-1"},
+        }}),
+        FakeResponse(200, {"success": True, "task": {"state": "awaiting_verification"}}),
+        FakeResponse(200, {"success": True, "task": {"state": "completed"}}),
+    ])
+    monkeypatch.setattr(executor, "execute_step", lambda step: {
+        "success": True,
+        "verified": True,
+        "receipt": {"verification": {
+            "verified": True,
+            "method": "foreground_app_and_ocr_exact_token_phrase",
+            "detail": "The expected phrase was found in fresh foreground OCR.",
+            "observed_at": "2026-12-18T12:00:00+00:00",
+            "minimum_observed_confidence": 91,
+        }},
+    })
+
+    assert executor.poll_once() == 1
+    assert session.calls[2]["url"].endswith("/agent/tasks/task-verify/steps/step-verify/result")
+    assert session.calls[3]["url"].endswith("/agent/tasks/task-verify/steps/step-verify/verify")
+    assert session.calls[3]["json"]["method"] == "screen.verify_text"
+    assert session.calls[3]["json"]["observed_at"] == "2026-12-18T12:00:00+00:00"
+    assert "fresh foreground OCR" in session.calls[3]["json"]["evidence"]
+    assert "Settings" not in session.calls[3]["json"]["evidence"]
+
+
+def test_verification_required_step_stays_pending_verification_when_evidence_fails(monkeypatch):
+    executor, session, _ = make_executor([
+        FakeResponse(200, {"success": True, "tasks": [{"task_id": "task-verify", "step_id": "step-verify"}]}),
+        FakeResponse(200, {"success": True, "step": {
+            "step_id": "step-verify",
+            "capability": "device.ui.click_named_element",
+            "arguments": {"name": "Open menu", "control_type": "Button"},
+            "target_platform": "desktop",
+            "verification_required": True,
+            "expected_outcome": "text:Settings",
+            "receipt_context": {"account_id": "account-1"},
+        }}),
+        FakeResponse(200, {"success": True, "task": {"state": "awaiting_verification"}}),
+    ])
+    monkeypatch.setattr(executor, "execute_step", lambda step: {
+        "success": True,
+        "verified": False,
+        "receipt": {"verification": {
+            "verified": False,
+            "method": "foreground_app_and_ocr_exact_token_phrase",
+            "detail": "The expected phrase was not found.",
+        }},
+        "error": "Expected outcome was not independently verified.",
+    })
+
+    assert executor.poll_once() == 1
+    assert len(session.calls) == 3
+    assert session.calls[2]["url"].endswith("/result")
