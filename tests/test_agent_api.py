@@ -1,4 +1,5 @@
 import sqlite3
+from datetime import datetime, timezone
 import sys
 import time
 import uuid
@@ -1033,7 +1034,7 @@ def test_unowned_phone_origin_task_can_be_verified_by_desktop_holding_claim(monk
         json={
             "method": "screen.verify_text",
             "evidence": "Fresh OCR confirmed the expected phrase.",
-            "observed_at": "2026-12-18T12:00:00+00:00",
+            "observed_at": datetime.now(timezone.utc).isoformat(),
         },
     )
     assert response.status_code == 200, response.text
@@ -1069,7 +1070,7 @@ def test_origin_device_manual_confirmation_route_unblocks_verified_step(monkeypa
         json={
             "method": "owner.manual_confirmation",
             "evidence": "I visually confirmed the expected outcome.",
-            "observed_at": "2026-12-18T12:00:00+00:00",
+            "observed_at": datetime.now(timezone.utc).isoformat(),
         },
     )
     assert response.status_code == 200, response.text
