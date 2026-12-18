@@ -90,7 +90,7 @@ Deliver a native Windows computer-use loop that can observe the desktop, reason 
 
 - Shared OCR secret detection now also recognizes email addresses and explicit password/passcode/API-key/client-secret assignments. These are high-confidence patterns, not a guarantee that all secrets can be recognized.
 - Screen-context composition and freshness validation inspect both raw provenance records and flattened OCR/UI Automation/window metadata. A source containing a detected sensitive value is withheld before it can be used by downstream planning.
-- Screen-change verification scans the complete observation, including nested provenance metadata, before creating keyed fingerprints. Sensitive expected text, control labels and application names are rejected.
+- Screen-change verification scans the complete observation, including nested provenance metadata, before creating keyed fingerprints. Sensitive expected text, control labels and application names are rejected by every screen-verification mode, including exact OCR and UI Automation checks.
 - These safeguards protect local OCR/UIA-derived context. They do not provide pixel-level classification for arbitrary content in a whole-display screenshot; the native capture preflight still relies on visible-window process names and title heuristics.
 
 ### Session-retention privacy boundary
