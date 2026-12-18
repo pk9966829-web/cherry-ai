@@ -47,7 +47,7 @@ def _intent_fingerprint(goal: object) -> str:
     return hashlib.sha256(" ".join(tokens[:80]).encode("utf-8")).hexdigest()
 
 
-def classify_task_outcome(task: Mapping[str, Any], ledger_integrity: Mapping[str, Any]) -> dict[str, Any]:
+def classify_task_outcome(task: Mapping[str, Any], ledger_integrity: Mapping[str, Any],\n                          audit_events: object = None) -> dict[str, Any]:
     """Classify only from server-loaded task state, receipts and ledger integrity."""
     if not isinstance(task, Mapping) or not isinstance(ledger_integrity, Mapping):
         return {"state": "unverified", "reason": "invalid_task_or_integrity"}
@@ -55,14 +55,11 @@ def classify_task_outcome(task: Mapping[str, Any], ledger_integrity: Mapping[str
     steps = task.get("steps")
     if ledger_integrity.get("valid") is not True:
         return {"state": "unverified", "reason": "audit_chain_invalid"}
-    if state in {"failed", "rejected"}:
-        return {"state": "failed", "reason": "durable_task_failed"}
-    if state != "completed":
-        return {"state": "unverified", "reason": "task_not_completed"}
     if not isinstance(steps, list) or not steps or len(steps) > MAX_STEPS:
         return {"state": "unverified", "reason": "invalid_or_oversized_step_list"}
     ids: set[str] = set()
     fingerprints: list[str] = []
+    step_by_id: dict[str, Mapping[str, Any]] = {}
     for step in steps:
         if not isinstance(step, Mapping):
             return {"state": "unverified", "reason": "malformed_step"}
@@ -70,6 +67,7 @@ def classify_task_outcome(task: Mapping[str, Any], ledger_integrity: Mapping[str
         if not step_id or step_id in ids:
             return {"state": "unverified", "reason": "missing_or_duplicate_step_id"}
         ids.add(step_id)
+        step_by_id[step_id] = step
         receipt = step.get("receipt")
         if not isinstance(receipt, Mapping):
             return {"state": "unverified", "reason": "missing_receipt"}
@@ -96,6 +94,52 @@ def classify_task_outcome(task: Mapping[str, Any], ledger_integrity: Mapping[str
         fingerprints.append(hashlib.sha256(
             f"{step_id}:{provenance}".encode("utf-8")
         ).hexdigest())
+
+    if not isinstance(audit_events, list):
+        return {"state": "unverified", "reason": "audit_event_evidence_missing"}
+    if state in {"failed", "rejected"}:
+        failed_event = any(
+            isinstance(event, Mapping)
+            and event.get("event_type") == "step_result_recorded"
+            and event.get("step_id") in ids
+            and isinstance(event.get("metadata"), Mapping)
+            and event["metadata"].get("state") == "failed"
+            for event in audit_events[-100:]
+        )
+        return ({"state": "failed", "reason": "audited_step_failure"}
+                if failed_event else {"state": "unverified", "reason": "audited_failure_evidence_missing"})
+    if state != "completed":
+        return {"state": "unverified", "reason": "task_not_completed"}
+
+    completion_event = next((
+        event for event in reversed(audit_events[-100:])
+        if isinstance(event, Mapping) and event.get("event_type") == "task_completed"
+        and isinstance(event.get("metadata"), Mapping)
+    ), None)
+    if completion_event is None:
+        return {"state": "unverified", "reason": "task_completion_event_missing"}
+    audited_results = completion_event["metadata"].get("step_results")
+    if not isinstance(audited_results, list) or len(audited_results) != len(step_by_id):
+        return {"state": "unverified", "reason": "audited_receipt_set_incomplete"}
+    audited_by_id: dict[str, Mapping[str, Any]] = {}
+    for item in audited_results:
+        if not isinstance(item, Mapping):
+            return {"state": "unverified", "reason": "malformed_audited_receipt"}
+        step_id = item.get("step_id")
+        if not isinstance(step_id, str) or step_id not in step_by_id or step_id in audited_by_id:
+            return {"state": "unverified", "reason": "duplicate_or_unexpected_audited_receipt"}
+        audited_by_id[step_id] = item
+    for step_id, step in step_by_id.items():
+        receipt = step.get("receipt")
+        audited = audited_by_id.get(step_id)
+        if not isinstance(receipt, Mapping) or not isinstance(audited, Mapping):
+            return {"state": "unverified", "reason": "receipt_or_audit_record_missing"}
+        encoded = json.dumps(dict(receipt), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+        if (audited.get("receipt_sha256") != digest
+                or audited.get("execution_success") is not True
+                or audited.get("outcome_verified") is not True):
+            return {"state": "unverified", "reason": "receipt_does_not_match_completion_audit"}
     return {
         "state": "verified_success",
         "reason": "all_steps_have_verified_receipts_and_valid_ledger",
@@ -188,12 +232,13 @@ class MissionLearningStore:
         """, (user_id, user_id, MAX_STRATEGIES_PER_ACCOUNT))
 
     def record_task(self, user_id: str, task: Mapping[str, Any],
-                    ledger_integrity: Mapping[str, Any]) -> dict[str, Any]:
+                    ledger_integrity: Mapping[str, Any],
+                    audit_events: object = None) -> dict[str, Any]:
         account = _safe_identity(user_id, 256)
         mission_id = _safe_identity(task.get("task_id") if isinstance(task, Mapping) else None, 128)
         if not account or not mission_id:
             raise ValueError("A valid account and mission ID are required.")
-        classified = classify_task_outcome(task, ledger_integrity)
+        classified = classify_task_outcome(task, ledger_integrity, audit_events)
         descriptor = _strategy_descriptor(task) if classified["state"] in {"verified_success", "failed"} else None
         strategy_key, strategy = descriptor if descriptor else (None, None)
         now = _now()

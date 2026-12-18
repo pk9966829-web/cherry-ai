@@ -369,3 +369,12 @@ claims are not accepted as evidence.
 Learning is never automatic execution. Strategy candidates do not bypass
 planning validation, device capability grants, approvals, live permissions,
 or verified execution receipts.
+
+
+Mission learning additionally cross-checks each current receipt's canonical SHA-256
+against the per-step digest committed in the runtime's `task_completed` audit
+event. A valid hash chain by itself is not enough: the receipt set, step IDs,
+execution-success flags and outcome-verification flags must match the completion
+event exactly. Failed missions affect strategy feedback only when a matching
+audited failed-step event exists. This prevents later receipt mutation or a
+client-only completion claim from training a strategy.

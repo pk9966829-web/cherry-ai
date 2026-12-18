@@ -64,7 +64,8 @@ def _record_learning_if_terminal(task: Mapping[str, Any]) -> None:
     if task.get("state") not in {"completed", "failed"}:
         return
     integrity = _runtime_call(runtime.verify_audit_chain, task_id)
-    mission_learning.record_task(user_id, task, integrity)
+    events = _runtime_call(runtime.list_audit_events, task_id, 100, None, user_id=user_id)
+    mission_learning.record_task(user_id, task, integrity, events.get("events", []))
 
 
 class AgentTaskCreateRequest(BaseModel):
@@ -632,7 +633,8 @@ def record_agent_task_learning(task_id: str, authorization: str | None = Header(
     if task.get("owner_user_id") != user_id:
         raise HTTPException(status_code=403, detail="This task belongs to another account.")
     integrity = _runtime_call(runtime.verify_audit_chain, task_id)
-    result = mission_learning.record_task(user_id, task, integrity)
+    events = _runtime_call(runtime.list_audit_events, task_id, 100, None, user_id=user_id)
+    result = mission_learning.record_task(user_id, task, integrity, events.get("events", []))
     return {"success": True, "learning": result}
 
 
