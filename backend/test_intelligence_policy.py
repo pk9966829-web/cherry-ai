@@ -607,7 +607,7 @@ def test_context_bundle_budget_counts_json_escaping_and_metadata_exactly():
     )
     serialized_payload_chars = len(json.dumps(
         bundle["entries"], ensure_ascii=False, separators=(",", ":")
-    )) - 2
+    ))
     assert bundle["chars_used"] == serialized_payload_chars
     assert bundle["chars_used"] <= bundle["char_budget"]
 
