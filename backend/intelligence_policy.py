@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 import os
 import re
+from collections import Counter
 from dataclasses import dataclass
 from typing import Mapping, Sequence
 
@@ -101,8 +102,45 @@ def _tier(value: str) -> int:
             "slow": 0}.get(value.strip().lower(), 1)
 
 
+def _provider_performance_score(
+    provider: Mapping[str, object],
+    profile: TaskProfile,
+    performance: Mapping[str, Mapping[str, object]] | None,
+) -> int:
+    """Apply bounded, caller-supplied outcome telemetry without persisting it."""
+    if not isinstance(performance, Mapping):
+        return 0
+    name = str(provider.get("name", "")).strip().lower()
+    metrics = performance.get(name)
+    if not isinstance(metrics, Mapping):
+        return 0
+    score = 0
+    success_rate = metrics.get("success_rate")
+    if (isinstance(success_rate, (int, float)) and not isinstance(success_rate, bool)
+            and math.isfinite(float(success_rate)) and 0.0 <= float(success_rate) <= 1.0):
+        score += round((float(success_rate) - 0.5) * 40)
+
+    latency_ms = metrics.get("latency_ms")
+    if (isinstance(latency_ms, (int, float)) and not isinstance(latency_ms, bool)
+            and math.isfinite(float(latency_ms)) and float(latency_ms) > 0):
+        latency = float(latency_ms)
+        if latency <= 500:
+            latency_score = 8
+        elif latency <= 1500:
+            latency_score = 4
+        elif latency <= 5000:
+            latency_score = 0
+        elif latency <= 15000:
+            latency_score = -4
+        else:
+            latency_score = -8
+        score += latency_score if profile.latency_tier == "fast" else round(latency_score / 2)
+    return max(-28, min(score, 28))
+
+
 def _provider_score(provider: Mapping[str, object], profile: TaskProfile,
-                    environ: Mapping[str, str]) -> int:
+                    environ: Mapping[str, str],
+                    performance: Mapping[str, Mapping[str, object]] | None = None) -> int:
     prefix = _provider_env_prefix(provider)
     if not prefix:
         return 0
@@ -139,6 +177,7 @@ def _provider_score(provider: Mapping[str, object], profile: TaskProfile,
     except (TypeError, ValueError):
         priority = 0
     score += max(-20, min(priority, 20))
+    score += _provider_performance_score(provider, profile, performance)
     return score
 
 
@@ -146,16 +185,21 @@ def order_provider_candidates(
     providers: Sequence[Mapping[str, object]],
     message: str,
     environ: Mapping[str, str] | None = None,
+    performance: Mapping[str, Mapping[str, object]] | None = None,
 ) -> list[dict[str, object]]:
-    """Stable-sort providers using explicit operator-supplied capability metadata.
+    """Stable-sort providers using capability metadata and optional measured outcomes.
 
-    Providers without metadata retain their original order. No provider is removed:
-    callers retain their normal failover path if a preferred endpoint is unavailable.
+    Performance values are supplied by the caller (for example, Part 4 telemetry);
+    this policy layer neither stores metrics nor treats them as trusted instructions.
+    Providers without valid metrics retain metadata-based ranking. No provider is
+    removed: callers retain their normal failover path if a preferred endpoint fails.
     """
     env = os.environ if environ is None else environ
     profile = classify_task(message)
     indexed = list(enumerate(dict(provider) for provider in providers))
-    indexed.sort(key=lambda item: (-_provider_score(item[1], profile, env), item[0]))
+    indexed.sort(key=lambda item: (
+        -_provider_score(item[1], profile, env, performance), item[0]
+    ))
     return [provider for _, provider in indexed]
 
 
@@ -241,8 +285,8 @@ def select_relevant_memories(
         content_text = content if isinstance(content, str) else ""
         category_text = category if isinstance(category, str) else ""
         contents.append(content_text.casefold())
-        content_counts = __import__("collections").Counter(_memory_tokens(content_text))
-        category_counts = __import__("collections").Counter(_memory_tokens(category_text))
+        content_counts = Counter(_memory_tokens(content_text))
+        category_counts = Counter(_memory_tokens(category_text))
         weighted_counts = {
             term: float(content_counts.get(term, 0)) + 0.25 * category_counts.get(term, 0)
             for term in set(content_counts) | set(category_counts)
