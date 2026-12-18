@@ -1000,24 +1000,3 @@ def test_browser_process_evidence_requires_exact_destination_argument(monkeypatc
     assert DesktopExecutor._process_exists("chrome.exe", "https://example.com/") is True
 
 
-
-def test_browser_process_evidence_requires_exact_destination_argument(monkeypatch):
-    class FakeProcess:
-        def __init__(self, command_line):
-            self.info = {
-                "name": "chrome.exe",
-                "exe": r"C:\\Program Files\\Chrome\\chrome.exe",
-                "cmdline": ["chrome.exe", command_line],
-            }
-
-    monkeypatch.setattr(
-        "desktop.executor.psutil.process_iter",
-        lambda attrs: [FakeProcess("https://example.com.evil.test/")],
-    )
-    assert DesktopExecutor._process_exists("chrome.exe", "https://example.com/") is False
-
-    monkeypatch.setattr(
-        "desktop.executor.psutil.process_iter",
-        lambda attrs: [FakeProcess("https://example.com/")],
-    )
-    assert DesktopExecutor._process_exists("chrome.exe", "https://example.com/") is True
