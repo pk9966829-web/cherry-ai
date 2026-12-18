@@ -16,6 +16,7 @@ SCHEMA_VERSION = 2
 VALID_STATUSES = {"PASS", "FAIL", "BLOCKED", "NOT RUN", "MANUAL REQUIRED"}
 MAX_EVIDENCE_STEPS = 100
 MAX_TEXT_FIELD = 2000
+MAX_REPORT_BYTES = 1_000_000
 ALLOWED_ENVIRONMENT_FIELDS = {"platform", "python_version", "python_implementation", "commit_sha"}
 
 VALID_FAILURE_CODES = {
@@ -72,6 +73,15 @@ def validate_report(report: dict[str, Any]) -> None:
         raise ValueError("Evidence run_id is required")
     if not isinstance(report.get("profile"), str) or not report["profile"].strip() or len(report["profile"]) > 80:
         raise ValueError("Evidence profile is required")
+    description = report.get("description")
+    if description is not None and (not isinstance(description, str) or len(description) > 500):
+        raise ValueError("Evidence description must be a bounded string")
+    limitations = report.get("limitations")
+    if limitations is not None and (
+        not isinstance(limitations, list) or len(limitations) > 20
+        or any(not isinstance(item, str) or len(item) > 500 for item in limitations)
+    ):
+        raise ValueError("Evidence limitations must be a bounded list of strings")
     if not isinstance(report.get("steps"), list) or not report["steps"] or len(report["steps"]) > MAX_EVIDENCE_STEPS:
         raise ValueError("Evidence steps must be a non-empty list of at most 100 items")
     if "environment" in report:
@@ -126,6 +136,16 @@ def validate_report(report: dict[str, Any]) -> None:
             value = step.get(field)
             if value is not None and (not isinstance(value, str) or len(value) > MAX_TEXT_FIELD):
                 raise ValueError(f"Evidence step {field} must be a bounded string")
+        command = step.get("command")
+        if command is not None and (
+            not isinstance(command, list) or not command or len(command) > 64
+            or any(
+                not isinstance(argument, str) or not argument or len(argument) > 500
+                or any(ord(character) < 32 or ord(character) == 127 for character in argument)
+                for argument in command
+            )
+        ):
+            raise ValueError("Evidence step command must be a bounded list of plain strings")
         duration = step.get("duration_seconds")
         if duration is not None and (
             type(duration) not in (int, float) or not math.isfinite(duration) or duration < 0
@@ -150,6 +170,8 @@ def write_report_atomic(report: dict[str, Any], destination: Path) -> Path:
     target = destination.expanduser().resolve()
     target.parent.mkdir(parents=True, exist_ok=True)
     payload = json.dumps(report, indent=2, sort_keys=True) + "\n"
+    if len(payload.encode("utf-8")) > MAX_REPORT_BYTES:
+        raise ValueError(f"SelfTest evidence report exceeds the {MAX_REPORT_BYTES}-byte limit")
     fd, temp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
