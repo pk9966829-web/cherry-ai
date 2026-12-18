@@ -301,3 +301,29 @@ def test_provider_candidates_keep_distinct_credentials_for_same_endpoint_and_mod
     assert [provider["api_key"] for provider in providers] == [
         "VOSI_GROQ-key", "VOSI_OPENROUTER-key", "default-key",
     ]
+
+
+def test_all_provider_failures_are_sanitized_and_do_not_queue_tasks(monkeypatch):
+    import json
+    monkeypatch.setattr(brain, "initialize_companion_memory", lambda: None)
+    monkeypatch.setattr(brain, "get_companion_memories", lambda **kwargs: [])
+    monkeypatch.setattr(brain, "_collect_companion_research", lambda message: None)
+    monkeypatch.setattr(brain, "_provider_candidates", lambda: [
+        {"name":"primary","api_key":"secret-primary","base_url":"https://one.invalid/v1","model":"m1"},
+        {"name":"backup","api_key":"secret-backup","base_url":"https://two.invalid/v1","model":"m2"},
+    ])
+    attempts=[]
+    class UnavailableClient:
+        def __init__(self, **kwargs):
+            attempts.append(kwargs["api_key"])
+            raise TimeoutError(kwargs["api_key"])
+    monkeypatch.setattr(brain, "OpenAI", UnavailableClient)
+    result=brain.answer_companion("Please explain this", [], {}, runtime=None, paired_devices=[])
+    assert result["success"] is False
+    assert result["action"] == "provider_error"
+    assert len(attempts) == 2
+    rendered=json.dumps(result)
+    assert "secret-primary" not in rendered
+    assert "secret-backup" not in rendered
+    assert "TimeoutError" in result["error"]
+    assert result["task_plan"] is None
