@@ -124,6 +124,14 @@ The voice companion now presents a per-step progress list, including step state 
 - Android task details also display each step's expected outcome and any recorded verification method/evidence, alongside execution receipt and failure details.
 - Regression coverage checks the Android visibility/step-selection rules, the backend's strict manual-confirmation evidence contract, same-account owner access, and origin-device-only access for unowned tasks. CI Android unit tests and physical-device interaction still need to pass before this flow is considered production-validated.
 
+
+### Android task trust and audit history
+
+- The Android task detail view now opens an account-scoped trust summary that reports hash-chain integrity, event count, execution receipts, verified outcomes and approval decisions as separate facts.
+- Owners can open a bounded recent event timeline. The client displays only event type, step identifier and timestamp; it does not render raw audit metadata or execution payloads.
+- Backend pagination and trust-summary access are covered by account-isolation and unowned-origin-device tests. Android presentation tests ensure an invalid ledger is never described as verified and that event metadata is not surfaced.
+- The server remains authoritative for authorization and hash-chain verification. CI and physical Android testing remain required.
+
 ### Android companion task stopping and cancellation safety
 
 - The task dashboard exposes **Stop task** only when the backend explicitly marks the authenticated origin device as eligible and the task is non-terminal. The companion asks for a second confirmation before sending the request.
