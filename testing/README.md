@@ -21,6 +21,7 @@ The runner only exposes named, hard-coded profiles. It does not accept shell com
 ## What is not automatically proven
 
 - Physical microphone capture and speech-to-text quality.
+- Acoustic barge-in latency, real-world echo cancellation and output-device switching.
 - Speaker playback, voice naturalness and acoustic latency.
 - Real Android OEM background behavior and permissions.
 - Actual QR pairing with a physical phone and a reachable backend.
