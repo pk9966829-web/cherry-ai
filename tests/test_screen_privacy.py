@@ -85,3 +85,68 @@ def test_multi_tenant_screen_upload_requires_account_or_paired_desktop(monkeypat
         files={"file": ("observation.jpg", b"\xff\xd8\xff\xd9", "image/jpeg")},
     )
     assert response.status_code == 401
+
+def test_recent_screen_cache_cleanup_deletes_files_and_resets_pipeline_state(tmp_path):
+    from pipeline import ScreenPipeline
+
+    first = tmp_path / "screen_first.jpg"
+    latest = tmp_path / "screen_latest.jpg"
+    first.write_bytes(b"frame-one")
+    latest.write_bytes(b"frame-two")
+    pipeline = ScreenPipeline.__new__(ScreenPipeline)
+    pipeline.latest_screen_path = str(latest)
+    pipeline.recent_screen_frames = [{"path": str(first)}, {"path": str(latest)}]
+    pipeline.screen_change_history = [{"filename": latest.name, "status": "changed"}]
+
+    result = pipeline.clear_recent_screen_frames()
+
+    assert result == {"deleted_files": 2, "failed_files": 0, "metadata_retained": True}
+    assert not first.exists()
+    assert not latest.exists()
+    assert pipeline.latest_screen_path is None
+    assert pipeline.recent_screen_frames == []
+    assert pipeline.screen_change_history == []
+
+
+def test_paired_desktop_can_clear_only_its_account_screen_cache(monkeypatch):
+    from fastapi.testclient import TestClient
+    import agent_api
+
+    monkeypatch.setenv("VOSI_MULTI_TENANT", "true")
+    monkeypatch.setattr(
+        agent_api,
+        "_authorize_device",
+        lambda authorization: {"platform": "desktop", "user_id": "account-123"},
+    )
+
+    class FakePipeline:
+        def clear_recent_screen_frames(self):
+            return {"deleted_files": 3, "failed_files": 0, "metadata_retained": True}
+
+    monkeypatch.setattr(
+        main, "_pipeline_for_user",
+        lambda user_id: (assert_account_scope(user_id) or FakePipeline()),
+    )
+    response = TestClient(main.app).delete(
+        "/screen/recent",
+        headers={"Authorization": "Bearer paired-desktop-token"},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["deleted_files"] == 3
+
+
+def test_phone_cannot_clear_desktop_screen_cache(monkeypatch):
+    from fastapi.testclient import TestClient
+    import agent_api
+
+    monkeypatch.setenv("VOSI_MULTI_TENANT", "true")
+    monkeypatch.setattr(
+        agent_api,
+        "_authorize_device",
+        lambda authorization: {"platform": "android", "user_id": "account-123"},
+    )
+    response = TestClient(main.app).delete(
+        "/screen/recent",
+        headers={"Authorization": "Bearer paired-phone-token"},
+    )
+    assert response.status_code == 403
