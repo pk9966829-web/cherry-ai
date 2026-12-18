@@ -58,3 +58,31 @@ def test_context_approval_api_rejects_low_risk_and_blocked_actions(monkeypatch):
             assert getattr(exc, "status_code", None) == 410
         else:
             raise AssertionError(f"Unexpected approval ticket for {action}")
+
+
+def test_ticket_store_evicts_oldest_when_capacity_is_reached(monkeypatch):
+    monkeypatch.setattr(tickets, "MAX_PENDING_TICKETS", 2)
+    tickets._TICKETS.clear()
+    first = tickets.approve("navigate", "session-a", "https://one.example", None)
+    second = tickets.approve("navigate", "session-a", "https://two.example", None)
+    third = tickets.approve("navigate", "session-a", "https://three.example", None)
+    assert len(tickets._TICKETS) == 2
+    assert not tickets.consume(first, "navigate", "session-a", "https://one.example", None)
+    assert tickets.consume(second, "navigate", "session-a", "https://two.example", None)
+    assert tickets.consume(third, "navigate", "session-a", "https://three.example", None)
+    tickets._TICKETS.clear()
+
+
+def test_ticket_rejects_oversized_or_invalid_scope():
+    for args in (
+        ("", "session-a", None, None),
+        ("navigate", "", None, None),
+        ("navigate", "session-a", "x" * 2049, None),
+        ("navigate", "session-a", None, "x" * 501),
+    ):
+        try:
+            tickets.approve(*args)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Invalid approval scope was accepted")
