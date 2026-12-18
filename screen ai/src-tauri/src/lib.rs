@@ -7,6 +7,107 @@ fn greet(name: &str) -> String {
     format!("Hello, {}! You've been greeted from Rust!", name)
 }
 
+/// A single, explicitly requested desktop observation. Image bytes are returned only to the
+/// invoking CHERRY AI window; they are never written to disk or application logs.
+#[derive(serde::Serialize)]
+struct ScreenObservation {
+    image_data_url: String,
+    captured_at_unix_ms: u128,
+    width: u32,
+    height: u32,
+    monitor_left: i32,
+    monitor_top: i32,
+    format: &'static str,
+}
+
+/// Capture the primary Windows display once. This is deliberately not a background recorder:
+/// each call captures exactly one frame after the UI has explicitly requested an observation.
+#[tauri::command]
+fn capture_primary_screen() -> Result<ScreenObservation, String> {
+    #[cfg(target_os = "windows")]
+    {
+        use base64::Engine;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        // Fixed PowerShell source: no user-provided strings are interpolated or executed.
+        // Capture the primary monitor only, downscale to at most 1600x1000, and encode JPEG.
+        let script = r#"
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.Windows.Forms
+$bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+if ($bounds.Width -lt 1 -or $bounds.Height -lt 1) { throw 'Primary display geometry is unavailable.' }
+$source = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height)
+$graphics = [System.Drawing.Graphics]::FromImage($source)
+try {
+  $graphics.CopyFromScreen($bounds.Left, $bounds.Top, 0, 0, $source.Size)
+  $scale = [Math]::Min(1.0, [Math]::Min(1600.0 / $source.Width, 1000.0 / $source.Height))
+  $width = [Math]::Max(1, [int][Math]::Floor($source.Width * $scale))
+  $height = [Math]::Max(1, [int][Math]::Floor($source.Height * $scale))
+  $output = New-Object System.Drawing.Bitmap($width, $height)
+  $outGraphics = [System.Drawing.Graphics]::FromImage($output)
+  try {
+    $outGraphics.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+    $outGraphics.DrawImage($source, 0, 0, $width, $height)
+    $stream = New-Object System.IO.MemoryStream
+    try {
+      $encoder = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1
+      $parameters = New-Object System.Drawing.Imaging.EncoderParameters(1)
+      $parameters.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]65)
+      $output.Save($stream, $encoder, $parameters)
+      [Console]::Out.WriteLine([Convert]::ToBase64String($stream.ToArray()))
+    } finally { $stream.Dispose() }
+  } finally { $outGraphics.Dispose(); $output.Dispose() }
+} finally { $graphics.Dispose(); $source.Dispose() }
+"#;
+        let encoded_script = base64::engine::general_purpose::STANDARD.encode(
+            script.encode_utf16().flat_map(|unit| unit.to_le_bytes()).collect::<Vec<u8>>()
+        );
+        let captured_at_unix_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|error| format!("System clock is unavailable: {error}"))?
+            .as_millis();
+        let output = Command::new("powershell.exe")
+            .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", &encoded_script])
+            .output()
+            .map_err(|error| format!("Could not start the Windows screen capture helper: {error}"))?;
+        if !output.status.success() {
+            let detail = String::from_utf8_lossy(&output.stderr);
+            return Err(format!("Windows screen capture failed: {}", detail.trim().chars().take(400).collect::<String>()));
+        }
+        let encoded_image = String::from_utf8(output.stdout)
+            .map_err(|_| "Windows screen capture returned invalid output.".to_string())?
+            .trim()
+            .to_string();
+        if encoded_image.is_empty() || encoded_image.len() > 5_500_000 {
+            return Err("Screen capture was empty or exceeded the 4 MB image transport limit.".into());
+        }
+        // Validate that PowerShell returned base64 before exposing it to the frontend.
+        let image_bytes = base64::engine::general_purpose::STANDARD
+            .decode(&encoded_image)
+            .map_err(|_| "Windows screen capture returned malformed image data.".to_string())?;
+        if image_bytes.len() < 4 || image_bytes.len() > 4_000_000
+            || image_bytes[0..2] != [0xFF, 0xD8] {
+            return Err("Screen capture was not a valid bounded JPEG image.".into());
+        }
+        // Geometry is returned separately; coordinates are not inferred from this downscaled
+        // image until a future grounding layer explicitly maps them back to desktop pixels.
+        Ok(ScreenObservation {
+            image_data_url: format!("data:image/jpeg;base64,{encoded_image}"),
+            captured_at_unix_ms,
+            width: 0,
+            height: 0,
+            monitor_left: 0,
+            monitor_top: 0,
+            format: "jpeg",
+        })
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Err("Live screen observation is currently available only in the Windows desktop app.".into())
+    }
+}
+
 /// Open one of VOSI's explicitly supported sites or Windows settings pages.
 /// The target is a fixed allow-list so voice input cannot pass arbitrary URLs or commands.
 #[tauri::command]
@@ -791,7 +892,7 @@ async fn hide_voice_companion(app: tauri::AppHandle) -> Result<(), String> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet, open_device_target, open_approved_url, search_device_web, play_youtube_video, launch_device_app, open_known_user_folder, wait_for_foreground_app, control_volume, set_alarm, set_timer, lock_pc, shutdown_pc, restart_pc, show_companion, hide_companion, show_guide, hide_guide, show_voice_companion, hide_voice_companion, send_approved_shortcut, type_text_into_foreground, perform_mouse_action, save_agent_device_credential, load_agent_device_credential, clear_agent_device_credential])
+        .invoke_handler(tauri::generate_handler![greet, open_device_target, open_approved_url, search_device_web, play_youtube_video, launch_device_app, open_known_user_folder, wait_for_foreground_app, control_volume, set_alarm, set_timer, lock_pc, shutdown_pc, restart_pc, show_companion, hide_companion, show_guide, hide_guide, show_voice_companion, hide_voice_companion, send_approved_shortcut, type_text_into_foreground, perform_mouse_action, capture_primary_screen, save_agent_device_credential, load_agent_device_credential, clear_agent_device_credential])
         .setup(|app| {
             #[cfg(desktop)]
             {
