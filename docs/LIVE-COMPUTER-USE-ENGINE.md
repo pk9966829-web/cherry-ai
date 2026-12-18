@@ -118,3 +118,11 @@ The voice companion now presents a per-step progress list, including step state 
 - The backend remains authoritative: it checks account ownership or origin-device ownership, validates the exact evidence statement, and records the confirmation in the task ledger. A client-side visibility check is not an authorization boundary.
 - Android task details also display each step's expected outcome and any recorded verification method/evidence, alongside execution receipt and failure details.
 - Regression coverage checks the Android visibility/step-selection rules, the backend's strict manual-confirmation evidence contract, same-account owner access, and origin-device-only access for unowned tasks. CI Android unit tests and physical-device interaction still need to pass before this flow is considered production-validated.
+
+### Android companion task stopping and cancellation safety
+
+- The task dashboard exposes **Stop task** only when the backend explicitly marks the authenticated origin device as eligible and the task is non-terminal. The companion asks for a second confirmation before sending the request.
+- The stop request uses the origin-device endpoint. The backend checks both account ownership and exact origin-device identity; for unowned tasks, only the originating device is accepted. A different paired device in the same account cannot stop a task it did not originate.
+- Cancellation prevents new claims, skips work that has not started, invalidates a running step's claim, and rejects late execution receipts. If an OS action was already dispatched, cancellation cannot guarantee that the external action itself was physically interrupted; the affected step is marked failed with an explicitly unknown outcome instead of being reported as stopped or successful.
+- Regression tests cover account/device scope, unowned origin-device scope, companion eligibility, running-claim invalidation, late receipt rejection, and preservation of already-completed tasks.
+- Android CI and physical-device validation remain required before this feature is considered production-ready.
