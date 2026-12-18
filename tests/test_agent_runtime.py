@@ -561,3 +561,99 @@ def test_failed_execution_cannot_claim_a_verified_outcome(tmp_path):
     assert result["state"] == "failed"
     assert result["steps"][0]["receipt"]["execution_success"] is False
     assert result["steps"][0]["receipt"]["outcome_verified"] is False
+
+
+def _revoke_runtime_test_device(agent, device_id):
+    with sqlite3.connect(agent.database_path) as db:
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS paired_devices (device_id TEXT PRIMARY KEY, revoked_at TEXT)"
+        )
+        db.execute(
+            "INSERT OR REPLACE INTO paired_devices (device_id, revoked_at) VALUES (?, ?)",
+            (device_id, "2026-12-19T00:00:00+00:00"),
+        )
+
+
+def test_expired_execution_claim_cannot_submit_a_late_result(tmp_path):
+    agent = runtime(tmp_path)
+    task = agent.create_task("Set phone volume", [step("device.volume.set", "android")])
+    claim = agent.claim_next_step(task["task_id"], "phone-1", "android", {"device.volume.set"})
+    with sqlite3.connect(agent.database_path) as db:
+        db.execute(
+            "UPDATE agent_steps SET claimed_at = ? WHERE task_id = ? AND step_id = ?",
+            ("2000-01-01T00:00:00+00:00", task["task_id"], "search"),
+        )
+
+    with pytest.raises(AgentRuntimeError, match="claim has expired"):
+        agent.record_step_result(
+            task["task_id"], "search", "phone-1",
+            success=True, verified=True, receipt={"confirmation": "late"},
+            claim_attempt=claim["attempt_count"],
+        )
+    assert agent.get_step(task["task_id"], "search")["state"] == "running"
+
+
+def test_expired_execution_claim_cannot_submit_late_verification(tmp_path):
+    agent = runtime(tmp_path)
+    task = agent.create_task(
+        "Open a page and verify it",
+        [step(verification_required=True, expected_outcome="The page is visible.")],
+    )
+    claim = agent.claim_next_step(task["task_id"], "chrome-1", "browser", {"browser.search_products"})
+    agent.record_step_result(
+        task["task_id"], "search", "chrome-1",
+        success=True, verified=False, receipt={"confirmation": "action accepted"},
+        claim_attempt=claim["attempt_count"],
+    )
+    with sqlite3.connect(agent.database_path) as db:
+        db.execute(
+            "UPDATE agent_steps SET claimed_at = ? WHERE task_id = ? AND step_id = ?",
+            ("2000-01-01T00:00:00+00:00", task["task_id"], "search"),
+        )
+
+    from datetime import datetime, timezone
+    with pytest.raises(AgentRuntimeError, match="claim has expired"):
+        agent.record_step_verification(
+            task["task_id"], "search", "chrome-1",
+            {
+                "method": "screen.verify_text",
+                "evidence": "The page is visible.",
+                "observed_at": datetime.now(timezone.utc).isoformat(),
+            },
+        )
+    assert agent.get_step(task["task_id"], "search")["state"] == "awaiting_verification"
+
+
+@pytest.mark.parametrize("operation", ["result", "verification"])
+def test_revoked_device_cannot_submit_result_or_verification(tmp_path, operation):
+    agent = runtime(tmp_path)
+    task = agent.create_task(
+        "Open a page and verify it",
+        [step(verification_required=True, expected_outcome="The page is visible.")],
+    )
+    claim = agent.claim_next_step(task["task_id"], "chrome-1", "browser", {"browser.search_products"})
+    if operation == "verification":
+        agent.record_step_result(
+            task["task_id"], "search", "chrome-1",
+            success=True, verified=False, receipt={"confirmation": "action accepted"},
+            claim_attempt=claim["attempt_count"],
+        )
+    _revoke_runtime_test_device(agent, "chrome-1")
+
+    from datetime import datetime, timezone
+    with pytest.raises(AgentRuntimeError, match="revoked"):
+        if operation == "result":
+            agent.record_step_result(
+                task["task_id"], "search", "chrome-1",
+                success=True, verified=False, receipt={"confirmation": "action accepted"},
+                claim_attempt=claim["attempt_count"],
+            )
+        else:
+            agent.record_step_verification(
+                task["task_id"], "search", "chrome-1",
+                {
+                    "method": "screen.verify_text",
+                    "evidence": "The page is visible.",
+                    "observed_at": datetime.now(timezone.utc).isoformat(),
+                },
+            )
