@@ -150,6 +150,7 @@ def test_available_claim_and_result_use_actual_backend_routes(monkeypatch):
         "/agent/tasks/task-1/steps/step-1/result",
     ]
     result_payload = session.calls[2]["json"]
+    assert result_payload["claim_id"] == "claim-1"
     assert result_payload["success"] is True
     assert result_payload["verified"] is True
     assert result_payload["receipt"]["version"] == 1
