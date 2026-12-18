@@ -53,7 +53,12 @@ def get_task(owner_id: str, task_id: str):
     return data
 
 def list_tasks(owner_id: str, limit: int=25):
-    limit=max(1,min(int(limit),50))
+    if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 128:
+        raise ValueError("Valid owner identifier required.")
+    try:
+        limit = max(1, min(int(limit), 50))
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Task list limit must be an integer.") from exc
     with _db() as db:
         rows=db.execute("SELECT task_id FROM browser_tasks WHERE owner_id=? ORDER BY updated_at DESC LIMIT ?",(owner_id,limit)).fetchall()
     return [get_task(owner_id,row["task_id"]) for row in rows]
@@ -68,7 +73,7 @@ def update_task(owner_id: str, task_id: str, *, status: str|None=None, step: dic
         if not isinstance(result, dict):
             raise ValueError("Task result must be an object.")
         try:
-            if len(json.dumps(result, ensure_ascii=False)) > 20000:
+            if len(json.dumps(result, ensure_ascii=False, allow_nan=False)) > 20000:
                 raise ValueError("Task result exceeds the 20 KB storage limit.")
         except (TypeError, ValueError) as exc:
             raise ValueError("Task result must contain JSON-safe values under 20 KB.") from exc
@@ -86,7 +91,7 @@ def update_task(owner_id: str, task_id: str, *, status: str|None=None, step: dic
         if step is not None:
             if not isinstance(step.get("step_id"),str) or not step["step_id"] or len(step["step_id"])>100: raise ValueError("Step requires a stable step_id.")
             try:
-                if len(json.dumps(step, ensure_ascii=False)) > 5000:
+                if len(json.dumps(step, ensure_ascii=False, allow_nan=False)) > 5000:
                     raise ValueError("Task step exceeds the 5 KB storage limit.")
             except (TypeError, ValueError) as exc:
                 raise ValueError("Task step must contain JSON-safe values under 5 KB.") from exc
@@ -106,6 +111,8 @@ def update_task(owner_id: str, task_id: str, *, status: str|None=None, step: dic
 
 def recoverable_tasks(owner_id: str):
     """Return unfinished tasks; mark formerly-running tasks interrupted for safe manual recovery."""
+    if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 128:
+        raise ValueError("Valid owner identifier required.")
     with _db() as db:
         rows=db.execute("SELECT task_id FROM browser_tasks WHERE owner_id=? AND status IN ('queued','running','waiting_approval') ORDER BY updated_at",(owner_id,)).fetchall()
     recovered=[]
