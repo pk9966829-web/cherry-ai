@@ -187,3 +187,45 @@ def test_recovery_does_not_overwrite_a_newer_task_version(monkeypatch, tmp_path)
     saved = store.get_task("owner", task["task_id"])
     assert saved["version"] == newer["version"]
     assert saved["steps"][0]["step_id"] == "fresh"
+
+
+def test_browser_session_disposal_attempts_every_resource_after_failure():
+    calls = []
+    class Resource:
+        def __init__(self, name, fail=False):
+            self.name, self.fail = name, fail
+        def close(self):
+            calls.append(self.name)
+            if self.fail:
+                raise RuntimeError("close failed")
+        def stop(self):
+            calls.append(self.name)
+            if self.fail:
+                raise RuntimeError("stop failed")
+    actions._dispose_session({
+        "context": Resource("context", fail=True),
+        "browser": Resource("browser"),
+        "manager": Resource("manager"),
+    })
+    assert calls == ["context", "browser", "manager"]
+
+
+def test_expired_browser_session_is_removed_even_if_resource_cleanup_fails(monkeypatch):
+    calls = []
+    class Resource:
+        def close(self):
+            calls.append("close")
+            raise RuntimeError("context close failed")
+        def stop(self):
+            calls.append("stop")
+    session = {
+        "created": time.monotonic() - actions.SESSION_TTL - 1,
+        "context": Resource(), "browser": Resource(), "manager": Resource(),
+    }
+    actions._SESSIONS["expired-cleanup-test"] = session
+    try:
+        actions._cleanup()
+        assert "expired-cleanup-test" not in actions._SESSIONS
+        assert calls == ["close", "close", "stop"]
+    finally:
+        actions._SESSIONS.pop("expired-cleanup-test", None)
