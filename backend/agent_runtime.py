@@ -1108,13 +1108,15 @@ class AgentRuntime:
             if task_row["state"] in {"cancelled", "failed", "completed"}:
                 raise AgentRuntimeError("Terminal tasks cannot accept execution results.")
             step = db.execute(
-                "SELECT state, claimed_by, capability, attempt_count, max_attempts, verification_required FROM agent_steps WHERE task_id = ? AND step_id = ?",
+                "SELECT state, claimed_by, claimed_at, capability, attempt_count, max_attempts, verification_required FROM agent_steps WHERE task_id = ? AND step_id = ?",
                 (task_id, step_id),
             ).fetchone()
             if not step:
                 raise AgentRuntimeError("Step not found.")
             if step["state"] != "running" or step["claimed_by"] != device_id:
                 raise AgentRuntimeError("Only the device holding the active execution claim can submit a result.")
+            if _claim_timestamp_is_stale(step["claimed_at"]):
+                raise AgentRuntimeError("The execution claim has expired; reclaim the step before submitting a result.")
             # Executor success and outcome verification are separate facts. Native
             # Windows adapters can confirm that an input/action was accepted without
             # proving the app/system's final state; those successful steps must not
