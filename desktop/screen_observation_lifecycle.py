@@ -163,6 +163,26 @@ class ScreenObservationSessionStore:
             "screenshot_retained": False,
         }
 
+    def latest(self, task_id: str, *, now: datetime | None = None) -> dict[str, Any] | None:
+        """Return the newest unexpired observation session for one active task."""
+        current = self._now(now)
+        self.prune(now=current)
+        matches = [
+            (session_id, entry)
+            for session_id, entry in self._sessions.items()
+            if entry["task_id"] == task_id
+        ]
+        if not matches:
+            return None
+        session_id, entry = max(matches, key=lambda item: item[1]["created_at"])
+        return {
+            "session_id": session_id,
+            "state": "active",
+            "expires_at": entry["expires_at"].isoformat(),
+            "observation": dict(entry["observation"]),
+            "screenshot_retained": False,
+        }
+
     def clear(self, session_id: str) -> bool:
         return self._sessions.pop(session_id, None) is not None
 
