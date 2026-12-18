@@ -184,3 +184,6 @@ The supervisor recovery pass examines both assigned and claimed work. If a work 
 
 ### Lost-claim failure fencing
 If provider generation fails after a lease expires, a parent task becomes terminal, or recovery assigns a newer claim generation, the old worker must not release or overwrite the replacement claim. The worker catches the store's active-claim validation failure and returns a sanitized `lease_lost` outcome with `CLAIM_NO_LONGER_ACTIVE` and no execution authority. It does not retry or write a failure receipt against a claim it no longer owns. The durable supervisor/recovery loop remains responsible for the current work-order state.
+
+### Supervisor lifecycle and multi-process dispatch
+Within one API process, supervisor start/stop transitions are serialized so concurrent startup hooks cannot create duplicate polling threads. Across API processes, the shared SQLite work-order claim remains the authority that prevents two workers from owning the same order. The multi-supervisor regression test synchronizes queue snapshots before racing the actual database claim; it does not block inside provider execution or depend on thread scheduling order.
