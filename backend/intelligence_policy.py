@@ -236,13 +236,14 @@ def _normalize_memory_token(token: str) -> str:
 def _memory_tokens(value: object) -> list[str]:
     if not isinstance(value, str):
         return []
-    return [
-        normalized
-        for token in re.findall(r"[a-z0-9]{3,}", value.casefold())
-        if token not in _MEMORY_STOP_WORDS
-        for normalized in [_normalize_memory_token(token)]
-        if normalized and normalized not in _MEMORY_STOP_WORDS
-    ]
+    tokens: list[str] = []
+    for token in re.findall(r"[a-z0-9]{3,}", value.casefold()):
+        if token in _MEMORY_STOP_WORDS:
+            continue
+        normalized = _normalize_memory_token(token)
+        if normalized and normalized not in _MEMORY_STOP_WORDS:
+            tokens.append(normalized)
+    return tokens
 
 
 def _memory_terms(value: object) -> set[str]:
