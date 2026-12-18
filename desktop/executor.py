@@ -1644,6 +1644,14 @@ class DesktopExecutor:
             if not isinstance(step_id, str) or not step_id:
                 LOGGER.error("Claim response for task %s did not contain a step ID.", task_id)
                 continue
+            receipt_context = step.get("receipt_context")
+            claim_id = receipt_context.get("claim_id") if isinstance(receipt_context, dict) else None
+            if not isinstance(claim_id, str) or not claim_id.strip():
+                LOGGER.error(
+                    "Skipping task %s step %s because the backend did not return an active claim ID.",
+                    task_id, step_id,
+                )
+                continue
 
             # The available-task list is only a snapshot. Another worker or an
             # approval/cancellation transition may change the eligible step
