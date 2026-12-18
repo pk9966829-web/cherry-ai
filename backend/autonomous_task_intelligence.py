@@ -355,3 +355,44 @@ def evaluate_execution_evidence(
         "issues": issues,
         "success_claim_allowed": bool(total) and state == "verified_complete",
     }
+
+def evaluate_mission_outcome(plan: DecomposedPlan, user_goal: str,
+                             step_results: list[Mapping[str, Any]]) -> dict[str, Any]:
+    """Combine plan-quality and receipt evidence without granting execution authority."""
+    step_ids = [getattr(step, "step_id", None) for step in plan.steps]
+    dependencies = {
+        getattr(step, "step_id", ""): getattr(step, "depends_on", ())
+        for step in plan.steps
+        if isinstance(getattr(step, "step_id", None), str)
+    }
+    plan_quality = evaluate_plan_quality(plan, user_goal)
+    evidence = evaluate_execution_evidence(
+        step_results, expected_step_ids=step_ids,
+        expected_dependencies=dependencies,
+    )
+    structural_issues = {
+        "empty_plan", "missing_step_id", "duplicate_step_id", "invalid_dependencies",
+        "invalid_dependency_id", "duplicate_dependencies", "self_dependency",
+        "unknown_or_forward_dependency", "missing_execution_contract",
+    }
+    blocking_plan_issues = [
+        issue for issue in plan_quality["issues"]
+        if issue.get("code") in structural_issues
+    ]
+    success_allowed = evidence["success_claim_allowed"] and not blocking_plan_issues
+    if success_allowed:
+        state = "verified_complete"
+    elif evidence["state"] == "needs_attention" or blocking_plan_issues:
+        state = "needs_attention"
+    elif evidence["state"] == "no_evidence":
+        state = "no_evidence"
+    else:
+        state = "incomplete_or_unverified"
+    return {
+        "state": state,
+        "plan_quality": plan_quality,
+        "execution_evidence": evidence,
+        "blocking_plan_issues": blocking_plan_issues,
+        "success_claim_allowed": bool(success_allowed),
+        "execution_authorized": False,
+    }

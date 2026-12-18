@@ -18,7 +18,10 @@ from typing import Any
 
 from openai import OpenAI
 from task_decomposition import DecompositionValidationError, decompose_goal_plan
-from intelligence_policy import order_provider_candidates, select_relevant_memories
+from intelligence_policy import (
+    assemble_context_bundle, order_provider_candidates, sanitize_research_context,
+    task_resource_budget, classify_task,
+)
 
 BACKEND_DIR = Path(__file__).resolve().parent
 MEMORY_DB = Path(os.getenv("VOSI_COMPANION_DB_PATH", str(BACKEND_DIR / "vosi_companion.sqlite3")))
@@ -696,7 +699,8 @@ def answer_companion(
     initialize_companion_memory()
     memory_enabled = bool(user_id and get_memory_settings(user_id).get("enabled"))
     memory_records = get_companion_memories(user_id=user_id) if memory_enabled else []
-    memories = select_relevant_memories(memory_records, message)
+    profile = classify_task(message)
+    resource_budget = task_resource_budget(profile)
     providers = order_provider_candidates(_provider_candidates(), message)
     if not providers:
         return {
@@ -710,7 +714,18 @@ def answer_companion(
         }
 
     research_context = _collect_companion_research(message)
-    context = (recent_interactions or [])[-8:]
+    context_bundle = assemble_context_bundle(
+        message, memories=memory_records, interactions=recent_interactions,
+        research_context=research_context, max_chars=resource_budget["context_chars"],
+        memory_limit=resource_budget["max_memory_items"], interaction_limit=8,
+    )
+    memories = [{"content": item["content"]} for item in context_bundle["entries"]
+                if item["kind"] == "memory"]
+    context = [
+        {"role": item["kind"].removeprefix("conversation_"), "content": item["content"]}
+        for item in context_bundle["entries"] if item["kind"].startswith("conversation_")
+    ]
+    research_context = sanitize_research_context(research_context)
     system_prompt = f"""You are CHERRY AI, a warm, capable, globally useful digital companion.
 Be natural, direct, thoughtful and concise. Show the warmth of a dependable AI friend while remaining honest that you are an AI, not a human. Remember the user's stated preferences when relevant, ask considerate follow-up questions when they help, celebrate progress without exaggeration, and offer calm practical support. Do not encourage emotional dependence, exclusivity, or replacing human relationships. Understand intent before proposing actions.
 Never claim an action happened unless a connected executor returned a verified execution receipt.
@@ -757,6 +772,8 @@ Do not put markdown fences around JSON."""
         "current_workflow_state": task_state or {},
         "user_message": message,
         "web_research_context": research_context,
+        "context_budget": {"chars_used": context_bundle["chars_used"],
+                           "char_budget": context_bundle["char_budget"]},
     }
     failures = []
     for provider in providers:

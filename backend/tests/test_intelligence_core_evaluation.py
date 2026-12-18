@@ -304,3 +304,43 @@ def test_retry_guidance_rejects_fractional_or_string_attempt_budgets():
     textual = recovery_guidance("running", "network_timeout", max_attempts="4")
     assert fractional["retry"] is False
     assert textual["retry"] is False
+
+def test_mission_outcome_requires_plan_structure_and_verified_receipts():
+    from autonomous_task_intelligence import evaluate_mission_outcome
+    plan = _plan(
+        SimpleNamespace(step_id="a", title="Research topic",
+                        expected_outcome="A sourced research summary exists",
+                        capability="browser.research_public_web",
+                        target_platform="browser", depends_on=()),
+        SimpleNamespace(step_id="b", title="Verify research",
+                        expected_outcome="A verified research summary exists",
+                        capability="browser.research_public_web",
+                        target_platform="browser", depends_on=("a",)),
+    )
+    result = evaluate_mission_outcome(plan, "Research topic and verify summary", [
+        {"step_id": "a", "status": "completed", "verified": True},
+        {"step_id": "b", "status": "completed", "verified": True},
+    ])
+    assert result["state"] == "verified_complete"
+    assert result["success_claim_allowed"] is True
+    assert result["execution_authorized"] is False
+
+
+def test_mission_outcome_blocks_claim_when_dependency_receipt_is_unverified():
+    from autonomous_task_intelligence import evaluate_mission_outcome
+    plan = _plan(
+        SimpleNamespace(step_id="a", title="Research topic",
+                        expected_outcome="A sourced research summary exists",
+                        capability="browser.research_public_web",
+                        target_platform="browser", depends_on=()),
+        SimpleNamespace(step_id="b", title="Verify research",
+                        expected_outcome="A verified research summary exists",
+                        capability="browser.research_public_web",
+                        target_platform="browser", depends_on=("a",)),
+    )
+    result = evaluate_mission_outcome(plan, "Research topic and verify summary", [
+        {"step_id": "a", "status": "completed", "verified": False},
+        {"step_id": "b", "status": "completed", "verified": True},
+    ])
+    assert result["success_claim_allowed"] is False
+    assert result["execution_evidence"]["verified_steps"] == 0

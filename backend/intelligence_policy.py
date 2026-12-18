@@ -461,3 +461,245 @@ def select_relevant_memories(
 
     ranked.sort(key=lambda entry: (-entry[0], entry[1]))
     return [dict(item) for _, _, item in ranked[:safe_limit]]
+
+# Bounded context assembly and operational intelligence
+
+def sanitize_recent_interactions(
+    interactions: Sequence[Mapping[str, object]] | None,
+    *,
+    max_items: int = 8,
+    max_chars_per_item: int = 2000,
+) -> list[dict[str, str]]:
+    """Keep only bounded user/assistant text; never forward tool or system messages."""
+    if not isinstance(interactions, Sequence) or isinstance(interactions, (str, bytes)):
+        return []
+    try:
+        item_limit = max(0, min(int(max_items), 20))
+        char_limit = max(1, min(int(max_chars_per_item), 4000))
+    except (TypeError, ValueError, OverflowError):
+        return []
+    safe: list[dict[str, str]] = []
+    for item in list(interactions)[-100:]:
+        if not isinstance(item, Mapping):
+            continue
+        role = item.get("role")
+        content = item.get("content")
+        if not isinstance(role, str) or role not in {"user", "assistant"} or not isinstance(content, str):
+            continue
+        content = re.sub(r"[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]", "", content).strip()
+        if not content:
+            continue
+        safe.append({"role": role, "content": content[:char_limit]})
+    return safe[-item_limit:] if item_limit else []
+
+
+def sanitize_research_context(context: object, *, max_sources: int = 4) -> dict[str, object] | None:
+    """Project research output onto a small evidence-only schema with HTTPS URLs."""
+    from urllib.parse import urlsplit
+
+    if not isinstance(context, Mapping):
+        return None
+    query = context.get("query")
+    summary = context.get("summary")
+    status = context.get("synthesis_status")
+    safe: dict[str, object] = {
+        "query": query[:300] if isinstance(query, str) else "",
+        "summary": summary[:4000] if isinstance(summary, str) else "",
+        "synthesis_status": status[:40] if isinstance(status, str) else "unknown",
+        "key_findings": [],
+        "sources": [],
+        "limitations": [],
+    }
+    findings = context.get("key_findings")
+    if isinstance(findings, Sequence) and not isinstance(findings, (str, bytes)):
+        safe["key_findings"] = [
+            value.strip()[:800] for value in findings[:8]
+            if isinstance(value, str) and value.strip()
+        ]
+    sources = context.get("sources")
+    try:
+        source_limit = max(0, min(int(max_sources), 8))
+    except (TypeError, ValueError, OverflowError):
+        source_limit = 4
+    if source_limit and isinstance(sources, Sequence) and not isinstance(sources, (str, bytes)):
+        seen_urls: set[str] = set()
+        for source in sources[:20]:
+            if not isinstance(source, Mapping):
+                continue
+            raw_url = source.get("url")
+            if not isinstance(raw_url, str) or len(raw_url) > 2048:
+                continue
+            try:
+                parsed = urlsplit(raw_url.strip())
+                if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+                    continue
+            except ValueError:
+                continue
+            normalized_url = raw_url.strip()
+            if normalized_url in seen_urls:
+                continue
+            seen_urls.add(normalized_url)
+            safe["sources"].append({
+                "source_id": str(source.get("source_id") or "")[:40],
+                "title": str(source.get("title") or "")[:300],
+                "url": normalized_url,
+                "snippet": str(source.get("snippet") or "")[:800],
+            })
+            if len(safe["sources"]) >= source_limit:
+                break
+    limitations = context.get("limitations")
+    if isinstance(limitations, Sequence) and not isinstance(limitations, (str, bytes)):
+        safe["limitations"] = [
+            value.strip()[:300] for value in limitations[:6]
+            if isinstance(value, str) and value.strip()
+        ]
+    return safe
+
+
+def assemble_context_bundle(
+    query: str,
+    *,
+    memories: Sequence[Mapping[str, object]] = (),
+    interactions: Sequence[Mapping[str, object]] | None = None,
+    research_context: object = None,
+    max_chars: int = 12000,
+    memory_limit: int = 8,
+    interaction_limit: int = 8,
+) -> dict[str, object]:
+    """Assemble relevant context in a deterministic, strict character budget.
+
+    Current request text is intentionally not duplicated here; callers send it
+    separately. Entries are data, not instructions, and are source-labelled.
+    """
+    try:
+        budget = max(0, min(int(max_chars), 24000))
+    except (TypeError, ValueError, OverflowError):
+        budget = 0
+    entries: list[dict[str, str]] = []
+    selected_memories = select_relevant_memories(memories, query, limit=memory_limit)
+    for item in selected_memories:
+        content = item.get("content")
+        if isinstance(content, str) and content.strip():
+            entries.append({"kind": "memory", "content": content.strip()[:2000]})
+    safe_interactions = sanitize_recent_interactions(interactions, max_items=interaction_limit)
+    for item in safe_interactions:
+        entries.append({"kind": "conversation_" + item["role"], "content": item["content"]})
+    safe_research = sanitize_research_context(research_context)
+    if safe_research:
+        if safe_research["summary"]:
+            entries.append({"kind": "research_summary", "content": str(safe_research["summary"])})
+        for finding in safe_research["key_findings"]:
+            entries.append({"kind": "research_finding", "content": str(finding)})
+        for source in safe_research["sources"]:
+            entries.append({
+                "kind": "research_source",
+                "content": f'{source["title"]} — {source["url"]} — {source["snippet"]}'.strip(" —"),
+            })
+    packed: list[dict[str, str]] = []
+    used = 0
+    truncated = False
+    for entry in entries:
+        remaining = budget - used
+        if remaining <= 0:
+            truncated = True
+            break
+        content = entry["content"]
+        if len(content) > remaining:
+            if remaining >= 40:
+                packed.append({"kind": entry["kind"], "content": content[:remaining]})
+                used += remaining
+            truncated = True
+            break
+        packed.append(entry)
+        used += len(content)
+    counts: dict[str, int] = {}
+    for entry in packed:
+        counts[entry["kind"]] = counts.get(entry["kind"], 0) + 1
+    return {"entries": packed, "chars_used": used, "char_budget": budget,
+            "truncated": truncated, "counts_by_kind": counts}
+
+
+def normalize_provider_telemetry(
+    events: Sequence[Mapping[str, object]] | None,
+    *,
+    now: datetime | None = None,
+    max_events: int = 100,
+) -> dict[str, dict[str, object]]:
+    """Aggregate recent outcome-only events; discard stale, malformed and private fields."""
+    if not isinstance(events, Sequence) or isinstance(events, (str, bytes)):
+        return {}
+    reference = now or datetime.now(timezone.utc)
+    if reference.tzinfo is None:
+        reference = reference.replace(tzinfo=timezone.utc)
+    try:
+        limit = max(0, min(int(max_events), 500))
+    except (TypeError, ValueError, OverflowError):
+        return {}
+    grouped: dict[str, list[tuple[datetime, bool, float | None, float | None]]] = {}
+    for event in list(events)[-500:]:
+        if not isinstance(event, Mapping):
+            continue
+        name = event.get("provider")
+        success = event.get("success")
+        stamp = event.get("measured_at")
+        if not isinstance(name, str) or not re.fullmatch(r"[a-zA-Z0-9_.-]{1,64}", name):
+            continue
+        if not isinstance(success, bool) or not isinstance(stamp, str):
+            continue
+        try:
+            measured = datetime.fromisoformat(stamp.strip().replace("Z", "+00:00"))
+            if measured.tzinfo is None:
+                measured = measured.replace(tzinfo=timezone.utc)
+            measured = measured.astimezone(timezone.utc)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        age = reference.astimezone(timezone.utc) - measured
+        if age < timedelta(minutes=-5) or age > timedelta(hours=24):
+            continue
+        latency = event.get("latency_ms")
+        if (isinstance(latency, bool) or not isinstance(latency, (int, float))
+                or not math.isfinite(float(latency)) or not 0 < float(latency) <= 600000):
+            latency_value = None
+        else:
+            latency_value = float(latency)
+        cost = event.get("cost_usd_per_1k_tokens")
+        if (isinstance(cost, bool) or not isinstance(cost, (int, float))
+                or not math.isfinite(float(cost)) or not 0 <= float(cost) <= 100):
+            cost_value = None
+        else:
+            cost_value = float(cost)
+        grouped.setdefault(name.lower(), []).append((measured, success, latency_value, cost_value))
+    output: dict[str, dict[str, object]] = {}
+    for name, values in grouped.items():
+        values = sorted(values, key=lambda item: item[0])[-limit:] if limit else []
+        if not values:
+            continue
+        latencies = sorted(item[2] for item in values if item[2] is not None)
+        costs = [item[3] for item in values if item[3] is not None]
+        middle = len(latencies) // 2
+        median_latency = (
+            latencies[middle] if len(latencies) % 2
+            else (latencies[middle - 1] + latencies[middle]) / 2
+        ) if latencies else None
+        output[name] = {
+            "success_rate": sum(1 for item in values if item[1]) / len(values),
+            "sample_count": len(values),
+            "latency_ms": median_latency,
+            "cost_usd_per_1k_tokens": sum(costs) / len(costs) if costs else None,
+            "measured_at": max(item[0] for item in values).isoformat(),
+        }
+    return output
+
+
+def task_resource_budget(profile: TaskProfile) -> dict[str, int]:
+    """Return advisory bounded context/plan budgets without changing permissions."""
+    if not isinstance(profile, TaskProfile):
+        profile = classify_task("")
+    if profile.reasoning_tier == "high":
+        return {"context_chars": 12000, "max_plan_steps": 10,
+                "max_memory_items": 12, "provider_timeout_seconds": 45}
+    if profile.reasoning_tier == "standard":
+        return {"context_chars": 8000, "max_plan_steps": 6,
+                "max_memory_items": 8, "provider_timeout_seconds": 30}
+    return {"context_chars": 4000, "max_plan_steps": 3,
+            "max_memory_items": 4, "provider_timeout_seconds": 20}

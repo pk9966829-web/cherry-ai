@@ -189,3 +189,27 @@ recursion-depth failures for long missions. Retry advice requires integer
 attempt budgets and finite, non-negative numeric delay bounds; fractional or
 string budgets fail closed. These safeguards do not grant execution authority.
 
+
+## Context assembly and operational feedback
+
+The context policy exposes bounded helpers for the companion integration:
+
+- Recent conversation excerpts are restricted to user/assistant text, with item
+  and character limits. System, developer and tool-role entries are not forwarded.
+- Research context is projected onto an evidence-only schema. Only unique HTTPS
+  sources without embedded credentials are retained; arbitrary extra fields are
+  discarded. Source content remains untrusted evidence, not instructions.
+- `assemble_context_bundle` ranks relevant memories, adds bounded conversation
+  and research evidence, labels each entry by origin, and enforces a hard
+  character budget. The current user message remains a separate input.
+- `normalize_provider_telemetry` derives fresh, bounded provider success,
+  median-latency and cost measurements from outcome-only events. It drops stale,
+  future-dated, malformed and prompt-bearing fields. It does not persist events.
+- `task_resource_budget` provides advisory context, plan-step, memory and timeout
+  budgets based on the request reasoning tier. These values never authorize tools.
+
+`evaluate_mission_outcome` combines plan structure and exact execution receipts.
+It allows a mission success claim only when every planned step has one verified
+completed receipt and the plan has no structural integrity issues. The result
+always states `execution_authorized: false`; runtime permissions and approvals
+remain mandatory.
