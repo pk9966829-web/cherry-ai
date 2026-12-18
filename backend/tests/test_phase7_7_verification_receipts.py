@@ -73,7 +73,7 @@ def test_required_verification_needs_expected_outcome_and_boolean_flag(tmp_path)
     runtime = AgentRuntime(tmp_path / "invalid_contract.db")
     invalid = dict(_steps()[0])
     invalid["expected_outcome"] = None
-    with pytest.raises(AgentRuntimeError, match="expected_outcome"):
+    with pytest.raises(AgentRuntimeError, match="supported outcome"):
         runtime.create_task("Invalid verification contract", [invalid])
     invalid = dict(_steps()[0])
     invalid["verification_required"] = "yes"
