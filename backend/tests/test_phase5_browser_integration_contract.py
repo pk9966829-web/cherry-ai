@@ -7,9 +7,11 @@ from companion_brain import IMPLEMENTED_EXECUTORS
 
 
 def test_only_read_only_public_research_is_registered_as_a_browser_executor():
-    assert IMPLEMENTED_EXECUTORS["browser"] == {"browser.search_products"}
+    assert IMPLEMENTED_EXECUTORS["browser"] == {"browser.search_products", "browser.research_public_web"}
     assert "browser.search_products" in CAPABILITIES
+    assert "browser.research_public_web" in CAPABILITIES
     assert "browser.search_products" in SENSITIVE_RECEIPT_CAPABILITIES
+    assert "browser.research_public_web" in SENSITIVE_RECEIPT_CAPABILITIES
 
 
 def test_browser_interaction_and_purchase_capabilities_are_not_dispatchable(tmp_path):
@@ -44,3 +46,9 @@ def test_cloud_browser_search_is_read_only_and_public():
     assert metadata["risk"] == "low"
     assert metadata["requires_approval"] is False
     assert metadata["reversible"] is True
+
+    research = CAPABILITIES["browser.research_public_web"]
+    assert research["platforms"] == ["browser"]
+    assert research["risk"] == "low"
+    assert research["requires_approval"] is False
+    assert research["reversible"] is True

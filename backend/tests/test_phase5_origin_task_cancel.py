@@ -66,6 +66,63 @@ def test_origin_cancel_rejects_same_account_non_origin_device_and_other_account(
     assert agent_api.runtime.get_task(task["task_id"])["state"] == "awaiting_approval"
 
 
+def test_paired_device_can_stop_and_check_only_its_account_task(tmp_path, monkeypatch):
+    agent_api.runtime = AgentRuntime(tmp_path / "device-stop.db")
+    task = _task(agent_api.runtime, owner="account-a", origin="phone-a")
+    monkeypatch.setattr(agent_api, "_authorize_device", lambda _authorization: {
+        "device_id": "desktop-a", "user_id": "account-a", "platform": "desktop", "capabilities": []
+    })
+    headers = {"Authorization": "Bearer desktop-a"}
+    state = _client().get(f"/agent/tasks/{task['task_id']}/execution-state", headers=headers)
+    assert state.status_code == 200
+    assert state.json()["stop_requested"] is False
+
+    cancelled = _client().post(f"/agent/tasks/{task['task_id']}/cancel/device", headers=headers)
+    assert cancelled.status_code == 200
+    assert cancelled.json()["task"]["state"] == "cancelled"
+    state = _client().get(f"/agent/tasks/{task['task_id']}/execution-state", headers=headers)
+    assert state.status_code == 200
+    assert state.json()["stop_requested"] is True
+
+
+def test_paired_device_stop_cannot_cross_account_boundary(tmp_path, monkeypatch):
+    agent_api.runtime = AgentRuntime(tmp_path / "device-stop-isolation.db")
+    task = _task(agent_api.runtime, owner="account-a", origin="phone-a")
+    monkeypatch.setattr(agent_api, "_authorize_device", lambda _authorization: {
+        "device_id": "desktop-b", "user_id": "account-b", "platform": "desktop", "capabilities": []
+    })
+    headers = {"Authorization": "Bearer desktop-b"}
+    assert _client().post(f"/agent/tasks/{task['task_id']}/cancel/device", headers=headers).status_code == 404
+    assert _client().get(f"/agent/tasks/{task['task_id']}/execution-state", headers=headers).status_code == 404
+    assert agent_api.runtime.get_task(task["task_id"])["state"] == "awaiting_approval"
+
+
+def test_voice_stop_cancels_only_latest_live_task_from_the_paired_origin(tmp_path, monkeypatch):
+    agent_api.runtime = AgentRuntime(tmp_path / "voice-stop.db")
+    own = _task(agent_api.runtime, owner="account-a", origin="desktop-a")
+    other_origin = _task(agent_api.runtime, owner="account-a", origin="phone-a")
+    monkeypatch.setattr(agent_api, "_authorize_device", lambda _authorization: {
+        "device_id": "desktop-a", "user_id": "account-a", "platform": "desktop", "capabilities": []
+    })
+
+    response = _client().post("/agent/tasks/cancel-active", headers={"Authorization": "Bearer desktop-a"})
+    assert response.status_code == 200
+    assert response.json()["stopped"] is True
+    assert response.json()["task"]["task_id"] == own["task_id"]
+    assert agent_api.runtime.get_task(own["task_id"])["state"] == "cancelled"
+    assert agent_api.runtime.get_task(other_origin["task_id"])["state"] == "awaiting_approval"
+
+
+def test_voice_stop_without_live_task_is_idempotent(tmp_path, monkeypatch):
+    agent_api.runtime = AgentRuntime(tmp_path / "voice-stop-empty.db")
+    monkeypatch.setattr(agent_api, "_authorize_device", lambda _authorization: {
+        "device_id": "desktop-a", "user_id": "account-a", "platform": "desktop", "capabilities": []
+    })
+    response = _client().post("/agent/tasks/cancel-active", headers={"Authorization": "Bearer desktop-a"})
+    assert response.status_code == 200
+    assert response.json() == {"success": True, "task": None, "stopped": False}
+
+
 def test_origin_task_updates_expose_origin_device_id_for_client_side_scope(tmp_path, monkeypatch):
     agent_api.runtime = AgentRuntime(tmp_path / "origin-task-feed.db")
     phone_task = _task(agent_api.runtime, owner="account-a", origin="phone-a")

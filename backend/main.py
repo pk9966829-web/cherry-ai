@@ -538,7 +538,7 @@ def latest_gmail_messages(count: int = 5, q: str = ""):
 
 from pipeline import ScreenPipeline
 from companion_brain import (
-    answer_companion, get_companion_memories, delete_companion_memory,
+    answer_companion, get_companion_memories, delete_companion_memory, _safe_task_plan,
 )
 from brain import analyze_screen_question, draft_letter, interpret_gmail_search
 from database import save_interaction, get_recent_interactions, get_recent_tasks, get_recent_observations, save_task_state
@@ -961,8 +961,17 @@ def ask_screen_ai(
     )
     prior_interactions = get_recent_interactions(limit=8, user_id=user_id)
 
-    # Keep the existing visual-screen analysis path intact. Text-only chat now
-    # uses the unified companion brain, so the existing frontend needs no changes.
+    paired_devices = agent_devices.list_devices(user_id=user_id)
+    online_desktops = [
+        device for device in paired_devices
+        if device.get("platform") == "desktop"
+        and device.get("status") not in {"revoked", "offline"}
+    ]
+    origin_device_id = online_desktops[0].get("device_id") if len(online_desktops) == 1 else None
+
+    # Screen-aware direct click requests can now enter the existing account-bound
+    # task ledger. The visual model only proposes a control label; the registered
+    # desktop executor re-identifies it live and still requires both approvals.
     if req.include_screen:
         result = analyze_screen_question(
             message,
@@ -973,9 +982,40 @@ def ask_screen_ai(
             interactions=prior_interactions,
             screen_changes=active_pipeline.get_recent_screen_changes(limit=10),
         )
+        proposed = result.get("screen_action")
+        direct_click = bool(re.search(
+            r"^\s*(?:please\s+)?(?:click|tap)\b|\b(?:can|could|would)\s+you\s+(?:please\s+)?(?:click|tap)\b|\bi want you to\s+(?:click|tap)\b",
+            message, re.I,
+        ))
+        allowed_control_types = {"Button", "Hyperlink", "MenuItem", "TabItem", "CheckBox", "RadioButton"}
+        if direct_click and origin_device_id and isinstance(proposed, dict) and proposed.get("capability") == "device.ui.click_named_element":
+            arguments = proposed.get("arguments")
+            if (isinstance(arguments, dict)
+                    and set(arguments) in ({"name"}, {"name", "control_type"})
+                    and isinstance(arguments.get("name"), str)
+                    and 1 <= len(arguments["name"].strip()) <= 160
+                    and (arguments.get("control_type") is None or arguments.get("control_type") in allowed_control_types)):
+                click_task = _safe_task_plan({
+                    "goal": message[:1200],
+                    "steps": [{
+                        "step_id": "screen-click-1",
+                        "capability": "device.ui.click_named_element",
+                        "target_platform": "desktop",
+                        "title": "Click the visible “" + arguments["name"].strip()[:100] + "” control",
+                        "arguments": arguments,
+                        "depends_on": [],
+                        "expected_outcome": "The uniquely matching visible control receives the requested click",
+                        "checkpoint_after": False,
+                        "verification_required": False,
+                    }],
+                }, message, agent_runtime, paired_devices, origin_device_id, user_id)
+                if click_task:
+                    result["task_plan"] = click_task
+                    result["action"] = "planned"
+                    result["understanding"] = (result.get("understanding", "")
+                        + "\n\nI queued that screen action. It will run only after the paired-device approval and Windows confirmation; I have not clicked it yet.")
         result["companion_brain"] = False
     else:
-        paired_devices = agent_devices.list_devices(user_id=user_id)
         # The existing desktop UI contract has no device-id field. When exactly one
         # online desktop is paired, safely attribute tasks to that local executor so
         # its task updates and approval prompts return to the originating machine.
@@ -984,7 +1024,6 @@ def ask_screen_ai(
             if device.get("platform") == "desktop"
             and device.get("status") not in {"revoked", "offline"}
         ]
-        origin_device_id = online_desktops[0].get("device_id") if len(online_desktops) == 1 else None
         result = answer_companion(
             message,
             recent_interactions=prior_interactions,

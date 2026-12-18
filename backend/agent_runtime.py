@@ -96,6 +96,14 @@ CAPABILITIES: dict[str, dict[str, Any]] = {
         "reversible": True,
         "description": "Search public product listings on a supported site.",
     },
+    "browser.research_public_web": {
+        "platforms": ["browser"],
+        "risk": "low",
+        "requires_permission": True,
+        "requires_approval": False,
+        "reversible": True,
+        "description": "Search public web sources and collect bounded research evidence without interacting with websites.",
+    },
     "phone.contacts.read": {
         "platforms": ["android"],
         "risk": "medium",
@@ -256,13 +264,13 @@ def _now() -> str:
 CLAIM_LEASE_SECONDS = 300
 
 # Only idempotent, low-risk operations may opt into one bounded retry.
-RETRYABLE_CAPABILITIES = {"device.volume.set", "browser.search_products"}
+RETRYABLE_CAPABILITIES = {"device.volume.set", "browser.search_products", "browser.research_public_web"}
 RETRYABLE_ERROR_CODES = {"network_timeout", "device_busy", "executor_unavailable", "rate_limited"}
 RETRY_BACKOFF_SECONDS = (2, 10)
-SENSITIVE_RECEIPT_CAPABILITIES = {"screen.observe", "screen.capture_ocr", "screen.inspect_elements", "screen.inspect_context", "screen.verify_text", "screen.verify_control", "screen.verify_change", "device.ui.click_element", "device.ui.click_named_element", "device.files.list", "device.files.preview", "device.keyboard.type_text", "browser.search_products"}
+SENSITIVE_RECEIPT_CAPABILITIES = {"screen.observe", "screen.capture_ocr", "screen.inspect_elements", "screen.inspect_context", "screen.verify_text", "screen.verify_control", "screen.verify_change", "device.ui.click_element", "device.ui.click_named_element", "device.files.list", "device.files.preview", "device.keyboard.type_text", "browser.search_products", "browser.research_public_web"}
 SENSITIVE_RECEIPT_TTL = timedelta(hours=1)
 APPROVAL_TASK_TTL = timedelta(minutes=15)
-SENSITIVE_ARGUMENT_CAPABILITIES = {"device.files.create_text", "device.keyboard.type_text", "screen.verify_text", "screen.verify_control", "browser.search_products"}
+SENSITIVE_ARGUMENT_CAPABILITIES = {"device.files.create_text", "device.keyboard.type_text", "screen.verify_text", "screen.verify_control", "browser.search_products", "browser.research_public_web"}
 
 
 def _claim_timestamp_is_stale(claimed_at: str | None) -> bool:

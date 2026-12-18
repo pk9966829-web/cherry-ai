@@ -248,7 +248,7 @@ def request_agent_task(
         metadata = runtime.list_capabilities()
         details = next((item for item in metadata if item["name"] == capability), None)
         supported_targets = {
-            "browser": {"browser.search_products"},
+            "browser": {"browser.search_products", "browser.research_public_web"},
             "desktop": {
                 "device.alarm.create", "device.volume.action", "device.timer.create", "device.app.launch", "device.app.wait_foreground", "device.explorer.open_known_folder", "device.browser.open_url",
                 "device.bluetooth.settings.open", "device.wifi.settings.open",
@@ -258,9 +258,21 @@ def request_agent_task(
         }
         if capability not in supported_targets.get(target_platform, set()):
             raise HTTPException(status_code=403, detail="This phone command is not supported by an installed executor on that target device.")
-        if capability == "browser.search_products" and os.getenv("VOSI_MULTI_TENANT", "").strip().lower() not in {"1", "true", "yes"}:
+        if capability in {"browser.search_products", "browser.research_public_web"} and os.getenv("VOSI_MULTI_TENANT", "").strip().lower() not in {"1", "true", "yes"}:
             raise HTTPException(status_code=503, detail="Browser research tasks require multi-tenant account-scoped cloud-worker authentication.")
         arguments = step.get("arguments") if isinstance(step, dict) else None
+        if capability == "browser.research_public_web":
+            query = arguments.get("query") if isinstance(arguments, dict) else None
+            max_sources = arguments.get("max_sources", 4) if isinstance(arguments, dict) else None
+            if (not isinstance(arguments, dict)
+                    or set(arguments) - {"query", "max_sources"}
+                    or not isinstance(query, str) or not 1 <= len(query.strip()) <= 300
+                    or type(max_sources) is not int or not 1 <= max_sources <= 4):
+                raise HTTPException(status_code=422, detail="Public research requires a 1–300 character query and an optional source limit from 1 to 4.")
+        elif capability == "browser.search_products":
+            query = arguments.get("query") if isinstance(arguments, dict) else None
+            if not isinstance(arguments, dict) or set(arguments) != {"query"} or not isinstance(query, str) or not 1 <= len(query.strip()) <= 200:
+                raise HTTPException(status_code=422, detail="Product search requires exactly one query from 1 to 200 characters.")
         if target_platform == "desktop" and capability == "device.explorer.open_known_folder":
             if not isinstance(arguments, dict) or arguments.get("folder") not in {"desktop", "documents", "downloads", "pictures", "music", "videos"}:
                 raise HTTPException(status_code=422, detail="Explorer folder must be one of the fixed Windows user folders.")
@@ -705,6 +717,50 @@ def cancel_origin_agent_task(task_id: str, authorization: str | None = Header(de
         raise HTTPException(status_code=403, detail="Only the originating paired device may cancel this task.")
     cancelled = _runtime_call(runtime.cancel_task, task_id)
     return {"success": True, "task": cancelled}
+
+
+@router.get("/tasks/{task_id}/execution-state")
+def get_device_execution_state(task_id: str, authorization: str | None = Header(default=None)):
+    """Expose only task liveness to its paired devices so local actions can stop promptly."""
+    device = _authorize_device(authorization)
+    task = _runtime_call(runtime.get_task, task_id)
+    if task.get("owner_user_id") != device.get("user_id") or (
+        not device.get("user_id") and task.get("origin_device_id") != device.get("device_id")
+    ):
+        raise HTTPException(status_code=404, detail="Task not found for this account or device.")
+    return {
+        "success": True,
+        "task_id": task_id,
+        "state": task.get("state"),
+        "stop_requested": task.get("state") in {"cancelled", "paused", "failed", "completed"},
+    }
+
+
+@router.post("/tasks/{task_id}/cancel/device")
+def cancel_account_agent_task(task_id: str, authorization: str | None = Header(default=None)):
+    """Let a paired device stop any task belonging to the same authenticated account."""
+    device = _authorize_device(authorization)
+    task = _runtime_call(runtime.get_task, task_id)
+    if task.get("owner_user_id") != device.get("user_id") or (
+        not device.get("user_id") and task.get("origin_device_id") != device.get("device_id")
+    ):
+        raise HTTPException(status_code=404, detail="Task not found for this account or device.")
+    return {"success": True, "task": _runtime_call(runtime.cancel_task, task_id)}
+
+
+@router.post("/tasks/cancel-active")
+def cancel_active_origin_task(authorization: str | None = Header(default=None)):
+    """Cancel the latest live task started by this paired device (voice stop command)."""
+    device = _authorize_device(authorization)
+    tasks = runtime.list_tasks(100, user_id=device.get("user_id") or "")
+    live = next((task for task in tasks if (
+        task.get("origin_device_id") == device.get("device_id")
+        and task.get("state") not in {"completed", "failed", "cancelled"}
+    )), None)
+    if live is None:
+        return {"success": True, "task": None, "stopped": False}
+    cancelled = _runtime_call(runtime.cancel_task, live["task_id"])
+    return {"success": True, "task": cancelled, "stopped": True}
 
 
 @router.post("/devices/pairing/local")

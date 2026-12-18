@@ -781,6 +781,7 @@
                             <input id="desktop-pairing-code" type="password" autocomplete="off" spellcheck="false" placeholder="Paste pairing code" class="w-full rounded-lg border border-white/15 bg-black/40 px-3 py-3 text-sm text-white outline-none focus:border-cyan-400">
                             <button id="desktop-pair-button" type="button" class="tab-action">Pair this PC</button>
                             <p id="desktop-device-status" class="mt-3 text-xs text-slate-400" role="status">Not paired. Create a desktop pairing code in the backend first.</p>
+                            <button id="desktop-stop-task-button" type="button" class="mt-3 rounded-lg border border-rose-400/30 bg-rose-500/10 px-4 py-2 text-xs font-semibold text-rose-200 hover:bg-rose-500/20" disabled>Stop current task</button>
                             <button id="desktop-disconnect-button" type="button" class="mt-3 rounded-lg border border-white/15 px-4 py-2 text-xs text-slate-300 hover:bg-white/5">Disconnect this PC</button>
                         </section>
                     </div>
@@ -2156,6 +2157,34 @@
                 const language = document.getElementById('setting-language')?.value || 'same';
                 return language === 'Hindi' ? 'hi-IN' : language === 'Kannada' ? 'kn-IN' : language === 'English' ? 'en-US' : (navigator.language || 'en-US');
             }
+            function handleVoiceInterruption(transcript) {
+                const command = String(transcript || '').trim().toLowerCase()
+                    .replace(/^(?:hey\s+)?(?:cherry\s+ai|vosi)[,\s]+/i, '')
+                    .replace(/[.!?]+$/g, '');
+                if (/^(?:please\s+)?(?:stop speaking|be quiet|silence)$/.test(command)) {
+                    window.speechSynthesis?.cancel();
+                    setVoiceStatus('Speech stopped.');
+                    return true;
+                }
+                if (!/^(?:please\s+)?(?:stop|cancel|stop task|cancel task|abort|pause)$/.test(command)) return false;
+                window.speechSynthesis?.cancel();
+                void (async () => { try {
+                    const bridge = window.__TAURI__?.core?.invoke;
+                    if (!bridge) throw new Error('Open CHERRY AI on this paired PC to stop device actions.');
+                    const raw = await bridge('load_agent_device_credential');
+                    if (!raw) throw new Error('This PC is not paired.');
+                    const credential = JSON.parse(String(raw));
+                    const response = await fetch(API_BASE + '/agent/tasks/cancel-active', {
+                        method: 'POST', headers: { 'Authorization': 'Bearer ' + credential.device_token }, cache: 'no-store'
+                    });
+                    const result = await response.json().catch(() => ({}));
+                    if (!response.ok) throw new Error(String(result.detail || 'Could not stop the active task.'));
+                    setVoiceStatus(result.stopped ? 'Stop requested. Remaining task steps will not run.' : 'No active task from this device.');
+                } catch (error) {
+                    setVoiceStatus('Could not stop the task: ' + String(error?.message || error));
+                } })();
+                return true;
+            }
             function stopVoiceRecognition() {
                 const current = voiceRecognition;
                 voiceRecognition = null;
@@ -2194,6 +2223,7 @@
                             try { recognition.stop(); } catch (_) {}
                             return;
                         }
+                        if (handleVoiceInterruption(transcript)) { lastInputWasVoice = false; return; }
                         lastInputWasVoice = true;
                         if (userInput) userInput.value = transcript;
                         isListening = false;
@@ -2224,6 +2254,7 @@
                     } else if (Date.now() < wakePendingUntil) command = transcript;
                     else return;
                     wakePendingUntil = 0;
+                    if (handleVoiceInterruption(command)) { lastInputWasVoice = false; return; }
                     lastInputWasVoice = true;
                     if (userInput) userInput.value = command;
                     document.getElementById('ai-prompt-form')?.requestSubmit();
@@ -2515,6 +2546,10 @@
                 if (responseBox) responseBox.classList.add('hidden');
             }
 
+            async function reviewScreenAction(task) {
+                if (typeof window.approveScreenAction === 'function') await window.approveScreenAction(task);
+            }
+
             function escapeHtml(str) {
                 return String(str)
                     .replace(/&/g, "&amp;")
@@ -2594,7 +2629,7 @@
                     // Only screen-awareness questions should call the AI brain from
                     // the floating companion. Normal supported tasks are handled above
                     // by the same local command handlers used by the main search bar.
-                    const screenGuidanceIntent = /\b(?:this|current|open|running|visible|active)\s+(?:screen|website|webpage|page|tab|window|site)\b|\b(?:where|what|which)\s+(?:should i\s+)?(?:click|tap|press|select)\b|\b(?:where to click|what to click|click next|next step|guide me through|walk me through|on this page|on this website|this button|this form|this error|screen awareness)\b/i.test(normalizedQuery);
+                    const screenGuidanceIntent = /\b(?:this|current|open|running|visible|active)\s+(?:screen|website|webpage|page|tab|window|site)\b|\b(?:where|what|which)\s+(?:should i\s+)?(?:click|tap|press|select)\b|\b(?:click|tap)\b|\b(?:where to click|what to click|click next|next step|guide me through|walk me through|on this page|on this website|this button|this form|this error|screen awareness)\b/i.test(normalizedQuery);
                     if (!screenGuidanceIntent) {
                         const answer = 'I can handle supported tasks here without an AI API, including Gmail, email sending, device controls, opening apps, and web or Flipkart searches. For questions about the live screen, ask me what to click or what to do next while screen observing is active.';
                         speakCherryAI(answer);
@@ -2620,6 +2655,7 @@
                         memoryFeedback.textContent = `Personal Memory captured ${capturedMemoryCount} new or updated item(s).`;
                     }
                     await updateClickGuide(data?.brain?.guidance);
+                    await reviewScreenAction(data?.brain?.task_plan);
                     await refreshWorkflow();
                     if (data.success && data.brain) {
                         // Match the main chat: the suggestion is the user-facing answer.
@@ -2735,6 +2771,7 @@
                         memoryFeedback.textContent = `Personal Memory captured ${capturedMemoryCount} new or updated item(s).`;
                     }
                         await updateClickGuide(data?.brain?.guidance);
+                        if (screenStream && !observationPaused) await reviewScreenAction(data?.brain?.task_plan);
                     await refreshWorkflow();
                         if (data.success && data.brain) {
                             const answer = data.brain.suggestion || data.brain.understanding || "How else can I help?";
@@ -2777,7 +2814,9 @@
     const codeInput = document.getElementById("desktop-pairing-code");
     const pairButton = document.getElementById("desktop-pair-button");
     const disconnectButton = document.getElementById("desktop-disconnect-button");
+    const stopTaskButton = document.getElementById("desktop-stop-task-button");
     let polling = false;
+    let activeDesktopTaskId = null;
     const promptedApprovals = new Set();
 
     function setDeviceStatus(message) {
@@ -2788,6 +2827,42 @@
         const raw = await invoke("load_agent_device_credential");
         return raw ? JSON.parse(raw) : null;
     }
+
+    window.approveScreenAction = async (task) => {
+        if (!task || task.state !== "awaiting_approval" || !Array.isArray(task.steps)) return;
+        const step = task.steps.find(item => item.state === "awaiting_approval");
+        if (!step || step.capability !== "device.ui.click_named_element") return;
+        const label = String(step.arguments?.name || "").slice(0, 160);
+        const accepted = window.confirm("CHERRY AI wants to click the visible control “" + label + "”.\n\nThis click will run only after Windows confirms it locally. Continue?");
+        try {
+            const credential = await readCredential();
+            if (!credential?.device_token) throw new Error("Pair this PC before approving a screen action.");
+            const taskId = encodeURIComponent(task.task_id);
+            const stepId = encodeURIComponent(step.step_id);
+            const headers = { "Authorization": "Bearer " + credential.device_token, "Content-Type": "application/json" };
+            if (!accepted) {
+                await fetch(DEVICE_API + "/agent/tasks/" + taskId + "/steps/" + stepId + "/reject-origin", { method: "POST", headers });
+                setDeviceStatus("Screen action declined. No click was sent.");
+                return;
+            }
+            const list = await fetch(DEVICE_API + "/agent/tasks/pending-approvals", {
+                headers: { "Authorization": headers.Authorization }, cache: "no-store"
+            });
+            if (!list.ok) throw new Error("Could not load the exact action approval details.");
+            const data = await list.json();
+            const approval = (data.approvals || []).find(item => item.task_id === task.task_id && item.step_id === step.step_id);
+            if (!approval?.confirmation_digest) throw new Error("The screen action is no longer awaiting approval.");
+            const approved = await fetch(DEVICE_API + "/agent/tasks/" + taskId + "/steps/" + stepId + "/approve-origin", {
+                method: "POST", headers,
+                body: JSON.stringify({ confirmation_digest: approval.confirmation_digest })
+            });
+            const result = await approved.json().catch(() => ({}));
+            if (!approved.ok) throw new Error(String(result.detail || "CHERRY AI could not record your approval."));
+            setDeviceStatus("Approved. Windows will ask for its local confirmation before clicking “" + label + "”.");
+        } catch (error) {
+            setDeviceStatus("Screen action was not approved: " + String(error?.message || error));
+        }
+    };
 
     async function postStepResult(credential, taskId, stepId, payload) {
         const response = await fetch(DEVICE_API + "/agent/tasks/" + encodeURIComponent(taskId) +
@@ -2873,6 +2948,8 @@
                 const claimed = await claimResponse.json();
                 const step = claimed.step;
                 if (!step || !["device.alarm.create", "device.volume.action", "device.timer.create", "device.bluetooth.settings.open", "device.wifi.settings.open", "device.pc.shutdown", "device.pc.restart", "device.app.launch", "device.app.wait_foreground", "device.explorer.open_known_folder", "device.browser.open_url", "device.keyboard.type_text", "device.keyboard.shortcut", "device.mouse.click", "device.mouse.scroll"].includes(step.capability)) continue;
+                activeDesktopTaskId = task.task_id;
+                if (stopTaskButton) stopTaskButton.disabled = false;
                 try {
                     let message;
                     if (step.capability === "device.alarm.create") {
@@ -2948,6 +3025,16 @@
                     } else if (step.capability === "device.pc.restart") {
                         message = await invoke("restart_pc", { confirmed: true });
                     }
+                    const executionStateResponse = await fetch(DEVICE_API + "/agent/tasks/" + encodeURIComponent(task.task_id) + "/execution-state", {
+                        headers: { "Authorization": "Bearer " + credential.device_token }, cache: "no-store"
+                    });
+                    const executionState = executionStateResponse.ok ? await executionStateResponse.json().catch(() => ({})) : {};
+                    if (executionState.stop_requested === true) {
+                        setDeviceStatus("Task stopped. CHERRY AI will not run any remaining steps.");
+                        activeDesktopTaskId = null;
+                        if (stopTaskButton) stopTaskButton.disabled = true;
+                        continue;
+                    }
                     await postStepResult(credential, task.task_id, step.step_id, {
                         success: true,
                         verified: step.capability === "device.app.wait_foreground",
@@ -2969,6 +3056,8 @@
                     });
                     setDeviceStatus("A desktop task failed: " + String(error?.message || error));
                 }
+                activeDesktopTaskId = null;
+                if (stopTaskButton) stopTaskButton.disabled = true;
             }
         } catch (error) {
             console.warn("CHERRY AI desktop agent poll failed:", error);
@@ -2976,6 +3065,26 @@
             polling = false;
         }
     }
+
+    stopTaskButton?.addEventListener("click", async () => {
+        const taskId = activeDesktopTaskId;
+        if (!taskId || stopTaskButton.disabled) return;
+        stopTaskButton.disabled = true;
+        setDeviceStatus("Stopping the active task…");
+        try {
+            const credential = await readCredential();
+            if (!credential?.device_token) throw new Error("Pair this PC before stopping a task.");
+            const response = await fetch(DEVICE_API + "/agent/tasks/" + encodeURIComponent(taskId) + "/cancel/device", {
+                method: "POST", headers: { "Authorization": "Bearer " + credential.device_token }, cache: "no-store"
+            });
+            const result = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(String(result.detail || "The task could not be stopped."));
+            setDeviceStatus("Stop requested. CHERRY AI will halt remaining actions and interrupt supported text entry.");
+        } catch (error) {
+            setDeviceStatus("Could not stop the task: " + String(error?.message || error));
+            stopTaskButton.disabled = false;
+        }
+    });
 
     pairButton?.addEventListener("click", async () => {
         const pairingCode = (codeInput?.value || "").trim();

@@ -106,6 +106,7 @@ The backend marks a step completed only when `success`, `verified` and a non-emp
 - Device credentials are stored only through the Windows Credential Manager keyring backend; there is no plaintext-file fallback.
 - The administrator token is used only for initial pairing.
 - A revoked/invalid device token stops the executor. Re-pair only after an administrator reviews the device.
+- A paired device in the same account can cancel its own tasks; the desktop executor polls account-scoped liveness during long text entry and stops between bounded input batches. Other individual Windows calls are atomic and may finish before cancellation takes effect, but no later task steps are dispatched.
 - This first version is intended for a single-user local development backend. Account-linked multi-tenant pairing must be completed before production deployment.
 
 ## Tests
