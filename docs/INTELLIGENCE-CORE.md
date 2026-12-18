@@ -277,3 +277,30 @@ only bounded strings. Its serialized JSON representation is checked against
 the output-size budget. These are context-quality and input-safety safeguards,
 not execution permissions.
 
+## Goal and plan reasoning diagnostics
+
+The backend now includes a deterministic advisory reasoning-quality module and
+uses it when a validated task plan is returned by the companion brain:
+
+- **Requirement extraction** separates explicit goal clauses and labels
+  deliverables, constraints and verification requirements. It does not invent
+  missing user requirements.
+- **Goal coverage** maps each extracted requirement to its strongest matching
+  plan step and reports uncovered requirements with transparent lexical overlap.
+- **Instruction conflict detection** flags narrow, explicit opposing directives
+  that share subject terms; it deliberately avoids guessing implicit conflicts.
+- **Plan ambiguity detection** reports missing descriptions, vague wording,
+  unresolved short references, unclear actions and malformed dependency lists.
+- **Plan coherence** checks unique step IDs, dependency references, duplicate
+  dependencies, self-dependencies and cycles, and returns a deterministic
+  topological order only for coherent graphs.
+- **Reasoning confidence band** combines coverage, coherence, ambiguity,
+  instruction conflicts and evidence presence into an explainable low/moderate/
+  high diagnostic band. It explicitly marks its score as **not a calibrated
+  probability** and exposes reasons requiring clarification.
+
+These diagnostics are attached as `reasoning_quality` to the companion response
+when a task plan has passed the existing runtime validation. They do not alter
+capability allow-lists, approvals, task dispatch, or execution receipts. A
+complete lexical coverage result is not proof that the task succeeded.
+
