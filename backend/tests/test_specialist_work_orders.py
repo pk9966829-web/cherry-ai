@@ -547,3 +547,13 @@ def test_submit_result_checks_live_parent_state_inside_same_database_transaction
     stored = store.list_for_task(task["task_id"], account_id=task["owner_user_id"])[0]
     assert stored["status"] == "claimed"
     assert stored["result"] is None
+
+
+@pytest.mark.parametrize("terminal_state", ["completed", "failed", "cancelled", "skipped"])
+def test_all_terminal_parent_states_reject_new_and_existing_work_orders(parent_task, terminal_state):
+    active_order = make_order(parent_task)
+    terminal_task = {**parent_task, "state": terminal_state}
+    with pytest.raises(WorkOrderValidationError, match="Terminal parent"):
+        validate_work_order(active_order, task=terminal_task, now=NOW)
+    with pytest.raises(WorkOrderValidationError, match="Terminal parent"):
+        make_order(terminal_task)
