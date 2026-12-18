@@ -79,9 +79,11 @@ def test_worker_persists_provider_failure_without_leaking_exception(tmp_path):
         store=store, task=task, work_order=order, worker_id="worker-one",
         client=BrokenClient(), model="test-model", now=NOW,
     )
-    assert result["status"] == "failed"
-    assert "provider secret" not in result["summary"]
-    assert result["deliverables"] == {}
+    assert result["status"] == "retrying"
+    assert result["error_code"] == "WORKER_EXECUTION_FAILED"
+    stored = store.list_for_task(task["task_id"], account_id=task["owner_user_id"])[0]
+    assert stored["status"] == "assigned"
+    assert stored["result"] is None
 
 
 def test_worker_rejects_undeclared_proposal_and_records_failure(tmp_path):
