@@ -1891,3 +1891,19 @@ def test_result_api_requires_claim_id_for_all_results():
     request = agent_api.DeviceStepResultRequest
     with pytest.raises(Exception):
         request(success=False, verified=False)
+
+def test_execution_result_and_skill_review_require_actual_booleans():
+    with pytest.raises(Exception):
+        agent_api.DeviceStepResultRequest(
+            claim_id="a" * 32, success="false", verified=False,
+        )
+    with pytest.raises(Exception):
+        agent_api.DeviceStepResultRequest(
+            claim_id="a" * 32, success=True, verified=0,
+        )
+    with pytest.raises(Exception):
+        agent_api.SkillProposalReviewRequest(approve="true")
+    valid = agent_api.DeviceStepResultRequest(
+        claim_id="a" * 32, success=False, verified=False,
+    )
+    assert valid.success is False and valid.verified is False
