@@ -2207,7 +2207,13 @@
                 if (window.speechSynthesis?.speaking || activeSpeechUtterance) stopCherryAISpeech();
                 stopVoiceRecognition();
                 const sessionGeneration = recognitionGeneration;
-                const recognition = new SpeechRecognitionAPI();
+                let recognition;
+                try {
+                    recognition = new SpeechRecognitionAPI();
+                } catch (_) {
+                    setVoiceStatus('Browser could not initialize speech recognition. Check Chrome or Edge microphone permissions and available input devices.');
+                    return false;
+                }
                 voiceRecognition = recognition;
                 recognitionMode = mode;
                 recognition.lang = recognitionLanguage();
