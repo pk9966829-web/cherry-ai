@@ -12,7 +12,7 @@ import math
 import os
 import re
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -250,8 +250,8 @@ def _save_memory_candidates(candidates: Any, user_id: str | None = None) -> int:
                     # An equivalent note already exists under another key. Do not
                     # count a deduplicated no-op as a successful write.
                     continue
-                source = candidate.get("source", "model")
-                source = source if isinstance(source, str) and source in {"model", "manual", "conversation"} else "model"
+                # Provider-generated candidates cannot self-assign trusted provenance.
+                source = "model"
                 # User-authored memories are authoritative: automatic model or
                 # conversational candidates must not silently overwrite them.
                 existing = db.execute(
@@ -275,7 +275,11 @@ def _save_memory_candidates(candidates: Any, user_id: str | None = None) -> int:
                         parsed_expiry = datetime.fromisoformat(expires_at.strip().replace("Z", "+00:00"))
                         if parsed_expiry.tzinfo is None:
                             parsed_expiry = parsed_expiry.replace(tzinfo=timezone.utc)
-                        expires_at = parsed_expiry.astimezone(timezone.utc).isoformat()
+                        parsed_expiry = parsed_expiry.astimezone(timezone.utc)
+                        now_utc = datetime.now(timezone.utc)
+                        if parsed_expiry <= now_utc or parsed_expiry > now_utc + timedelta(days=365):
+                            continue
+                        expires_at = parsed_expiry.isoformat()
                     except ValueError:
                         # Invalid model-provided expiry must not enter durable memory.
                         continue
@@ -306,7 +310,7 @@ def _save_memory_candidates(candidates: Any, user_id: str | None = None) -> int:
         if user_id:
             db.execute(
                 """DELETE FROM account_companion_memories WHERE user_id = ? AND id NOT IN
-                   (SELECT id FROM account_companion_memories WHERE user_id = ? ORDER BY updated_at DESC, id DESC LIMIT ?)""",
+                   (SELECT id FROM account_companion_memories WHERE user_id = ? ORDER BY CASE WHEN source = 'manual' THEN 0 ELSE 1 END, updated_at DESC, id DESC LIMIT ?)""",
                 (user_id, user_id, MAX_MEMORIES),
             )
         else:
@@ -349,22 +353,92 @@ def _provider_candidates() -> list[dict[str, str]]:
     return unique
 
 
+
+MAX_COMPANION_MESSAGE_CHARS = 16000
+MAX_MODEL_JSON_CHARS = 64000
+
+
+def sanitize_companion_message(message: object) -> str:
+    """Normalize untrusted user text and impose a strict ingress bound."""
+    if not isinstance(message, str):
+        return ""
+    cleaned = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", message)
+    cleaned = cleaned.replace("\r\n", "\n").replace("\r", "\n").strip()
+    return cleaned[:MAX_COMPANION_MESSAGE_CHARS]
+
+
+def sanitize_companion_answer(value: object) -> str:
+    """Return bounded plain text only; never coerce arbitrary model values to strings."""
+    if not isinstance(value, str):
+        return ""
+    cleaned = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", value).strip()
+    return cleaned[:12000]
+
+
+def _reject_json_constant(value: str) -> None:
+    raise ValueError(f"Non-finite JSON number is not permitted: {value}")
+
+
+def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate JSON object key.")
+        result[key] = value
+    return result
+
+
+def _safe_json_value(value: object, *, max_depth: int = 8,
+                     max_nodes: int = 1000, max_string_chars: int = 4000) -> bool:
+    """Reject non-JSON, oversized, deeply nested or non-finite plan arguments."""
+    remaining = [max_nodes]
+    def visit(item: object, depth: int) -> bool:
+        remaining[0] -= 1
+        if remaining[0] < 0 or depth > max_depth:
+            return False
+        if item is None or isinstance(item, (bool, int)):
+            return True
+        if isinstance(item, float):
+            return math.isfinite(item)
+        if isinstance(item, str):
+            return len(item) <= max_string_chars
+        if isinstance(item, list):
+            return len(item) <= 200 and all(visit(child, depth + 1) for child in item)
+        if isinstance(item, dict):
+            return len(item) <= 100 and all(
+                isinstance(key, str) and len(key) <= 128 and visit(child, depth + 1)
+                for key, child in item.items()
+            )
+        return False
+    return visit(value, 0)
+
 def _decode_model_json(raw: str) -> dict[str, Any]:
-    text = (raw or "").strip()
+    if not isinstance(raw, str) or len(raw) > MAX_MODEL_JSON_CHARS:
+        raise ValueError("The AI response exceeded the allowed size.")
+    text = raw.strip()
     if text.startswith("```"):
         text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.I).strip()
     start, end = text.find("{"), text.rfind("}")
     if start < 0 or end <= start:
         raise ValueError("The AI did not return a JSON object.")
-    parsed = json.loads(text[start:end + 1])
-    if not isinstance(parsed, dict):
-        raise ValueError("The AI response must be a JSON object.")
+    try:
+        parsed = json.loads(text[start:end + 1], object_pairs_hook=_unique_json_object,
+                            parse_constant=_reject_json_constant)
+    except (json.JSONDecodeError, RecursionError) as exc:
+        raise ValueError("The AI returned malformed JSON.") from exc
+    if not isinstance(parsed, dict) or not _safe_json_value(parsed, max_depth=12, max_nodes=5000):
+        raise ValueError("The AI response contains unsupported or oversized values.")
     return parsed
-
 
 def _validate_plan_arguments(capability: str, arguments: dict[str, Any]) -> bool:
     """Reject malformed or unsafe model arguments before they enter the durable queue."""
-    if not isinstance(arguments, dict) or len(json.dumps(arguments, ensure_ascii=False)) > 10000:
+    if (not isinstance(arguments, dict)
+            or not _safe_json_value(arguments, max_depth=8, max_nodes=1000, max_string_chars=4000)):
+        return False
+    try:
+        if len(json.dumps(arguments, ensure_ascii=False, allow_nan=False)) > 10000:
+            return False
+    except (TypeError, ValueError, OverflowError, RecursionError):
         return False
 
     def integer(name: str, minimum: int, maximum: int) -> bool:
@@ -672,10 +746,12 @@ _RESEARCH_INTENT = re.compile(r"\b(research|look\s+up|search\s+(?:the\s+)?web|fi
 
 def _companion_research_query(message: str) -> str | None:
     """Return a short query only for explicit web-research phrasing; ordinary chat is unchanged."""
-    if not isinstance(message, str) or not _RESEARCH_INTENT.search(message):
+    message = sanitize_companion_message(message)
+    if not message or not _RESEARCH_INTENT.search(message):
         return None
     query = re.sub(r"\s+", " ", message).strip()
     query = re.sub(r"^(?:please\s+)?(?:research|look\s+up|search\s+(?:the\s+)?web|web\s+search|find\s+(?:online|on\s+the\s+web))\s*(?:for|about)?\s*", "", query, flags=re.I)
+    query = re.sub(r"[\x00-\x1f\x7f]", " ", query)
     return query[:300].strip() or message[:300]
 
 def _collect_companion_research(message: str) -> dict[str, Any] | None:
@@ -703,6 +779,11 @@ def answer_companion(
     user_id: str | None = None,
 ) -> dict[str, Any]:
     """Generate a conversational answer, update safe memories, and optionally queue a validated plan."""
+    message = sanitize_companion_message(message)
+    if not message:
+        return {"success": False, "understanding": "Please send a non-empty message.",
+                "error": "invalid_message", "action": "invalid_input", "confidence": 0.0,
+                "memory_count": 0, "task_plan": None}
     initialize_companion_memory()
     memory_enabled = bool(user_id and get_memory_settings(user_id).get("enabled"))
     memory_records = get_companion_memories(user_id=user_id) if memory_enabled else []
@@ -801,9 +882,9 @@ Do not put markdown fences around JSON."""
             )
             raw = response.choices[0].message.content or ""
             payload = _decode_model_json(raw)
-            answer = str(payload.get("answer") or "").strip()
+            answer = sanitize_companion_answer(payload.get("answer"))
             if not answer:
-                raise ValueError("The AI returned an empty answer.")
+                raise ValueError("The AI returned an empty or invalid answer.")
             memory_saved = _save_memory_candidates(payload.get("memory_candidates"), user_id=user_id) if memory_enabled else 0
             planned_task = None
             reasoning_quality = None

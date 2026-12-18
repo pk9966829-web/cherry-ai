@@ -88,3 +88,101 @@ def test_expired_memory_is_physically_purged_on_account_recall(tmp_path, monkeyp
             ("account-a",),
         ).fetchone()[0]
     assert remaining == 0
+
+
+def test_companion_model_json_decoder_rejects_duplicate_keys_and_nonfinite_numbers():
+    import pytest
+    with pytest.raises(ValueError, match="Duplicate"):
+        brain._decode_model_json('{"answer":"first","answer":"second"}')
+    with pytest.raises(ValueError, match="Non-finite"):
+        brain._decode_model_json('{"answer":"ok","confidence":NaN}')
+
+
+def test_companion_model_json_decoder_rejects_oversized_and_deep_payloads():
+    import pytest
+    with pytest.raises(ValueError, match="size"):
+        brain._decode_model_json('{"answer":"' + ("x" * (brain.MAX_MODEL_JSON_CHARS + 1)) + '"}')
+    nested = '{"answer":' + ("[" * 20) + '"x"' + ("]" * 20) + '}'
+    with pytest.raises(ValueError, match="unsupported"):
+        brain._decode_model_json(nested)
+
+
+def test_companion_message_ingress_is_bounded_and_removes_controls():
+    assert brain.sanitize_companion_message("  hello\x00\x1f world  ") == "hello world"
+    assert len(brain.sanitize_companion_message("x" * 20000)) == brain.MAX_COMPANION_MESSAGE_CHARS
+    assert brain.sanitize_companion_message(None) == ""
+
+
+def test_plan_argument_validator_rejects_nonfinite_and_deep_payloads():
+    assert brain._validate_plan_arguments("device.volume.set", {"volume": 50, "extra": float("nan")}) is False
+    assert brain._validate_plan_arguments("device.volume.set", {"volume": 50, "extra": {"nested": [[[["x"]]]]}}) is False
+
+
+def test_model_memory_candidate_cannot_claim_manual_provenance(tmp_path, monkeypatch):
+    monkeypatch.setattr(brain, "MEMORY_DB", tmp_path / "memory.db")
+    saved = brain._save_memory_candidates([{
+        "key": "model_note", "content": "User prefers concise answers",
+        "category": "preference", "source": "manual",
+    }], user_id="account-a")
+    assert saved == 1
+    with brain._connect() as db:
+        row = db.execute(
+            "SELECT source FROM account_companion_memories WHERE user_id = ? AND memory_key = ?",
+            ("account-a", "model_note"),
+        ).fetchone()
+    assert row["source"] == "model"
+
+
+def test_model_memory_expiry_must_be_future_and_within_one_year(tmp_path, monkeypatch):
+    monkeypatch.setattr(brain, "MEMORY_DB", tmp_path / "memory.db")
+    now = datetime.now(timezone.utc)
+    for expiry in ((now - timedelta(days=1)).isoformat(), (now + timedelta(days=366)).isoformat()):
+        saved = brain._save_memory_candidates([{
+            "key": "temporary_note", "content": "User prefers concise answers",
+            "expires_at": expiry,
+        }], user_id="account-a")
+        assert saved == 0
+
+
+def test_memory_pruning_preserves_manual_records_before_model_records(tmp_path, monkeypatch):
+    monkeypatch.setattr(brain, "MEMORY_DB", tmp_path / "memory.db")
+    brain.initialize_companion_memory()
+    now = datetime.now(timezone.utc).isoformat()
+    with brain._connect() as db:
+        for index in range(brain.MAX_MEMORIES):
+            db.execute(
+                """INSERT INTO account_companion_memories
+                   (user_id, memory_key, category, content, created_at, updated_at, source, confidence)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                ("account-a", f"manual_{index}", "preference", f"Manual fact {index}",
+                 now, now, "manual", 1.0),
+            )
+    saved = brain._save_memory_candidates([{
+        "key": "new_model_fact", "content": "User prefers concise answers",
+    }], user_id="account-a")
+    assert saved == 1
+    with brain._connect() as db:
+        manual_count = db.execute(
+            "SELECT COUNT(*) FROM account_companion_memories WHERE user_id = ? AND source = 'manual'",
+            ("account-a",),
+        ).fetchone()[0]
+        model_count = db.execute(
+            "SELECT COUNT(*) FROM account_companion_memories WHERE user_id = ? AND source = 'model'",
+            ("account-a",),
+        ).fetchone()[0]
+    assert manual_count == brain.MAX_MEMORIES
+    assert model_count == 0
+
+
+def test_research_query_is_explicit_bounded_and_control_character_safe():
+    assert brain._companion_research_query("Hello, how are you?") is None
+    query = brain._companion_research_query("Research\x00 the latest AI safety\x1f")
+    assert query is not None
+    assert "\x00" not in query and "\x1f" not in query
+    assert len(brain._companion_research_query("Research " + ("x" * 500)) or "") <= 300
+
+
+def test_companion_answer_sanitizer_requires_text_and_bounds_output():
+    assert brain.sanitize_companion_answer(None) == ""
+    assert brain.sanitize_companion_answer("  hello\x00 world  ") == "hello world"
+    assert len(brain.sanitize_companion_answer("x" * 20000)) == 12000

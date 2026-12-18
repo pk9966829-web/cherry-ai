@@ -304,3 +304,18 @@ when a task plan has passed the existing runtime validation. They do not alter
 capability allow-lists, approvals, task dispatch, or execution receipts. A
 complete lexical coverage result is not proof that the task succeeded.
 
+
+
+## Companion input, provider-output and memory provenance safeguards
+
+Companion messages are normalized and bounded before retrieval or provider calls.
+Provider JSON is size-limited, rejects duplicate object keys and non-finite
+numbers, and is checked for nested complexity before use. Proposed capability
+arguments must be finite, bounded JSON values before capability-specific checks.
+
+Model-generated memory candidates cannot self-assign manual provenance.
+Expiry dates must be in the future and within one year, and pruning prioritizes
+manual records. Provider answers are type-checked, control-character cleaned,
+and bounded before returning to the client. These checks supplement—not replace—
+account authentication, explicit consent, capability allowlists, approvals and
+verified execution receipts.
