@@ -100,3 +100,41 @@ def test_companion_chat_passes_research_context_to_ai_provider(monkeypatch,tmp_p
     assert result["success"]
     assert captured["payload"]["web_research_context"]==research
     assert "web_research_context" in captured["payload"]
+
+
+def test_task_store_terminal_task_cannot_be_mutated(monkeypatch,tmp_path):
+    monkeypatch.setattr(store,"DB_PATH",tmp_path/"tasks.sqlite")
+    task=store.create_task("owner","Finish research")
+    done=store.update_task("owner",task["task_id"],status="completed",result={"summary":"done"})
+    assert done["version"]==1
+    for kwargs in (
+        {"step":{"step_id":"late","action":"click","status":"done"}},
+        {"result":{"summary":"overwritten"}},
+        {"verified":True},
+        {"status":"completed"},
+    ):
+        try:
+            store.update_task("owner",task["task_id"],**kwargs)
+        except ValueError as exc:
+            assert "Terminal task state cannot be modified" in str(exc)
+        else:
+            raise AssertionError("Terminal browser task was mutable")
+    saved=store.get_task("owner",task["task_id"])
+    assert saved["version"]==1
+    assert saved["result"]=={"summary":"done"}
+
+
+def test_task_store_serializes_updates_and_rejects_stale_version(monkeypatch,tmp_path):
+    monkeypatch.setattr(store,"DB_PATH",tmp_path/"tasks.sqlite")
+    task=store.create_task("owner","Concurrent updates")
+    first=store.update_task("owner",task["task_id"],status="running",expected_version=0)
+    assert first["version"]==1
+    try:
+        store.update_task("owner",task["task_id"],step={"step_id":"stale","action":"inspect","status":"done"},expected_version=0)
+    except ValueError as exc:
+        assert "version conflict" in str(exc).lower()
+    else:
+        raise AssertionError("Stale task version was accepted")
+    saved=store.get_task("owner",task["task_id"])
+    assert saved["version"]==1
+    assert saved["steps"]==[]
