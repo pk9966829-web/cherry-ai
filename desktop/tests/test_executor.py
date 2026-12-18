@@ -914,3 +914,35 @@ def test_poll_clears_screen_observation_state_for_skipped_parent_task(monkeypatc
     assert executor.poll_once() == 1
     assert "task-skipped" not in executor._screen_change_baselines
     assert cleared == ["task-skipped"]
+
+ 
+def test_poll_executes_authoritative_claim_when_available_snapshot_changes(monkeypatch):
+    executor, session, _ = make_executor([
+        FakeResponse(200, {"success": True, "tasks": [{
+            "task_id": "task-1", "step_id": "stale-advertised-step",
+            "capability": "device.app.launch",
+        }]}),
+        FakeResponse(200, {"success": True, "step": {
+            "step_id": "actual-claimed-step",
+            "capability": "device.app.launch",
+            "arguments": {"app": "notepad"},
+            "target_platform": "desktop",
+            "attempt_count": 1,
+            "receipt_context": {"account_id": "account-1"},
+        }}),
+        FakeResponse(200, {"success": True, "task": {"state": "completed"}}),
+    ])
+    monkeypatch.setattr(
+        "desktop.executor.route_local_command",
+        lambda command: {"success": True, "understanding": "Opened Notepad."},
+    )
+    monkeypatch.setattr(
+        executor, "_verify",
+        lambda specification, before_volume=None, local_result=None: {
+            "verified": True, "method": "test-process-check",
+        },
+    )
+    assert executor.poll_once() == 1
+    assert session.calls[-1]["url"].endswith(
+        "/agent/tasks/task-1/steps/actual-claimed-step/result"
+    )
