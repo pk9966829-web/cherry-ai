@@ -1041,3 +1041,31 @@ def test_change_outcome_requires_a_fresh_pre_action_baseline(monkeypatch):
             "verification_required": True,
             "expected_outcome": "change",
         })
+
+def test_outcome_recovery_reobserves_once_without_repeating_native_action(monkeypatch):
+    executor, _, _ = make_executor()
+    attempts = iter([
+        {"verified": False, "method": "fresh_screen", "detail": "First observation was inconclusive."},
+        {"verified": True, "method": "fresh_screen", "detail": "Second fresh observation confirmed the result."},
+    ])
+    calls = []
+    monkeypatch.setattr(executor, "_verify_declared_outcome", lambda step: (calls.append(step) or next(attempts)))
+    result = executor._verify_declared_outcome_with_retry({"expected_outcome": "text:Ready"})
+    assert result["verified"] is True
+    assert result["verification_attempts"] == 2
+    assert len(calls) == 2
+
+
+def test_outcome_recovery_stops_before_retry_when_cancelled(monkeypatch):
+    executor, _, _ = make_executor()
+    calls = []
+    monkeypatch.setattr(
+        executor, "_verify_declared_outcome",
+        lambda step: (calls.append(step) or {"verified": False, "detail": "No matching evidence yet."}),
+    )
+    monkeypatch.setattr(executor.stop_event, "wait", lambda seconds: True)
+    result = executor._verify_declared_outcome_with_retry({"expected_outcome": "text:Ready"})
+    assert result["verified"] is False
+    assert result["verification_attempts"] == 1
+    assert len(calls) == 1
+    assert "interrupted" in result["detail"]
