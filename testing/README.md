@@ -338,3 +338,11 @@ The supervisor reports recovered and exhausted leases separately from dispatcher
 - Bound task-update step counts and retain the existing task-level identity/state checks.
 - The notification consumer now uses strict JSON getters for validated task identity, goal and steps; it no longer silently skips malformed entries or invents a fallback task title.
 - JVM protocol tests and a Python source-contract test cover the rejection paths. These checks still require the Android Gradle unit-test/build workflow and physical-device notification acceptance; no runtime pass is inferred from source tests.
+
+
+## Android receipt signing compatibility
+- Android receipt hashing/signing uses a shared canonical JSON implementation aligned with the backend's Python JSON rules: sorted Unicode keys, UTF-8 output, unescaped Unicode, strict JSON escaping, finite numeric values and normalized floating-point exponent notation.
+- Android validates the exact signed receipt field set, identity bounds, attempt generation, SHA-256 argument digest, success/verification flags, evidence object and receipt lifetime before signing.
+- Receipt payloads are capped before signing with room reserved for the signature; the complete signed receipt is checked against the backend's 10 KB limit.
+- Android now requires an explicit successful JSON envelope from the receipt-result endpoint rather than treating any HTTP 2xx body as an acknowledgement.
+- JVM regression coverage includes canonical JSON vectors, Unicode, floating-point values, digest parity, receipt schema failures, oversized receipts and expiry bounds.

@@ -147,11 +147,12 @@ class VosiBackgroundTaskWorker(
                     .put("receipt", JSONObject())
                     .put("error", (error.message ?: "Android background task failed").take(1500))
             }
-            val (resultCode, _) = request(
+            val (resultCode, resultBody) = request(
                 baseUrl, "/agent/tasks/${segment(taskId)}/steps/${segment(stepId)}/result",
                 "POST", token, result
             )
             if (resultCode !in 200..299) throw IOException("Could not save the task receipt (HTTP $resultCode).")
+            AndroidClaimProtocol.validateSuccessEnvelope(resultBody)
         }
     }
 

@@ -75,35 +75,18 @@ object DeviceCredentialStore {
     fun signReceipt(payload: JSONObject): String {
         val signer = Signature.getInstance("SHA256withECDSA")
         signer.initSign(getOrCreateSigningKeyPair().private)
-        signer.update(canonicalJson(payload).toByteArray(Charsets.UTF_8))
-        return Base64.encodeToString(signer.sign(), Base64.NO_WRAP)
-    }
-
-    fun argumentsSha256(arguments: JSONObject): String = sha256(canonicalJson(arguments))
-
-    private fun canonicalJson(value: JSONObject): String {
-        val keys = value.keys().asSequence().toList().sorted()
-        return keys.joinToString(prefix = "{", postfix = "}", separator = ",") { key ->
-            JSONObject.quote(key) + ":" + canonicalValue(value.get(key))
+        val canonical = AndroidReceiptProtocol.signingBytes(payload)
+        signer.update(canonical)
+        val signature = Base64.encodeToString(signer.sign(), Base64.NO_WRAP)
+        val completeReceipt = JSONObject(payload.toString()).put("signature", signature)
+        require(AndroidReceiptProtocol.canonicalBytes(completeReceipt).size <= 10_000) {
+            "Signed execution receipt exceeds the backend's 10 KB limit."
         }
+        return signature
     }
 
-    private fun canonicalValue(value: Any?): String = when (value) {
-        null, JSONObject.NULL -> "null"
-        is JSONObject -> canonicalJson(value)
-        is JSONArray -> (0 until value.length()).joinToString(prefix = "[", postfix = "]", separator = ",") {
-            canonicalValue(value.get(it))
-        }
-        is String -> JSONObject.quote(value)
-        is Number, is Boolean -> value.toString()
-        else -> JSONObject.quote(value.toString())
-    }
-
-    private fun sha256(value: String): String {
-        val digest = java.security.MessageDigest.getInstance("SHA-256")
-            .digest(value.toByteArray(Charsets.UTF_8))
-        return digest.joinToString("") { "%02x".format(it) }
-    }
+    fun argumentsSha256(arguments: JSONObject): String =
+        AndroidReceiptProtocol.argumentsSha256(arguments)
 
     private fun getOrCreateSigningKeyPair(): KeyPair {
         val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
