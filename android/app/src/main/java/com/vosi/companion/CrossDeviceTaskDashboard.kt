@@ -124,8 +124,21 @@ internal object CrossDeviceTaskDashboard {
         val dialog = AlertDialog.Builder(activity).setTitle("Task details")
             .setMessage(text.toString().take(6000))
             .setPositiveButton("OK", null)
+        val canCancel = TaskStatusPresentation.canCancelOriginTask(task)
         if (confirmationStep != null) dialog.setNeutralButton("I confirmed the result", null)
+        if (canCancel) dialog.setNegativeButton("Stop task", null)
         val shown = dialog.show()
+        if (canCancel) {
+            shown.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
+                AlertDialog.Builder(activity)
+                    .setTitle("Stop this CHERRY AI task?")
+                    .setMessage("No further steps will be started. An action already sent to Windows or another device may still finish; its final outcome may be unknown.")
+                    .setNegativeButton("Keep running", null)
+                    .setPositiveButton("Stop task") { _, _ ->
+                        cancelOriginTask(activity, credential, taskId)
+                    }.show()
+            }
+        }
         if (confirmationStep != null) {
             shown.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
                 val title = confirmationStep.optString("title", "this step").take(180)
@@ -139,6 +152,60 @@ internal object CrossDeviceTaskDashboard {
                     .setPositiveButton("Yes, I saw it") { _, _ ->
                         submitOwnerConfirmation(activity, credential, taskId, confirmationStepId!!)
                     }.show()
+            }
+        }
+    }
+
+    private fun cancelOriginTask(activity: Activity, credential: JSONObject, taskId: String) {
+        if (!taskId.matches(Regex("[A-Za-z0-9_-]{1,128}"))) {
+            showMessage(activity, "Cannot stop task", "The task identifier is invalid.")
+            return
+        }
+        val baseUrl = try {
+            CompanionEndpointGuard.checkedBaseUrl(credential.optString("backend_url"))
+        } catch (error: Exception) {
+            showMessage(activity, "Cannot stop task", error.message ?: "The backend URL is not safe.")
+            return
+        }
+        val token = credential.optString("device_token")
+        if (baseUrl.isBlank() || token.isBlank()) {
+            showMessage(activity, "Cannot stop task", "Paired-device credentials are missing. Pair again.")
+            return
+        }
+        thread {
+            try {
+                val connection = URL(
+                    baseUrl.trimEnd('/') + "/agent/tasks/" + taskId + "/cancel/origin"
+                ).openConnection() as HttpURLConnection
+                val code: Int
+                val body: String
+                try {
+                    connection.requestMethod = "POST"
+                    connection.connectTimeout = 10000
+                    connection.readTimeout = 15000
+                    connection.setRequestProperty("Authorization", "Bearer $token")
+                    code = connection.responseCode
+                    body = CompanionEndpointGuard.readBounded(connection)
+                } finally {
+                    connection.disconnect()
+                }
+                if (code !in 200..299) {
+                    val detail = runCatching { JSONObject(body).optString("detail") }.getOrNull()
+                    throw IllegalStateException(detail?.takeIf { it.isNotBlank() } ?: "Stop request failed (HTTP $code).")
+                }
+                activity.runOnUiThread {
+                    if (activity.isFinishing) return@runOnUiThread
+                    AlertDialog.Builder(activity).setTitle("Task stopped")
+                        .setMessage("CHERRY AI stopped scheduling further steps. Any action already in progress may have an unknown external outcome.")
+                        .setPositiveButton("OK") { _, _ -> show(activity, credential) }.show()
+                }
+            } catch (error: Exception) {
+                activity.runOnUiThread {
+                    if (!activity.isFinishing) showMessage(
+                        activity, "Could not stop task",
+                        (error.message ?: "The stop request failed.").take(500),
+                    )
+                }
             }
         }
     }
