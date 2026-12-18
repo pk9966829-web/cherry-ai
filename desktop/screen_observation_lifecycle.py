@@ -87,10 +87,25 @@ class ScreenObservationSessionStore:
                     "age_seconds": status.get("age_seconds") if isinstance(status.get("age_seconds"), (int, float)) else None,
                     "captured_at": str(status.get("captured_at") or "")[:80] or None,
                 }
+        foreground = observation.get("foreground_window")
+        foreground = foreground if isinstance(foreground, dict) else {}
+        foreground_bounds = foreground.get("bounds")
+        safe_foreground_bounds = {}
+        if isinstance(foreground_bounds, dict):
+            for key in ("left", "top", "right", "bottom"):
+                value = foreground_bounds.get(key)
+                if isinstance(value, int) and not isinstance(value, bool):
+                    safe_foreground_bounds[key] = max(-100000, min(100000, value))
         return {
             "schema_version": 1,
             "window_title": str(observation.get("window_title") or "")[:200] or None,
             "application_name": str(observation.get("application_name") or "")[:128] or None,
+            "foreground_window": {
+                "window_identity": str(foreground.get("window_identity") or "")[:64] or None,
+                "application_name": str(foreground.get("application_name") or "")[:128] or None,
+                "bounds": safe_foreground_bounds,
+                "coordinate_space": "absolute_screen_pixels",
+            },
             "text": text,
             "text_regions": regions,
             "interactive_elements": elements,
@@ -132,10 +147,10 @@ class ScreenObservationSessionStore:
             "screenshot_retained": False,
         }
 
-    def get(self, session_id: str, *, now: datetime | None = None) -> dict[str, Any] | None:
+    def get(self, session_id: str, *, task_id: str | None = None, now: datetime | None = None) -> dict[str, Any] | None:
         current = self._now(now)
         entry = self._sessions.get(session_id)
-        if entry is None:
+        if entry is None or (task_id is not None and entry["task_id"] != task_id):
             return None
         if current >= entry["expires_at"]:
             self._sessions.pop(session_id, None)
