@@ -451,3 +451,15 @@ def test_paused_task_cannot_renew_an_existing_device_claim(tmp_path):
         db.execute("UPDATE agent_tasks SET state = 'paused' WHERE task_id = ?", (task["task_id"],))
     with pytest.raises(AgentRuntimeError, match="Only running tasks"):
         agent.renew_step_claim(task["task_id"], "search", "phone-1", claimed["attempt_count"])
+
+
+def test_completed_task_cannot_renew_a_device_claim(tmp_path):
+    agent = runtime(tmp_path)
+    task = agent.create_task("Set phone volume", [step("device.volume.set", "android")])
+    claimed = agent.claim_next_step(task["task_id"], "phone-1", "android", {"device.volume.set"})
+    agent.record_step_result(
+        task["task_id"], "search", "phone-1", success=True, verified=True,
+        receipt={"confirmation": "done"}, claim_attempt=claimed["attempt_count"],
+    )
+    with pytest.raises(AgentRuntimeError, match="Only running tasks"):
+        agent.renew_step_claim(task["task_id"], "search", "phone-1", claimed["attempt_count"])
