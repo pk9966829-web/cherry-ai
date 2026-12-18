@@ -171,3 +171,21 @@ Evidence validation now rejects unknown receipt statuses and non-boolean
 verification flags. Dependency checks detect cycles and propagate an unverified
 predecessor through all downstream steps, so a chain of superficially completed
 receipts cannot bypass an earlier failure.
+
+## Bounded routing and evaluator robustness
+
+Mixed-intent provider matching considers both the stable primary category and
+detected secondary categories. A primary-category specialist receives the
+strongest match; a secondary-category specialist can still outrank a generic
+candidate. Provider order remains stable for ties and malformed candidate
+entries become inert placeholders rather than crashing the routing request.
+Task-profile text, memory queries and individual memory text fields are bounded
+to keep deterministic policy work predictable for unusually large inputs.
+
+Plan quality diagnostics tolerate malformed/missing title and outcome fields
+and report explicit structural issues rather than raising attribute errors.
+Dependency-cycle detection uses an iterative topological pass, avoiding
+recursion-depth failures for long missions. Retry advice requires integer
+attempt budgets and finite, non-negative numeric delay bounds; fractional or
+string budgets fail closed. These safeguards do not grant execution authority.
+
