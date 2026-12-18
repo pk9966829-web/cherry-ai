@@ -62,9 +62,10 @@ and the reported available-memory count is zero.
 When consent is enabled, the existing account-scoped memory store is queried and
 the new selector ranks those records against the current request using bounded,
 deterministic lexical relevance. At most 12 relevant records are included in the
-prompt; unrelated records are not injected merely because they are recent. This
-first version does not call an external embedding service or create a cross-account
-index. Existing sensitive-data filtering, per-account partitioning, expiry and
+prompt. Records with no query-term overlap are excluded, and queries with no
+searchable terms return no memories rather than falling back to recent records.
+Malformed records and invalid limits are handled defensively. This first version
+does not call an external embedding service or create a cross-account index. Existing sensitive-data filtering, per-account partitioning, expiry and
 manual-memory protection remain in force.
 
 ## Cross-part integration contract
