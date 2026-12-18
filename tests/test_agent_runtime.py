@@ -356,3 +356,56 @@ def test_cancelled_step_is_never_selected_when_later_step_is_runnable(tmp_path):
     )
     assert claimed["step_id"] == "second"
     assert claimed["attempt_count"] == 1
+
+
+@pytest.mark.parametrize("operation", ["cancel", "expire"])
+def test_skipped_task_remains_terminal_after_cancel_and_expiry(tmp_path, operation):
+    agent = runtime(tmp_path)
+    task = agent.create_task("Preserve a skipped task", [step()])
+    with sqlite3.connect(agent.database_path) as db:
+        if operation == "expire":
+            db.execute(
+                "UPDATE agent_tasks SET state = 'skipped', expires_at = ? WHERE task_id = ?",
+                ("2000-01-01T00:00:00+00:00", task["task_id"]),
+            )
+        else:
+            db.execute(
+                "UPDATE agent_tasks SET state = 'skipped' WHERE task_id = ?",
+                (task["task_id"],),
+            )
+
+    if operation == "expire":
+        assert agent._expire_task_if_needed(task["task_id"]) is False
+    else:
+        cancelled = agent.cancel_task(task["task_id"])
+        assert cancelled["state"] == "skipped"
+        assert cancelled["error"] is None
+
+    with sqlite3.connect(agent.database_path) as db:
+        state = db.execute(
+            "SELECT state FROM agent_tasks WHERE task_id = ?", (task["task_id"],)
+        ).fetchone()[0]
+    assert state == "skipped"
+
+
+def test_skipped_task_summary_reports_skipped_outcome(tmp_path):
+    agent = runtime(tmp_path)
+    task = agent.create_task("Skip this task", [step()])
+    with sqlite3.connect(agent.database_path) as db:
+        db.execute(
+            "UPDATE agent_tasks SET state = 'skipped' WHERE task_id = ?",
+            (task["task_id"],),
+        )
+        db.execute(
+            "UPDATE agent_steps SET state = 'skipped' WHERE task_id = ?",
+            (task["task_id"],),
+        )
+
+    snapshot = agent.get_task(task["task_id"])
+    assert snapshot["state"] == "skipped"
+    assert snapshot["summary"]["outcome"] == "skipped"
+    assert snapshot["progress"]["remaining"] == 0
+
+
+def test_skipped_is_a_supported_terminal_task_state():
+    assert "skipped" in agent_runtime.TASK_STATES
