@@ -1350,6 +1350,7 @@ class MainActivity : Activity() {
                     .put("account_id", step.optJSONObject("receipt_context")?.optString("account_id", "") ?: "")
                     .put("device_id", storedCredential.optString("device_id"))
                     .put("task_id", taskId).put("step_id", stepId)
+                    .put("claim_attempt", step.optInt("attempt_count", 0))
                     .put("capability", step.optString("capability"))
                     .put("args_sha256", DeviceCredentialStore.argumentsSha256(args))
                     .put("success", true).put("verified", true)
