@@ -4,7 +4,8 @@ Model output remains a proposal. This module does not authorize or dispatch work
 """
 from __future__ import annotations
 
-from typing import Any, Mapping
+import re
+from typing import Any, Mapping, Sequence
 
 from task_decomposition import DecomposedPlan
 
@@ -54,24 +55,39 @@ def recovery_guidance(state: str, error_code: str | None, *, action_started: boo
 
 
 def evaluate_plan_quality(plan: DecomposedPlan, user_goal: str) -> dict[str, Any]:
-    """Score plan completeness and goal coverage without authorizing execution.
+    """Score plan completeness with exact token coverage, never substring matches."""
+    stop_words = {
+        "about", "after", "again", "also", "and", "are", "because", "been",
+        "before", "being", "but", "can", "could", "did", "does", "doing",
+        "for", "from", "have", "here", "how", "into", "its", "just", "like",
+        "more", "most", "not", "our", "out", "over", "same", "should", "some",
+        "such", "than", "that", "the", "their", "them", "then", "there", "these",
+        "they", "this", "those", "through", "under", "very", "was", "were",
+        "what", "when", "where", "which", "while", "will", "with", "would",
+        "you", "your",
+    }
 
-    The score is an explainable heuristic for review/repair prompts, never a
-    substitute for schema validation, capability policy, permissions or approval.
-    """
-    goal_terms = {term for term in str(user_goal or "").casefold().split()
-                  if len(term) >= 4 and term.isalnum()}
-    step_texts = [
-        f"{step.title} {step.expected_outcome}".casefold()
-        for step in plan.steps
-    ]
-    covered = set()
-    for text in step_texts:
-        covered.update(term for term in goal_terms if term in text)
+    def tokens(value: object) -> set[str]:
+        if not isinstance(value, str):
+            return set()
+        return {
+            token for token in re.findall(r"[a-z0-9]+", value.casefold())
+            if len(token) >= 3 and token not in stop_words
+        }
+
+    goal_terms = tokens(user_goal)
+    plan_terms: set[str] = set()
+    for step in plan.steps:
+        plan_terms.update(tokens(f"{step.title} {step.expected_outcome}"))
+    matched_terms = sorted(goal_terms.intersection(plan_terms))
+    unmatched_terms = sorted(goal_terms.difference(plan_terms))
+    coverage = len(matched_terms) / len(goal_terms) if goal_terms else 0.0
 
     issues: list[dict[str, str]] = []
     if not plan.steps:
         issues.append({"code": "empty_plan", "message": "Plan has no actionable steps."})
+    if not goal_terms:
+        issues.append({"code": "empty_goal_terms", "message": "Goal has no searchable terms for coverage assessment."})
     if len({step.title.casefold() for step in plan.steps}) != len(plan.steps):
         issues.append({"code": "duplicate_steps", "message": "Plan contains duplicate step titles."})
     for step in plan.steps:
@@ -81,7 +97,7 @@ def evaluate_plan_quality(plan: DecomposedPlan, user_goal: str) -> dict[str, Any
         if not step.capability.strip() or not step.target_platform.strip():
             issues.append({"code": "missing_execution_contract", "step_id": step.step_id,
                            "message": "Step is missing capability or target platform."})
-    coverage = len(covered) / max(1, len(goal_terms))
+
     completeness = 1.0 if plan.steps and all(
         step.title.strip() and step.expected_outcome.strip()
         for step in plan.steps
@@ -90,6 +106,8 @@ def evaluate_plan_quality(plan: DecomposedPlan, user_goal: str) -> dict[str, Any
     return {
         "score": score,
         "goal_term_coverage": round(coverage, 3),
+        "matched_goal_terms": matched_terms,
+        "unmatched_goal_terms": unmatched_terms,
         "step_count": len(plan.steps),
         "issues": issues,
         "recommendation": "review" if issues or score < 60 else "acceptable_for_policy_checks",
@@ -97,16 +115,71 @@ def evaluate_plan_quality(plan: DecomposedPlan, user_goal: str) -> dict[str, Any
     }
 
 
-def evaluate_execution_evidence(step_results: list[Mapping[str, Any]]) -> dict[str, Any]:
-    """Summarize explicit step evidence; never infer success from attempted actions."""
-    normalized = [item for item in step_results if isinstance(item, Mapping)]
-    verified = sum(1 for item in normalized
-                   if item.get("status") == "completed" and item.get("verified") is True)
-    failed = sum(1 for item in normalized if item.get("status") in {"failed", "rejected"})
-    pending = len(normalized) - verified - failed
-    if not normalized:
+def evaluate_execution_evidence(
+    step_results: list[Mapping[str, Any]],
+    expected_step_ids: Sequence[str] | None = None,
+) -> dict[str, Any]:
+    """Require one verified receipt for every expected step before claiming success."""
+    records = [item for item in step_results if isinstance(item, Mapping)]
+    issues: list[dict[str, str]] = []
+    duplicates: set[str] = set()
+    unexpected: set[str] = set()
+
+    if expected_step_ids is not None:
+        expected = [item for item in expected_step_ids if isinstance(item, str) and item.strip()]
+        if len(expected) != len(expected_step_ids) or len(set(expected)) != len(expected):
+            issues.append({"code": "invalid_expected_step_ids"})
+        expected_set = set(expected)
+        by_id: dict[str, Mapping[str, Any]] = {}
+        for item in records:
+            step_id = item.get("step_id")
+            if not isinstance(step_id, str) or not step_id.strip():
+                issues.append({"code": "missing_step_id"})
+                continue
+            if step_id not in expected_set:
+                unexpected.add(step_id)
+                continue
+            if step_id in by_id:
+                duplicates.add(step_id)
+                continue
+            by_id[step_id] = item
+        missing = sorted(expected_set.difference(by_id))
+        if missing:
+            issues.append({"code": "missing_step_results"})
+        if duplicates:
+            issues.append({"code": "duplicate_step_results"})
+        if unexpected:
+            issues.append({"code": "unexpected_step_results"})
+        verified = sum(
+            1 for step_id in expected
+            if step_id in by_id and by_id[step_id].get("status") == "completed"
+            and by_id[step_id].get("verified") is True
+        )
+        failed = sum(
+            1 for step_id in expected
+            if step_id in by_id and by_id[step_id].get("status") in {"failed", "rejected"}
+        )
+        pending = max(0, len(expected) - verified - failed)
+        total = len(expected)
+    else:
+        seen_ids: set[str] = set()
+        for item in records:
+            step_id = item.get("step_id")
+            if isinstance(step_id, str) and step_id:
+                if step_id in seen_ids:
+                    duplicates.add(step_id)
+                seen_ids.add(step_id)
+        if duplicates:
+            issues.append({"code": "duplicate_step_results"})
+        verified = sum(1 for item in records
+                       if item.get("status") == "completed" and item.get("verified") is True)
+        failed = sum(1 for item in records if item.get("status") in {"failed", "rejected"})
+        pending = len(records) - verified - failed
+        total = len(records)
+
+    if not total:
         state = "no_evidence"
-    elif failed:
+    elif issues or failed:
         state = "needs_attention"
     elif pending:
         state = "incomplete_or_unverified"
@@ -114,10 +187,14 @@ def evaluate_execution_evidence(step_results: list[Mapping[str, Any]]) -> dict[s
         state = "verified_complete"
     return {
         "state": state,
-        "total_steps": len(normalized),
+        "total_steps": total,
         "verified_steps": verified,
         "failed_steps": failed,
         "pending_or_unverified_steps": pending,
-        "completion_ratio": round(verified / len(normalized), 3) if normalized else 0.0,
-        "success_claim_allowed": bool(normalized) and state == "verified_complete",
+        "completion_ratio": round(verified / total, 3) if total else 0.0,
+        "missing_step_ids": sorted(expected_set.difference(by_id)) if expected_step_ids is not None else [],
+        "duplicate_step_ids": sorted(duplicates),
+        "unexpected_step_ids": sorted(unexpected),
+        "issues": issues,
+        "success_claim_allowed": bool(total) and state == "verified_complete",
     }

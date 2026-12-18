@@ -115,3 +115,20 @@ These evaluators are quality signals, not semantic proof or execution permission
 The runtime's existing capability checks, live grants, approvals and receipts
 remain authoritative. The heuristic score must not be treated as a calibrated
 probability of mission success.
+
+
+
+## Evidence-complete mission evaluation
+
+Plan quality uses exact normalized token matches rather than substring matches.
+The result includes matched and unmatched goal terms for review; goals without
+searchable terms are explicitly marked for review. The score remains a heuristic,
+not a probability or authorization.
+
+Execution evidence can receive the plan's expected step IDs. A mission can be
+reported as verified only when every expected ID appears exactly once with
+status `completed` and `verified: true`. Missing, duplicate, unexpected, or
+unidentified results prevent a success claim. Callers without expected IDs retain
+the legacy aggregate behavior, but duplicate identified results are still flagged.
+The runtime's durable receipts remain the source of truth; this evaluator does
+not create or modify receipts.

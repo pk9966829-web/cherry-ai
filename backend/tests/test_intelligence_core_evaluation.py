@@ -69,3 +69,82 @@ def test_all_steps_must_have_verified_receipts_before_success_claim():
     ])
     assert result["state"] == "verified_complete"
     assert result["success_claim_allowed"] is True
+
+
+
+def test_plan_quality_uses_exact_tokens_not_substring_matches():
+    result = evaluate_plan_quality(
+        _plan(_step(title="Researching topics", outcome="A sourced summary exists")),
+        "Research topic",
+    )
+    assert result["goal_term_coverage"] == 0.0
+    assert result["unmatched_goal_terms"] == ["research", "topic"]
+    assert result["execution_authorized"] is False
+
+
+def test_plan_quality_exposes_matched_and_unmatched_terms():
+    result = evaluate_plan_quality(
+        _plan(_step(title="Research project", outcome="A sourced research summary exists")),
+        "Research the project and verify delivery",
+    )
+    assert result["matched_goal_terms"] == ["project", "research"]
+    assert result["unmatched_goal_terms"] == ["delivery", "verify"]
+
+
+def test_plan_quality_handles_goals_without_searchable_terms():
+    result = evaluate_plan_quality(_plan(_step()), "the and or")
+    assert result["goal_term_coverage"] == 0.0
+    assert "empty_goal_terms" in {issue["code"] for issue in result["issues"]}
+    assert result["recommendation"] == "review"
+
+
+def test_expected_execution_evidence_requires_every_unique_step():
+    result = evaluate_execution_evidence(
+        [{"step_id": "a", "status": "completed", "verified": True}],
+        expected_step_ids=["a", "b"],
+    )
+    assert result["state"] == "incomplete_or_unverified"
+    assert result["missing_step_ids"] == ["b"]
+    assert result["success_claim_allowed"] is False
+
+
+def test_expected_execution_evidence_rejects_duplicate_and_unexpected_steps():
+    result = evaluate_execution_evidence(
+        [
+            {"step_id": "a", "status": "completed", "verified": True},
+            {"step_id": "a", "status": "completed", "verified": True},
+            {"step_id": "extra", "status": "completed", "verified": True},
+        ],
+        expected_step_ids=["a"],
+    )
+    assert result["state"] == "needs_attention"
+    assert result["duplicate_step_ids"] == ["a"]
+    assert result["unexpected_step_ids"] == ["extra"]
+    assert result["success_claim_allowed"] is False
+
+
+def test_expected_execution_evidence_allows_success_only_for_exact_verified_set():
+    result = evaluate_execution_evidence(
+        [
+            {"step_id": "a", "status": "completed", "verified": True},
+            {"step_id": "b", "status": "completed", "verified": True},
+        ],
+        expected_step_ids=["a", "b"],
+    )
+    assert result["state"] == "verified_complete"
+    assert result["completion_ratio"] == 1.0
+    assert result["success_claim_allowed"] is True
+
+
+def test_expected_execution_evidence_flags_missing_ids_and_failed_steps():
+    result = evaluate_execution_evidence(
+        [
+            {"step_id": "a", "status": "failed", "verified": False},
+            {"status": "completed", "verified": True},
+        ],
+        expected_step_ids=["a", "b"],
+    )
+    assert result["state"] == "needs_attention"
+    assert result["failed_steps"] == 1
+    assert result["missing_step_ids"] == ["b"]
+    assert result["success_claim_allowed"] is False
