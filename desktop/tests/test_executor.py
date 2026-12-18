@@ -494,19 +494,19 @@ def test_mouse_capabilities_require_fresh_task_observation_binding(monkeypatch):
     assert "device.mouse.scroll" in SUPPORTED_CAPABILITIES
     _, click = executor._build_command({
         "capability": "device.mouse.click",
-        "arguments": {"x": 640, "y": 480, "button": "left", "observation_session_id": session_id, "window_identity": window_identity},
+        "arguments": {"x": 640, "y": 480, "button": "left", "observation_session_id": session_id, "window_identity": window_identity, "coordinate_space": "absolute_screen_pixels"},
     })
-    assert click == {"kind": "mouse_click", "x": 640, "y": 480, "button": "left", "observation_session_id": session_id, "window_identity": window_identity}
+    assert click == {"kind": "mouse_click", "x": 640, "y": 480, "button": "left", "observation_session_id": session_id, "window_identity": window_identity, "coordinate_space": "absolute_screen_pixels"}
     _, scroll = executor._build_command({
         "capability": "device.mouse.scroll",
-        "arguments": {"x": 640, "y": 480, "delta": -240, "observation_session_id": session_id, "window_identity": window_identity},
+        "arguments": {"x": 640, "y": 480, "delta": -240, "observation_session_id": session_id, "window_identity": window_identity, "coordinate_space": "absolute_screen_pixels"},
     })
-    assert scroll == {"kind": "mouse_scroll", "x": 640, "y": 480, "delta": -240, "observation_session_id": session_id, "window_identity": window_identity}
+    assert scroll == {"kind": "mouse_scroll", "x": 640, "y": 480, "delta": -240, "observation_session_id": session_id, "window_identity": window_identity, "coordinate_space": "absolute_screen_pixels"}
     for arguments in (
         {"x": 640, "y": 480, "button": "left"},
-        {"x": -1, "y": 2, "button": "left", "observation_session_id": session_id, "window_identity": window_identity},
-        {"x": 2, "y": 2, "button": "middle", "observation_session_id": session_id, "window_identity": window_identity},
-        {"x": 2, "y": 2, "button": "left", "double": True, "observation_session_id": session_id, "window_identity": window_identity},
+        {"x": -1, "y": 2, "button": "left", "observation_session_id": session_id, "window_identity": window_identity, "coordinate_space": "absolute_screen_pixels"},
+        {"x": 2, "y": 2, "button": "middle", "observation_session_id": session_id, "window_identity": window_identity, "coordinate_space": "absolute_screen_pixels"},
+        {"x": 2, "y": 2, "button": "left", "double": True, "observation_session_id": session_id, "window_identity": window_identity, "coordinate_space": "absolute_screen_pixels"},
     ):
         with pytest.raises(UnsupportedCapability):
             executor._build_command({"capability": "device.mouse.click", "arguments": arguments})
@@ -514,12 +514,12 @@ def test_mouse_capabilities_require_fresh_task_observation_binding(monkeypatch):
         with pytest.raises(UnsupportedCapability):
             executor._build_command({
                 "capability": "device.mouse.scroll",
-                "arguments": {"x": 2, "y": 2, "delta": delta, "observation_session_id": session_id, "window_identity": window_identity},
+                "arguments": {"x": 2, "y": 2, "delta": delta, "observation_session_id": session_id, "window_identity": window_identity, "coordinate_space": "absolute_screen_pixels"},
             })
     with pytest.raises(UnsupportedCapability):
         executor._build_command({
             "capability": "device.mouse.scroll",
-            "arguments": {"x": 2, "y": 2, "delta": 120, "repeat": 2, "observation_session_id": session_id, "window_identity": window_identity},
+            "arguments": {"x": 2, "y": 2, "delta": 120, "repeat": 2, "observation_session_id": session_id, "window_identity": window_identity, "coordinate_space": "absolute_screen_pixels"},
         })
 
 
@@ -965,7 +965,7 @@ def test_mouse_action_resolves_latest_observation_from_prior_task_step(monkeypat
     )
     _, spec = executor._build_command({
         "capability": "device.mouse.click",
-        "arguments": {"x": 500, "y": 400, "button": "left", "observation_session_id": "latest", "window_identity": "latest"},
+        "arguments": {"x": 500, "y": 400, "button": "left", "observation_session_id": "latest", "window_identity": "latest", "coordinate_space": "absolute_screen_pixels"},
     })
     assert spec["observation_session_id"] == session_id
     assert spec["window_identity"] == window_identity
