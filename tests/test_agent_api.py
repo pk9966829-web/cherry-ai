@@ -1063,7 +1063,7 @@ def test_terminal_step_result_invalidates_pending_specialist_work(monkeypatch):
 
     response = agent_api.record_agent_step_result(
         "task-a", "step-a",
-        agent_api.DeviceStepResultRequest(success=False, verified=False),
+        agent_api.DeviceStepResultRequest(success=False, verified=False, claim_attempt=1),
         "Bearer paired-device-token",
     )
 
