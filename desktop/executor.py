@@ -1651,19 +1651,20 @@ class DesktopExecutor:
                 LOGGER.error("Claim response for task %s did not contain a step ID.", task_id)
                 continue
 
-            # The available-task list is only a snapshot. Another worker or an
-            # approval/cancellation transition may change the eligible step
-            # before this device claims it. Never execute a different step from
-            # the one this poll cycle advertised.
+            # The available-task list is only a snapshot. The server's successful
+            # claim response is the authoritative, capability-checked assignment.
+            # If another worker or state transition changed the next eligible
+            # step between listing and claiming, execute the step actually
+            # claimed rather than abandoning a live claim until its lease expires.
             advertised_step_id = advertised.get("step_id")
             if advertised_step_id and advertised_step_id != step_id:
-                LOGGER.warning(
-                    "Skipping stale task advertisement: task=%s advertised_step=%s claimed_step=%s",
+                LOGGER.info(
+                    "Task snapshot changed before claim; processing authoritative claim: "
+                    "task=%s advertised_step=%s claimed_step=%s",
                     task_id,
                     advertised_step_id,
                     step_id,
                 )
-                continue
 
             # A stop request may arrive while the network claim is in flight.
             # Do not begin a new OS action after shutdown has been requested;
