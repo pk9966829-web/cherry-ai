@@ -96,6 +96,7 @@ class VosiBackgroundTaskWorker(
                     .put("account_id", step.optJSONObject("receipt_context")?.optString("account_id", "") ?: "")
                     .put("device_id", storedCredential.optString("device_id"))
                     .put("task_id", taskId).put("step_id", stepId)
+                    .put("claim_id", step.optJSONObject("receipt_context")?.optString("claim_id", "") ?: "")
                     .put("capability", step.optString("capability"))
                     .put("args_sha256", DeviceCredentialStore.argumentsSha256(arguments))
                     .put("success", true).put("verified", true)
