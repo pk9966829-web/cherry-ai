@@ -361,3 +361,35 @@ def test_invalid_heartbeat_configuration_does_not_claim_work(tmp_path):
     saved = store.list_for_task(task["task_id"], account_id=task["owner_user_id"])[0]
     assert saved["status"] == "assigned"
     assert saved["attempts"] == 0
+
+
+
+def test_worker_reports_lost_claim_without_mutating_replacement_state(tmp_path):
+    task = parent_task()
+    order = make_order(task, max_attempts=2)
+    store = SpecialistWorkOrderStore(str(tmp_path / "lost-claim.sqlite3"))
+    store.assign(order, task=task, now=NOW)
+
+    def claim_already_replaced(*args, **kwargs):
+        raise WorkOrderValidationError("claim belongs to a newer worker")
+
+    store.fail_claim = claim_already_replaced
+
+    class BrokenClient:
+        chat = SimpleNamespace(completions=SimpleNamespace(
+            create=lambda **kwargs: (_ for _ in ()).throw(RuntimeError("provider unavailable"))
+        ))
+
+    result = run_specialist_work_order(
+        store=store, task=task, work_order=order, worker_id="stale-worker",
+        client=BrokenClient(), model="test-model", now=NOW,
+    )
+    assert result == {
+        "work_order_id": order["work_order_id"],
+        "status": "lease_lost",
+        "error_code": "CLAIM_NO_LONGER_ACTIVE",
+        "execution_authority": "none",
+    }
+    saved = store.list_for_task(task["task_id"], account_id=task["owner_user_id"])[0]
+    assert saved["status"] == "claimed"
+    assert saved["result"] is None
