@@ -102,6 +102,17 @@ internal object CrossDeviceTaskDashboard {
             val receipt = step.optJSONObject("receipt")
             val confirmation = receipt?.optString("confirmation").orEmpty()
             if (confirmation.isNotBlank()) text.append("\nReceipt: ").append(confirmation.take(600))
+            val expected = step.optString("expected_outcome").takeIf { it.isNotBlank() }
+            if (expected != null) text.append("\nExpected outcome: ").append(expected.take(300))
+            val verification = receipt?.optJSONObject("verification")
+            val verificationMethod = verification?.optString("method").orEmpty()
+            val verificationEvidence = verification?.optString("evidence").orEmpty()
+            if (verificationMethod.isNotBlank()) {
+                text.append("\nVerification: ").append(verificationMethod.take(100))
+            }
+            if (verificationEvidence.isNotBlank()) {
+                text.append("\nVerification evidence: ").append(verificationEvidence.take(500))
+            }
             val error = step.optString("error").takeIf { it.isNotBlank() }
             if (error != null) text.append("\nFailure: ").append(error.take(400))
         }
