@@ -5,6 +5,7 @@ from typing import Any, Mapping
 
 from openai import OpenAI
 
+from agent_runtime import AgentRuntime
 from companion_brain import _provider_candidates
 from model_routing import order_providers_for_task
 from specialist_worker import run_specialist_work_order
@@ -15,6 +16,10 @@ def configured_specialist_runner(
     *, store: SpecialistWorkOrderStore, task: Mapping[str, Any],
 ):
     """Build a server-configured worker runner; secrets never leave this module."""
+    # The agent runtime and specialist queue share one SQLite database. Keep a
+    # live reader here so worker execution never relies solely on the dispatcher's
+    # earlier parent-task snapshot.
+    runtime = AgentRuntime(store.database_path)
     providers = _provider_candidates()
     if not providers:
         raise RuntimeError("No specialist model provider is configured.")
@@ -45,6 +50,7 @@ def configured_specialist_runner(
             client=client,
             model=provider["model"],
             lease_seconds=120,
+            task_loader=lambda: runtime.get_task(str(work_order.get("task_id") or task.get("task_id"))),
         )
 
     return run, {
