@@ -227,7 +227,7 @@ def _provider_score(provider: Mapping[str, object], profile: TaskProfile,
 
     try:
         raw_priority = _env_text(environ, prefix + "_PRIORITY", "0")
-        priority = int(raw_priority) if re.fullmatch(r"[+-]?\\d+", raw_priority) else 0
+        priority = int(raw_priority) if re.fullmatch(r"[+-]?\d+", raw_priority) else 0
     except (TypeError, ValueError, OverflowError):
         priority = 0
     score += max(-20, min(priority, 20))
