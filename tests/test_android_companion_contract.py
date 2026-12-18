@@ -159,8 +159,8 @@ def test_android_voice_permission_denial_restores_controls_and_explains_settings
     activity = source("java/com/vosi/companion/MainActivity.kt")
     assert "voicePermission -> {" in activity
     assert "voiceConversationButton.isEnabled = true" in activity
-    assert "shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)" in activity
-    assert "Allow it in Android Settings to use voice." in activity
+    assert "Microphone permission was not granted." in activity
+    assert "enable it in Android Settings" in activity
 
 
 def test_android_voice_network_completion_cannot_update_destroyed_activity():
