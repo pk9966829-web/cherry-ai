@@ -3,7 +3,7 @@ from scripts.selftest import PROFILES, build_environment, run_profile
 
 
 def test_selftest_profiles_are_named_and_allowlisted():
-    assert {"backend", "desktop", "voice", "calls", "agents", "browser", "memory", "connectors", "security", "pairing", "models", "frontend", "android", "android-instrumentation", "e2e", "integration", "full"} <= set(PROFILES)
+    assert {"backend", "desktop", "voice", "calls", "agents", "browser", "memory", "connectors", "security", "pairing", "models", "frontend", "android", "android-instrumentation", "android-device", "e2e", "integration", "full"} <= set(PROFILES)
     for profile in PROFILES.values():
         for step in profile["steps"]:
             assert isinstance(step["command"], list)
@@ -477,3 +477,14 @@ def test_evidence_rejects_duplicate_step_names_and_false_fail_status():
             **base, "status": "FAIL",
             "steps": [{"name": "unit-tests", "status": "PASS"}],
         })
+
+
+def test_android_device_profile_runs_only_the_non_invasive_probe():
+    from scripts.selftest import PROFILES
+
+    steps = PROFILES["android-device"]["steps"]
+    assert len(steps) == 1
+    command = steps[0]["command"]
+    assert command[1:3] == ["scripts/android_adb_probe.py", "--report"]
+    assert "devices" not in command
+    assert steps[0]["timeout"] == 30
