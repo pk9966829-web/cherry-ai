@@ -1334,7 +1334,7 @@ class AgentRuntime:
             if not isinstance(receipt, dict) or receipt.get("execution_success") is not True:
                 raise AgentRuntimeError("Outcome verification cannot be accepted without a successful execution receipt.")
             receipt["outcome_verified"] = True
-            receipt["verification"] = {"verified": True, "method": method, "evidence": detail.strip(), "observed_at": parsed.astimezone(timezone.utc).isoformat()}
+            receipt["verification"] = {"verified": True, "claim_id": claim_id, "method": method, "evidence": detail.strip(), "observed_at": parsed.astimezone(timezone.utc).isoformat()}
             db.execute(
                 """UPDATE agent_steps SET state = 'completed', finished_at = ?, receipt_json = ?, error = NULL,
                    claimed_by = NULL, claimed_at = NULL WHERE task_id = ? AND step_id = ?""",
