@@ -92,7 +92,7 @@ def test_new_supervisor_instance_recovers_expired_claim_and_finishes_durable_ord
     from datetime import datetime, timedelta, timezone
     from specialist_work_orders import SpecialistWorkOrderStore, create_work_order
 
-    now = datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc)
+    now = datetime.now(timezone.utc) - timedelta(seconds=60)
     database = str(tmp_path / "agent.sqlite3")
     task = {
         "task_id": "restart-task", "owner_user_id": "restart-account",
