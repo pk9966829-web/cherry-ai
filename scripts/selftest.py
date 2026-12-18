@@ -62,7 +62,7 @@ PROFILES: dict[str, dict[str, Any]] = {
         ],
     },
     "voice": {
-        "description": "Voice API and account-scoped voice pipeline contract tests; does not test physical microphone or speakers.",
+        "description": "Voice API, account-scoped transcript pipeline and browser speech interruption/recovery contracts; does not test physical microphone or speakers.",
         "steps": [
             {
                 "name": "voice-contract-tests",
@@ -70,6 +70,7 @@ PROFILES: dict[str, dict[str, Any]] = {
                     sys.executable, "-m", "pytest", "--import-mode=importlib", "-q",
                     "tests/test_companion_voice.py",
                     "backend/tests/test_phase14_6_voice_pipeline.py",
+                    "tests/test_voice_interruption_contract.py",
                 ],
                 "cwd": ".",
                 "timeout": 600,
