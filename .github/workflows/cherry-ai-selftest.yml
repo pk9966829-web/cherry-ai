@@ -50,6 +50,18 @@ jobs:
           PYTHONPATH: backend:desktop
         run: |
           python scripts/selftest.py --profile integration --report artifacts/selftest/integration.json
+      - name: Run telephony and call follow-up SelfTest profile
+        env:
+          PYTHONPATH: backend:desktop
+        run: |
+          python scripts/selftest.py --profile calls --report artifacts/selftest/calls.json
+      - name: Upload telephony evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cherry-ai-selftest-telephony-evidence
+          path: artifacts/selftest/calls.json
+          if-no-files-found: ignore
       - name: Upload integration evidence
         if: always()
         uses: actions/upload-artifact@v4
