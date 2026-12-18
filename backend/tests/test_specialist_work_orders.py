@@ -598,6 +598,7 @@ def test_concurrent_independent_stores_allow_exactly_one_claim(parent_task, tmp_
 
 def test_expired_worker_cannot_submit_or_fail_a_new_workers_claim(parent_task, tmp_path):
     """A late provider response must not mutate a newer lease generation."""
+    from specialist_work_orders import SpecialistWorkOrderStore
     store = SpecialistWorkOrderStore(str(tmp_path / "stale-worker.sqlite3"))
     order = make_order(parent_task, max_attempts=2)
     store.assign(order, task=parent_task, now=NOW)
@@ -638,6 +639,7 @@ def test_expired_worker_cannot_submit_or_fail_a_new_workers_claim(parent_task, t
 
 def test_expired_worker_cannot_overwrite_recovered_and_reclaimed_order(parent_task, tmp_path):
     """Recovery followed by a new claim fences off the expired worker permanently."""
+    from specialist_work_orders import SpecialistWorkOrderStore
     store = SpecialistWorkOrderStore(str(tmp_path / "recovered-stale-worker.sqlite3"))
     order = make_order(parent_task, max_attempts=2)
     store.assign(order, task=parent_task, now=NOW)
