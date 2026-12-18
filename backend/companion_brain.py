@@ -31,6 +31,7 @@ from reasoning_assessment import (
     detect_memory_instruction_conflicts, evaluate_evidence_quality,
     evaluate_semantic_requirement_matching,
 )
+from reasoning_evolution import rank_memory_conflicts_by_provenance
 
 BACKEND_DIR = Path(__file__).resolve().parent
 MEMORY_DB = Path(os.getenv("VOSI_COMPANION_DB_PATH", str(BACKEND_DIR / "vosi_companion.sqlite3")))
@@ -825,6 +826,20 @@ Do not put markdown fences around JSON."""
                     requirements = coverage.get("covered", []) + coverage.get("uncovered", [])
                     semantic_coverage = evaluate_semantic_requirement_matching(requirements, safe_steps)
                     memory_conflicts = detect_memory_instruction_conflicts(message, memories)
+                    conflict_records = []
+                    if isinstance(memories, list):
+                        for conflict in memory_conflicts.get("conflicts", []):
+                            if not isinstance(conflict, dict):
+                                continue
+                            memory_index = conflict.get("memory_index")
+                            record = dict(conflict)
+                            if isinstance(memory_index, int) and 0 <= memory_index < len(memories):
+                                memory = memories[memory_index]
+                                if isinstance(memory, dict):
+                                    record["source"] = memory.get("source", "unknown")
+                                    record["updated_at"] = memory.get("updated_at")
+                            conflict_records.append(record)
+                    memory_conflict_priority = rank_memory_conflicts_by_provenance(conflict_records)
                     evidence_quality = evaluate_evidence_quality(evidence_sources)
                     clarification = decide_clarification(
                         conflict_count=conflicts.get("count", 0) + memory_conflicts.get("count", 0),
@@ -843,6 +858,7 @@ Do not put markdown fences around JSON."""
                         "ambiguities": ambiguities,
                         "instruction_conflicts": conflicts,
                         "memory_instruction_conflicts": memory_conflicts,
+                        "memory_conflict_review_priority": memory_conflict_priority,
                         "clarification": clarification,
                         "adaptive_reasoning_budget": adaptive_budget,
                         "evidence_quality": evidence_quality,
