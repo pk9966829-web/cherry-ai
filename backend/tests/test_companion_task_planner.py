@@ -37,6 +37,9 @@ def test_browser_plan_rejects_non_https_or_embedded_credentials():
     assert not _validate_plan_arguments("device.browser.open_url", {"url": "https://127.0.0.1/admin"})
     assert not _validate_plan_arguments("device.browser.open_url", {"url": "https://192.168.1.10/"})
     assert not _validate_plan_arguments("device.browser.open_url", {"url": "https://10.0.0.1/"})
+    assert not _validate_plan_arguments("device.browser.open_url", {"url": "https://0177.0.0.1/"})
+    assert not _validate_plan_arguments("device.browser.open_url", {"url": "https://0x7f.0.0.1/"})
+    assert not _validate_plan_arguments("device.browser.open_url", {"url": "https://example.123/"})
     assert not _validate_plan_arguments("device.browser.open_url", {"url": "https://example.com\\n@attacker.test/"})
     assert not _validate_plan_arguments("device.browser.open_url", {"url": "https://example.com", "command": "shutdown"})
 
