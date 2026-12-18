@@ -297,26 +297,65 @@ def test_voice_hardware_microphone_low_level_has_failure_code(monkeypatch):
 
 def test_run_step_classifies_timeout_and_nonzero_exit(monkeypatch):
     import subprocess
-    from scripts.selftest import run_step
+    from scripts import selftest
 
     step = {"name": "sample", "command": ["pytest"], "cwd": ".", "timeout": 2}
 
-    def timeout(*_args, **_kwargs):
-        raise subprocess.TimeoutExpired("pytest", 2)
+    class TimedOutProcess:
+        pid = 4321
+        def __init__(self):
+            self.wait_calls = 0
+            self.killed = False
+        def wait(self, timeout=None):
+            self.wait_calls += 1
+            if self.wait_calls == 1:
+                raise subprocess.TimeoutExpired("pytest", timeout)
+            return -9
+        def kill(self):
+            self.killed = True
 
-    monkeypatch.setattr(subprocess, "run", timeout)
-    timed_out = run_step(step, {})
+    timed_process = TimedOutProcess()
+    monkeypatch.setattr(selftest.subprocess, "Popen", lambda *_a, **_k: timed_process)
+    monkeypatch.setattr(selftest.os, "killpg", lambda *_a, **_k: None)
+    timed_out = selftest.run_step(step, {})
     assert timed_out["status"] == "BLOCKED"
     assert timed_out["failure_code"] == "TIMEOUT"
+    assert timed_process.wait_calls == 2
+    assert "process tree" in timed_out["output_summary"]
 
-    class Completed:
-        returncode = 7
+    class FailedProcess:
+        pid = 4322
+        def wait(self, timeout=None):
+            return 7
+        def kill(self):
+            raise AssertionError("A completed process must not be killed")
 
-    monkeypatch.setattr(subprocess, "run", lambda *_args, **_kwargs: Completed())
-    failed = run_step(step, {})
+    monkeypatch.setattr(selftest.subprocess, "Popen", lambda *_a, **_k: FailedProcess())
+    failed = selftest.run_step(step, {})
     assert failed["status"] == "FAIL"
     assert failed["failure_code"] == "NONZERO_EXIT"
     assert "7" in failed["error"]
+
+
+def test_run_step_rejects_unsafe_or_unbounded_configuration_without_launch(monkeypatch):
+    from scripts import selftest
+
+    def unexpected_launch(*_args, **_kwargs):
+        raise AssertionError("Invalid profile configuration must not launch a process")
+
+    monkeypatch.setattr(selftest.subprocess, "Popen", unexpected_launch)
+    outside_repo = selftest.run_step({
+        "name": "escape", "command": ["pytest"], "cwd": "../", "timeout": 10,
+    }, {})
+    excessive_timeout = selftest.run_step({
+        "name": "too-long", "command": ["pytest"], "cwd": ".", "timeout": 3601,
+    }, {})
+    invalid_argument = selftest.run_step({
+        "name": "control-char", "command": ["pytest\\n--help"], "cwd": ".", "timeout": 10,
+    }, {})
+    for result in (outside_repo, excessive_timeout, invalid_argument):
+        assert result["status"] == "BLOCKED"
+        assert result["failure_code"] == "INVALID_TEST_CONFIGURATION"
 
 
 def test_evidence_rejects_unknown_failure_code():
