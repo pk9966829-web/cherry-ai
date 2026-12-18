@@ -31,6 +31,8 @@ import java.util.concurrent.TimeUnit
  * WorkManager persists the schedule across process death and device reboot.
  * Android still controls execution timing; force-stop and battery policies can pause it.
  */
+internal const val MAX_EXECUTION_ATTEMPTS = 5
+
 class VosiBackgroundTaskWorker(
     appContext: Context,
     workerParams: WorkerParameters
@@ -56,9 +58,21 @@ class VosiBackgroundTaskWorker(
             publishTaskUpdates(baseUrl, token)
             Result.success()
         } catch (_: IOException) {
-            Result.retry()
+            if (runAttemptCount < MAX_EXECUTION_ATTEMPTS) {
+                postStatus("background_retry", "Connection issue; CHERRY AI will retry the pending task.")
+                Result.retry()
+            } else {
+                postStatus("background_retry_exhausted", "Background retries were exhausted. Reconnect CHERRY AI and retry this task.")
+                Result.failure()
+            }
         } catch (_: Exception) {
-            Result.retry()
+            if (runAttemptCount < MAX_EXECUTION_ATTEMPTS) {
+                postStatus("background_retry", "The task could not be completed; CHERRY AI will retry safely.")
+                Result.retry()
+            } else {
+                postStatus("background_retry_exhausted", "Background retries were exhausted. Reconnect CHERRY AI and retry this task.")
+                Result.failure()
+            }
         }
     }
 
