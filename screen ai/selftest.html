@@ -148,7 +148,9 @@
     if (!report || typeof report !== "object" || Array.isArray(report)) throw new Error("The report must be a JSON object.");
     if (report.schema_version !== 2 || report.product !== "CHERRY AI") throw new Error("Unsupported report: expected schema version 2 and product CHERRY AI.");
     if (!allowedEvidenceStatuses.has(report.status)) throw new Error("The report has an unknown overall status.");
-    if (typeof report.run_id !== "string" || !report.run_id.trim() || typeof report.profile !== "string" || !report.profile.trim()) throw new Error("The report is missing its run ID or profile.");
+    if (typeof report.run_id !== "string" || !report.run_id.trim() || report.run_id.length > 100 || /[\\x00-\\x1f\\x7f]/.test(report.run_id) || typeof report.profile !== "string" || !report.profile.trim() || report.profile.length > 80 || /[\\x00-\\x1f\\x7f]/.test(report.profile)) throw new Error("The report is missing a valid bounded run ID or profile.");
+    if (report.description != null && (typeof report.description !== "string" || report.description.length > 500 || /[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]/.test(report.description))) throw new Error("The report description is invalid or too long.");
+    if (report.limitations != null && (!Array.isArray(report.limitations) || report.limitations.length > 20 || report.limitations.some(item => typeof item !== "string" || item.length > 500 || /[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]/.test(item)))) throw new Error("The report limitations are invalid or too long.");
     if (!Array.isArray(report.steps) || report.steps.length === 0 || report.steps.length > 100) throw new Error("The report must contain between 1 and 100 test steps.");
     if (report.environment != null) {
       const allowedEnvironmentFields = new Set(["platform","python_version","python_implementation","commit_sha"]);
@@ -162,16 +164,17 @@
     const names = new Set();
     for (const step of report.steps) {
       if (!step || typeof step !== "object" || typeof step.name !== "string" || !step.name.trim() || !allowedEvidenceStatuses.has(step.status)) throw new Error("A test step has invalid name or status fields.");
-      if (step.name.length > 120) throw new Error("A test step name is too long.");
+      if (step.name.length > 120 || /[\\x00-\\x1f\\x7f]/.test(step.name)) throw new Error("A test step name is too long or contains control characters.");
       if (names.has(step.name)) throw new Error("The report contains duplicate test step names.");
       if (step.failure_code != null && (typeof step.failure_code !== "string" || !allowedEvidenceFailureCodes.has(step.failure_code))) throw new Error("A test step has an unknown failure code.");
-      if (step.duration_seconds != null && (typeof step.duration_seconds !== "number" || !Number.isFinite(step.duration_seconds) || step.duration_seconds < 0)) throw new Error("A test step has an invalid duration.");
+      if (step.command != null && (!Array.isArray(step.command) || step.command.length === 0 || step.command.length > 64 || step.command.some(argument => typeof argument !== "string" || !argument || argument.length > 500 || /[\\x00-\\x1f\\x7f]/.test(argument)))) throw new Error("A test step command is invalid or exceeds its limits.");
+      if (step.duration_seconds != null && (typeof step.duration_seconds !== "number" || !Number.isFinite(step.duration_seconds) || step.duration_seconds < 0 || step.duration_seconds > 86400)) throw new Error("A test step has an invalid duration.");
       if (step.exit_code != null && (!Number.isInteger(step.exit_code) || step.exit_code < -255 || step.exit_code > 255 || (step.status === "PASS" && step.exit_code !== 0) || (step.status === "FAIL" && step.exit_code === 0))) throw new Error("A test step exit code conflicts with its status.");
       if (step.failure_code === "NONZERO_EXIT" && step.status !== "FAIL") throw new Error("NONZERO_EXIT requires a FAIL step.");
       if (["MISSING_EXECUTABLE","TIMEOUT","PROCESS_START_ERROR"].includes(step.failure_code) && step.status !== "BLOCKED") throw new Error("Process-start failure codes require a BLOCKED step.");
       for (const field of ["error","output_summary","command_label","working_directory"]) if (step[field] != null && (typeof step[field] !== "string" || step[field].length > 2000)) throw new Error("A test step contains an invalid text field.");
       if ((step.started_at == null) !== (step.finished_at == null)) throw new Error("A test step must include both start and finish timestamps.");
-      if (step.started_at != null && parseTimestamp(step.finished_at,"step finished_at") < parseTimestamp(step.started_at,"step started_at")) throw new Error("Step finish time cannot precede its start time.");
+      if (step.started_at != null) { const stepStart = parseTimestamp(step.started_at,"step started_at"); const stepFinish = parseTimestamp(step.finished_at,"step finished_at"); if (stepFinish < stepStart) throw new Error("Step finish time cannot precede its start time."); if (report.started_at != null && (stepStart < parseTimestamp(report.started_at,"started_at") || stepFinish > parseTimestamp(report.finished_at,"finished_at"))) throw new Error("Step timestamps must fall within the report timeline."); }
       names.add(step.name);
     }
     const statuses = new Set(report.steps.map(step => step.status));
