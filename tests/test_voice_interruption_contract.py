@@ -88,3 +88,8 @@ def test_voice_recognition_constructor_failure_is_handled_without_crashing_ui():
     assert "recognition = new SpeechRecognitionAPI();" in HTML
     assert "Browser could not initialize speech recognition." in HTML
     assert "Check Chrome or Edge microphone permissions and available input devices." in HTML
+
+
+def test_voice_no_speech_result_gives_push_to_talk_recovery_guidance():
+    assert "event.error === 'no-speech'" in HTML
+    assert "No speech was detected. Check your microphone and try again." in HTML
