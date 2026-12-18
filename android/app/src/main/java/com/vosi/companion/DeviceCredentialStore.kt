@@ -20,6 +20,9 @@ import javax.crypto.spec.GCMParameterSpec
  * Encrypts the VOSI device credential with an AES key held by Android Keystore.
  * Only ciphertext and the GCM IV are stored in app-private preferences.
  */
+internal fun hasCompleteCredentialEnvelope(ivText: String?, encryptedText: String?): Boolean =
+    !ivText.isNullOrBlank() && !encryptedText.isNullOrBlank()
+
 object DeviceCredentialStore {
     private const val KEY_ALIAS = "vosi_device_credential_v1"
     private const val PREFS = "vosi_device_secure_state"
@@ -28,27 +31,48 @@ object DeviceCredentialStore {
     private const val SIGNING_ALIAS = "cherry_device_receipt_p256_v1"
 
     fun save(context: Context, credentialJson: String) {
+        val credential = JSONObject(credentialJson)
+        require(credential.optString("backend_url").isNotBlank() &&
+            credential.optString("device_id").isNotBlank() &&
+            credential.optString("device_token").isNotBlank()) {
+            "A complete paired-device credential is required."
+        }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
         val encrypted = cipher.doFinal(credentialJson.toByteArray(Charsets.UTF_8))
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        val saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(IV, Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
             .putString(CIPHERTEXT, Base64.encodeToString(encrypted, Base64.NO_WRAP))
-            .apply()
+            .commit()
+        check(saved) { "Android could not persist the encrypted device credential." }
         VosiBackgroundTaskScheduler.ensureScheduled(context)
     }
 
     fun load(context: Context): JSONObject? {
         val preferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val ivText = preferences.getString(IV, null) ?: return null
-        val encryptedText = preferences.getString(CIPHERTEXT, null) ?: return null
+        val ivText = preferences.getString(IV, null)
+        val encryptedText = preferences.getString(CIPHERTEXT, null)
+        if (ivText == null && encryptedText == null) return null
+        if (!hasCompleteCredentialEnvelope(ivText, encryptedText)) {
+            clear(context)
+            return null
+        }
         return try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             val iv = Base64.decode(ivText, Base64.NO_WRAP)
             val encrypted = Base64.decode(encryptedText, Base64.NO_WRAP)
             cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
-            JSONObject(String(cipher.doFinal(encrypted), Charsets.UTF_8))
+            val credential = JSONObject(String(cipher.doFinal(encrypted), Charsets.UTF_8))
+            require(credential.optString("backend_url").isNotBlank() &&
+                credential.optString("device_id").isNotBlank() &&
+                credential.optString("device_token").isNotBlank()) {
+                "Stored paired-device credential is incomplete."
+            }
+            credential
         } catch (_: Exception) {
+            // Do not keep retrying with corrupt ciphertext or an orphaned key.
+            // A fresh pairing creates a new encrypted credential and signing key.
+            clear(context)
             null
         }
     }
