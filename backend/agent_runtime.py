@@ -1099,6 +1099,7 @@ class AgentRuntime:
         error: str | None = None,
         retryable: bool = False,
         receipt_id: str | None = None,
+        claim_id: str | None = None,
     ) -> dict[str, Any]:
         if not isinstance(receipt or {}, dict) or len(json.dumps(receipt or {}, ensure_ascii=False)) > 10000:
             raise AgentRuntimeError("Execution receipt must be an object under 10 KB.")
@@ -1111,13 +1112,20 @@ class AgentRuntime:
             if task_row["state"] in {"cancelled", "failed", "completed"}:
                 raise AgentRuntimeError("Terminal tasks cannot accept execution results.")
             step = db.execute(
-                "SELECT state, claimed_by, claimed_at, capability, attempt_count, max_attempts, verification_required FROM agent_steps WHERE task_id = ? AND step_id = ?",
+                "SELECT state, claimed_by, claimed_at, claim_id, capability, attempt_count, max_attempts, verification_required FROM agent_steps WHERE task_id = ? AND step_id = ?",
                 (task_id, step_id),
             ).fetchone()
             if not step:
                 raise AgentRuntimeError("Step not found.")
             if step["state"] != "running" or step["claimed_by"] != device_id:
                 raise AgentRuntimeError("Only the device holding the active execution claim can submit a result.")
+            if claim_id is not None and (
+                not isinstance(claim_id, str)
+                or not claim_id
+                or not step["claim_id"]
+                or str(step["claim_id"]) != claim_id
+            ):
+                raise AgentRuntimeError("The result does not match the active execution claim.")
             if _claim_timestamp_is_stale(step["claimed_at"]):
                 raise AgentRuntimeError("The execution claim has expired; reclaim the step before submitting a result.")
             # Executor success and outcome verification are separate facts. Native
