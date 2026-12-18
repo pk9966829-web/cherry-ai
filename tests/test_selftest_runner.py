@@ -56,13 +56,34 @@ def test_capability_inventory_covers_every_profile_and_manual_check():
     }
     assert covered_profiles == set(PROFILES)
 
-    capability_ids = [item["id"] for item in inventory["capabilities"]]
-    hardware_ids = [item["id"] for item in inventory["hardware_suites"]]
+    capabilities = inventory["capabilities"]
+    hardware_suites = inventory["hardware_suites"]
+    capability_ids = [item["id"] for item in capabilities]
+    hardware_ids = [item["id"] for item in hardware_suites]
+    assert capabilities and hardware_suites
     assert len(capability_ids) == len(set(capability_ids))
     assert len(hardware_ids) == len(set(hardware_ids))
-    assert inventory["hardware_suites"]
-    assert all(item["status"] == "MANUAL REQUIRED" for item in inventory["hardware_suites"])
-    assert all(item["manual_required"] for item in inventory["capabilities"])
+
+    for capability in capabilities:
+        for field in ("id", "name", "evidence"):
+            assert isinstance(capability.get(field), str) and capability[field].strip(), (
+                f"capability {capability.get('id', '<unknown>')} has no {field}"
+            )
+        profiles = capability.get("profiles")
+        assert isinstance(profiles, list) and profiles
+        assert len(profiles) == len(set(profiles)), f"{capability['id']} repeats a profile"
+        assert isinstance(capability.get("manual_required"), list) and capability["manual_required"], (
+            f"{capability['id']} must state its remaining manual acceptance"
+        )
+
+    for suite in hardware_suites:
+        for field in ("id", "area", "requirement"):
+            assert isinstance(suite.get(field), str) and suite[field].strip(), (
+                f"hardware suite {suite.get('id', '<unknown>')} has no {field}"
+            )
+        assert suite.get("status") == "MANUAL REQUIRED", (
+            f"hardware suite {suite['id']} cannot be inferred from hosted CI"
+        )
 
 
 def test_evidence_report_is_versioned_validated_and_written_atomically(tmp_path):
