@@ -6,7 +6,7 @@ declare global{interface Window{__TAURI__?:any;SpeechRecognition?:RecognitionCon
 const API="http://127.0.0.1:8001";
 const invoke=window.__TAURI__?.core?.invoke as ((command:string,args?:Record<string,unknown>)=>Promise<any>)|undefined;
 const statusElement=document.getElementById("status"),transcriptBox=document.getElementById("transcript"),replyBox=document.getElementById("reply");
-const talkButton=document.getElementById("talk") as HTMLButtonElement|null,stopButton=document.getElementById("stop-speaking") as HTMLButtonElement|null,closeButton=document.getElementById("close") as HTMLButtonElement|null,observeButton=document.getElementById("observe-once") as HTMLButtonElement|null;
+const talkButton=document.getElementById("talk") as HTMLButtonElement|null,stopButton=document.getElementById("stop-speaking") as HTMLButtonElement|null,closeButton=document.getElementById("close") as HTMLButtonElement|null,observeButton=document.getElementById("observe-once") as HTMLButtonElement|null,clearScreenButton=document.getElementById("clear-screen-cache") as HTMLButtonElement|null;
 const screenStatus=document.getElementById("screen-status"),screenPreview=document.getElementById("screen-preview") as HTMLImageElement|null;
 const textForm=document.getElementById("text-form") as HTMLFormElement|null,textInput=document.getElementById("text-input") as HTMLInputElement|null,voiceOrb=document.getElementById("voice-orb");
 const taskPanel=document.getElementById("task-panel"),taskStatus=document.getElementById("task-status"),cancelTaskButton=document.getElementById("cancel-task") as HTMLButtonElement|null;
@@ -95,6 +95,21 @@ async function observeScreenOnce(){
  }catch(error){if(screenStatus)screenStatus.textContent="Screen observation failed: "+(error instanceof Error?error.message:String(error))}
  finally{if(observeButton)observeButton.disabled=false}
 }
+async function clearRecentScreenImages(){
+ if(!invoke){if(screenStatus)screenStatus.textContent="Screen cache cleanup requires the Windows CHERRY AI desktop app.";return}
+ if(clearScreenButton)clearScreenButton.disabled=true;
+ if(screenStatus)screenStatus.textContent="Clearing recent local screen images...";
+ try{
+  const credential=pairedCredential||await readDesktopCredential();
+  const response=await fetch(API+"/screen/recent",{method:"DELETE",headers:{"Authorization":"Bearer "+credential.device_token}});
+  const payload=await response.json().catch(()=>({}));
+  if(!response.ok||payload.success!==true)throw new Error(String(payload.detail||"Some recent screen images could not be cleared."));
+  if(screenPreview){screenPreview.removeAttribute("src");screenPreview.hidden=true}
+  if(screenStatus)screenStatus.textContent="Cleared "+Number(payload.deleted_files||0)+" recent screen image file(s). Screen metadata and task history were kept.";
+ }catch(error){if(screenStatus)screenStatus.textContent="Could not clear screen images: "+(error instanceof Error?error.message:String(error))}
+ finally{if(clearScreenButton)clearScreenButton.disabled=false}
+}
+clearScreenButton?.addEventListener("click",()=>void clearRecentScreenImages());
 observeButton?.addEventListener("click",()=>void observeScreenOnce());
 talkButton?.addEventListener("click",startListening);
 stopButton?.addEventListener("click",()=>window.speechSynthesis?.cancel());
