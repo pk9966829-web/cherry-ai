@@ -59,3 +59,20 @@ def test_background_worker_rejects_malformed_successful_claim_payloads():
     source = _source()
     assert "optJSONObject(\"step\")" in source
     assert "CHERRY AI returned an invalid task-claim response" in source
+
+
+def test_background_worker_rejects_missing_or_oversized_task_queue():
+    source = _source()
+    assert 'optJSONArray("tasks")' in source
+    assert "invalid task-queue response" in source
+    assert "tasks.length() > 100" in source
+    assert "task queue exceeded the supported item limit" in source
+    assert 'optJSONArray("tasks") ?: JSONArray()' not in source
+
+
+def test_background_worker_rejects_malformed_queue_items_and_missing_identity():
+    source = _source()
+    assert "malformed task-queue item" in source
+    assert "taskId.isBlank() || queuedCapability.isBlank()" in source
+    assert "required identity or capability" in source
+    assert "optJSONObject(index) ?: continue" not in source
