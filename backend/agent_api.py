@@ -748,6 +748,21 @@ def cancel_account_agent_task(task_id: str, authorization: str | None = Header(d
     return {"success": True, "task": _runtime_call(runtime.cancel_task, task_id)}
 
 
+@router.post("/tasks/cancel-active")
+def cancel_active_origin_task(authorization: str | None = Header(default=None)):
+    """Cancel the latest live task started by this paired device (voice stop command)."""
+    device = _authorize_device(authorization)
+    tasks = runtime.list_tasks(100, user_id=device.get("user_id") or "")
+    live = next((task for task in tasks if (
+        task.get("origin_device_id") == device.get("device_id")
+        and task.get("state") not in {"completed", "failed", "cancelled"}
+    )), None)
+    if live is None:
+        return {"success": True, "task": None, "stopped": False}
+    cancelled = _runtime_call(runtime.cancel_task, live["task_id"])
+    return {"success": True, "task": cancelled, "stopped": True}
+
+
 @router.post("/devices/pairing/local")
 def create_local_phone_pairing(request: Request):
     # The desktop app talks to its own loopback backend. Do not expose this

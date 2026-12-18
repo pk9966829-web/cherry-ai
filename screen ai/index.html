@@ -2157,6 +2157,34 @@
                 const language = document.getElementById('setting-language')?.value || 'same';
                 return language === 'Hindi' ? 'hi-IN' : language === 'Kannada' ? 'kn-IN' : language === 'English' ? 'en-US' : (navigator.language || 'en-US');
             }
+            function handleVoiceInterruption(transcript) {
+                const command = String(transcript || '').trim().toLowerCase()
+                    .replace(/^(?:hey\s+)?(?:cherry\s+ai|vosi)[,\s]+/i, '')
+                    .replace(/[.!?]+$/g, '');
+                if (/^(?:please\s+)?(?:stop speaking|be quiet|silence)$/.test(command)) {
+                    window.speechSynthesis?.cancel();
+                    setVoiceStatus('Speech stopped.');
+                    return true;
+                }
+                if (!/^(?:please\s+)?(?:stop|cancel|stop task|cancel task|abort|pause)$/.test(command)) return false;
+                window.speechSynthesis?.cancel();
+                void (async () => { try {
+                    const bridge = window.__TAURI__?.core?.invoke;
+                    if (!bridge) throw new Error('Open CHERRY AI on this paired PC to stop device actions.');
+                    const raw = await bridge('load_agent_device_credential');
+                    if (!raw) throw new Error('This PC is not paired.');
+                    const credential = JSON.parse(String(raw));
+                    const response = await fetch(API_BASE + '/agent/tasks/cancel-active', {
+                        method: 'POST', headers: { 'Authorization': 'Bearer ' + credential.device_token }, cache: 'no-store'
+                    });
+                    const result = await response.json().catch(() => ({}));
+                    if (!response.ok) throw new Error(String(result.detail || 'Could not stop the active task.'));
+                    setVoiceStatus(result.stopped ? 'Stop requested. Remaining task steps will not run.' : 'No active task from this device.');
+                } catch (error) {
+                    setVoiceStatus('Could not stop the task: ' + String(error?.message || error));
+                } })();
+                return true;
+            }
             function stopVoiceRecognition() {
                 const current = voiceRecognition;
                 voiceRecognition = null;
@@ -2195,6 +2223,7 @@
                             try { recognition.stop(); } catch (_) {}
                             return;
                         }
+                        if (handleVoiceInterruption(transcript)) { lastInputWasVoice = false; return; }
                         lastInputWasVoice = true;
                         if (userInput) userInput.value = transcript;
                         isListening = false;
@@ -2225,6 +2254,7 @@
                     } else if (Date.now() < wakePendingUntil) command = transcript;
                     else return;
                     wakePendingUntil = 0;
+                    if (handleVoiceInterruption(command)) { lastInputWasVoice = false; return; }
                     lastInputWasVoice = true;
                     if (userInput) userInput.value = command;
                     document.getElementById('ai-prompt-form')?.requestSubmit();
