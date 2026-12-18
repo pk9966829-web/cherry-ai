@@ -93,7 +93,8 @@ def verify_receipt(
     }
     if not required.issubset(receipt):
         raise ReceiptVerificationError("Execution receipt is missing required fields.")
-    if receipt.get("version") != 1:
+    version = receipt.get("version")
+    if isinstance(version, bool) or not isinstance(version, int) or version != 1:
         raise ReceiptVerificationError("Unsupported execution receipt version.")
     receipt_id = receipt.get("receipt_id")
     if not isinstance(receipt_id, str) or not 16 <= len(receipt_id) <= 128:
@@ -105,8 +106,9 @@ def verify_receipt(
         raise ReceiptVerificationError("Only successful execution receipts can complete a step.")
     if not isinstance(receipt.get("verified"), bool):
         raise ReceiptVerificationError("Execution receipt verification flag is invalid.")
-    if not isinstance(receipt.get("evidence"), dict):
-        raise ReceiptVerificationError("Execution receipt evidence must be an object.")
+    evidence = receipt.get("evidence")
+    if not isinstance(evidence, dict) or not evidence:
+        raise ReceiptVerificationError("Execution receipt evidence must be a non-empty object.")
     issued_at, expires_at = receipt.get("issued_at"), receipt.get("expires_at")
     if isinstance(issued_at, bool) or not isinstance(issued_at, int):
         raise ReceiptVerificationError("Execution receipt issue time is invalid.")
