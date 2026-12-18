@@ -38,7 +38,7 @@ def test_browser_plan_rejects_non_https_or_embedded_credentials():
     assert _validate_plan_arguments("browser.search_products", {"query": "body spray under 1000"})
     assert not _validate_plan_arguments("browser.search_products", {"query": ""})
     assert not _validate_plan_arguments("browser.search_products", {"query": "headphones", "url": "https://example.com"})
-    assert not _validate_plan_arguments("browser.search_products", {"query": "headphones\\n"})
+    assert not _validate_plan_arguments("browser.search_products", {"query": "headphones\n"})
     assert _validate_plan_arguments("device.browser.open_url", {"url": "https://example.com/path?q=1"})
     assert not _validate_plan_arguments("device.browser.open_url", {"url": "http://example.com"})
     assert not _validate_plan_arguments("device.browser.open_url", {"url": "https://user:pass@example.com"})
