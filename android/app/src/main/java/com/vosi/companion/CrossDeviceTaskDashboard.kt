@@ -6,6 +6,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.time.Instant
 import kotlin.concurrent.thread
 
 /** Owner-facing cross-device task dashboard; hides raw arguments and credentials. */
@@ -64,7 +65,7 @@ internal object CrossDeviceTaskDashboard {
                         task.optString("goal", "CHERRY AI task").take(100) + " • $state" + progressText
                     }.toTypedArray()
                     AlertDialog.Builder(activity).setTitle("Cross-device tasks (" + tasks.size + ")")
-                        .setItems(labels) { _, index -> showTaskDetails(activity, tasks[index]) }
+                        .setItems(labels) { _, index -> showTaskDetails(activity, credential, tasks[index]) }
                         .setNegativeButton("Close", null)
                         .setNeutralButton("Refresh") { _, _ -> show(activity, credential) }.show()
                 }
@@ -79,7 +80,7 @@ internal object CrossDeviceTaskDashboard {
         }
     }
 
-    private fun showTaskDetails(activity: Activity, task: JSONObject) {
+    private fun showTaskDetails(activity: Activity, credential: JSONObject, task: JSONObject) {
         val taskId = task.optString("task_id")
         val state = TaskStatusPresentation.label(task)
         val goal = task.optString("goal", "CHERRY AI task").take(300)
@@ -104,8 +105,102 @@ internal object CrossDeviceTaskDashboard {
             val error = step.optString("error").takeIf { it.isNotBlank() }
             if (error != null) text.append("\nFailure: ").append(error.take(400))
         }
-        AlertDialog.Builder(activity).setTitle("Task details").setMessage(text.toString().take(6000))
-            .setPositiveButton("OK", null).show()
+        val confirmationStepId = TaskStatusPresentation.ownerConfirmationStepId(task)
+        val confirmationStep = if (confirmationStepId != null) {
+            (0 until steps.length()).mapNotNull { steps.optJSONObject(it) }
+                .firstOrNull { it.optString("step_id") == confirmationStepId }
+        } else null
+        val dialog = AlertDialog.Builder(activity).setTitle("Task details")
+            .setMessage(text.toString().take(6000))
+            .setPositiveButton("OK", null)
+        if (confirmationStep != null) dialog.setNeutralButton("I confirmed the result", null)
+        val shown = dialog.show()
+        if (confirmationStep != null) {
+            shown.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                val title = confirmationStep.optString("title", "this step").take(180)
+                val expected = confirmationStep.optString("expected_outcome").take(300)
+                val message = "Only confirm if you personally checked the device and saw the expected result.\n\nStep: $title" +
+                    if (expected.isNotBlank()) "\nExpected: $expected" else ""
+                AlertDialog.Builder(activity)
+                    .setTitle("Confirm the task result")
+                    .setMessage(message)
+                    .setNegativeButton("Not yet", null)
+                    .setPositiveButton("Yes, I saw it") { _, _ ->
+                        submitOwnerConfirmation(activity, credential, taskId, confirmationStepId!!)
+                    }.show()
+            }
+        }
+    }
+
+    private fun submitOwnerConfirmation(
+        activity: Activity,
+        credential: JSONObject,
+        taskId: String,
+        stepId: String,
+    ) {
+        val baseUrl = try {
+            CompanionEndpointGuard.checkedBaseUrl(credential.optString("backend_url"))
+        } catch (error: Exception) {
+            showMessage(activity, "Confirmation unavailable", error.message ?: "The backend URL is not safe.")
+            return
+        }
+        val token = credential.optString("device_token")
+        if (baseUrl.isBlank() || token.isBlank()) {
+            showMessage(activity, "Confirmation unavailable", "Paired-device credentials are missing. Pair again.")
+            return
+        }
+        thread {
+            try {
+                val connection = URL(
+                    baseUrl.trimEnd('/') + "/agent/tasks/" + taskId + "/steps/" + stepId + "/verify"
+                ).openConnection() as HttpURLConnection
+                val code: Int
+                val body: String
+                try {
+                    connection.requestMethod = "POST"
+                    connection.connectTimeout = 10000
+                    connection.readTimeout = 15000
+                    connection.doOutput = true
+                    connection.setRequestProperty("Authorization", "Bearer $token")
+                    connection.setRequestProperty("Content-Type", "application/json")
+                    val payload = JSONObject()
+                        .put("method", "owner.manual_confirmation")
+                        .put("evidence", "I visually confirmed the expected outcome.")
+                        .put("observed_at", Instant.now().toString())
+                    connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                    code = connection.responseCode
+                    body = CompanionEndpointGuard.readBounded(connection)
+                } finally {
+                    connection.disconnect()
+                }
+                if (code !in 200..299) {
+                    val detail = runCatching { JSONObject(body).optString("detail") }.getOrNull()
+                    throw IllegalStateException(detail?.takeIf { it.isNotBlank() } ?: "Confirmation failed (HTTP $code).")
+                }
+                activity.runOnUiThread {
+                    if (activity.isFinishing) return@runOnUiThread
+                    AlertDialog.Builder(activity).setTitle("Result confirmation recorded")
+                        .setMessage("CHERRY AI recorded your manual confirmation. Refreshing task status.")
+                        .setPositiveButton("OK") { _, _ -> show(activity, credential) }.show()
+                }
+            } catch (error: Exception) {
+                activity.runOnUiThread {
+                    if (!activity.isFinishing) showMessage(
+                        activity, "Could not confirm result",
+                        (error.message ?: "The confirmation request failed.").take(500),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun showMessage(activity: Activity, title: String, message: String) {
+        activity.runOnUiThread {
+            if (!activity.isFinishing) {
+                AlertDialog.Builder(activity).setTitle(title).setMessage(message)
+                    .setPositiveButton("OK", null).show()
+            }
+        }
     }
 
 }
