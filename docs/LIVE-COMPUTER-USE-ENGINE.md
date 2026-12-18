@@ -36,9 +36,12 @@ Deliver a native Windows computer-use loop that can observe the desktop, reason 
 ## Delivery sequence
 
 ### C1 — Safe observation
-- Add a native Windows screenshot command with explicit invocation, size limits, timestamp and monitor geometry.
-- Add tests for unsupported platforms, invalid dimensions, oversized output, and capture errors.
-- Add a visible observing state and a reliable stop action before enabling repeated capture.
+- [x] Add a native Windows screenshot command with explicit invocation; it captures one primary-display frame per call and does not start a background recorder.
+- [x] Downscale to at most 1600×1000, JPEG quality 65, reject malformed output and images above 4 MB, and return capture timestamp plus image and physical display geometry.
+- [x] Add a voice-companion “Observe screen once” control, local preview, explicit capture status, and one-frame upload to the local `/screen` analysis endpoint.
+- [ ] Add automated tests for unsupported platforms, invalid dimensions, oversized output, and capture errors.
+- [ ] Run and record a Windows Tauri build plus real-display capture test. These cannot be performed in this GitHub editing session.
+- [ ] Add continuous-capture pause/stop controls before enabling repeated native capture.
 
 ### C2 — Grounded actions
 - Extend mouse actions to accept observation IDs and target-window identity.
@@ -71,4 +74,6 @@ Deliver a native Windows computer-use loop that can observe the desktop, reason 
 
 ## Current status
 
-This document records the verified foundation and implementation gates. It does not claim that live screenshot capture, visual grounding, or the closed-loop runner has been implemented. Those are the next code deliverables and must be tested on a real Windows desktop before being marked complete.
+Native one-shot Windows screen capture and its voice-companion UI are now implemented on this branch. The user must explicitly press “Observe screen once”; the image is previewed locally and submitted as a single frame to the local backend. No continuous native capture or autonomous visual clicking is enabled by this change.
+
+Visual grounding, OCR-backed element targeting, observation-bound action coordinates, task-loop orchestration, cancellation between actions, and fresh-observation verification remain unimplemented. The Rust/Tauri and TypeScript builds and real Windows capture still require execution on a Windows checkout before this can be called tested or complete.
