@@ -252,7 +252,7 @@ def request_agent_task(
             "desktop": {
                 "device.alarm.create", "device.volume.action", "device.timer.create", "device.app.launch", "device.app.wait_foreground", "device.explorer.open_known_folder", "device.browser.open_url",
                 "device.bluetooth.settings.open", "device.wifi.settings.open",
-                "device.pc.shutdown", "device.pc.restart", "device.keyboard.type_text", "device.keyboard.shortcut", "device.mouse.click", "device.mouse.scroll", "device.files.list", "device.files.preview", "device.files.create_text", "screen.observe", "screen.capture_ocr", "screen.inspect_elements", "device.ui.click_element",
+                "device.pc.shutdown", "device.pc.restart", "device.keyboard.type_text", "device.keyboard.shortcut", "device.mouse.click", "device.mouse.scroll", "device.files.list", "device.files.preview", "device.files.create_text", "screen.observe", "screen.capture_ocr", "screen.inspect_elements", "screen.inspect_context", "screen.verify_text", "screen.verify_control", "screen.verify_change", "device.ui.click_element", "device.ui.click_named_element",
             },
             "android": {"device.alarm.create", "device.volume.set"},
         }
@@ -301,6 +301,62 @@ def request_agent_task(
             element_id = arguments.get("element_id") if isinstance(arguments, dict) else None
             if not isinstance(arguments, dict) or set(arguments) != {"element_id"} or not isinstance(element_id, str) or len(element_id) != 20 or any(char not in "0123456789abcdef" for char in element_id):
                 raise HTTPException(status_code=422, detail="UI click requires a fresh 20-character element ID from screen inspection.")
+        elif capability == "screen.inspect_context":
+            if target_platform != "desktop" or not details or details["risk"] != "medium" or not details["requires_approval"]:
+                raise HTTPException(status_code=403, detail="Unified screen inspection must remain medium-risk, desktop-only, and approval-gated.")
+            if arguments not in (None, {}):
+                raise HTTPException(status_code=422, detail="Unified screen inspection does not accept arguments.")
+        elif capability == "screen.verify_text":
+            expected = arguments.get("expected_text") if isinstance(arguments, dict) else None
+            confidence = arguments.get("minimum_confidence", 70) if isinstance(arguments, dict) else 70
+            app_name = arguments.get("expected_application_name") if isinstance(arguments, dict) else None
+            if target_platform != "desktop" or not details or details["risk"] != "medium" or not details["requires_approval"]:
+                raise HTTPException(status_code=403, detail="Screen text verification must remain medium-risk, desktop-only, and approval-gated.")
+            if (not isinstance(arguments, dict) or set(arguments) - {"expected_text", "minimum_confidence", "expected_application_name"}
+                    or not isinstance(expected, str) or not 1 <= len(expected.strip()) <= 200
+                    or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in expected)
+                    or isinstance(confidence, bool) or not isinstance(confidence, int) or not 35 <= confidence <= 95
+                    or (app_name is not None and (not isinstance(app_name, str) or not 1 <= len(app_name.strip()) <= 128
+                        or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in app_name)))):
+                raise HTTPException(status_code=422, detail="Screen text verification requires a bounded exact phrase, confidence from 35 to 95, and an optional executable name.")
+        elif capability == "screen.verify_control":
+            expected = arguments.get("expected_name") if isinstance(arguments, dict) else None
+            control_type = arguments.get("control_type") if isinstance(arguments, dict) else None
+            app_name = arguments.get("expected_application_name") if isinstance(arguments, dict) else None
+            allowed_control_types = {"Button", "Hyperlink", "MenuItem", "TabItem", "CheckBox", "RadioButton"}
+            if target_platform != "desktop" or not details or details["risk"] != "medium" or not details["requires_approval"]:
+                raise HTTPException(status_code=403, detail="UI control verification must remain medium-risk, desktop-only, and approval-gated.")
+            if (not isinstance(arguments, dict) or set(arguments) - {"expected_name", "control_type", "expected_application_name"}
+                    or not isinstance(expected, str) or not 1 <= len(expected.strip()) <= 160
+                    or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in expected)
+                    or (control_type is not None and control_type not in allowed_control_types)
+                    or (app_name is not None and (not isinstance(app_name, str) or not 1 <= len(app_name.strip()) <= 128
+                        or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in app_name)))):
+                raise HTTPException(status_code=422, detail="UI control verification requires an exact label and optional supported control type and executable name.")
+        elif capability == "screen.verify_change":
+            threshold = arguments.get("minimum_change_score", 10) if isinstance(arguments, dict) else 10
+            app_name = arguments.get("expected_application_name") if isinstance(arguments, dict) else None
+            if target_platform != "desktop" or not details or details["risk"] != "medium" or not details["requires_approval"]:
+                raise HTTPException(status_code=403, detail="Screen change verification must remain medium-risk, desktop-only, and approval-gated.")
+            if (not isinstance(arguments, dict) or set(arguments) - {"minimum_change_score", "expected_application_name"}
+                    or isinstance(threshold, bool) or not isinstance(threshold, int) or not 5 <= threshold <= 100
+                    or (app_name is not None and (not isinstance(app_name, str) or not 1 <= len(app_name.strip()) <= 128
+                        or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in app_name)))):
+                raise HTTPException(status_code=422, detail="Screen change verification requires a threshold from 5 to 100 and an optional executable name.")
+        elif capability == "device.ui.click_named_element":
+            name = arguments.get("name") if isinstance(arguments, dict) else None
+            control_type = arguments.get("control_type") if isinstance(arguments, dict) else None
+            allowed_control_types = {"Button", "Hyperlink", "MenuItem", "TabItem", "CheckBox", "RadioButton"}
+            if target_platform != "desktop" or not details or details["risk"] != "high" or not details["requires_approval"]:
+                raise HTTPException(status_code=403, detail="Named UI clicks must remain high-risk, desktop-only, and approval-gated.")
+            if (not isinstance(arguments, dict) or set(arguments) not in ({"name"}, {"name", "control_type"})
+                    or not isinstance(name, str) or not 1 <= len(name.strip()) <= 160
+                    or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in name)
+                    or (control_type is not None and control_type not in allowed_control_types)):
+                raise HTTPException(status_code=422, detail="Named UI click requires an exact bounded label and an optional supported control type.")
+            from desktop.ui_automation import is_safe_click_label
+            if not is_safe_click_label(name):
+                raise HTTPException(status_code=403, detail="This UI control label is blocked as a consequential action.")
         elif capability == "device.files.create_text":
             if target_platform != "desktop" or not details or details["risk"] != "medium" or not details["requires_approval"]:
                 raise HTTPException(status_code=403, detail="File creation must remain medium-risk, desktop-only, and approval-gated.")
@@ -362,7 +418,7 @@ def request_agent_task(
         elif capability in {"device.keyboard.shortcut", "device.keyboard.type_text"}:
             if target_platform != "desktop" or not details or details["risk"] != "medium" or not details["requires_approval"]:
                 raise HTTPException(status_code=403, detail="Keyboard actions must remain medium-risk, desktop-only, and approval-gated.")
-        elif capability in {"device.files.list", "device.files.preview", "device.files.create_text", "screen.observe", "screen.capture_ocr", "screen.inspect_elements", "device.ui.click_element"}:
+        elif capability in {"device.files.list", "device.files.preview", "device.files.create_text", "screen.observe", "screen.capture_ocr", "screen.inspect_elements", "screen.inspect_context", "screen.verify_text", "screen.verify_control", "screen.verify_change", "device.ui.click_element", "device.ui.click_named_element"}:
             # These capabilities have already passed their dedicated
             # desktop-only, argument-bound, approval-required checks above.
             pass
