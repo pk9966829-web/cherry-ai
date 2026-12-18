@@ -9,7 +9,9 @@ const statusElement=document.getElementById("status"),transcriptBox=document.get
 const talkButton=document.getElementById("talk") as HTMLButtonElement|null,stopButton=document.getElementById("stop-speaking") as HTMLButtonElement|null,closeButton=document.getElementById("close") as HTMLButtonElement|null,observeButton=document.getElementById("observe-once") as HTMLButtonElement|null;
 const screenStatus=document.getElementById("screen-status"),screenPreview=document.getElementById("screen-preview") as HTMLImageElement|null;
 const textForm=document.getElementById("text-form") as HTMLFormElement|null,textInput=document.getElementById("text-input") as HTMLInputElement|null,voiceOrb=document.getElementById("voice-orb");
-let recognition:RecognitionInstance|null=null,busy=false;
+const taskPanel=document.getElementById("task-panel"),taskStatus=document.getElementById("task-status"),cancelTaskButton=document.getElementById("cancel-task") as HTMLButtonElement|null;
+type AgentTaskUpdate={task_id:string;origin_device_id?:string;goal?:string;state:string;current_step?:{title?:string;capability?:string;state?:string}|null;waiting_for_approval?:boolean;error?:string|null;updated_at?:string};
+let recognition:RecognitionInstance|null=null,busy=false,pairedCredential:VoiceCredential|null=null,activeTaskId:string|null=null,taskPollHandle:number|null=null;
 function setStatus(message:string){if(statusElement)statusElement.textContent=message}
 function setListening(active:boolean){voiceOrb?.classList.toggle("listening",active);if(talkButton){talkButton.disabled=active||busy;talkButton.textContent=active?"Listening...":"Start speaking"}}
 async function readDesktopCredential():Promise<VoiceCredential>{
@@ -18,10 +20,49 @@ async function readDesktopCredential():Promise<VoiceCredential>{
  let credential:VoiceCredential;try{credential=JSON.parse(String(raw)) as VoiceCredential}catch{throw new Error("Saved PC pairing is invalid. Disconnect and pair this PC again.")}
  if(!credential.device_token||credential.platform!=="desktop")throw new Error("A valid paired Windows PC credential is required.");return credential
 }
+function taskIsTerminal(state:string){return ["completed","failed","cancelled"].includes(state)}
+function stopTaskPolling(){if(taskPollHandle!==null){window.clearTimeout(taskPollHandle);taskPollHandle=null}}
+function renderTask(task:AgentTaskUpdate){
+ if(!task.task_id)return;activeTaskId=task.task_id;if(taskPanel)taskPanel.hidden=false;
+ const state=String(task.state||"planned"),step=task.current_step?.title||task.current_step?.capability||"";
+ let message="Task "+state.replaceAll("_"," ");if(step)message+=" · "+step;
+ if(task.waiting_for_approval)message+=" · waiting for approval on your authorized device";
+ if(task.error)message+=" · "+task.error;
+ if(taskStatus)taskStatus.textContent=message;
+ const terminal=taskIsTerminal(state);if(cancelTaskButton){cancelTaskButton.hidden=terminal;cancelTaskButton.disabled=false}
+ if(terminal)stopTaskPolling();
+}
+function scheduleTaskRefresh(taskId:string){
+ stopTaskPolling();taskPollHandle=window.setTimeout(()=>{void refreshTask(taskId)},1800);
+}
+async function refreshTask(taskId:string){
+ const credential=pairedCredential;if(!credential||activeTaskId!==taskId)return;
+ try{
+  const response=await fetch(API+"/agent/tasks/updates",{headers:{"Authorization":"Bearer "+credential.device_token}});
+  const payload=await response.json().catch(()=>({}));
+  if(!response.ok)throw new Error(String(payload.detail||"Task status is unavailable."));
+  const updates=Array.isArray(payload.updates)?payload.updates as AgentTaskUpdate[]:[];
+  const task=updates.find(item=>item.task_id===taskId);
+  if(task){renderTask(task);if(!taskIsTerminal(task.state))scheduleTaskRefresh(taskId);return}
+ }catch(error){if(taskStatus)taskStatus.textContent="Task status temporarily unavailable: "+(error instanceof Error?error.message:String(error))}
+ if(activeTaskId===taskId)scheduleTaskRefresh(taskId);
+}
+function startTaskTracking(task:AgentTaskUpdate,credential:VoiceCredential){
+ pairedCredential=credential;renderTask(task);if(!taskIsTerminal(task.state))scheduleTaskRefresh(task.task_id);
+}
+async function restoreActiveTask(credential:VoiceCredential){
+ try{
+  const response=await fetch(API+"/agent/tasks/updates",{headers:{"Authorization":"Bearer "+credential.device_token}});
+  const payload=await response.json().catch(()=>({}));if(!response.ok)return;
+  const updates=Array.isArray(payload.updates)?payload.updates as AgentTaskUpdate[]:[];
+  const active=updates.filter(item=>item.origin_device_id===credential.device_id&&!taskIsTerminal(String(item.state))).sort((a,b)=>String(b.updated_at||"").localeCompare(String(a.updated_at||"")))[0];
+  if(active)startTaskTracking(active,credential);
+ }catch{/* Task restoration is best-effort; voice remains available. */}
+}
 function speak(text:string){if(!("speechSynthesis"in window)||!text.trim())return;window.speechSynthesis.cancel();const utterance=new SpeechSynthesisUtterance(text);utterance.lang="en-IN";utterance.rate=1;window.speechSynthesis.speak(utterance)}
 async function sendToCHERRYAI(message:string){
  const clean=message.trim();if(!clean||busy)return;busy=true;if(talkButton)talkButton.disabled=true;if(textInput)textInput.disabled=true;if(transcriptBox)transcriptBox.textContent=clean;setStatus("CHERRY AI is thinking...");
- try{const credential=await readDesktopCredential();const response=await fetch(API+"/companion/voice",{method:"POST",headers:{"Authorization":"Bearer "+credential.device_token,"Content-Type":"application/json"},body:JSON.stringify({transcript:clean})});const payload=await response.json().catch(()=>({}));if(!response.ok)throw new Error(String(payload.detail||"CHERRY AI backend returned HTTP "+response.status));const answer=String(payload.response||"I couldn't prepare a reply.");if(replyBox)replyBox.textContent=answer;setStatus(payload.success?"CHERRY AI replied":"AI provider needs attention");speak(answer)}
+ try{const credential=await readDesktopCredential();pairedCredential=credential;const response=await fetch(API+"/companion/voice",{method:"POST",headers:{"Authorization":"Bearer "+credential.device_token,"Content-Type":"application/json"},body:JSON.stringify({transcript:clean})});const payload=await response.json().catch(()=>({}));if(!response.ok)throw new Error(String(payload.detail||"CHERRY AI backend returned HTTP "+response.status));const answer=String(payload.response||"I couldn't prepare a reply.");if(replyBox)replyBox.textContent=answer;setStatus(payload.success?"CHERRY AI replied":"AI provider needs attention");if(payload.task&&typeof payload.task.task_id==="string")startTaskTracking(payload.task as AgentTaskUpdate,credential);speak(answer)}
  catch(error){const messageText=error instanceof Error?error.message:String(error);if(replyBox)replyBox.textContent=messageText;setStatus("Connection or pairing issue")}
  finally{busy=false;if(talkButton)talkButton.disabled=false;if(textInput)textInput.disabled=false}
 }
