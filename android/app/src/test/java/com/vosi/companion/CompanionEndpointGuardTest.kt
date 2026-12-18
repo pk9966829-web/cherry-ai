@@ -71,3 +71,13 @@ class AndroidExecutionClaimGuardTest {
         assertEquals(false, AndroidDeviceFoundation.hasCompleteExecutionClaim("step-1", "  "))
     }
 }
+
+
+class AndroidBackgroundRetryPolicyTest {
+    @org.junit.Test
+    fun retryBudgetIsBoundedToFiveAttempts() {
+        assertTrue(MAX_EXECUTION_ATTEMPTS == 5)
+        assertTrue(4 < MAX_EXECUTION_ATTEMPTS)
+        assertTrue(5 >= MAX_EXECUTION_ATTEMPTS)
+    }
+}
