@@ -190,7 +190,7 @@ def test_run_step_classifies_missing_executable_as_blocked(monkeypatch):
     def missing(*args, **kwargs):
         raise FileNotFoundError("not installed")
 
-    monkeypatch.setattr(subprocess, "run", missing)
+    monkeypatch.setattr(subprocess, "Popen", missing)
     result = run_step({
         "name": "missing-tool", "command": ["not-a-real-tool"],
         "cwd": ".", "timeout": 1,
