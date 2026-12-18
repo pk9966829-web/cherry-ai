@@ -32,10 +32,46 @@ class ScreenObservationSessionStore:
         observation = context.get("observation")
         if not isinstance(observation, dict):
             raise ValueError("Screen context must contain an observation object.")
+        # A session is a separate retention boundary: never assume its caller
+        # already applied the screen-context privacy filter.
+        from desktop.screen_vision import contains_sensitive_ocr_content
+
+        def contains_sensitive(value: Any) -> bool:
+            if isinstance(value, str):
+                return contains_sensitive_ocr_content(value)
+            if isinstance(value, dict):
+                return any(contains_sensitive(item) for item in value.values())
+            if isinstance(value, (list, tuple)):
+                return any(contains_sensitive(item) for item in value)
+            return False
+
+        raw_regions_all = observation.get("text_regions")
+        raw_elements_all = observation.get("interactive_elements")
+        source_observations = observation.get("source_observations")
+        source_observations = source_observations if isinstance(source_observations, dict) else {}
+        foreground_raw = observation.get("foreground_window")
+        ocr_sensitive = (
+            contains_sensitive(observation.get("text"))
+            or contains_sensitive(raw_regions_all)
+            or contains_sensitive(source_observations.get("ocr"))
+        )
+        uia_sensitive = (
+            contains_sensitive(raw_elements_all)
+            or contains_sensitive(source_observations.get("ui_automation"))
+        )
+        foreground_sensitive = (
+            contains_sensitive(observation.get("window_title"))
+            or contains_sensitive(observation.get("application_name"))
+            or contains_sensitive(foreground_raw)
+        )
+        if foreground_sensitive:
+            ocr_sensitive = True
+            uia_sensitive = True
+
         text = observation.get("text")
-        text = text[:4000] if isinstance(text, str) else ""
-        raw_regions = observation.get("text_regions")
-        raw_regions = raw_regions[:30] if isinstance(raw_regions, list) else []
+        text = text[:4000] if isinstance(text, str) and not ocr_sensitive else ""
+        raw_regions = raw_regions_all
+        raw_regions = raw_regions[:30] if isinstance(raw_regions, list) and not ocr_sensitive else []
         regions = []
         for item in raw_regions:
             if not isinstance(item, dict):
@@ -54,8 +90,8 @@ class ScreenObservationSessionStore:
                 if safe_bounds:
                     region["bounds"] = safe_bounds
             regions.append(region)
-        raw_elements = observation.get("interactive_elements")
-        raw_elements = raw_elements[:60] if isinstance(raw_elements, list) else []
+        raw_elements = raw_elements_all
+        raw_elements = raw_elements[:60] if isinstance(raw_elements, list) and not uia_sensitive else []
         elements = []
         for item in raw_elements:
             if not isinstance(item, dict):
@@ -83,12 +119,16 @@ class ScreenObservationSessionStore:
             status = freshness_sources.get(source)
             if isinstance(status, dict):
                 safe_freshness_sources[source] = {
-                    "status": str(status.get("status") or "")[:16],
+                    "status": (
+                        "withheld_sensitive"
+                        if (source == "ocr" and ocr_sensitive) or (source == "ui_automation" and uia_sensitive)
+                        else str(status.get("status") or "")[:16]
+                    ),
                     "age_seconds": status.get("age_seconds") if isinstance(status.get("age_seconds"), (int, float)) else None,
                     "captured_at": str(status.get("captured_at") or "")[:80] or None,
                 }
-        foreground = observation.get("foreground_window")
-        foreground = foreground if isinstance(foreground, dict) else {}
+        foreground = foreground_raw
+        foreground = foreground if isinstance(foreground, dict) and not foreground_sensitive else {}
         foreground_bounds = foreground.get("bounds")
         safe_foreground_bounds = {}
         if isinstance(foreground_bounds, dict):
@@ -98,8 +138,12 @@ class ScreenObservationSessionStore:
                     safe_foreground_bounds[key] = max(-100000, min(100000, value))
         return {
             "schema_version": 1,
-            "window_title": str(observation.get("window_title") or "")[:200] or None,
-            "application_name": str(observation.get("application_name") or "")[:128] or None,
+            "window_title": (
+                str(observation.get("window_title") or "")[:200] or None
+            ) if not foreground_sensitive else None,
+            "application_name": (
+                str(observation.get("application_name") or "")[:128] or None
+            ) if not foreground_sensitive else None,
             "foreground_window": {
                 "window_identity": str(foreground.get("window_identity") or "")[:64] or None,
                 "application_name": str(foreground.get("application_name") or "")[:128] or None,
@@ -109,7 +153,10 @@ class ScreenObservationSessionStore:
             "text": text,
             "text_regions": regions,
             "interactive_elements": elements,
-            "source_status": {source: str(source_status.get(source) or "")[:16] for source in ("ocr", "ui_automation")},
+            "source_status": {
+                "ocr": "withheld_sensitive" if ocr_sensitive else str(source_status.get("ocr") or "")[:16],
+                "ui_automation": "withheld_sensitive" if uia_sensitive else str(source_status.get("ui_automation") or "")[:16],
+            },
             "source_captured_at": {source: str(captured_at.get(source) or "")[:80] or None for source in ("ocr", "ui_automation")},
             "freshness": {
                 "evaluated_at": str(freshness.get("evaluated_at") or "")[:80] or None,
