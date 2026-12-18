@@ -83,6 +83,60 @@ def test_successful_executor_action_completes_even_when_outcome_unverified(tmp_p
     assert result["steps"][0]["receipt"]["verification_scope"] == "Adapter acceptance only"
 
 
+def test_independent_steps_can_be_claimed_by_two_paired_platforms_concurrently(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    agent = runtime(tmp_path)
+    task = agent.create_task(
+        "Research and adjust phone settings",
+        [
+            {
+                "step_id": "browser-research",
+                "capability": "browser.search_products",
+                "target_platform": "browser",
+                "title": "Research options",
+                "arguments": {"query": "desk lamp"},
+                "depends_on": [],
+            },
+            {
+                "step_id": "phone-volume",
+                "capability": "device.volume.set",
+                "target_platform": "android",
+                "title": "Set phone volume",
+                "arguments": {"volume": 40},
+                "depends_on": [],
+            },
+            {
+                "step_id": "follow-up",
+                "capability": "browser.search_products",
+                "target_platform": "browser",
+                "title": "Follow up after phone action",
+                "arguments": {"query": "desk lamp comparison"},
+                "depends_on": ["phone-volume"],
+            },
+        ],
+    )
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        browser_future = pool.submit(
+            agent.claim_next_step, task["task_id"], "browser-device", "browser",
+            {"browser.search_products"},
+        )
+        phone_future = pool.submit(
+            agent.claim_next_step, task["task_id"], "android-device", "android",
+            {"device.volume.set"},
+        )
+        browser_claim = browser_future.result()
+        phone_claim = phone_future.result()
+
+    assert browser_claim["step_id"] == "browser-research"
+    assert phone_claim["step_id"] == "phone-volume"
+    assert browser_claim["claimed_by"] == "browser-device"
+    assert phone_claim["claimed_by"] == "android-device"
+    assert agent.claim_next_step(
+        task["task_id"], "browser-device-2", "browser", {"browser.search_products"},
+    ) is None
+
+
 def test_live_worker_can_renew_its_lease_without_changing_claim_owner(tmp_path):
     agent = runtime(tmp_path)
     task = agent.create_task("Long-running inspection", [step()])
