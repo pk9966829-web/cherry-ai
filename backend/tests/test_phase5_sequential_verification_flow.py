@@ -7,6 +7,17 @@ import pytest
 from agent_runtime import AgentRuntime, AgentRuntimeError
 
 
+def _record_step_result(runtime, task_id, step_id, device_id, *args, **kwargs):
+    """Supply the active claim generation for legacy behavior-focused test calls."""
+    if "claim_attempt" not in kwargs:
+        step = next(
+            item for item in runtime.get_task(task_id)["steps"]
+            if item["step_id"] == step_id
+        )
+        kwargs["claim_attempt"] = step["attempt_count"]
+    return runtime.record_step_result(task_id, step_id, device_id, *args, **kwargs)
+
+
 def test_screen_action_then_visual_verification_is_sequential_and_failure_stops_task(tmp_path):
     runtime = AgentRuntime(tmp_path / "phase5-sequence.db")
     task = runtime.create_task(
@@ -44,7 +55,7 @@ def test_screen_action_then_visual_verification_is_sequential_and_failure_stops_
         {"device.ui.click_named_element", "screen.verify_text"},
     )
     assert first["step_id"] == "click-save"
-    runtime.record_step_result(
+    _record_step_result(runtime,
         task["task_id"], "click-save", "desktop-1",
         True, True,
         {"verification": {
@@ -60,7 +71,7 @@ def test_screen_action_then_visual_verification_is_sequential_and_failure_stops_
         {"device.ui.click_named_element", "screen.verify_text"},
     )
     assert second["step_id"] == "verify-saved"
-    runtime.record_step_result(
+    _record_step_result(runtime,
         task["task_id"], "verify-saved", "desktop-1",
         False, False,
         {"verification": {
@@ -122,12 +133,12 @@ def test_expired_action_claim_is_recovered_before_verification_checkpoint(tmp_pa
     assert recovered_claim["step_id"] == "click-save"
 
     with pytest.raises(AgentRuntimeError, match="active execution claim"):
-        runtime.record_step_result(
+        _record_step_result(runtime,
             task["task_id"], "click-save", "desktop-old",
             True, True, {"verification": {"verified": True}},
         )
 
-    runtime.record_step_result(
+    _record_step_result(runtime,
         task["task_id"], "click-save", "desktop-recovered",
         True, True,
         {"verification": {
