@@ -119,3 +119,34 @@ def test_pairing_rejects_invalid_signing_key_without_consuming_pairing_code(tmp_
     ).decode("ascii")
     paired = registry.complete_pairing(pairing["pairing_code"], ["screen.observe"], public_key)
     assert registry.authenticate(paired["device_token"])["public_key_pem"] == public_key
+
+
+
+def test_device_auth_rejects_missing_and_oversized_tokens_before_lookup(tmp_path):
+    registry = DeviceRegistry(tmp_path / "devices.db")
+    for token in (None, "", "x" * 10000, "short"):
+        with pytest.raises(AgentRuntimeError, match="bearer token"):
+            registry.authenticate(token)
+
+
+def test_pairing_code_expiry_is_rechecked_when_consuming(tmp_path):
+    import sqlite3
+    from datetime import datetime, timedelta, timezone
+
+    database_path = tmp_path / "devices.db"
+    registry = DeviceRegistry(database_path)
+    pairing = registry.create_pairing("desktop", "CHERRY AI desktop")
+    expired = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
+    with sqlite3.connect(database_path) as db:
+        db.execute(
+            "UPDATE device_pairings SET expires_at = ? WHERE pairing_id = ?",
+            (expired, pairing["pairing_id"]),
+        )
+    with pytest.raises(AgentRuntimeError, match="Invalid or expired pairing code"):
+        registry.complete_pairing(pairing["pairing_code"], ["screen.observe"])
+    with sqlite3.connect(database_path) as db:
+        row = db.execute(
+            "SELECT consumed_at FROM device_pairings WHERE pairing_id = ?",
+            (pairing["pairing_id"],),
+        ).fetchone()
+    assert row[0] is None
