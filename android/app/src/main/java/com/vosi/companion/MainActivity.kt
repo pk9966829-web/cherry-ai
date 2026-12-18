@@ -1283,7 +1283,9 @@ class MainActivity : Activity() {
                     .put("issued_at", issuedAt).put("expires_at", issuedAt + 120L)
                     .put("evidence", JSONObject().put("confirmation", confirmation))
                 receipt.put("signature", DeviceCredentialStore.signReceipt(receipt))
-                val result = JSONObject().put("success", true).put("verified", true).put("receipt", receipt)
+                val result = JSONObject()
+                    .put("claim_id", step.optJSONObject("receipt_context")?.optString("claim_id", "") ?: "")
+                    .put("success", true).put("verified", true).put("receipt", receipt)
                 val (resultCode, _) = requestDeviceApi(
                     baseUrl,
                     "/agent/tasks/${Uri.encode(taskId)}/steps/${Uri.encode(stepId)}/result",
@@ -1294,6 +1296,7 @@ class MainActivity : Activity() {
                 if (resultCode !in 200..299) throw IllegalStateException("CHERRY AI could not save the Android execution receipt (HTTP $resultCode).")
             } catch (error: Exception) {
                 val failed = JSONObject()
+                    .put("claim_id", step.optJSONObject("receipt_context")?.optString("claim_id", "") ?: "")
                     .put("success", false)
                     .put("verified", false)
                     .put("receipt", JSONObject())
