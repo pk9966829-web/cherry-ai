@@ -41,7 +41,7 @@ Deliver a native Windows computer-use loop that can observe the desktop, reason 
 - [x] Add a voice-companion “Observe screen once” control, local preview, explicit capture status, and one-frame upload to the local `/screen` analysis endpoint.
 - [x] Add portable Rust tests for valid JPEG metadata, invalid/zero/oversized dimensions, malformed base64, truncated/non-JPEG payloads and encoded transport limits.
 - [x] Bound the PowerShell capture helper to 15 seconds and kill/reap it on timeout or process-monitoring failure.
-- [x] Block capture when the foreground app is a known password manager, protected Windows credential/security prompt, or has a high-confidence sensitive title (password, payment, OTP, private/incognito context). This is a foreground heuristic, not full-screen sensitive-content recognition.
+- [x] Enumerate visible top-level desktop windows before whole-display capture and block when any visible window belongs to a known password manager/protected Windows security process or has a high-confidence sensitive title (password, payment, OTP, private/incognito context). This still cannot classify sensitive pixels/content inside arbitrary app windows and is not a full-screen content classifier.
 - [x] Reject empty screen uploads and validate JPEG/PNG/WebP file signatures and container markers against the declared MIME type before pipeline processing.
 - [ ] Run and record a Windows Tauri build plus real-display capture test. These require a completed Windows CI run and a real interactive desktop session.
 - [ ] Add continuous-capture pause/stop controls before enabling repeated native capture.
