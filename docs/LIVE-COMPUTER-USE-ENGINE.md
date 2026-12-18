@@ -86,6 +86,13 @@ Deliver a native Windows computer-use loop that can observe the desktop, reason 
 - Logs and receipts contain no screenshot bytes, passwords, or typed secret content.
 - Windows build, backend tests, and existing frontend/Android CI remain green.
 
+## Additional local privacy hardening
+
+- Shared OCR secret detection now also recognizes email addresses and explicit password/passcode/API-key/client-secret assignments. These are high-confidence patterns, not a guarantee that all secrets can be recognized.
+- Screen-context composition and freshness validation inspect both raw provenance records and flattened OCR/UI Automation/window metadata. A source containing a detected sensitive value is withheld before it can be used by downstream planning.
+- Screen-change verification scans the complete observation, including nested provenance metadata, before creating keyed fingerprints. Sensitive expected text, control labels and application names are rejected.
+- These safeguards protect local OCR/UIA-derived context. They do not provide pixel-level classification for arbitrary content in a whole-display screenshot; the native capture preflight still relies on visible-window process names and title heuristics.
+
 ## Current status
 
 Native one-shot Windows screen capture and its voice-companion UI are implemented on this branch. The user must explicitly press “Observe screen once”, confirm the whole-display warning, and then the image is previewed locally and submitted as a single frame to the local backend. The upload uses the paired desktop credential, and the backend resolves the account from the authenticated device. No continuous native capture is enabled.
