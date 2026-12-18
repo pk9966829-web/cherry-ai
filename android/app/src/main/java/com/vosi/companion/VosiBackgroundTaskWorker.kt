@@ -105,9 +105,13 @@ class VosiBackgroundTaskWorker(
                             screenObservation?.let { put("screen_observation", it) }
                         })
                 receipt.put("signature", DeviceCredentialStore.signReceipt(receipt))
-                JSONObject().put("success", true).put("verified", true).put("receipt", receipt)
+                JSONObject().put("success", true).put("verified", true)
+                    .put("claim_attempt", step.optInt("attempt_count", 0))
+                    .put("receipt", receipt)
             } catch (error: Exception) {
-                JSONObject().put("success", false).put("verified", false).put("receipt", JSONObject())
+                JSONObject().put("success", false).put("verified", false)
+                    .put("claim_attempt", step.optInt("attempt_count", 0))
+                    .put("receipt", JSONObject())
                     .put("error", (error.message ?: "Android background task failed").take(1500))
             }
             val (resultCode, _) = request(
