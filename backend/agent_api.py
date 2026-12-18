@@ -491,6 +491,8 @@ def get_origin_device_task_updates(authorization: str | None = Header(default=No
                 "capability": step["capability"],
                 "state": step["state"],
                 "receipt": step["receipt"],
+                "expected_outcome": step.get("expected_outcome"),
+                "verification_required": step.get("verification_required", False),
                 "error": step["error"],
             } for step in task["steps"]],
         })
