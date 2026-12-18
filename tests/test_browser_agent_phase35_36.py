@@ -326,3 +326,34 @@ def test_browser_action_rejects_malformed_envelopes_before_session_lookup():
             assert "request is invalid" in str(exc)
         else:
             raise AssertionError("Malformed browser action envelope was accepted")
+
+
+def test_browser_task_store_rejects_non_finite_json_and_invalid_list_arguments(monkeypatch, tmp_path):
+    monkeypatch.setattr(store, "DB_PATH", tmp_path / "strict-tasks.sqlite")
+    task = store.create_task("owner", "Strict task")
+    for result in ({"score": float("nan")}, {"score": float("inf")}):
+        try:
+            store.update_task("owner", task["task_id"], result=result)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Non-finite JSON result was accepted")
+    try:
+        store.list_tasks("", 5)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Empty task owner was accepted")
+    try:
+        store.list_tasks("owner", object())
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Non-integer task limit was accepted")
+    try:
+        store.recoverable_tasks("")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Empty recovery owner was accepted")
+    assert store.get_task("owner", task["task_id"])["version"] == 0
