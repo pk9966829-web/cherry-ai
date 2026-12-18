@@ -321,6 +321,17 @@ def test_phone_can_request_supported_android_tasks_and_read_its_task_updates(mon
         "evidence": {"confirmation": "Phone volume set to 70%."},
     }
     signed_receipt = sign_receipt(receipt_payload, private_key_pem)
+    stale_replay = client.post(
+        f"/agent/tasks/{task_id}/steps/phone-volume/result",
+        headers=headers,
+        json={
+            "success": True,
+            "verified": True,
+            "claim_attempt": claimed_step["attempt_count"] + 1,
+            "receipt": signed_receipt,
+        },
+    )
+    assert stale_replay.status_code == 422
     result = client.post(
         f"/agent/tasks/{task_id}/steps/phone-volume/result",
         headers=headers,
