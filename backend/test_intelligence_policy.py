@@ -151,3 +151,80 @@ def test_memory_retrieval_handles_non_string_memory_fields():
     ]
     selected = select_relevant_memories(memories, "Python application")
     assert selected == [memories[1]]
+
+
+
+def test_memory_phrase_bonus_respects_original_query_order():
+    memories = [
+        {"category": "project", "content": "CHERRY assistant handles desktop tasks."},
+        {"category": "project", "content": "Assistant tools support CHERRY integrations."},
+    ]
+    selected = select_relevant_memories(memories, "CHERRY assistant")
+    assert selected[0] == memories[0]
+
+
+def test_memory_term_frequency_rewards_repeated_content_terms():
+    memories = [
+        {"category": "project", "content": "Python Python backend"},
+        {"category": "project", "content": "Python tools backend"},
+    ]
+    selected = select_relevant_memories(memories, "Python")
+    assert selected[0] == memories[0]
+
+
+def test_provider_performance_prefers_higher_verified_success_rate():
+    providers = [
+        {"name": "unstable", "model": "model-a"},
+        {"name": "reliable", "model": "model-b"},
+    ]
+    performance = {
+        "unstable": {"success_rate": 0.35},
+        "reliable": {"success_rate": 0.95},
+    }
+    ordered = order_provider_candidates(
+        providers, "Explain this briefly", performance=performance
+    )
+    assert [provider["name"] for provider in ordered] == ["reliable", "unstable"]
+
+
+def test_provider_performance_prefers_lower_latency_for_fast_requests():
+    providers = [
+        {"name": "slow", "model": "model-a"},
+        {"name": "quick", "model": "model-b"},
+    ]
+    performance = {
+        "slow": {"latency_ms": 12000},
+        "quick": {"latency_ms": 300},
+    }
+    ordered = order_provider_candidates(
+        providers, "Hi", performance=performance
+    )
+    assert [provider["name"] for provider in ordered] == ["quick", "slow"]
+
+
+def test_invalid_provider_performance_metrics_are_ignored():
+    providers = [
+        {"name": "first", "model": "model-a"},
+        {"name": "second", "model": "model-b"},
+    ]
+    performance = {
+        "first": {"success_rate": 1000, "latency_ms": float("nan")},
+        "second": {"success_rate": True, "latency_ms": -1},
+    }
+    ordered = order_provider_candidates(
+        providers, "Hi", performance=performance
+    )
+    assert [provider["name"] for provider in ordered] == ["first", "second"]
+
+
+def test_provider_performance_never_removes_fallbacks():
+    providers = [
+        {"name": "preferred", "model": "model-a"},
+        {"name": "fallback", "model": "model-b"},
+    ]
+    ordered = order_provider_candidates(
+        providers,
+        "Debug this code",
+        performance={"preferred": {"success_rate": 1.0}},
+    )
+    assert {provider["name"] for provider in ordered} == {"preferred", "fallback"}
