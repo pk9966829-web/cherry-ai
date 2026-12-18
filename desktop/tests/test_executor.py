@@ -184,6 +184,29 @@ def test_long_running_desktop_action_renews_its_claim(monkeypatch):
     )
 
 
+def test_temporary_backend_failure_retries_desktop_lease_renewal(monkeypatch):
+    executor, session, _ = make_executor([
+        FakeResponse(503, {"detail": "temporarily unavailable"}),
+        FakeResponse(200, {"success": True, "lease": {
+            "task_id": "task-long", "step_id": "step-long", "claimed_by": "device-123",
+        }}),
+    ])
+    executor.lease_heartbeat_interval = 0.01
+
+    def execute(_step):
+        import time
+        time.sleep(0.05)
+        return {"success": True, "verified": True}
+
+    monkeypatch.setattr(executor, "execute_step", execute)
+    outcome, lease_lost = executor._execute_with_lease_heartbeat(
+        "task-long", {"step_id": "step-long", "capability": "device.app.launch"},
+    )
+    assert outcome["success"] is True
+    assert lease_lost is False
+    assert len(session.calls) >= 2
+
+
 def test_rejected_lease_prevents_desktop_success_receipt(monkeypatch):
     from desktop.executor import ApiError
     executor, session, _ = make_executor([
