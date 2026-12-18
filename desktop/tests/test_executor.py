@@ -55,13 +55,14 @@ class FakeSession:
         self.responses = list(responses)
         self.calls = []
 
-    def request(self, method, url, headers=None, json=None, timeout=None):
+    def request(self, method, url, headers=None, json=None, timeout=None, allow_redirects=True):
         self.calls.append({
             "method": method,
             "url": url,
             "headers": headers or {},
             "json": json,
             "timeout": timeout,
+            "allow_redirects": allow_redirects,
         })
         if not self.responses:
             raise AssertionError("Unexpected HTTP request.")
@@ -276,6 +277,23 @@ def test_device_token_is_used_for_heartbeat_not_admin_token():
     assert session.calls[0]["headers"]["Authorization"] == "Bearer device-secret"
     assert "admin" not in session.calls[0]["headers"]["Authorization"].lower()
 
+
+
+def test_authenticated_desktop_requests_disable_http_redirects():
+    executor, session, _ = make_executor([
+        FakeResponse(200, {"success": True, "device": {"status": "online"}}),
+    ])
+    executor.heartbeat_once()
+    assert session.calls[0]["allow_redirects"] is False
+
+
+def test_authenticated_desktop_request_does_not_follow_redirect_response():
+    executor, session, _ = make_executor([
+        FakeResponse(302, {"detail": "redirect"})
+    ])
+    with pytest.raises(Exception, match="HTTP 302"):
+        executor.heartbeat_once()
+    assert session.calls[0]["allow_redirects"] is False
 
 
 def test_volume_action_rejects_mute_without_dispatch(monkeypatch):
