@@ -7,6 +7,7 @@ the established vision pipeline.
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import math
 import os
@@ -377,6 +378,50 @@ def _decode_model_json(raw: str) -> dict[str, Any]:
     return parsed
 
 
+def _safe_external_https_url(raw: Any) -> bool:
+    """Accept public HTTPS destinations only; block local/private browser targets."""
+    from urllib.parse import urlsplit
+
+    if not isinstance(raw, str) or not 1 <= len(raw) <= 2048:
+        return False
+    if raw != raw.strip() or any(ord(char) < 33 or ord(char) == 127 for char in raw):
+        return False
+    try:
+        parsed = urlsplit(raw)
+        host = parsed.hostname
+        if (parsed.scheme.lower() != "https" or not host
+                or parsed.username is not None or parsed.password is not None):
+            return False
+        port = parsed.port
+        if port is not None and not 1 <= port <= 65535:
+            return False
+        normalized = host.rstrip(".").lower()
+        if (not normalized or normalized == "localhost"
+                or normalized.endswith((".localhost", ".local", ".internal", ".test"))):
+            return False
+        try:
+            address = ipaddress.ip_address(normalized)
+        except ValueError:
+            try:
+                ascii_host = normalized.encode("idna").decode("ascii")
+            except UnicodeError:
+                return False
+            if len(ascii_host) > 253 or "." not in ascii_host:
+                return False
+            labels = ascii_host.split(".")
+            if any(
+                not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+                for label in labels
+            ):
+                return False
+        else:
+            if not address.is_global:
+                return False
+        return True
+    except ValueError:
+        return False
+
+
 def _validate_plan_arguments(capability: str, arguments: dict[str, Any]) -> bool:
     """Reject malformed or unsafe model arguments before they enter the durable queue."""
     if not isinstance(arguments, dict) or len(json.dumps(arguments, ensure_ascii=False)) > 10000:
@@ -388,7 +433,12 @@ def _validate_plan_arguments(capability: str, arguments: dict[str, Any]) -> bool
 
     if capability == "browser.search_products":
         query = arguments.get("query")
-        return isinstance(query, str) and 1 <= len(query.strip()) <= 300
+        return (
+            set(arguments) == {"query"}
+            and isinstance(query, str)
+            and 1 <= len(query.strip()) <= 300
+            and not any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in query)
+        )
     if capability in {
         "browser.open_tab", "browser.read_visible_page", "browser.inspect",
         "browser.navigate", "browser.click_link", "browser.fill_search",
@@ -447,15 +497,7 @@ def _validate_plan_arguments(capability: str, arguments: dict[str, Any]) -> bool
         value = arguments.get("text")
         return isinstance(value, str) and 1 <= len(value) <= 500 and not any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in value)
     if capability == "device.browser.open_url":
-        from urllib.parse import urlsplit
-        raw = arguments.get("url")
-        if not isinstance(raw, str) or len(raw) > 2048:
-            return False
-        try:
-            parsed = urlsplit(raw.strip())
-            return parsed.scheme == "https" and bool(parsed.hostname) and not parsed.username and not parsed.password
-        except ValueError:
-            return False
+        return set(arguments) == {"url"} and _safe_external_https_url(arguments.get("url"))
     if capability == "screen.observe":
         return not arguments
     if capability == "screen.capture_ocr":
