@@ -115,28 +115,15 @@ def test_expired_action_claim_is_recovered_before_verification_checkpoint(tmp_pa
             (stale_timestamp, task["task_id"], "click-save"),
         )
 
-    recovered_claim = runtime.claim_next_step(
+    # UI clicks are non-idempotent: an expired worker must never cause the
+    # click to be replayed automatically because its external outcome is unknown.
+    assert runtime.claim_next_step(
         task["task_id"], "desktop-recovered", "desktop",
         {"device.ui.click_named_element", "screen.verify_text"},
-    )
-    assert recovered_claim["step_id"] == "click-save"
+    ) is None
 
-    with pytest.raises(AgentRuntimeError, match="active execution claim"):
-        runtime.record_step_result(
-            task["task_id"], "click-save", "desktop-old",
-            True, True, {"verification": {"verified": True}},
-        )
-
-    runtime.record_step_result(
-        task["task_id"], "click-save", "desktop-recovered",
-        True, True,
-        {"verification": {
-            "verified": True,
-            "method": "windows_uia_exact_unique_label_click",
-            "detail": "Input delivery acknowledged.",
-        }},
-    )
     updated = runtime.get_task(task["task_id"])
-    assert updated["steps"][0]["state"] == "completed"
-    assert updated["steps"][1]["state"] == "awaiting_approval"
-    assert updated["next_step"]["step_id"] == "verify-saved"
+    assert updated["state"] == "failed"
+    assert updated["steps"][0]["state"] == "failed"
+    assert "external outcome is unknown" in updated["steps"][0]["error"]
+    assert updated["steps"][1]["state"] == "skipped"
