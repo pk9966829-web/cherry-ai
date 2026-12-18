@@ -1162,3 +1162,27 @@ def test_claim_heartbeat_timeout_fails_closed_when_renewal_thread_is_still_alive
     assert outcome["retryable"] is False
     assert outcome["receipt"]["claim_renewal_lost"] is True
     assert "uncertain" in outcome["error"]
+
+
+@pytest.mark.parametrize("task_id,step", [
+    ("task-1", {"attempt_count": 1}),
+    ("task-1", {"step_id": "step-1", "attempt_count": True}),
+    ("task-1", {"step_id": "step-1", "attempt_count": 0}),
+    ("", {"step_id": "step-1", "attempt_count": 1}),
+])
+def test_invalid_claim_context_never_bypasses_desktop_heartbeat(monkeypatch, task_id, step):
+    executor, _, _ = make_executor()
+    called = {"execute": False}
+
+    def should_not_execute(_step):
+        called["execute"] = True
+        raise AssertionError("An invalid claim must never start a desktop action.")
+
+    monkeypatch.setattr(executor, "execute_step", should_not_execute)
+    outcome = executor._execute_with_claim_heartbeat(task_id, step)
+
+    assert called["execute"] is False
+    assert outcome["success"] is False
+    assert outcome["verified"] is False
+    assert outcome["retryable"] is False
+    assert outcome["receipt"]["claim_context_invalid"] is True
