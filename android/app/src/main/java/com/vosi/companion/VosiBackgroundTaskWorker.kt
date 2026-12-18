@@ -25,6 +25,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Calendar
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 private const val MAX_BACKGROUND_ATTEMPTS = 5
 
@@ -109,14 +110,19 @@ class VosiBackgroundTaskWorker(
             }
             val result = try {
                 val args = step.optJSONObject("arguments") ?: JSONObject()
-                val screenObservation = if (capability == "screen.observe") observePhoneScreen() else null
-                val confirmation = when (capability) {
+                val (confirmation, screenObservation) = withClaimHeartbeat(
+                    baseUrl, token, taskId, stepId, claimAttempt
+                ) {
+                    val screenObservation = if (capability == "screen.observe") observePhoneScreen() else null
+                    val confirmation = when (capability) {
                     "device.android.app.launch" -> launchPhoneApp(args)
                     "device.volume.set" -> setPhoneVolume(args)
                     "device.alarm.create" -> schedulePhoneAlarm(taskId, args)
                     "screen.observe" -> "Fresh Android Accessibility observation captured."
                     "device.ui.click_named_element" -> clickPhoneElement(args)
                     else -> throw IllegalArgumentException("This Android capability is not supported in background.")
+                    }
+                    confirmation to screenObservation
                 }
                 val issuedAt = System.currentTimeMillis() / 1000L
                 val arguments = step.optJSONObject("arguments") ?: JSONObject()
@@ -341,6 +347,59 @@ class VosiBackgroundTaskWorker(
         try { manager.notify(title.hashCode(), notification) } catch (_: SecurityException) {
             // Execution remains valid when notification permission is denied.
         }
+    }
+
+    private fun <T> withClaimHeartbeat(
+        baseUrl: String, token: String, taskId: String, stepId: String,
+        claimAttempt: Int, action: () -> T
+    ): T {
+        val stopped = AtomicBoolean(false)
+        val leaseLost = AtomicBoolean(false)
+        val heartbeat = Thread({
+            while (!stopped.get()) {
+                try {
+                    Thread.sleep(60_000L)
+                } catch (_: InterruptedException) {
+                    return@Thread
+                }
+                if (stopped.get()) return@Thread
+                try {
+                    val body = JSONObject().put("claim_attempt", claimAttempt)
+                    val (code, response) = request(
+                        baseUrl,
+                        "/agent/tasks/${segment(taskId)}/steps/${segment(stepId)}/renew",
+                        "POST", token, body
+                    )
+                    val claim = JSONObject(response).optJSONObject("claim")
+                    if (code !in 200..299 || !JSONObject(response).optBoolean("success") ||
+                        claim?.optInt("claim_attempt", -1) != claimAttempt ||
+                        claim.optString("step_id") != stepId
+                    ) {
+                        throw IOException("CHERRY AI execution lease renewal was not confirmed.")
+                    }
+                } catch (_: Exception) {
+                    leaseLost.set(true)
+                    return@Thread
+                }
+            }
+        }, "cherry-android-claim-${stepId.take(20)}").apply { isDaemon = true }
+        heartbeat.start()
+        val value = try {
+            action()
+        } finally {
+            stopped.set(true)
+            heartbeat.interrupt()
+            try {
+                heartbeat.join()
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                leaseLost.set(true)
+            }
+        }
+        if (leaseLost.get()) {
+            throw IOException("Android action outcome is uncertain because its execution lease could not be renewed.")
+        }
+        return value
     }
 
     private fun request(
