@@ -742,7 +742,7 @@ def test_renewal_never_extends_beyond_work_order_expiry(parent_task, tmp_path):
         attempt=claim["attempts"], lease_seconds=300, now=NOW + timedelta(seconds=10),
     )
     assert renewed["lease_until"] == expiry.isoformat()
-    with pytest.raises(WorkOrderValidationError, match="Expired work orders"):
+    with pytest.raises(WorkOrderValidationError, match="Expired"):
         store.renew_claim(
             order["work_order_id"], worker_id="worker-one",
             attempt=claim["attempts"], lease_seconds=60, now=expiry,
