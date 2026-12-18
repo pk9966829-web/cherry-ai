@@ -86,7 +86,7 @@
       "profiles": [
         "voice"
       ],
-      "evidence": "voice-api-account-scope-and-speech-interruption-recovery-contract-tests",
+      "evidence": "voice-authentication-provider-failure-sanitization-transcript-persistence-and-speech-interruption-contract-tests",
       "manual_required": [
         "Record opt-in microphone capture, transcription quality, playback, latency and interruption outcomes on physical hardware.",
         "Verify barge-in while speech is playing, cancel/stop behavior, voice-reply toggle, microphone denial and hands-free resume after playback.",
