@@ -848,11 +848,11 @@ def _screen_image_payload_matches(content_type: str, payload: bytes) -> bool:
     if not payload:
         return False
     if content_type in {"image/jpeg", "image/jpg"}:
-        return len(payload) >= 4 and payload[:3] == b"\\xff\\xd8\\xff" and payload[-2:] == b"\\xff\\xd9"
+        return len(payload) >= 4 and payload[:3] == b"\xff\xd8\xff" and payload[-2:] == b"\xff\xd9"
     if content_type == "image/png":
         return (
             len(payload) >= 20
-            and payload[:8] == b"\\x89PNG\\r\\n\\x1a\\n"
+            and payload[:8] == b"\x89PNG\r\n\x1a\n"
             and payload[-8:-4] == b"IEND"
         )
     if content_type == "image/webp":
