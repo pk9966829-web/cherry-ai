@@ -150,3 +150,33 @@ def test_phone_cannot_clear_desktop_screen_cache(monkeypatch):
         headers={"Authorization": "Bearer paired-phone-token"},
     )
     assert response.status_code == 403
+
+def test_screen_upload_image_signature_validation_rejects_mime_spoofing():
+    assert main._screen_image_payload_matches("image/jpeg", b"\\xff\\xd8\\xff\\x01\\xff\\xd9")
+    assert not main._screen_image_payload_matches("image/jpeg", b"<html>not an image</html>")
+    assert not main._screen_image_payload_matches("image/jpeg", b"")
+    assert not main._screen_image_payload_matches("image/png", b"\\xff\\xd8\\xff\\xd9")
+
+
+def test_screen_upload_image_signature_validation_accepts_supported_formats():
+    png = b"\\x89PNG\\r\\n\\x1a\\n" + (1).to_bytes(4, "big") + b"IHDR" + b"\\x00\\x00\\x00\\x00" + b"IEND" + b"\\x00\\x00\\x00\\x00"
+    webp = b"RIFF" + (12).to_bytes(4, "little") + b"WEBP" + b"VP8 " + b"\\x00\\x00\\x00\\x00"
+    assert main._screen_image_payload_matches("image/png", png)
+    assert main._screen_image_payload_matches("image/webp", webp)
+
+
+def test_screen_upload_rejects_mismatched_content_type_before_pipeline(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setenv("VOSI_MULTI_TENANT", "false")
+
+    class PipelineMustNotRun:
+        def process_image(self, file_path):
+            raise AssertionError("Invalid image bytes must be rejected before pipeline processing.")
+
+    monkeypatch.setattr(main, "_pipeline_for_user", lambda user_id: PipelineMustNotRun())
+    response = TestClient(main.app).post(
+        "/screen",
+        files={"file": ("spoofed.jpg", b"<html>not an image</html>", "image/jpeg")},
+    )
+    assert response.status_code == 415
