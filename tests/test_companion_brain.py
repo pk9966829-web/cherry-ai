@@ -318,7 +318,7 @@ def test_all_provider_failures_are_sanitized_and_do_not_queue_tasks(monkeypatch)
             attempts.append(kwargs["api_key"])
             raise TimeoutError(kwargs["api_key"])
     monkeypatch.setattr(brain, "OpenAI", UnavailableClient)
-    result=brain.answer_companion("Please explain this", [], {}, runtime=None, paired_devices=[])
+    result=brain.answer_companion("Hello CHERRY AI", [], {}, runtime=None, paired_devices=[])
     assert result["success"] is False
     assert result["action"] == "provider_error"
     assert len(attempts) == 2
