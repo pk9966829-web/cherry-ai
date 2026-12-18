@@ -985,6 +985,55 @@ class AgentRuntime:
             db.commit()
         return self.get_step(task_id, row["step_id"])
 
+    def renew_step_claim(
+        self, task_id: str, step_id: str, device_id: str, claim_attempt: int,
+    ) -> dict[str, Any]:
+        """Extend a live device claim without reviving an expired or replaced worker."""
+        if not isinstance(device_id, str) or not device_id or len(device_id) > 100:
+            raise AgentRuntimeError("A valid device ID is required.")
+        if isinstance(claim_attempt, bool) or not isinstance(claim_attempt, int) or claim_attempt < 1:
+            raise AgentRuntimeError("A valid execution claim attempt is required.")
+        now = _now()
+        self._expire_task_if_needed(task_id)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            task = db.execute(
+                "SELECT state, expires_at FROM agent_tasks WHERE task_id = ?", (task_id,)
+            ).fetchone()
+            if not task:
+                raise AgentRuntimeError("Task not found.")
+            if task["state"] in {"completed", "failed", "cancelled", "skipped", "paused"}:
+                raise AgentRuntimeError("Terminal or paused tasks cannot renew execution claims.")
+            if task["expires_at"] and task["expires_at"] <= now:
+                raise AgentRuntimeError("Task has expired; execution claims cannot be renewed.")
+            step = db.execute(
+                """SELECT state, claimed_by, claimed_at, attempt_count
+                   FROM agent_steps WHERE task_id = ? AND step_id = ?""",
+                (task_id, step_id),
+            ).fetchone()
+            if not step:
+                raise AgentRuntimeError("Step not found.")
+            if (step["state"] != "running" or step["claimed_by"] != device_id
+                    or step["attempt_count"] != claim_attempt):
+                raise AgentRuntimeError("Execution claim was replaced; renewal is rejected.")
+            if _claim_timestamp_is_stale(step["claimed_at"]):
+                raise AgentRuntimeError("Execution claim has expired; an expired lease cannot be revived.")
+            cursor = db.execute(
+                """UPDATE agent_steps SET claimed_at = ?
+                   WHERE task_id = ? AND step_id = ? AND state = 'running'
+                     AND claimed_by = ? AND attempt_count = ? AND claimed_at = ?""",
+                (now, task_id, step_id, device_id, claim_attempt, step["claimed_at"]),
+            )
+            if cursor.rowcount != 1:
+                db.rollback()
+                raise AgentRuntimeError("Execution claim changed during renewal.")
+            db.commit()
+        return {
+            "task_id": task_id, "step_id": step_id, "claimed_by": device_id,
+            "claim_attempt": claim_attempt, "claimed_at": now,
+            "lease_seconds": CLAIM_LEASE_SECONDS,
+        }
+
     def record_step_result(
         self,
         task_id: str,
