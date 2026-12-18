@@ -100,3 +100,59 @@ def test_worker_rejects_undeclared_proposal_and_records_failure(tmp_path):
     )
     assert result["status"] == "failed"
     assert result["deliverables"] == {}
+
+
+
+def test_worker_cancels_claim_when_parent_becomes_terminal_during_generation(tmp_path):
+    import json
+    import pytest
+    from specialist_work_orders import WorkOrderValidationError
+
+    task = {**parent_task(), "goal": "Set desktop volume", "state": "ready"}
+    order = make_order(task, max_attempts=2)
+    store = SpecialistWorkOrderStore(str(tmp_path / "agent.sqlite3"))
+    store.assign(order, task=task, now=NOW)
+    latest = {"count": 0}
+
+    def load_parent():
+        latest["count"] += 1
+        return task if latest["count"] == 1 else {**task, "state": "cancelled"}
+
+    payload = {
+        "status": "completed", "summary": "Prepared a proposal.",
+        "deliverables": {"test report": "No action executed."}, "proposed_actions": [],
+    }
+    with pytest.raises(WorkOrderValidationError, match="became terminal"):
+        run_specialist_work_order(
+            store=store, task=task, work_order=order, worker_id="worker-one",
+            client=FakeClient(json.dumps(payload)), model="test-model", now=NOW,
+            task_loader=load_parent,
+        )
+    stored = store.list_for_task(task["task_id"], account_id=task["owner_user_id"])[0]
+    assert stored["status"] == "cancelled"
+    assert stored["result"] is None
+
+
+def test_worker_refuses_terminal_parent_before_claim_or_provider_call(tmp_path):
+    import pytest
+    from specialist_work_orders import WorkOrderValidationError
+
+    task = {**parent_task(), "goal": "Set desktop volume", "state": "ready"}
+    order = make_order(task, max_attempts=2)
+    store = SpecialistWorkOrderStore(str(tmp_path / "agent.sqlite3"))
+    store.assign(order, task=task, now=NOW)
+
+    class NeverCalledClient:
+        chat = SimpleNamespace(completions=SimpleNamespace(
+            create=lambda **kwargs: (_ for _ in ()).throw(AssertionError("provider must not be called"))
+        ))
+
+    with pytest.raises(WorkOrderValidationError, match="became terminal"):
+        run_specialist_work_order(
+            store=store, task=task, work_order=order, worker_id="worker-one",
+            client=NeverCalledClient(), model="test-model", now=NOW,
+            task_loader=lambda: {**task, "state": "completed"},
+        )
+    stored = store.list_for_task(task["task_id"], account_id=task["owner_user_id"])[0]
+    assert stored["status"] == "cancelled"
+    assert stored["attempts"] == 0
