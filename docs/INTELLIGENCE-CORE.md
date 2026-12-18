@@ -43,6 +43,24 @@ configured order is preserved. Routing never removes a provider: all configured
 providers remain available for failover. Model names are not used to infer
 capabilities.
 
+### Optional measured-performance input
+
+`order_provider_candidates` also accepts an optional `performance` mapping,
+keyed by the normalized provider name. A caller with measured operational
+telemetry can supply `success_rate` (0.0–1.0) and `latency_ms` (positive
+milliseconds). Reliability contributes a bounded score; latency contributes a
+smaller bounded score, with stronger weight for requests classified as
+latency-sensitive. Invalid, non-finite, negative, boolean, or out-of-range
+measurements are ignored. Stable configured order remains the tie-breaker, and
+all providers remain in the fallback list.
+
+This is an integration seam, not a telemetry store: Part 1 does not persist,
+collect, or fabricate provider measurements. Part 4 or the runtime may supply
+real measurements with an appropriate freshness policy. Until then, omit the
+argument and the existing metadata-only behavior is unchanged. Provider
+performance influences preference only; it never disables fallback or changes
+tool permissions and execution authorization.
+
 ## Runtime and safety boundary
 
 - The companion brain ranks providers before its existing response/failover loop.
