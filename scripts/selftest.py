@@ -32,6 +32,24 @@ PROFILES: dict[str, dict[str, Any]] = {
             }
         ],
     },
+    "desktop-safety": {
+        "description": "Focused Windows desktop safety regression: executor allowlists, file access boundaries, named UI actions, screen privacy, observation lifecycle and verified control.",
+        "steps": [{
+            "name": "desktop-safety-regression-tests",
+            "command": [sys.executable, "-m", "pytest", "--import-mode=importlib", "-q",
+                "desktop/tests/test_executor.py",
+                "desktop/tests/test_file_access.py",
+                "desktop/tests/test_named_ui_click.py",
+                "desktop/tests/test_named_ui_click_executor.py",
+                "desktop/tests/test_phase11_privacy_handoff_regression.py",
+                "desktop/tests/test_screen_observation_lifecycle.py",
+                "desktop/tests/test_screen_privacy.py",
+                "desktop/tests/test_screen_control_verification_executor.py",
+                "desktop/tests/test_screen_verification_executor.py"],
+            "cwd": ".",
+            "timeout": 900,
+        }],
+    },
     "desktop": {
         "description": "Desktop executor, screen observation, UI automation and verification tests.",
         "steps": [
