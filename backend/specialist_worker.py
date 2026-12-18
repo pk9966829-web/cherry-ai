@@ -78,6 +78,12 @@ def run_specialist_work_order(
     if role not in _ROLE_GUIDANCE:
         raise WorkOrderValidationError("No worker implementation exists for this specialist role.")
 
+    interval = heartbeat_interval_seconds
+    if interval is None:
+        interval = max(1.0, min(float(lease_seconds) / 3.0, 30.0))
+    if isinstance(interval, bool) or not isinstance(interval, (int, float)) or not 0.1 <= interval <= 100:
+        raise WorkOrderValidationError("Heartbeat interval must be between 0.1 and 100 seconds.")
+
     claim = store.claim(
         order["work_order_id"], specialist=role, worker_id=worker_id,
         task=live_task, lease_seconds=lease_seconds, now=now,
@@ -104,11 +110,6 @@ def run_specialist_work_order(
     # A daemon heartbeat keeps long provider calls alive. The store atomically
     # fences renewals by worker ID + attempt and refuses expired/terminal claims.
     import threading
-    interval = heartbeat_interval_seconds
-    if interval is None:
-        interval = max(1.0, min(float(lease_seconds) / 3.0, 30.0))
-    if isinstance(interval, bool) or not isinstance(interval, (int, float)) or not 0.1 <= interval <= 100:
-        raise WorkOrderValidationError("Heartbeat interval must be between 0.1 and 100 seconds.")
     heartbeat_stop = threading.Event()
     heartbeat_errors: list[Exception] = []
 
