@@ -106,7 +106,8 @@ jobs:
 
   android-instrumentation:
     name: Android emulator instrumentation tests
-    runs-on: ubuntu-latest
+    # The emulator action currently has more reliable KVM/boot support on the Ubuntu 22.04 image.
+    runs-on: ubuntu-22.04
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
