@@ -105,7 +105,7 @@ def evaluate_goal_coverage(
     extracted = extract_goal_requirements(goal)
     if not isinstance(plan_steps, Sequence) or isinstance(plan_steps, (str, bytes)):
         return {"coverage_ratio": 0.0, "covered": [], "uncovered": extracted["requirements"],
-                "issues": ["invalid_plan_steps"], "success_claim_allowed": False}
+                "issues": ["invalid_plan_steps"], "coverage_complete": False}
     steps = [_step_fields(step, index) for index, step in enumerate(plan_steps[:1000])]
     step_tokens = [(step_id, title, _tokens(title)) for step_id, title, _, _ in steps if title]
     covered: list[dict[str, str]] = []
@@ -141,7 +141,7 @@ def evaluate_goal_coverage(
     if len(plan_steps) > 1000:
         issues.append("plan_step_limit_exceeded")
     return {"coverage_ratio": round(ratio, 3), "covered": covered, "uncovered": uncovered,
-            "issues": issues, "success_claim_allowed": bool(total and not uncovered and not issues)}
+            "issues": issues, "coverage_complete": bool(total and not uncovered and not issues)}
 
 
 def detect_instruction_conflicts(text: str) -> dict[str, Any]:
@@ -255,7 +255,8 @@ def assess_reasoning_confidence(
     instruction_conflicts = instruction_conflicts if isinstance(instruction_conflicts, Mapping) else {}
     coverage = goal_coverage.get("coverage_ratio", 0.0)
     coverage = float(coverage) if isinstance(coverage, (int, float)) and not isinstance(coverage, bool) else 0.0
-    coverage = max(0.0, min(coverage, 1.0))
+    if not (0.0 <= coverage <= 1.0):
+        coverage = 0.0
     coherent = plan_coherence.get("coherent") is True
     ambiguity_count = ambiguities.get("count", 0)
     ambiguity_count = ambiguity_count if type(ambiguity_count) is int and ambiguity_count >= 0 else 100
