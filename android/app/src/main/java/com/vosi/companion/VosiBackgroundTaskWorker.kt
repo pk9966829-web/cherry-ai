@@ -349,6 +349,8 @@ class VosiBackgroundTaskWorker(
         val connection = URL(baseUrl + path).openConnection() as HttpURLConnection
         try {
             connection.requestMethod = method
+            // Never forward a paired-device bearer token through an HTTP redirect.
+            connection.instanceFollowRedirects = false
             connection.connectTimeout = 10000
             connection.readTimeout = 20000
             connection.setRequestProperty("Authorization", "Bearer $token")
@@ -358,6 +360,7 @@ class VosiBackgroundTaskWorker(
                 connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             }
             val code = connection.responseCode
+            if (code in 300..399) throw IOException("CHERRY AI backend returned an unexpected redirect (HTTP $code).")
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val responseText = stream?.bufferedReader()?.use { reader ->
                 val output = StringBuilder()
