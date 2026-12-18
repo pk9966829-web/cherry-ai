@@ -158,3 +158,62 @@ def test_worker_refuses_terminal_parent_before_claim_or_provider_call(tmp_path):
     stored = store.list_for_task(task["task_id"], account_id=task["owner_user_id"])[0]
     assert stored["status"] == "cancelled"
     assert stored["attempts"] == 0
+
+
+def test_provider_failure_retries_once_then_succeeds_within_attempt_budget(tmp_path):
+    import json
+    task = {**parent_task(), "goal": "Prepare implementation notes"}
+    order = make_order(task, max_attempts=2)
+    store = SpecialistWorkOrderStore(str(tmp_path / "agent.sqlite3"))
+
+    store.assign(order, task=task, now=NOW)
+
+    class BrokenClient:
+        chat = SimpleNamespace(completions=SimpleNamespace(
+            create=lambda **kwargs: (_ for _ in ()).throw(RuntimeError("private provider details"))
+        ))
+
+    first = run_specialist_work_order(
+        store=store, task=task, work_order=order, worker_id="worker-one",
+        client=BrokenClient(), model="test-model", now=NOW,
+    )
+    assert first["status"] == "retrying"
+    assert first["error_code"] == "WORKER_EXECUTION_FAILED"
+
+    payload = {
+        "status": "completed", "summary": "Recovered on the bounded retry.",
+        "deliverables": {"test report": "Completed without executing actions."},
+        "proposed_actions": [],
+    }
+    second = run_specialist_work_order(
+        store=store, task=task, work_order=order, worker_id="worker-two",
+        client=FakeClient(json.dumps(payload)), model="test-model",
+        now=NOW + timedelta(seconds=1),
+    )
+    assert second["status"] == "completed"
+    stored = store.list_for_task(task["task_id"], account_id=task["owner_user_id"])[0]
+    assert stored["status"] == "completed"
+    assert stored["attempts"] == 2
+
+
+def test_worker_failure_after_final_attempt_is_terminal_and_sanitized(tmp_path):
+    task = parent_task()
+    order = make_order(task, max_attempts=1)
+    store = SpecialistWorkOrderStore(str(tmp_path / "agent.sqlite3"))
+    store.assign(order, task=task, now=NOW)
+
+    class BrokenClient:
+        chat = SimpleNamespace(completions=SimpleNamespace(
+            create=lambda **kwargs: (_ for _ in ()).throw(RuntimeError("token=secret-value"))
+        ))
+
+    result = run_specialist_work_order(
+        store=store, task=task, work_order=order, worker_id="worker-one",
+        client=BrokenClient(), model="test-model", now=NOW,
+    )
+    assert result["status"] == "failed"
+    assert result["error_code"] == "WORKER_EXECUTION_FAILED"
+    assert "secret-value" not in str(result)
+    stored = store.list_for_task(task["task_id"], account_id=task["owner_user_id"])[0]
+    assert stored["status"] == "failed"
+    assert stored["result"]["execution_authority"] == "none"
