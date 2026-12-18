@@ -279,3 +279,12 @@ def test_android_task_receipts_include_claim_generation_and_terminal_skips_notif
     assert activity.count('"claim_attempt", step.optInt("attempt_count", 0)') >= 2
     assert worker.count('"claim_attempt", step.optInt("attempt_count", 0)') >= 2
     assert '"completed", "failed", "cancelled", "skipped"' in worker
+
+
+def test_android_background_worker_stops_after_bounded_retry_budget():
+    worker = source("java/com/vosi/companion/VosiBackgroundTaskWorker.kt")
+    assert "private const val MAX_BACKGROUND_ATTEMPTS = 5" in worker
+    assert "runAttemptCount + 1 >= MAX_BACKGROUND_ATTEMPTS" in worker
+    assert "return Result.failure()" in worker
+    assert "CHERRY AI background sync paused" in worker
+    assert "return Result.retry()" in worker
