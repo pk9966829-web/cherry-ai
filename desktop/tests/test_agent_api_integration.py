@@ -175,6 +175,7 @@ def test_real_agent_api_pair_claim_and_result_contract(tmp_path, monkeypatch):
                 f"/agent/tasks/{second_task_id}/steps/{second_step['step_id']}/result",
                 headers=device_headers,
                 json={
+                    "claim_attempt": second_step["attempt_count"],
                     "success": True,
                     "verified": True,
                     "receipt": sign_receipt(replay_payload, private_key_pem),
