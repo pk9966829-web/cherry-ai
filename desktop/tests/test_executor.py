@@ -869,3 +869,45 @@ def test_foreground_wait_rejects_unbounded_or_unapproved_apps():
                 "capability": "device.app.wait_foreground",
                 "arguments": arguments,
             })
+
+
+@pytest.mark.parametrize("url", [
+    "https://user:password@example.com",
+    "https://api.example.com?token=secret",
+    "https://api.example.com#fragment",
+])
+def test_backend_url_rejects_credentials_query_and_fragment(url):
+    with pytest.raises(ExecutorError, match="credentials, a query, or a fragment"):
+        DesktopExecutor(
+            base_url=url,
+            session=FakeSession([]),
+            credential_store=MemoryCredentials(),
+        )
+
+
+def test_poll_clears_screen_observation_state_for_skipped_parent_task(monkeypatch):
+    executor, _, _ = make_executor([
+        FakeResponse(200, {"success": True, "tasks": [{
+            "task_id": "task-skipped", "step_id": "step-1",
+            "capability": "device.app.launch",
+        }]}),
+        FakeResponse(200, {"success": True, "step": {
+            "step_id": "step-1", "capability": "device.app.launch",
+            "arguments": {"app": "notepad"}, "target_platform": "desktop",
+            "receipt_context": {"account_id": "account-1"},
+        }}),
+        FakeResponse(200, {"success": True, "task": {"state": "skipped"}}),
+    ])
+    cleared = []
+    executor._screen_change_baselines["task-skipped"] = {"baseline": "test"}
+    monkeypatch.setattr(executor, "execute_step", lambda step: {
+        "success": False, "verified": False, "receipt": {"version": 1},
+    })
+    monkeypatch.setattr(executor, "submit_result", lambda *args, **kwargs: {
+        "task": {"state": "skipped"},
+    })
+    monkeypatch.setattr(executor._screen_observation_sessions, "clear_task", cleared.append)
+
+    assert executor.poll_once() == 1
+    assert "task-skipped" not in executor._screen_change_baselines
+    assert cleared == ["task-skipped"]
