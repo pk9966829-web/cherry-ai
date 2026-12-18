@@ -11,7 +11,10 @@ _SESSION_LOCK = threading.RLock()
 
 def _approval(token):
     expected=os.getenv("CHERRY_BROWSER_ACTION_APPROVAL_TOKEN","").strip()
-    if not expected or not token or not secrets.compare_digest(token, expected):
+    if (
+        not expected or not isinstance(token, str) or not token or len(token) > 256
+        or not secrets.compare_digest(token, expected)
+    ):
         raise BrowserAgentError("Browser action approval token is missing or invalid.")
 def _dispose_session(session):
     # Cleanup each resource independently. A failed context/browser close must
