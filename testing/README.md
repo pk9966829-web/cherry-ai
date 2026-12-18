@@ -10,6 +10,7 @@ py -3.12 scripts/selftest.py --profile voice --report artifacts/selftest/voice.j
 py -3.12 scripts/selftest.py --profile calls --report artifacts/selftest/calls.json
 py -3.12 scripts/selftest.py --profile frontend --report artifacts/selftest/frontend.json
 py -3.12 scripts/selftest.py --profile android --report artifacts/selftest/android.json
+py -3.12 scripts/selftest.py --profile android-companion --report artifacts/selftest/android-companion.json
 py -3.12 scripts/selftest.py --profile full --report artifacts/selftest/full.json
 ```
 
@@ -53,6 +54,7 @@ Use one profile to isolate a subsystem:
 | `desktop-safety` | Focused desktop action allowlists, file access, screen privacy and execution verification regression suite |
 | `frontend` | Frontend typecheck and production build |
 | `android` | Android unit tests and debug APK |
+| `android-companion` | Android manifest, permission gates, screen privacy, credential storage, URL policy and background recovery source-contract regression checks |
 | `android-instrumentation` | Connected emulator/device instrumentation tests |
 | `full` | Backend, desktop, frontend and Android unit/build suites |
 
@@ -68,6 +70,7 @@ py -3.12 scripts/selftest.py --profile connectors
 py -3.12 scripts/selftest.py --profile models
 py -3.12 scripts/selftest.py --profile security
 py -3.12 scripts/selftest.py --profile pairing
+py -3.12 scripts/selftest.py --profile android-companion
 ```
 
 Each profile is an allowlisted fixed command. The profile list is also validated by `tests/test_selftest_runner.py` so renamed or missing test files are caught by CI.
