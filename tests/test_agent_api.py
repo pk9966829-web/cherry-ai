@@ -314,6 +314,7 @@ def test_phone_can_request_supported_android_tasks_and_read_its_task_updates(mon
         "account_id": claimed_step["receipt_context"]["account_id"],
         "device_id": phone["device_id"], "task_id": task_id,
         "step_id": claimed_step["step_id"], "capability": claimed_step["capability"],
+        "claim_attempt": claimed_step["attempt_count"],
         "args_sha256": arguments_sha256(claimed_step["arguments"]),
         "success": True, "verified": True,
         "issued_at": issued_at, "expires_at": issued_at + 120,
@@ -326,7 +327,7 @@ def test_phone_can_request_supported_android_tasks_and_read_its_task_updates(mon
         json={
             "success": True,
             "verified": True,
-            "claim_attempt": 1,
+            "claim_attempt": claimed_step["attempt_count"],
             "receipt": signed_receipt,
         },
     )
