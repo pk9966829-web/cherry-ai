@@ -291,7 +291,7 @@ def test_authenticated_desktop_request_does_not_follow_redirect_response():
     executor, session, _ = make_executor([
         FakeResponse(302, {"detail": "redirect"})
     ])
-    with pytest.raises(Exception, match="HTTP 302"):
+    with pytest.raises(ApiError, match="HTTP 302"):
         executor.heartbeat_once()
     assert session.calls[0]["allow_redirects"] is False
 
