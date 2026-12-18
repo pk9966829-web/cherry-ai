@@ -169,3 +169,14 @@ def test_receipt_rejects_boolean_version_even_though_true_equals_one():
     malformed_receipt = sign_receipt(payload, private)
     with pytest.raises(ReceiptVerificationError, match="version"):
         verify_receipt(malformed_receipt, public, {})
+def test_receipt_rejects_unsupported_version_one_fields():
+    private, public = key_pair()
+    receipt = valid_receipt(private)
+    payload = {key: value for key, value in receipt.items() if key != "signature"}
+    payload["unreviewed_extension"] = {"execution_success": True}
+    extended = sign_receipt(payload, private)
+
+    with pytest.raises(ReceiptVerificationError, match="unsupported fields"):
+        verify_receipt(extended, public, {})
+
+
