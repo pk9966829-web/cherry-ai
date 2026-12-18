@@ -110,6 +110,19 @@ def test_full_profile_declares_its_actual_automated_coverage():
     assert ":app:testDebugUnitTest" in steps["android-unit-tests-and-apk"]
     assert ":app:assembleDebug" in steps["android-unit-tests-and-apk"]
     assert ":app:connectedDebugAndroidTest" not in steps["android-unit-tests-and-apk"]
+    import json
+    from pathlib import Path
+    from scripts.selftest import ROOT
+
+    inventory = json.loads(
+        (ROOT / "screen ai" / "public" / "capability-inventory.json").read_text(encoding="utf-8")
+    )
+    full_regression = next(item for item in inventory["capabilities"] if item["id"] == "full-regression")
+    assert full_regression["evidence"] == (
+        "backend-and-root-pytest-desktop-pytest-call-and-e2e-acceptance-"
+        "frontend-production-build-android-companion-contracts-and-android-unit-build"
+    )
+    assert "all-configured-automated-profiles" not in full_regression["evidence"]
 
 
 def test_evidence_report_is_versioned_validated_and_written_atomically(tmp_path):
