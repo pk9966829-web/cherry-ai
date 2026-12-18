@@ -594,7 +594,7 @@ def test_selftest_dashboard_does_not_render_imported_report_fields_as_html():
 
     dashboard = (ROOT / "screen ai" / "selftest.html").read_text(encoding="utf-8")
     assert "textContent = step.name" in dashboard
-    assert "textContent = step.failure_code" in dashboard
+    assert 'failure.textContent = typeof step.failure_code === "string" ? step.failure_code : "—"' in dashboard
     assert "innerHTML" not in dashboard
 
 def test_selftest_dashboard_commands_match_real_profiles_and_unique_reports():
