@@ -1270,6 +1270,92 @@ def test_unowned_task_manual_confirmation_is_limited_to_origin_device(monkeypatc
     assert accepted.status_code == 200, accepted.text
     assert accepted.json()["task"]["state"] == "completed"
 
+def test_task_event_api_paginates_and_trust_summary_verifies_ledger(monkeypatch, tmp_path):
+    runtime = AgentRuntime(tmp_path / "task-event-pagination.sqlite3")
+    agent_api.runtime = runtime
+    task = runtime.create_task(
+        "Inspect and verify desktop state",
+        origin_device_id="owner-phone",
+        owner_user_id="owner-account",
+        steps=[{
+            "step_id": "inspect",
+            "capability": "screen.inspect_context",
+            "target_platform": "desktop",
+            "title": "Inspect screen",
+            "arguments": {},
+        }],
+    )
+    runtime.cancel_task(task["task_id"])
+    authenticated = {"device_id": "owner-phone", "user_id": "owner-account", "capabilities": []}
+    monkeypatch.setattr(agent_api, "_authorize_device", lambda _authorization: authenticated)
+    client = make_client()
+    headers = {"Authorization": "Bearer owner-token"}
+
+    first = client.get(f"/agent/tasks/{task['task_id']}/events?limit=1", headers=headers)
+    assert first.status_code == 200, first.text
+    first_page = first.json()
+    assert len(first_page["events"]) == 1
+    assert first_page["has_more"] is True
+    before_id = first_page["next_before_event_id"]
+    second = client.get(
+        f"/agent/tasks/{task['task_id']}/events?limit=1&before_event_id={before_id}",
+        headers=headers,
+    )
+    assert second.status_code == 200, second.text
+    second_page = second.json()
+    assert len(second_page["events"]) == 1
+    assert second_page["events"][0]["event_id"] < first_page["events"][0]["event_id"]
+    assert second_page["events"][0]["event_id"] != first_page["events"][0]["event_id"]
+
+    trust = client.get(f"/agent/tasks/{task['task_id']}/trust-summary", headers=headers)
+    assert trust.status_code == 200, trust.text
+    assert trust.json()["ledger_integrity"]["valid"] is True
+    assert trust.json()["ledger_integrity"]["event_count"] >= 2
+    assert trust.json()["events_page"]["total"] >= 2
+
+    authenticated.update({"device_id": "foreign-phone", "user_id": "different-account"})
+    for path in (
+        f"/agent/tasks/{task['task_id']}/events",
+        f"/agent/tasks/{task['task_id']}/events/verify",
+        f"/agent/tasks/{task['task_id']}/trust-summary",
+    ):
+        denied = client.get(path, headers={"Authorization": "Bearer foreign-token"})
+        assert denied.status_code == 403, (path, denied.text)
+
+
+def test_unowned_task_audit_access_is_origin_device_only(monkeypatch, tmp_path):
+    runtime = AgentRuntime(tmp_path / "unowned-task-audit-scope.sqlite3")
+    agent_api.runtime = runtime
+    task = runtime.create_task(
+        "Inspect desktop",
+        origin_device_id="origin-phone",
+        steps=[{
+            "step_id": "inspect",
+            "capability": "screen.inspect_context",
+            "target_platform": "desktop",
+            "title": "Inspect screen",
+            "arguments": {},
+        }],
+    )
+    authenticated = {"device_id": "unrelated-phone", "user_id": None, "capabilities": []}
+    monkeypatch.setattr(agent_api, "_authorize_device", lambda _authorization: authenticated)
+    client = make_client()
+    for suffix in ("events", "events/verify", "trust-summary"):
+        denied = client.get(
+            f"/agent/tasks/{task['task_id']}/{suffix}",
+            headers={"Authorization": "Bearer unrelated-token"},
+        )
+        assert denied.status_code == 403, (suffix, denied.text)
+
+    authenticated["device_id"] = "origin-phone"
+    allowed = client.get(
+        f"/agent/tasks/{task['task_id']}/trust-summary",
+        headers={"Authorization": "Bearer origin-token"},
+    )
+    assert allowed.status_code == 200, allowed.text
+    assert allowed.json()["ledger_integrity"]["valid"] is True
+
+
 def test_origin_cancel_route_is_scoped_to_account_and_origin_device(monkeypatch, tmp_path):
     runtime = AgentRuntime(tmp_path / "origin-cancel-scope.sqlite3")
     agent_api.runtime = runtime
