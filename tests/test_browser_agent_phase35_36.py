@@ -156,3 +156,34 @@ def test_browser_session_limit_is_checked_before_engine_start(monkeypatch):
         raise AssertionError("Browser session limit was exceeded")
     finally:
         actions._SESSIONS.clear()
+
+
+def test_task_retention_is_scoped_to_each_account(monkeypatch, tmp_path):
+    monkeypatch.setattr(store, "DB_PATH", tmp_path / "tasks.sqlite")
+    monkeypatch.setattr(store, "MAX_TASKS", 1)
+    user_a_first = store.create_task("user-a", "First A")
+    user_b = store.create_task("user-b", "Only B")
+    user_a_second = store.create_task("user-a", "Second A")
+    assert store.get_task("user-a", user_a_first["task_id"]) is None
+    assert store.get_task("user-a", user_a_second["task_id"]) is not None
+    assert store.get_task("user-b", user_b["task_id"]) is not None
+
+
+def test_recovery_does_not_overwrite_a_newer_task_version(monkeypatch, tmp_path):
+    monkeypatch.setattr(store, "DB_PATH", tmp_path / "tasks.sqlite")
+    task = store.create_task("owner", "Concurrent recovery")
+    running = store.update_task("owner", task["task_id"], status="running")
+    newer = store.update_task("owner", task["task_id"], step={
+        "step_id": "fresh", "action": "inspect", "status": "started"
+    })
+    # Simulate the recovery reader having observed the earlier version.
+    try:
+        store.update_task("owner", task["task_id"], status="queued",
+                          expected_version=running["version"])
+    except ValueError as exc:
+        assert "version conflict" in str(exc).lower()
+    else:
+        raise AssertionError("Recovery overwrote a newer task version")
+    saved = store.get_task("owner", task["task_id"])
+    assert saved["version"] == newer["version"]
+    assert saved["steps"][0]["step_id"] == "fresh"
