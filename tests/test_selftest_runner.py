@@ -512,3 +512,23 @@ def test_selftest_dashboard_does_not_render_imported_report_fields_as_html():
     assert "textContent = step.name" in dashboard
     assert "textContent = step.failure_code" in dashboard
     assert "innerHTML" not in dashboard
+
+def test_selftest_dashboard_commands_match_real_profiles_and_unique_reports():
+    import re
+    from scripts.selftest import ROOT, PROFILES
+
+    dashboard = (ROOT / "screen ai" / "selftest.html").read_text(encoding="utf-8")
+    commands = re.findall(
+        r'<code class="cmd">(py -3\\.12 scripts/selftest\\.py --profile ([a-z-]+) --report ([^<]+))</code>',
+        dashboard,
+    )
+    assert commands, "dashboard should expose runnable profile commands"
+    report_paths = []
+    for command, profile, report_path in commands:
+        assert profile in PROFILES, f"dashboard references unknown profile: {profile}"
+        assert report_path.startswith("artifacts/selftest/")
+        assert report_path.endswith(".json")
+        assert f'data-copy="{command}"' in dashboard
+        report_paths.append(report_path)
+    assert len(report_paths) == len(set(report_paths)), "each dashboard profile must write a distinct report"
+
