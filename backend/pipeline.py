@@ -49,6 +49,34 @@ class ScreenPipeline:
     def complete_step(self, step): return self.task.complete_step(step)
     def set_next_step(self, step): return self.task.set_next_step(step)
 
+    def clear_recent_screen_frames(self):
+        """Delete the bounded recent screenshot cache without erasing chat/task metadata."""
+        paths = {
+            str(frame.get("path"))
+            for frame in self.recent_screen_frames
+            if isinstance(frame, dict) and frame.get("path")
+        }
+        if self.latest_screen_path:
+            paths.add(str(self.latest_screen_path))
+        deleted = 0
+        failed = 0
+        for raw_path in paths:
+            try:
+                target = Path(raw_path)
+                existed = target.exists()
+                target.unlink(missing_ok=True)
+                deleted += int(existed)
+            except OSError:
+                failed += 1
+        self.latest_screen_path = None
+        self.recent_screen_frames.clear()
+        self.screen_change_history.clear()
+        return {
+            "deleted_files": deleted,
+            "failed_files": failed,
+            "metadata_retained": True,
+        }
+
     def process_image(self, file_path: str):
         observation_result = observe_image(file_path)
         if not observation_result["success"]:
