@@ -23,6 +23,11 @@ Deliver a native Windows computer-use loop that can observe the desktop, reason 
 5. **Consent and privacy:** OCR/UIA paths have per-operation local Windows consent and sensitive-foreground checks. Whole-primary-display capture is user-initiated and preceded by a warning to hide password managers, payment pages, private messages and other sensitive content. The companion exposes an authenticated control to clear recent local image files. Automatic sensitive-content detection for whole-display capture is not implemented; the local screen pipeline keeps a bounded recent-frame window for context.
 6. **Recovery:** task checkpoints exist. Screen verification retries one fresh observation only; it never repeats the native action. Persistent uncertainty requires explicit owner confirmation or task cancellation; no blind coordinate retry is acceptable.
 
+
+### Stale worker claims and unknown external outcomes
+
+A worker lease expiring is not proof that a native action was never dispatched. The runtime therefore permits stale-claim recovery only for explicitly idempotent, low-risk capabilities (device.volume.set and browser.search_products) while their attempt budget remains. If a stale claim belongs to a non-idempotent action, or its retry budget is exhausted, the task is failed with an explicit unknown-outcome record, dependent/unstarted steps are skipped, and the action is not automatically replayed. The device queue does not advertise those stale claims as available. The owner must inspect the real device state before creating a new task. This avoids duplicate clicks, calls, messages, purchases, or other consequential actions after a worker crash.
+
 ## Required architecture
 
 - **Desktop observation adapter (Tauri/Windows):** explicit one-shot capture; bounded image dimensions and payload size; capture timestamp; monitor geometry; no background recording by default.
