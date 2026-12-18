@@ -53,6 +53,19 @@ def run_specialist_work_order(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Claim one order, produce a bounded proposal, validate it, and persist it."""
+    # Provider failover is deliberately limited to one fallback. Two provider
+    # requests at the configured timeout fit inside the 120-second lease.
+    if not isinstance(model, str) or not model.strip() or len(model) > 200:
+        raise WorkOrderValidationError("Primary specialist model identifier is invalid.")
+    if fallback_clients is None:
+        fallback_clients = []
+    if not isinstance(fallback_clients, list) or len(fallback_clients) > 1:
+        raise WorkOrderValidationError("At most one specialist provider fallback is permitted.")
+    for candidate in fallback_clients:
+        if (not isinstance(candidate, (tuple, list)) or len(candidate) != 2
+                or not isinstance(candidate[1], str) or not candidate[1].strip()
+                or len(candidate[1]) > 200 or candidate[0] is None):
+            raise WorkOrderValidationError("Specialist fallback provider configuration is invalid.")
     order = validate_work_order(work_order, task=task, now=now)
     role = order["specialist"]
     if role not in _ROLE_GUIDANCE:
