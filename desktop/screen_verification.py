@@ -17,7 +17,13 @@ _CHANGE_FINGERPRINT_KEY = secrets.token_bytes(32)
 def _contains_sensitive_text(value: Any) -> bool:
     """Use the same local high-confidence detector at verification boundaries."""
     from desktop.screen_vision import contains_sensitive_ocr_content
-    return contains_sensitive_ocr_content(value) if isinstance(value, str) else False
+    if isinstance(value, str):
+        return contains_sensitive_ocr_content(value)
+    if isinstance(value, dict):
+        return any(_contains_sensitive_text(item) for item in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(_contains_sensitive_text(item) for item in value)
+    return False
 
 
 def _tokens(value: str) -> list[str]:
@@ -33,6 +39,10 @@ def _fingerprint(value: str) -> str:
 def _context_fingerprints(observation: Any) -> dict[str, Any] | None:
     """Return bounded fingerprints only for a stable, identified observation."""
     if not isinstance(observation, dict):
+        return None
+    # Fingerprints must not be created from a partially redacted or caller-built
+    # observation. Scan every metadata field before extracting any evidence.
+    if _contains_sensitive_text(observation):
         return None
     regions = observation.get("text_regions")
     elements = observation.get("interactive_elements")
@@ -147,6 +157,7 @@ def verify_screen_context_change(
         not isinstance(expected_application_name, str)
         or not 1 <= len(expected_application_name.strip()) <= 128
         or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in expected_application_name)
+        or _contains_sensitive_text(expected_application_name)
     ):
         raise ValueError("Expected application name must contain 1 to 128 characters without control characters.")
 
