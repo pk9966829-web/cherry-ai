@@ -641,7 +641,22 @@ class SpecialistWorkOrderStore:
     def get_order(self, work_order_id: str) -> dict[str, Any]:
         import sqlite3
         with sqlite3.connect(self.database_path) as db:
-            row = db.execute("SELECT order_json FROM specialist_work_orders WHERE work_order_id = ?", (work_order_id,)).fetchone()
+            db.row_factory = sqlite3.Row
+            row = db.execute(
+                "SELECT order_json, status, claimed_by, claimed_at, lease_until, attempts "
+                "FROM specialist_work_orders WHERE work_order_id = ?",
+                (work_order_id,),
+            ).fetchone()
         if row is None:
             raise WorkOrderValidationError("Work order not found.")
-        return json.loads(row[0])
+        order = json.loads(row["order_json"])
+        # The queue columns are authoritative after assignment/claim/recovery;
+        # order_json is the immutable work-order contract, not a live status view.
+        order.update({
+            "status": row["status"],
+            "attempts": row["attempts"],
+            "claimed_by": row["claimed_by"],
+            "claimed_at": row["claimed_at"],
+            "lease_until": row["lease_until"],
+        })
+        return order
