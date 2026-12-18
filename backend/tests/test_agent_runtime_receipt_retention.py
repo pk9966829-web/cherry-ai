@@ -133,18 +133,37 @@ def test_sensitive_task_arguments_cannot_be_retained_beyond_one_hour(tmp_path):
         )
 
 
+def _approval_steps():
+    return [
+        {
+            "step_id": "observe-screen",
+            "title": "Inspect screen before action",
+            "capability": "screen.inspect_context",
+            "target_platform": "desktop",
+            "arguments": {},
+        },
+        {
+            "step_id": "step-click",
+            "title": "Click the selected control",
+            "capability": "device.mouse.click",
+            "target_platform": "desktop",
+            "depends_on": ["observe-screen"],
+            "arguments": {
+                "x": 100, "y": 100, "button": "left",
+                "observation_session_id": "latest",
+                "window_identity": "latest",
+                "coordinate_space": "absolute_screen_pixels",
+            },
+        },
+    ]
+
+
 def _approval_task(runtime: AgentRuntime):
     return runtime.create_task(
         goal="Click the approved control",
         owner_user_id="user-1",
         origin_device_id="phone-1",
-        steps=[{
-            "step_id": "step-click",
-            "title": "Click the selected control",
-            "capability": "device.mouse.click",
-            "target_platform": "desktop",
-            "arguments": {"x": 100, "y": 100, "button": "left"},
-        }],
+        steps=_approval_steps(),
     )
 
 
@@ -164,13 +183,7 @@ def test_approval_task_expiry_cannot_be_extended(tmp_path):
             owner_user_id="user-1",
             origin_device_id="phone-1",
             expires_at=(datetime.now(timezone.utc) + timedelta(minutes=30)).isoformat(),
-            steps=[{
-                "step_id": "step-click",
-                "title": "Click the selected control",
-                "capability": "device.mouse.click",
-                "target_platform": "desktop",
-                "arguments": {"x": 100, "y": 100, "button": "left"},
-            }],
+            steps=_approval_steps(),
         )
 
 
@@ -185,13 +198,7 @@ def test_scheduled_approval_expiry_must_be_after_scheduled_start(tmp_path):
             origin_device_id="phone-1",
             scheduled_at=scheduled.isoformat(),
             expires_at=expires.isoformat(),
-            steps=[{
-                "step_id": "step-click",
-                "title": "Click the selected control",
-                "capability": "device.mouse.click",
-                "target_platform": "desktop",
-                "arguments": {"x": 100, "y": 100, "button": "left"},
-            }],
+            steps=_approval_steps(),
         )
 
 
@@ -206,8 +213,9 @@ def test_expired_approval_task_is_failed_and_pending_steps_invalidated(tmp_path)
 
     expired = runtime.get_task(task["task_id"])
     assert expired["state"] == "failed"
-    assert expired["steps"][0]["state"] == "skipped"
-    assert expired["steps"][0]["error"] == "Task expired before this step could start."
+    click_step = next(step for step in expired["steps"] if step["step_id"] == "step-click")
+    assert click_step["state"] == "skipped"
+    assert click_step["error"] == "Task expired before this step could start."
 
 
 def test_expired_approval_cannot_be_approved_or_rejected(tmp_path):
@@ -224,12 +232,22 @@ def test_expired_approval_cannot_be_approved_or_rejected(tmp_path):
             method(task["task_id"], "step-click")
         current = runtime.get_task(task["task_id"])
         assert current["state"] == "failed"
-        assert current["steps"][0]["state"] == "skipped"
+        click_step = next(step for step in current["steps"] if step["step_id"] == "step-click")
+        assert click_step["state"] == "skipped"
 
 
 def test_expired_running_task_discards_late_executor_result(tmp_path):
     runtime = AgentRuntime(tmp_path / "agent.sqlite3")
     task = _approval_task(runtime)
+    runtime.approve_step(task["task_id"], "observe-screen")
+    observation_claim = runtime.claim_next_step(
+        task["task_id"], "desktop-1", "desktop", {"screen.inspect_context"}
+    )
+    assert observation_claim is not None
+    runtime.record_step_result(
+        task["task_id"], "observe-screen", "desktop-1",
+        True, True, {"observation_session_id": "latest"},
+    )
     runtime.approve_step(task["task_id"], "step-click")
     claimed = runtime.claim_next_step(
         task["task_id"], "desktop-1", "desktop", {"device.mouse.click"}
@@ -248,8 +266,9 @@ def test_expired_running_task_discards_late_executor_result(tmp_path):
         )
     expired = runtime.get_task(task["task_id"])
     assert expired["state"] == "failed"
-    assert expired["steps"][0]["state"] == "failed"
-    assert "late result will be discarded" in expired["steps"][0]["error"]
+    click_step = next(step for step in expired["steps"] if step["step_id"] == "step-click")
+    assert click_step["state"] == "failed"
+    assert "late result will be discarded" in click_step["error"]
 
 
 def test_screen_verification_phrase_arguments_expire_and_are_redacted(tmp_path):
