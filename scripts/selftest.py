@@ -9,6 +9,7 @@ import argparse
 import json
 import os
 import platform
+import signal
 import subprocess
 import sys
 import time
@@ -353,14 +354,88 @@ def build_environment() -> dict[str, str]:
     return env
 
 
+def _validate_step_config(step: dict[str, Any]) -> tuple[list[str], Path, int]:
+    if not isinstance(step, dict):
+        raise ValueError("SelfTest step configuration must be an object")
+    name = step.get("name")
+    command = step.get("command")
+    cwd_value = step.get("cwd")
+    timeout = step.get("timeout")
+    if not isinstance(name, str) or not name.strip() or len(name) > 120:
+        raise ValueError("SelfTest step name is invalid")
+    if not isinstance(command, list) or not command or len(command) > 64:
+        raise ValueError("SelfTest command must be a non-empty argument list of at most 64 items")
+    if any(
+        not isinstance(argument, str) or not argument or len(argument) > 500
+        or any(ord(character) < 32 or ord(character) == 127 for character in argument)
+        for argument in command
+    ):
+        raise ValueError("SelfTest command arguments must be bounded plain strings")
+    if not isinstance(cwd_value, str) or not cwd_value:
+        raise ValueError("SelfTest working directory is invalid")
+    cwd = (ROOT / cwd_value).resolve()
+    try:
+        cwd.relative_to(ROOT.resolve())
+    except ValueError as exc:
+        raise ValueError("SelfTest working directory must remain inside the repository") from exc
+    if not cwd.is_dir():
+        raise ValueError("SelfTest working directory does not exist")
+    if type(timeout) is not int or not 1 <= timeout <= 3600:
+        raise ValueError("SelfTest timeout must be an integer between 1 and 3600 seconds")
+    return list(command), cwd, timeout
+
+
+def _terminate_process_tree(process: subprocess.Popen[Any]) -> None:
+    """Stop the complete process group/tree after a profile timeout."""
+    if os.name == "nt":
+        try:
+            subprocess.run(
+                ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                timeout=10, shell=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            process.kill()
+    else:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        except OSError:
+            process.kill()
+    try:
+        process.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+
+
 def run_step(step: dict[str, Any], env: dict[str, str]) -> dict[str, Any]:
     started_at = datetime.now(timezone.utc).isoformat()
     started = time.monotonic()
-    command = list(step["command"])
-    cwd = ROOT / step["cwd"]
+    try:
+        command, cwd, timeout = _validate_step_config(step)
+        step_name = step["name"]
+    except (TypeError, ValueError) as exc:
+        result = {
+            "name": step.get("name", "invalid-step") if isinstance(step, dict) else "invalid-step",
+            "command_label": "invalid-step",
+            "command": [],
+            "working_directory": ".",
+            "started_at": started_at,
+            "status": "BLOCKED",
+            "exit_code": None,
+            "duration_seconds": round(time.monotonic() - started, 3),
+            "error": str(exc)[:500],
+            "failure_code": "INVALID_TEST_CONFIGURATION",
+            "output_summary": "Blocked: SelfTest configuration failed validation.",
+            "finished_at": datetime.now(timezone.utc).isoformat(),
+        }
+        return result
+
     result: dict[str, Any] = {
-        "name": step["name"],
-        "command_label": step["name"],
+        "name": step_name,
+        "command_label": step_name,
         "command": command,
         "working_directory": str(cwd.relative_to(ROOT)),
         "started_at": started_at,
@@ -371,22 +446,24 @@ def run_step(step: dict[str, Any], env: dict[str, str]) -> dict[str, Any]:
         "failure_code": None,
         "output_summary": "Detailed stdout/stderr is intentionally not stored in evidence.",
     }
+    process: subprocess.Popen[Any] | None = None
     try:
-        completed = subprocess.run(
-            command,
-            cwd=cwd,
-            env=env,
-            check=False,
-            timeout=step["timeout"],
-            shell=False,
+        launch_options: dict[str, Any] = {}
+        if os.name == "nt":
+            launch_options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+        else:
+            launch_options["start_new_session"] = True
+        process = subprocess.Popen(
+            command, cwd=cwd, env=env, shell=False, **launch_options
         )
-        result["exit_code"] = completed.returncode
-        result["status"] = "PASS" if completed.returncode == 0 else "FAIL"
-        if completed.returncode == 0:
+        return_code = process.wait(timeout=timeout)
+        result["exit_code"] = return_code
+        result["status"] = "PASS" if return_code == 0 else "FAIL"
+        if return_code == 0:
             result["output_summary"] = "Command completed successfully."
         else:
             result["failure_code"] = "NONZERO_EXIT"
-            result["error"] = f"Test process exited with code {completed.returncode}."
+            result["error"] = f"Test process exited with code {return_code}."
             result["output_summary"] = "Non-zero exit code; inspect live console or CI logs."
     except FileNotFoundError:
         result["status"] = "BLOCKED"
@@ -394,10 +471,12 @@ def run_step(step: dict[str, Any], env: dict[str, str]) -> dict[str, Any]:
         result["error"] = f"Required executable is unavailable: {command[0]}"
         result["output_summary"] = "Blocked: required executable is missing."
     except subprocess.TimeoutExpired:
+        if process is not None:
+            _terminate_process_tree(process)
         result["status"] = "BLOCKED"
         result["failure_code"] = "TIMEOUT"
-        result["error"] = f"Timed out after {step['timeout']} seconds."
-        result["output_summary"] = "Blocked: configured timeout was reached."
+        result["error"] = f"Timed out after {timeout} seconds."
+        result["output_summary"] = "Blocked: timeout reached; the complete test process tree was terminated."
     except OSError as exc:
         result["status"] = "BLOCKED"
         result["failure_code"] = "PROCESS_START_ERROR"
