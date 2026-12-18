@@ -441,3 +441,13 @@ def test_expired_claim_cannot_be_revived_by_renewal(tmp_path):
         )
     with pytest.raises(AgentRuntimeError, match="expired"):
         agent.renew_step_claim(task["task_id"], "search", "phone-1", claimed["attempt_count"])
+
+
+def test_paused_task_cannot_renew_an_existing_device_claim(tmp_path):
+    agent = runtime(tmp_path)
+    task = agent.create_task("Set phone volume", [step("device.volume.set", "android")])
+    claimed = agent.claim_next_step(task["task_id"], "phone-1", "android", {"device.volume.set"})
+    with sqlite3.connect(agent.database_path) as db:
+        db.execute("UPDATE agent_tasks SET state = 'paused' WHERE task_id = ?", (task["task_id"],))
+    with pytest.raises(AgentRuntimeError, match="Only running tasks"):
+        agent.renew_step_claim(task["task_id"], "search", "phone-1", claimed["attempt_count"])
