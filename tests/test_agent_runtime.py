@@ -251,6 +251,7 @@ def test_stale_execution_claim_can_be_recovered_after_worker_crash(tmp_path):
     recovered = agent.claim_next_step(task["task_id"], "phone-1", "android", {"device.volume.set"})
     assert recovered["state"] == "running"
     assert recovered["claimed_by"] == "phone-1"
+    assert recovered["claim_id"] != claimed["claim_id"]
     assert recovered["claimed_at"] != "2000-01-01T00:00:00+00:00"
     refreshed = agent.get_task(task["task_id"])
     assert any(event["event_type"] == "step_stale_claim_recovered" for event in refreshed["audit_events"])
