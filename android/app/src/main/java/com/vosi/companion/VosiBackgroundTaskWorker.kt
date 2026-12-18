@@ -74,6 +74,13 @@ class VosiBackgroundTaskWorker(
             if (claimCode !in 200..299) continue
             val step = JSONObject(claimBody).optJSONObject("step") ?: continue
             val stepId = step.optString("step_id")
+            val claimId = step.optJSONObject("receipt_context")?.optString("claim_id").orEmpty()
+            if (stepId.isBlank() || claimId.isBlank()) {
+                // Do not perform a device action unless its signed result can be
+                // bound to the exact server-issued execution attempt.
+                postStatus("CHERRY AI paused a task", "The execution claim was incomplete. It will be retried after the claim lease expires.")
+                continue
+            }
             val result = try {
                 val args = step.optJSONObject("arguments") ?: JSONObject()
                 val capability = step.optString("capability")
