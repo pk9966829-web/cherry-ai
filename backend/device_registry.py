@@ -142,10 +142,13 @@ class DeviceRegistry:
                         f"Capability {capability!r} is not supported by the {platform} platform."
                     )
 
-            db.execute(
-                "UPDATE device_pairings SET consumed_at = ? WHERE pairing_id = ? AND consumed_at IS NULL",
-                (_iso(now), pairing["pairing_id"]),
+            consumed = db.execute(
+                "UPDATE device_pairings SET consumed_at = ? WHERE pairing_id = ? AND consumed_at IS NULL AND expires_at > ?",
+                (_iso(now), pairing["pairing_id"], _iso(now)),
             )
+            if consumed.rowcount != 1:
+                db.rollback()
+                raise AgentRuntimeError("Invalid or expired pairing code.")
             db.execute(
                 """INSERT INTO paired_devices
                    (device_id, platform, label, token_hash, capabilities_json, public_key_pem, created_at, last_seen_at)
@@ -179,8 +182,10 @@ class DeviceRegistry:
             return None
 
     def authenticate(self, token: str | None) -> dict[str, Any]:
-        if not isinstance(token, str) or not token:
-            raise AgentRuntimeError("A device bearer token is required.")
+        # Tokens are generated as 43-character url-safe secrets. Bound input
+        # before hashing or touching SQLite to avoid oversized auth payloads.
+        if not isinstance(token, str) or not 20 <= len(token) <= 256:
+            raise AgentRuntimeError("A valid device bearer token is required.")
         with self._connect() as db:
             rows = db.execute(
                 """SELECT * FROM paired_devices
