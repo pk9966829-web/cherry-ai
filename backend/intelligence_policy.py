@@ -1,0 +1,158 @@
+"""Deterministic task profiling and metadata-driven provider routing.
+
+The router never guesses a model's capabilities from its name. Optional provider
+metadata is read from environment variables; when metadata is absent or tied,
+configured provider order is preserved. This keeps existing deployments stable
+while allowing operators to add evidence-backed routing gradually.
+"""
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import dataclass
+from typing import Mapping, Sequence
+
+
+@dataclass(frozen=True)
+class TaskProfile:
+    category: str
+    complexity_score: int
+    reasoning_tier: str
+    latency_tier: str
+    modalities: tuple[str, ...]
+
+
+_CATEGORY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("coding", re.compile(r"\b(code|coding|program|debug|bug|refactor|implement|compile|test suite|pull request|repository)\b", re.I)),
+    ("research", re.compile(r"\b(research|investigate|sources|citations|compare|latest|current|look up|find evidence)\b", re.I)),
+    ("analysis", re.compile(r"\b(analy[sz]e|analysis|evaluate|audit|review|diagnos|root cause|trade[- ]?off)\b", re.I)),
+    ("planning", re.compile(r"\b(plan|roadmap|strategy|milestone|schedule|organize|prioriti[sz]e)\b", re.I)),
+    ("computer_use", re.compile(r"\b(click|type|open|launch|browser|desktop|screen|computer|windows app|phone|android|device)\b", re.I)),
+    ("creative", re.compile(r"\b(write|draft|story|brainstorm|design|compose|rewrite|polish)\b", re.I)),
+    ("math", re.compile(r"\b(calculate|equation|math|prove|statistics|probability|optimi[sz]e)\b", re.I)),
+)
+
+_COMPLEXITY_CUES = re.compile(
+    r"\b(multiple|several|end[- ]to[- ]end|comprehensive|deep|thorough|"
+    r"step[- ]by[- ]step|all at once|parallel|until|verify|compare|"
+    r"constraints|dependencies|production[- ]ready|large[- ]scale)\b",
+    re.I,
+)
+
+
+def classify_task(message: str) -> TaskProfile:
+    """Classify a request without an LLM call or side effects.
+
+    This is a routing hint, not a safety decision or an execution authorization.
+    """
+    text = message if isinstance(message, str) else ""
+    normalized = text.strip()
+    category = "conversation"
+    for candidate, pattern in _CATEGORY_PATTERNS:
+        if pattern.search(normalized):
+            category = candidate
+            break
+
+    words = re.findall(r"\b[\w'-]+\b", normalized)
+    score = 0
+    if len(words) > 35:
+        score += 1
+    if len(words) > 100:
+        score += 1
+    if len(words) > 220:
+        score += 1
+    score += min(3, len(_COMPLEXITY_CUES.findall(normalized)))
+    if re.search(r"\b(and|then|after|before|while|unless)\b", normalized, re.I):
+        score += 1
+    if re.search(r"\b(1\.|2\.|3\.|first|second|third|phase|part)\b", normalized, re.I):
+        score += 1
+    score = min(score, 7)
+
+    reasoning_tier = "high" if score >= 4 else "standard" if score >= 2 else "low"
+    latency_tier = "fast" if score <= 1 else "balanced"
+    modalities = ["text"]
+    if re.search(r"\b(image|photo|picture|screenshot|screen|visual|video)\b", normalized, re.I):
+        modalities.append("vision")
+    if re.search(r"\b(voice|audio|speak|listen|transcri(?:be|ption))\b", normalized, re.I):
+        modalities.append("audio")
+    return TaskProfile(
+        category=category,
+        complexity_score=score,
+        reasoning_tier=reasoning_tier,
+        latency_tier=latency_tier,
+        modalities=tuple(modalities),
+    )
+
+
+def _provider_env_prefix(provider: Mapping[str, object]) -> str:
+    name = str(provider.get("name", "")).strip().upper()
+    safe_name = re.sub(r"[^A-Z0-9]", "_", name)
+    return f"VOSI_{safe_name}" if safe_name else ""
+
+
+def _csv_setting(environ: Mapping[str, str], key: str) -> set[str]:
+    return {part.strip().lower() for part in environ.get(key, "").split(",") if part.strip()}
+
+
+def _tier(value: str) -> int:
+    return {"low": 0, "basic": 0, "standard": 1, "balanced": 1,
+            "medium": 1, "high": 2, "advanced": 2, "fast": 2,
+            "slow": 0}.get(value.strip().lower(), 1)
+
+
+def _provider_score(provider: Mapping[str, object], profile: TaskProfile,
+                    environ: Mapping[str, str]) -> int:
+    prefix = _provider_env_prefix(provider)
+    if not prefix:
+        return 0
+    score = 0
+    supported_tasks = _csv_setting(environ, prefix + "_TASKS")
+    if supported_tasks:
+        if profile.category in supported_tasks or "all" in supported_tasks:
+            score += 100
+        elif "general" in supported_tasks and profile.category == "conversation":
+            score += 50
+        else:
+            score -= 100
+
+    supported_modalities = _csv_setting(environ, prefix + "_MODALITIES")
+    if supported_modalities:
+        required = set(profile.modalities)
+        score += 15 * len(required.intersection(supported_modalities))
+        score -= 30 * len(required.difference(supported_modalities))
+
+    reasoning = environ.get(prefix + "_REASONING_TIER", "").strip().lower()
+    if reasoning:
+        score += 12 * (_tier(reasoning) - _tier(profile.reasoning_tier))
+
+    latency = environ.get(prefix + "_LATENCY_TIER", "").strip().lower()
+    if latency and profile.latency_tier == "fast":
+        score += 8 * (_tier(latency) - 1)
+
+    cost = environ.get(prefix + "_COST_TIER", "").strip().lower()
+    if cost in {"low", "medium", "high"} and profile.reasoning_tier != "high":
+        score += {"low": 4, "medium": 0, "high": -4}[cost]
+
+    try:
+        priority = int(environ.get(prefix + "_PRIORITY", "0"))
+    except (TypeError, ValueError):
+        priority = 0
+    score += max(-20, min(priority, 20))
+    return score
+
+
+def order_provider_candidates(
+    providers: Sequence[Mapping[str, object]],
+    message: str,
+    environ: Mapping[str, str] | None = None,
+) -> list[dict[str, object]]:
+    """Stable-sort providers using explicit operator-supplied capability metadata.
+
+    Providers without metadata retain their original order. No provider is removed:
+    callers retain their normal failover path if a preferred endpoint is unavailable.
+    """
+    env = os.environ if environ is None else environ
+    profile = classify_task(message)
+    indexed = list(enumerate(dict(provider) for provider in providers))
+    indexed.sort(key=lambda item: (-_provider_score(item[1], profile, env), item[0]))
+    return [provider for _, provider in indexed]
