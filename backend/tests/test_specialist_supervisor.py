@@ -191,3 +191,61 @@ def test_supervisor_cancels_persisted_orders_when_parent_is_terminal(tmp_path):
     assert result["dispatched"] == 0
     assert factory_calls == []
     assert saved["status"] == "cancelled"
+
+
+def test_two_supervisor_instances_dispatch_one_provider_call_for_same_order(tmp_path):
+    """Separate supervisor instances must rely on the shared DB claim, not local locks."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import datetime, timedelta, timezone
+    from specialist_work_orders import SpecialistWorkOrderStore, create_work_order
+
+    now = datetime.now(timezone.utc)
+    database = str(tmp_path / "multi-supervisor.sqlite3")
+    task = {
+        "task_id": "multi-supervisor-task", "owner_user_id": "multi-supervisor-account",
+        "state": "running", "steps": [
+            {"capability": "device.volume.set", "target_platform": "desktop"},
+        ],
+    }
+    order = create_work_order(
+        task, specialist="software_engineer", requested_capabilities=[],
+        deliverables=["test report"],
+        expires_at=(now + timedelta(minutes=10)).isoformat(), now=now,
+    )
+    setup_store = SpecialistWorkOrderStore(database)
+    setup_store.assign(order, task=task, now=now)
+    stores = [SpecialistWorkOrderStore(database), SpecialistWorkOrderStore(database)]
+    runtime = type("Runtime", (), {"get_task": lambda self, _task_id: task})()
+    gate = threading.Barrier(2)
+    provider_calls = []
+    provider_lock = threading.Lock()
+
+    def make_supervisor(store):
+        def runner_factory(*, store, task):
+            def runner(*, task, work_order, worker_id):
+                gate.wait(timeout=5)
+                claim = store.claim(
+                    work_order["work_order_id"], specialist=work_order["specialist"],
+                    worker_id=worker_id, task=task, lease_seconds=60,
+                )
+                with provider_lock:
+                    provider_calls.append(claim["attempts"])
+                return {"status": "completed"}
+            return runner, {"provider": "synthetic"}
+
+        return SpecialistSupervisor(
+            store=store, runtime=runtime, runner_factory=runner_factory,
+            interval_seconds=5, scope_limit=10, max_concurrency=1,
+        )
+
+    supervisors = [make_supervisor(store) for store in stores]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(lambda supervisor: supervisor.run_once(), supervisors))
+
+    assert len(provider_calls) == 1
+    assert provider_calls == [1]
+    assert sum(item["dispatched"] for item in outcomes) == 1
+    saved = setup_store.list_for_task(task["task_id"], account_id=task["owner_user_id"])[0]
+    assert saved["status"] == "claimed"
+    assert saved["attempts"] == 1
