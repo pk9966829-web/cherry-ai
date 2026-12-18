@@ -147,6 +147,7 @@ def create_voice_turn(
                 device.get("device_id", ""), request_id, transcript, response_payload, user_id=user_id
             )
         except Exception as exc:
+            release_voice_request(device.get("device_id", ""), request_id, user_id=user_id)
             raise HTTPException(
                 status_code=503,
                 detail="Voice response could not be safely saved. Retry the same request.",
