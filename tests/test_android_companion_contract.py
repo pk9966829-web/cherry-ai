@@ -288,3 +288,12 @@ def test_android_background_worker_stops_after_bounded_retry_budget():
     assert "return Result.failure()" in worker
     assert "CHERRY AI background sync paused" in worker
     assert "return Result.retry()" in worker
+
+ 
+def test_android_background_task_notifications_use_cherry_ai_product_identity():
+    worker = source("java/com/vosi/companion/VosiBackgroundTaskWorker.kt")
+    assert '"CHERRY AI needs you to reconnect this phone"' in worker
+    assert 'if (completed) "CHERRY AI task completed" else title' in worker
+    assert '"CHERRY AI alarm"' in worker
+    assert '"CHERRY AI background tasks"' in worker
+    assert '"VOSI task completed"' not in worker
