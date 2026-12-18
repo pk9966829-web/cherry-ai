@@ -171,3 +171,25 @@ def test_composition_redacts_sensitive_foreground_title_without_leaking_metadata
     assert observation["foreground_window"]["window_title"] is None
     assert observation["window_title"] == "Settings"
     assert "cherry.user+work@example.co.in" not in repr(observation)
+
+
+def test_freshness_boundary_withholds_sensitive_source_metadata_and_title():
+    now = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
+    timestamp = (now - timedelta(seconds=2)).isoformat()
+    fixture = _freshness_fixture(timestamp)
+    fixture["observation"]["source_observations"]["ui_automation"]["elements"] = [
+        {"name": "Account cherry.user@example.com"}
+    ]
+    fixture["observation"]["foreground_window"] = {
+        "application_name": "browser.exe",
+        "window_title": "Inbox cherry.user@example.com",
+    }
+    result = enforce_screen_context_freshness(fixture, now=now)
+    observation = result["observation"]
+    assert observation["interactive_elements"] == []
+    assert observation["source_observations"]["ui_automation"] == {
+        "withheld": True, "reason": "sensitive_content"
+    }
+    assert observation["freshness"]["sources"]["ui_automation"]["status"] == "withheld_sensitive"
+    assert observation["foreground_window"]["window_title"] is None
+    assert "cherry.user@example.com" not in repr(observation)
