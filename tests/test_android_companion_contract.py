@@ -336,9 +336,9 @@ def test_android_background_worker_renews_active_claim_and_fails_closed_on_lost_
     assert "Thread.sleep(60_000L)" in heartbeat
     assert '"/agent/tasks/${segment(taskId)}/steps/${segment(stepId)}/renew"' in heartbeat
     assert 'put("claim_attempt", claimAttempt)' in heartbeat
-    assert "claim?.optInt(\"claim_attempt\", -1) != claimAttempt" in heartbeat
+    assert "claim == null || claim.optInt(\"claim_attempt\", -1) != claimAttempt" in heartbeat
     assert "leaseLost.set(true)" in heartbeat
     assert "Android action outcome is uncertain" in heartbeat
     assert "heartbeat.interrupt()" in heartbeat
-    assert "heartbeat.join()" in heartbeat
+    assert "heartbeat.join(35_000L)" in heartbeat
     assert "withClaimHeartbeat(" in worker.split("val result = try", 1)[1].split("catch (error", 1)[0]
