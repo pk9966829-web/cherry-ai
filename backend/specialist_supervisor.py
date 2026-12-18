@@ -57,7 +57,13 @@ class SpecialistSupervisor:
                 task_id, account_id = scope["task_id"], scope["account_id"]
                 try:
                     task = self.runtime.get_task(task_id)
-                    if task.get("owner_user_id") != account_id or task.get("state") in _TERMINAL_TASK_STATES:
+                    if task.get("owner_user_id") != account_id:
+                        counts["skipped"] += 1
+                        continue
+                    if task.get("state") in _TERMINAL_TASK_STATES:
+                        cancel = getattr(self.store, "cancel_pending_for_task", None)
+                        if callable(cancel):
+                            cancel(task_id, account_id=account_id)
                         counts["skipped"] += 1
                         continue
                     runner, _provider_info = self.runner_factory(store=self.store, task=task)
