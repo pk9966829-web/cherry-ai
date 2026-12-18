@@ -29,7 +29,7 @@ def test_dispatcher_runs_assigned_orders_and_preserves_queue_order():
         return {"work_order_id": work_order["work_order_id"], "worker_id": worker_id}
 
     result = dispatch_specialist_work_orders(
-        store=store, task={"task_id": "task-1"}, account_id="acct-1",
+        store=store, task={"task_id": "task-1", "owner_user_id": "acct-1", "state": "running"}, account_id="acct-1",
         worker_runner=runner, max_concurrency=2,
     )
     assert result["dispatched_count"] == 2
@@ -75,3 +75,24 @@ def test_dispatcher_rejects_unsafe_concurrency(value):
             store=FakeStore([]), task={"task_id": "task-1"}, account_id="acct-1",
             worker_runner=lambda **kwargs: None, max_concurrency=value,
         )
+
+
+@pytest.mark.parametrize("task", [
+    {"task_id": "task-1", "owner_user_id": "acct-2", "state": "running"},
+    {"task_id": "task-1", "owner_user_id": "", "state": "running"},
+    {"task_id": "task-1", "owner_user_id": "acct-1", "state": "completed"},
+    {"task_id": "task-1", "owner_user_id": "acct-1", "state": "failed"},
+    {"task_id": "task-1", "owner_user_id": "acct-1", "state": "cancelled"},
+    {"task_id": "task-1", "owner_user_id": "acct-1", "state": "skipped"},
+])
+def test_dispatcher_rejects_unowned_or_terminal_parent_tasks(task):
+    store = FakeStore([
+        {"work_order_id": "a", "specialist": "researcher", "status": "assigned", "result": None},
+    ])
+    called = []
+    with pytest.raises(ValueError):
+        dispatch_specialist_work_orders(
+            store=store, task=task, account_id="acct-1",
+            worker_runner=lambda **kwargs: called.append(kwargs),
+        )
+    assert called == []
