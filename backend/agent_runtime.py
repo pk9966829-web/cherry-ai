@@ -993,7 +993,10 @@ class AgentRuntime:
         error: str | None = None,
         retryable: bool = False,
         receipt_id: str | None = None,
+        claim_attempt: int | None = None,
     ) -> dict[str, Any]:
+        if isinstance(claim_attempt, bool) or not isinstance(claim_attempt, int) or claim_attempt < 1:
+            raise AgentRuntimeError("A valid execution claim attempt is required.")
         if not isinstance(receipt or {}, dict) or len(json.dumps(receipt or {}, ensure_ascii=False)) > 10000:
             raise AgentRuntimeError("Execution receipt must be an object under 10 KB.")
         self._expire_task_if_needed(task_id)
@@ -1012,6 +1015,8 @@ class AgentRuntime:
                 raise AgentRuntimeError("Step not found.")
             if step["state"] != "running" or step["claimed_by"] != device_id:
                 raise AgentRuntimeError("Only the device holding the active execution claim can submit a result.")
+            if step["attempt_count"] != claim_attempt:
+                raise AgentRuntimeError("Execution claim was replaced; stale worker results are rejected.")
             # Executor success and outcome verification are separate facts. Native
             # Windows adapters can confirm that an input/action was accepted without
             # proving the app/system's final state; those successful steps must not
