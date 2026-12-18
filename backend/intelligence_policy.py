@@ -7,6 +7,7 @@ while allowing operators to add evidence-backed routing gradually.
 """
 from __future__ import annotations
 
+import math
 import os
 import re
 from dataclasses import dataclass
@@ -190,13 +191,21 @@ def select_relevant_memories(
     It only ranks the already-authorized memory records supplied by the caller.
     A memory with no query-term overlap is not injected into a specific request.
     """
-    safe_limit = max(1, min(int(limit), 20))
-    bounded = list(memories)[:50]
+    try:
+        requested_limit = int(limit)
+    except (TypeError, ValueError, OverflowError):
+        requested_limit = 12
+    safe_limit = max(0, min(requested_limit, 20))
+    if safe_limit == 0:
+        return []
+    bounded = [item for item in list(memories)[:50] if isinstance(item, Mapping)]
     if not bounded:
         return []
     query_terms = _memory_terms(query)
+    # If the query has no searchable terms, do not fall back to recency-only
+    # injection: that can place unrelated personal context in the model prompt.
     if not query_terms:
-        return [dict(item) for item in bounded[:safe_limit]]
+        return []
 
     documents: list[set[str]] = []
     for item in bounded:
