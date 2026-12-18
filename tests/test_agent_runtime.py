@@ -112,6 +112,29 @@ def test_task_survives_runtime_restart(tmp_path):
     assert restored["steps"][0]["capability"] == "browser.search_products"
 
 
+def test_verification_method_must_support_the_target_platform(tmp_path):
+    agent = runtime(tmp_path)
+    task = agent.create_task(
+        "Set Android volume",
+        [step("device.volume.set", "android", verification_required=True)],
+    )
+    agent.claim_next_step(task["task_id"], "phone-1", "android", {"device.volume.set"})
+    agent.record_step_result(
+        task["task_id"], "search", "phone-1",
+        success=True, verified=False,
+        receipt={"status": "volume command accepted"},
+    )
+
+    with pytest.raises(AgentRuntimeError, match="not supported for the step target platform"):
+        agent.record_step_verification(
+            task["task_id"], "search", "phone-1",
+            {
+                "method": "screen.verify_text",
+                "evidence": "Observed expected text",
+                "observed_at": agent_runtime._now(),
+            },
+        )
+
 def test_verified_receipt_completes_task(tmp_path):
     agent = runtime(tmp_path)
     task = agent.create_task("Search", [step()])
