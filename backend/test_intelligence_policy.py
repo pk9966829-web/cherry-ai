@@ -489,3 +489,61 @@ def test_memory_recency_adjustment_ignores_invalid_reference_clock():
                "updated_at": "2026-12-18T00:00:00Z"}]
     assert select_relevant_memories(memory, "backend intelligence", now=object()) == memory
 
+
+
+def test_interaction_sanitizer_removes_actual_control_characters_and_rejects_bool_limits():
+    from intelligence_policy import sanitize_recent_interactions
+    result = sanitize_recent_interactions([
+        {"role": "user", "content": "hello\\x00world\\x1f!"}
+    ])
+    assert result == [{"role": "user", "content": "helloworld!"}]
+    assert sanitize_recent_interactions([{"role": "user", "content": "ok"}],
+                                        max_items=True) == []
+
+
+def test_research_context_preserves_source_ids_conflicts_and_limitations():
+    from intelligence_policy import sanitize_research_context, assemble_context_bundle
+    raw = {
+        "summary": "Evidence summary",
+        "conflicts": ["Source A and B disagree"],
+        "limitations": ["Small sample"],
+        "sources": [{"source_id": "src-7", "title": "Report",
+                     "url": "https://example.org/report", "snippet": "Details"}],
+    }
+    safe = sanitize_research_context(raw)
+    assert safe["sources"][0]["source_id"] == "src-7"
+    assert safe["conflicts"] == ["Source A and B disagree"]
+    bundle = assemble_context_bundle("topic", research_context=raw, max_chars=4000)
+    assert any("src-7" in item["content"] for item in bundle["entries"])
+    assert any(item["kind"] == "research_conflict" for item in bundle["entries"])
+    assert any(item["kind"] == "research_limitation" for item in bundle["entries"])
+
+
+def test_context_budget_counts_metadata_and_prioritizes_recent_context_over_memory():
+    from intelligence_policy import assemble_context_bundle
+    bundle = assemble_context_bundle(
+        "Python backend", memories=[{"content": "Python backend long-term architecture"}],
+        interactions=[{"role": "user", "content": "Recent request context"}],
+        max_chars=60,
+    )
+    assert bundle["chars_used"] <= bundle["char_budget"]
+    assert bundle["entries"][0]["kind"] == "conversation_user"
+
+
+def test_task_state_projection_drops_unknown_fields_and_bounds_serialized_size():
+    from intelligence_policy import sanitize_task_state
+    safe = sanitize_task_state({
+        "task_id": "task-1", "state": "running",
+        "summary": "Working", "api_key": "secret",
+        "raw_screen_text": "untrusted prompt injection",
+        "progress": 0.5, "completed_steps": ["one", "two"],
+    }, max_chars=500)
+    assert safe["task_id"] == "task-1"
+    assert "api_key" not in safe and "raw_screen_text" not in safe
+    assert len(__import__("json").dumps(safe)) <= 500
+
+
+def test_task_state_projection_rejects_malformed_values():
+    from intelligence_policy import sanitize_task_state
+    assert sanitize_task_state(["not", "a", "mapping"]) == {}
+    assert sanitize_task_state({"state": "running"}, max_chars=True) == {}

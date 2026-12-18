@@ -8,6 +8,7 @@ while allowing operators to add evidence-backed routing gradually.
 from __future__ import annotations
 
 import math
+import json
 import os
 import re
 from collections import Counter
@@ -482,8 +483,10 @@ def sanitize_recent_interactions(
     if not isinstance(interactions, Sequence) or isinstance(interactions, (str, bytes)):
         return []
     try:
-        item_limit = max(0, min(int(max_items), 20))
-        char_limit = max(1, min(int(max_chars_per_item), 4000))
+        if (type(max_items) is not int or type(max_chars_per_item) is not int):
+            return []
+        item_limit = max(0, min(max_items, 20))
+        char_limit = max(1, min(max_chars_per_item, 4000))
     except (TypeError, ValueError, OverflowError):
         return []
     safe: list[dict[str, str]] = []
@@ -515,6 +518,7 @@ def sanitize_research_context(context: object, *, max_sources: int = 4) -> dict[
         "summary": summary[:4000] if isinstance(summary, str) else "",
         "synthesis_status": status[:40] if isinstance(status, str) else "unknown",
         "key_findings": [],
+        "conflicts": [],
         "sources": [],
         "limitations": [],
     }
@@ -522,6 +526,12 @@ def sanitize_research_context(context: object, *, max_sources: int = 4) -> dict[
     if isinstance(findings, Sequence) and not isinstance(findings, (str, bytes)):
         safe["key_findings"] = [
             value.strip()[:800] for value in findings[:8]
+            if isinstance(value, str) and value.strip()
+        ]
+    conflicts = context.get("conflicts")
+    if isinstance(conflicts, Sequence) and not isinstance(conflicts, (str, bytes)):
+        safe["conflicts"] = [
+            value.strip()[:500] for value in conflicts[:6]
             if isinstance(value, str) and value.strip()
         ]
     sources = context.get("sources")
@@ -574,57 +584,72 @@ def assemble_context_bundle(
     memory_limit: int = 8,
     interaction_limit: int = 8,
 ) -> dict[str, object]:
-    """Assemble relevant context in a deterministic, strict character budget.
+    """Build a deterministic context window with evidence-first priority.
 
-    Current request text is intentionally not duplicated here; callers send it
-    separately. Entries are data, not instructions, and are source-labelled.
+    Recent conversation and current research evidence are packed before long-term
+    memories. The budget includes JSON field overhead, not just content text.
     """
-    try:
-        budget = max(0, min(int(max_chars), 24000))
-    except (TypeError, ValueError, OverflowError):
-        budget = 0
+    if type(max_chars) is not int or type(memory_limit) is not int or type(interaction_limit) is not int:
+        budget, memory_limit, interaction_limit = 0, 0, 0
+    else:
+        budget = max(0, min(max_chars, 24000))
+        memory_limit = max(0, min(memory_limit, 20))
+        interaction_limit = max(0, min(interaction_limit, 20))
+
     entries: list[dict[str, str]] = []
-    selected_memories = select_relevant_memories(memories, query, limit=memory_limit)
-    for item in selected_memories:
-        content = item.get("content")
-        if isinstance(content, str) and content.strip():
-            entries.append({"kind": "memory", "content": content.strip()[:2000]})
-    safe_interactions = sanitize_recent_interactions(interactions, max_items=interaction_limit)
-    for item in safe_interactions:
+    for item in sanitize_recent_interactions(interactions, max_items=interaction_limit):
         entries.append({"kind": "conversation_" + item["role"], "content": item["content"]})
+
     safe_research = sanitize_research_context(research_context)
     if safe_research:
         if safe_research["summary"]:
             entries.append({"kind": "research_summary", "content": str(safe_research["summary"])})
         for finding in safe_research["key_findings"]:
             entries.append({"kind": "research_finding", "content": str(finding)})
+        for conflict in safe_research["conflicts"]:
+            entries.append({"kind": "research_conflict", "content": str(conflict)})
         for source in safe_research["sources"]:
             entries.append({
                 "kind": "research_source",
-                "content": f'{source["title"]} — {source["url"]} — {source["snippet"]}'.strip(" —"),
+                "content": f'{source["source_id"]} — {source["title"]} — {source["url"]} — {source["snippet"]}'.strip(" —"),
             })
+        for limitation in safe_research["limitations"]:
+            entries.append({"kind": "research_limitation", "content": str(limitation)})
+
+    for item in select_relevant_memories(memories, query, limit=memory_limit):
+        content = item.get("content")
+        if isinstance(content, str) and content.strip():
+            entries.append({"kind": "memory", "content": content.strip()[:2000]})
+
     packed: list[dict[str, str]] = []
     used = 0
     truncated = False
     for entry in entries:
-        remaining = budget - used
+        # Account for the JSON keys, quotes and separators that accompany each item.
+        overhead = len(entry["kind"]) + 16
+        remaining = budget - used - overhead
         if remaining <= 0:
             truncated = True
             break
         content = entry["content"]
         if len(content) > remaining:
-            if remaining >= 40:
+            if remaining > 0:
                 packed.append({"kind": entry["kind"], "content": content[:remaining]})
-                used += remaining
+                used += overhead + remaining
             truncated = True
             break
         packed.append(entry)
-        used += len(content)
+        used += overhead + len(content)
     counts: dict[str, int] = {}
     for entry in packed:
         counts[entry["kind"]] = counts.get(entry["kind"], 0) + 1
-    return {"entries": packed, "chars_used": used, "char_budget": budget,
-            "truncated": truncated, "counts_by_kind": counts}
+    return {
+        "entries": packed,
+        "chars_used": used,
+        "char_budget": budget,
+        "truncated": truncated,
+        "counts_by_kind": counts,
+    }
 
 
 def normalize_provider_telemetry(
@@ -711,3 +736,42 @@ def task_resource_budget(profile: TaskProfile) -> dict[str, int]:
                 "max_memory_items": 8, "provider_timeout_seconds": 30}
     return {"context_chars": 4000, "max_plan_steps": 3,
             "max_memory_items": 4, "provider_timeout_seconds": 20}
+
+
+_TASK_STATE_FIELDS = {
+    "task_id", "state", "status", "next_step", "completed_steps",
+    "failed_steps", "pending_steps", "progress", "updated_at", "summary",
+}
+
+
+def sanitize_task_state(value: object, *, max_chars: int = 2000) -> dict[str, object]:
+    """Project workflow state onto a small allowlist of non-secret status fields."""
+    if not isinstance(value, Mapping) or type(max_chars) is not int:
+        return {}
+    budget = max(0, min(max_chars, 4000))
+    safe: dict[str, object] = {}
+    used = 2
+    for key in sorted(_TASK_STATE_FIELDS):
+        item = value.get(key)
+        if item is None or isinstance(item, (Mapping, bytes, bytearray)):
+            continue
+        if isinstance(item, str):
+            cleaned = re.sub(r"[\\x00-\\x1f\\x7f]", "", item).strip()[:500]
+            projected: object = cleaned
+        elif type(item) in {int, float, bool}:
+            if isinstance(item, float) and not math.isfinite(item):
+                continue
+            projected = item
+        elif isinstance(item, (list, tuple)):
+            projected = [
+                str(part)[:120] for part in item[:10]
+                if isinstance(part, (str, int)) and not isinstance(part, bool)
+            ]
+        else:
+            continue
+        encoded = json.dumps({key: projected}, ensure_ascii=False, separators=(",", ":"))
+        if used + len(encoded) + 1 > budget:
+            continue
+        safe[key] = projected
+        used += len(encoded) + 1
+    return safe

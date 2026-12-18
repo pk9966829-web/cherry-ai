@@ -236,23 +236,19 @@ selection now accepts only bounded integer limits and sequence inputs, and an
 invalid optional reference clock cannot break recency ranking. These checks
 preserve deterministic fallback behavior and do not add execution authority.
 
-## Receipt graph limits and audit diagnostics
 
-Execution-evidence evaluation accepts bounded collections only: at most 1,000
-expected step IDs and 2,000 receipt records are evaluated per call. Inputs
-outside these limits produce explicit attention issues and can never be reported
-as verified completion. Expected IDs must be a non-string sequence; a string is
-not interpreted as a sequence of one-character step IDs.
 
-Receipt status and verification flags are validated in both expected-ID and
-legacy aggregate modes. Evaluation returns the verified, failed, and
-unverified step-ID sets to support audit displays without exposing receipt
-payloads. Dependency failure propagation uses an iterative work queue rather
-than repeated whole-graph scans, keeping long dependency chains bounded and
-predictable.
+## Context hardening and adaptive request budgets
 
-Mission aggregation safely handles missing or malformed plan step collections.
-Capability eligibility also rejects duplicate step IDs and plans over 1,000
-steps. All of these checks are diagnostic gates only: they do not dispatch
-actions, grant permissions, or substitute for runtime verification.
+The companion now applies the reasoning-tier resource profile to the actual
+provider timeout and the maximum number of model-proposed plan steps. The
+runtime validator independently enforces the supplied step cap; it does not
+weaken capability checks, approvals, pairing, or receipt requirements.
 
+Context assembly counts entry metadata as part of its hard character budget
+and prioritizes recent conversation and current research evidence before
+long-term memories. Research source identifiers, conflicts, and limitations
+are retained so summaries can be traced and disagreements are not silently
+discarded. Workflow state is projected onto an explicit allowlist and bounded
+before it is sent to a provider. Context data is explicitly treated as reference
+material, not instructions.
