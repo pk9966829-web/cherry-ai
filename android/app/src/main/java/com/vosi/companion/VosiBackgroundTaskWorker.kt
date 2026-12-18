@@ -359,7 +359,20 @@ class VosiBackgroundTaskWorker(
             }
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            return code to (stream?.bufferedReader()?.use { it.readText() } ?: "")
+            val responseText = stream?.bufferedReader()?.use { reader ->
+                val output = StringBuilder()
+                val buffer = CharArray(8192)
+                while (true) {
+                    val count = reader.read(buffer)
+                    if (count < 0) break
+                    if (output.length + count > 1_048_576) {
+                        throw IOException("CHERRY AI backend response exceeded the 1 MiB safety limit.")
+                    }
+                    output.append(buffer, 0, count)
+                }
+                output.toString()
+            } ?: ""
+            return code to responseText
         } finally { connection.disconnect() }
     }
 
