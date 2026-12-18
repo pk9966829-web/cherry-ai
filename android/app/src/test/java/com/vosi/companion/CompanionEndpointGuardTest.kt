@@ -55,3 +55,19 @@ class CompanionEndpointGuardTest {
         }
     }
 }
+
+
+class AndroidExecutionClaimGuardTest {
+    @Test
+    fun acceptsOnlyClaimsWithBothStepAndAttemptIdentifiers() {
+        assertEquals(true, AndroidDeviceFoundation.hasCompleteExecutionClaim("step-1", "claim-1"))
+    }
+
+    @Test
+    fun rejectsMissingOrWhitespaceOnlyClaimIdentifiers() {
+        assertEquals(false, AndroidDeviceFoundation.hasCompleteExecutionClaim("", "claim-1"))
+        assertEquals(false, AndroidDeviceFoundation.hasCompleteExecutionClaim("step-1", ""))
+        assertEquals(false, AndroidDeviceFoundation.hasCompleteExecutionClaim("  ", "claim-1"))
+        assertEquals(false, AndroidDeviceFoundation.hasCompleteExecutionClaim("step-1", "  "))
+    }
+}
