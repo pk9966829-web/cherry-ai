@@ -63,7 +63,7 @@ def recovery_guidance(state: str, error_code: str | None, *, action_started: boo
     if action_started or normalized in {"outcome_unknown", "connection_lost_after_dispatch"}:
         return {"strategy": "stop_and_verify", "retry": False, "user_confirmation_required": True}
     if normalized in {"network_timeout", "device_busy", "executor_unavailable", "rate_limited"}:
-        return {"strategy": "bounded_backoff", "retry": state not in {"completed", "cancelled", "failed"}, "user_confirmation_required": False}
+        return {"strategy": "bounded_backoff", "retry": state not in {"completed", "cancelled", "failed", "skipped"}, "user_confirmation_required": False}
     if state in {"awaiting_approval", "awaiting_verification", "paused"}:
         return {"strategy": "wait_for_user_or_evidence", "retry": False, "user_confirmation_required": True}
     return {"strategy": "surface_failure", "retry": False, "user_confirmation_required": False}
