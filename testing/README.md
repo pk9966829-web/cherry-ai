@@ -279,3 +279,8 @@ Treat each GitHub Actions job independently. `success` means that job completed;
 CI concurrency note: PR branches are validated by pull_request runs (not duplicate push runs); direct push validation is limited to shared branches. Runs use branch/PR-level latest-run-wins concurrency. This prevents new commits from adding a second validation stream, but does not retroactively cancel runs created under older commit-specific groups. Always judge results against the exact head SHA; `cancelled`, `queued`, and `in_progress` are not passing results.
 
 Cloud browser worker result contract: every success or failure report must include the `attempt_count` returned with its claim as `claim_attempt`. A worker must not submit a result when the claim response has no positive attempt generation.
+
+
+### Imported evidence validation hardening
+
+Schema-v2 evidence is limited to 100 steps. Timestamp pairs must be timezone-aware and ordered, process exit codes must agree with PASS/FAIL, and the environment object accepts only non-secret platform/runtime fields plus a validated Git commit SHA. The browser importer applies the same checks and continues to reject files larger than 1 MB.

@@ -668,3 +668,72 @@ def test_selftest_report_destination_rejects_report_root_symlink_escape(tmp_path
 
     with pytest.raises(ValueError, match="inside the repository"):
         selftest.resolve_report_destination("artifacts/selftest/report.json")
+
+
+def test_evidence_rejects_oversized_step_lists_and_environment_leaks():
+    from scripts.selftest_evidence import validate_report
+    base = {
+        "schema_version": 2, "run_id": "r-bounds", "product": "CHERRY AI", "profile": "backend",
+        "status": "PASS", "steps": [{"name": "check", "status": "PASS"}],
+    }
+    with pytest.raises(ValueError, match="at most 100"):
+        validate_report({**base, "steps": [{"name": f"step-{i}", "status": "PASS"} for i in range(101)]})
+    with pytest.raises(ValueError, match="sensitive"):
+        validate_report({**base, "environment": {"platform": "safe", "api_key": "secret"}})
+
+
+def test_evidence_rejects_invalid_commit_sha_and_timestamp_order():
+    from scripts.selftest_evidence import validate_report
+    base = {
+        "schema_version": 2, "run_id": "r-time", "product": "CHERRY AI", "profile": "backend",
+        "status": "PASS", "steps": [{"name": "check", "status": "PASS"}],
+    }
+    with pytest.raises(ValueError, match="Git SHA"):
+        validate_report({**base, "environment": {"commit_sha": "not-a-sha"}})
+    with pytest.raises(ValueError, match="finished_at cannot precede"):
+        validate_report({
+            **base, "started_at": "2026-12-19T02:00:00+00:00",
+            "finished_at": "2026-12-19T01:00:00+00:00",
+        })
+
+
+def test_evidence_rejects_status_exit_code_and_failure_code_conflicts():
+    from scripts.selftest_evidence import validate_report
+    base = {
+        "schema_version": 2, "run_id": "r-exit", "product": "CHERRY AI", "profile": "backend",
+        "status": "PASS", "steps": [{"name": "check", "status": "PASS", "exit_code": 1}],
+    }
+    with pytest.raises(ValueError, match="conflicts"):
+        validate_report(base)
+    with pytest.raises(ValueError, match="NONZERO_EXIT requires"):
+        validate_report({
+            **base, "status": "FAIL",
+            "steps": [{"name": "check", "status": "BLOCKED", "failure_code": "NONZERO_EXIT"}],
+        })
+
+
+def test_evidence_rejects_unbounded_or_timezone_naive_timestamps():
+    from scripts.selftest_evidence import validate_report
+    base = {
+        "schema_version": 2, "run_id": "r-timestamp", "product": "CHERRY AI", "profile": "backend",
+        "status": "PASS", "steps": [{"name": "check", "status": "PASS"}],
+    }
+    with pytest.raises(ValueError, match="include a timezone"):
+        validate_report({**base, "started_at": "2026-12-19T01:00:00", "finished_at": "2026-12-19T02:00:00+00:00"})
+
+
+def test_evidence_rejects_invalid_step_timing_and_oversized_text():
+    from scripts.selftest_evidence import validate_report
+    base = {
+        "schema_version": 2, "run_id": "r-step-time", "product": "CHERRY AI", "profile": "backend",
+        "status": "PASS", "steps": [{
+            "name": "check", "status": "PASS",
+            "started_at": "2026-12-19T02:00:00+00:00", "finished_at": "2026-12-19T01:00:00+00:00",
+        }],
+    }
+    with pytest.raises(ValueError, match="finished_at cannot precede"):
+        validate_report(base)
+    with pytest.raises(ValueError, match="bounded string"):
+        validate_report({
+            **base, "steps": [{"name": "check", "status": "PASS", "error": "x" * 2001}],
+        })

@@ -4,6 +4,7 @@ import json
 import math
 import os
 import platform
+import re
 import subprocess
 import tempfile
 import uuid
@@ -13,6 +14,10 @@ from typing import Any
 
 SCHEMA_VERSION = 2
 VALID_STATUSES = {"PASS", "FAIL", "BLOCKED", "NOT RUN", "MANUAL REQUIRED"}
+MAX_EVIDENCE_STEPS = 100
+MAX_TEXT_FIELD = 2000
+ALLOWED_ENVIRONMENT_FIELDS = {"platform", "python_version", "python_implementation", "commit_sha"}
+
 VALID_FAILURE_CODES = {
     "MISSING_EXECUTABLE", "TIMEOUT", "NONZERO_EXIT", "PROCESS_START_ERROR",
     "AUDIO_BACKEND_MISSING", "MICROPHONE_PERMISSION_OR_DEVICE",
@@ -42,6 +47,18 @@ def environment_metadata(root: Path) -> dict[str, Any]:
         pass
     return metadata
 
+def _validate_timestamp(value: Any, field: str) -> datetime:
+    if not isinstance(value, str) or len(value) > 64:
+        raise ValueError(f"{field} must be a timezone-aware ISO-8601 timestamp")
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError(f"{field} must be a timezone-aware ISO-8601 timestamp") from exc
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError(f"{field} must include a timezone")
+    return parsed
+
+
 def validate_report(report: dict[str, Any]) -> None:
     if not isinstance(report, dict):
         raise ValueError("SelfTest evidence report must be an object")
@@ -51,19 +68,35 @@ def validate_report(report: dict[str, Any]) -> None:
         raise ValueError("Evidence product must be CHERRY AI")
     if not isinstance(report.get("status"), str) or report["status"] not in VALID_STATUSES:
         raise ValueError("Invalid SelfTest status")
-    if not isinstance(report.get("run_id"), str) or not report["run_id"].strip():
+    if not isinstance(report.get("run_id"), str) or not report["run_id"].strip() or len(report["run_id"]) > 100:
         raise ValueError("Evidence run_id is required")
-    if not isinstance(report.get("profile"), str) or not report["profile"].strip():
+    if not isinstance(report.get("profile"), str) or not report["profile"].strip() or len(report["profile"]) > 80:
         raise ValueError("Evidence profile is required")
-    if not isinstance(report.get("steps"), list) or not report["steps"]:
-        raise ValueError("Evidence steps must be a non-empty list")
+    if not isinstance(report.get("steps"), list) or not report["steps"] or len(report["steps"]) > MAX_EVIDENCE_STEPS:
+        raise ValueError("Evidence steps must be a non-empty list of at most 100 items")
+    if "environment" in report:
+        environment = report["environment"]
+        if not isinstance(environment, dict) or set(environment) - ALLOWED_ENVIRONMENT_FIELDS:
+            raise ValueError("Evidence environment contains unsupported or sensitive fields")
+        commit = environment.get("commit_sha")
+        if commit is not None and (not isinstance(commit, str) or not re.fullmatch(r"[0-9a-fA-F]{40}", commit)):
+            raise ValueError("Evidence commit_sha must be a 40-character Git SHA")
+        for key, value in environment.items():
+            if not isinstance(value, str) or not value.strip() or len(value) > 200:
+                raise ValueError(f"Evidence environment field {key} is invalid")
+    report_started = _validate_timestamp(report["started_at"], "started_at") if "started_at" in report else None
+    report_finished = _validate_timestamp(report["finished_at"], "finished_at") if "finished_at" in report else None
+    if (report_started is None) != (report_finished is None):
+        raise ValueError("Evidence report must include both started_at and finished_at")
+    if report_started is not None and report_finished < report_started:
+        raise ValueError("Evidence report finished_at cannot precede started_at")
     step_names: set[str] = set()
     for step in report["steps"]:
         if not isinstance(step, dict):
             raise ValueError("Every evidence step must be an object")
         if not isinstance(step.get("status"), str) or step["status"] not in VALID_STATUSES:
             raise ValueError("Every evidence step must have a valid status")
-        if not isinstance(step.get("name"), str) or not step["name"].strip():
+        if not isinstance(step.get("name"), str) or not step["name"].strip() or len(step["name"]) > 120:
             raise ValueError("Every evidence step must have a name")
         if step["name"] in step_names:
             raise ValueError("Evidence step names must be unique")
@@ -73,6 +106,26 @@ def validate_report(report: dict[str, Any]) -> None:
             not isinstance(failure_code, str) or failure_code not in VALID_FAILURE_CODES
         ):
             raise ValueError("Every evidence failure_code must be recognized")
+        for field in ("started_at", "finished_at"):
+            if field in step:
+                _validate_timestamp(step[field], f"step {field}")
+        if ("started_at" in step) != ("finished_at" in step):
+            raise ValueError("Evidence step must include both started_at and finished_at")
+        if "started_at" in step and _validate_timestamp(step["finished_at"], "step finished_at") < _validate_timestamp(step["started_at"], "step started_at"):
+            raise ValueError("Evidence step finished_at cannot precede started_at")
+        exit_code = step.get("exit_code")
+        if exit_code is not None and (type(exit_code) is not int or not -255 <= exit_code <= 255):
+            raise ValueError("Evidence exit_code must be an integer between -255 and 255")
+        if exit_code is not None and ((step["status"] == "PASS" and exit_code != 0) or (step["status"] == "FAIL" and exit_code == 0)):
+            raise ValueError("Evidence exit_code conflicts with the step status")
+        if failure_code == "NONZERO_EXIT" and step["status"] != "FAIL":
+            raise ValueError("NONZERO_EXIT requires a FAIL step")
+        if failure_code in {"MISSING_EXECUTABLE", "TIMEOUT", "PROCESS_START_ERROR"} and step["status"] != "BLOCKED":
+            raise ValueError("Process-start failure codes require a BLOCKED step")
+        for field in ("error", "output_summary", "command_label", "working_directory"):
+            value = step.get(field)
+            if value is not None and (not isinstance(value, str) or len(value) > MAX_TEXT_FIELD):
+                raise ValueError(f"Evidence step {field} must be a bounded string")
         duration = step.get("duration_seconds")
         if duration is not None and (
             type(duration) not in (int, float) or not math.isfinite(duration) or duration < 0
