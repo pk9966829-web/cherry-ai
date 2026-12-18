@@ -98,6 +98,6 @@ def test_recovery_uses_bounded_retry_only_before_dispatch():
 def test_recovery_never_retries_terminal_task_states():
     for state in ("completed", "cancelled", "failed", "skipped"):
         result = recovery_guidance(state, "network_timeout")
-        assert result["strategy"] == "bounded_backoff"
+        assert result["strategy"] == "surface_failure"
         assert result["retry"] is False
         assert result["user_confirmation_required"] is False
