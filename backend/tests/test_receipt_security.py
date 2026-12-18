@@ -225,3 +225,20 @@ def test_receipt_verification_rejects_empty_active_claim_id():
         verify_receipt(receipt, public, expected)
 
 
+
+
+def test_receipt_signing_rejects_oversized_payload_and_invalid_key_input():
+    private, _ = key_pair()
+    with pytest.raises(ReceiptVerificationError, match="9 KB"):
+        sign_receipt({"evidence": {"payload": "x" * 9500}}, private)
+    for invalid_key in (None, "", "x" * 5000):
+        with pytest.raises(ReceiptVerificationError, match="signing key"):
+            sign_receipt({"evidence": {"ok": True}}, invalid_key)
+
+
+def test_receipt_verification_rejects_oversized_signature_text():
+    private, public = key_pair()
+    receipt = valid_receipt(private)
+    receipt["signature"] = "A" * 513
+    with pytest.raises(ReceiptVerificationError, match="signature"):
+        verify_receipt(receipt, public, expected_context())
