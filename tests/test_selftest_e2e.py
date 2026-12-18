@@ -323,3 +323,121 @@ def test_agent_http_api_to_paired_browser_worker_and_account_scoped_trust_summar
     # Private trust metadata remains account-scoped.
     cross_account = client.get(f"/agent/tasks/{task_id}/trust-summary", headers=other)
     assert cross_account.status_code == 403
+
+
+def test_specialist_delegation_is_authenticated_bounded_and_never_executes_proposals(
+    monkeypatch, tmp_path
+):
+    """Exercise specialist HTTP delegation without granting the specialist device authority."""
+    from datetime import timedelta
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    import agent_api
+    from specialist_work_orders import SpecialistWorkOrderStore
+
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "synthetic-parent-token")
+    monkeypatch.setenv("VOSI_SPECIALIST_TOKEN_SOFTWARE_ENGINEER", "synthetic-specialist-token")
+    database = tmp_path / "specialist-e2e.sqlite3"
+    agent_api.runtime = AgentRuntime(database)
+    agent_api.specialist_work_orders = SpecialistWorkOrderStore(str(database))
+    app = FastAPI()
+    app.include_router(agent_api.router)
+    client = TestClient(app)
+    parent_headers = {"Authorization": "Bearer synthetic-parent-token"}
+    specialist_headers = {"Authorization": "Bearer synthetic-specialist-token"}
+
+    task = agent_api.runtime.create_task(
+        "Review a safe volume adjustment",
+        [{
+            "step_id": "set-volume",
+            "capability": "device.volume.set",
+            "target_platform": "desktop",
+            "title": "Set desktop volume",
+            "arguments": {"volume": 25},
+        }],
+        owner_user_id="synthetic-owner",
+        origin_device_id="synthetic-origin",
+    )
+    expires_at = (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()
+    create_payload = {
+        "specialist": "software_engineer",
+        "requested_capabilities": ["device.volume.set"],
+        "deliverables": ["test report"],
+        "expires_at": expires_at,
+        "max_steps": 1,
+        "max_attempts": 1,
+    }
+
+    # A general API token is not a specialist worker credential.
+    rejected = client.post(
+        f"/agent/tasks/{task['task_id']}/specialist-work-orders",
+        headers={"Authorization": "Bearer wrong-token"},
+        json=create_payload,
+    )
+    assert rejected.status_code == 401
+
+    assigned = client.post(
+        f"/agent/tasks/{task['task_id']}/specialist-work-orders",
+        headers=parent_headers,
+        json=create_payload,
+    )
+    assert assigned.status_code == 200, assigned.text
+    order = assigned.json()["work_order"]
+    assert order["status"] == "assigned"
+    assert order["execution_policy"] == "propose-through-agent-runtime-only"
+
+    # The role-specific worker claims a bounded lease and submits a proposal.
+    claim = client.post(
+        f"/agent/specialist-work-orders/{order['work_order_id']}/claim",
+        headers=specialist_headers,
+        json={"specialist": "software_engineer", "worker_id": "synthetic-worker", "lease_seconds": 30},
+    )
+    assert claim.status_code == 200, claim.text
+    assert claim.json()["work_order"]["attempts"] == 1
+
+    submitted = client.post(
+        f"/agent/specialist-work-orders/{order['work_order_id']}/result",
+        headers=specialist_headers,
+        json={
+            "worker_id": "synthetic-worker",
+            "result": {
+                "work_order_id": order["work_order_id"],
+                "task_id": task["task_id"],
+                "account_id": "synthetic-owner",
+                "attempt": 1,
+                "status": "completed",
+                "summary": "Reviewed the requested volume adjustment.",
+                "deliverables": {"test report": "Proposal only; no device action executed."},
+                "proposed_actions": [{
+                    "capability": "device.volume.set",
+                    "target_platform": "desktop",
+                    "arguments": {"volume": 25},
+                }],
+            },
+        },
+    )
+    assert submitted.status_code == 200, submitted.text
+    stored_result = submitted.json()["work_order"]["result"]
+    assert stored_result["proposed_actions_untrusted"] is True
+    assert stored_result["execution_authority"] == "none"
+    assert stored_result["requires_parent_runtime_revalidation"] is True
+
+    review_response = client.get(
+        f"/agent/tasks/{task['task_id']}/specialist-review",
+        headers=parent_headers,
+    )
+    assert review_response.status_code == 200, review_response.text
+    review = review_response.json()["review"]
+    assert review["review_status"] == "ready_for_parent_review"
+    assert review["parent_decision_required"] is True
+    assert review["execution_authority"] == "none"
+    assert review["proposed_actions"][0]["execution_authority"] == "none"
+
+    # Delegated proposals do not mutate, approve, claim, or execute parent steps.
+    unchanged = agent_api.runtime.get_task(task["task_id"])
+    assert unchanged["state"] == task["state"]
+    assert unchanged["steps"][0]["state"] == "pending"
+    assert unchanged["steps"][0].get("receipt") is None
+    assert agent_api.runtime.verify_audit_chain(task["task_id"])["valid"] is True
