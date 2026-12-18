@@ -58,6 +58,17 @@ PROFILES: dict[str, dict[str, Any]] = {
             }
         ],
     },
+    "calls": {
+        "description": "Telephony receptionist, consent flow, call summaries and follow-up API contract tests; does not place real calls.",
+        "steps": [{
+            "name": "telephony-and-call-followup-tests",
+            "command": [sys.executable, "-m", "pytest", "--import-mode=importlib", "-q",
+                "tests/test_call_receptionist.py",
+                "tests/test_call_followups_api.py"],
+            "cwd": ".",
+            "timeout": 900,
+        }],
+    },
     "agents": {
         "description": "Agent runtime, API, planning, specialist delegation and skill tests.",
         "steps": [{
@@ -251,6 +262,13 @@ PROFILES: dict[str, dict[str, Any]] = {
                 "command": [sys.executable, "-m", "pytest", "--import-mode=importlib", "-q", "desktop/tests"],
                 "cwd": ".",
                 "timeout": 1200,
+            },
+            {
+                "name": "telephony-and-call-followup-tests",
+                "command": [sys.executable, "-m", "pytest", "--import-mode=importlib", "-q",
+                    "tests/test_call_receptionist.py", "tests/test_call_followups_api.py"],
+                "cwd": ".",
+                "timeout": 900,
             },
             {
                 "name": "agent-end-to-end-acceptance",
