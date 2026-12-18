@@ -1722,6 +1722,7 @@ def test_browser_device_cannot_complete_task_with_unsigned_client_receipt(monkey
         f"/agent/tasks/{task['task_id']}/steps/search-products/result",
         headers={"Authorization": "Bearer browser-device"},
         json={
+            "claim_id": claimed["claim_id"],
             "success": True,
             "verified": True,
             "receipt": {"execution_success": True, "outcome_verified": True},
@@ -1826,3 +1827,65 @@ def test_verification_api_accepts_only_the_current_claim_id(monkeypatch, tmp_pat
     assert accepted.json()["task"]["steps"][0]["receipt"]["verification"]["claim_id"] == claim_id
 
 
+
+
+def test_result_api_rejects_stale_claim_id_even_for_failure(monkeypatch, tmp_path):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "admin-secret")
+    db_path = tmp_path / "result-claim-binding.sqlite3"
+    agent_api.devices = DeviceRegistry(db_path)
+    agent_api.runtime = AgentRuntime(db_path)
+    client = make_client()
+    browser = {
+        "device_id": "browser-device-result-claim",
+        "user_id": "account-result-claim",
+        "platform": "browser",
+        "capabilities": ["browser.search_products"],
+        "public_key_pem": None,
+    }
+    monkeypatch.setattr(agent_api, "_authorize_device", lambda _authorization: dict(browser))
+    task = agent_api.runtime.create_task(
+        goal="Search public listings",
+        owner_user_id=browser["user_id"],
+        origin_device_id=browser["device_id"],
+        steps=[{
+            "step_id": "search",
+            "capability": "browser.search_products",
+            "target_platform": "browser",
+            "title": "Search public listings",
+            "arguments": {"query": "test"},
+        }],
+    )
+    claim = agent_api.runtime.claim_next_step(
+        task["task_id"], browser["device_id"], "browser", {"browser.search_products"},
+    )
+    stale_claim_id = claim["claim_id"]
+    current_claim_id = "c" * 32
+    import sqlite3
+    with sqlite3.connect(db_path) as db:
+        db.execute(
+            "UPDATE agent_steps SET claim_id = ? WHERE task_id = ? AND step_id = ?",
+            (current_claim_id, task["task_id"], "search"),
+        )
+    url = f"/agent/tasks/{task['task_id']}/steps/search/result"
+    headers = {"Authorization": "Bearer browser-device"}
+    stale = client.post(url, headers=headers, json={
+        "claim_id": stale_claim_id, "success": False, "verified": False,
+        "receipt": {}, "error": "late failure",
+    })
+    assert stale.status_code == 409
+    assert "active execution claim" in stale.json()["detail"]
+    saved = agent_api.runtime.get_task(task["task_id"])
+    assert saved["steps"][0]["state"] == "running"
+
+    accepted = client.post(url, headers=headers, json={
+        "claim_id": current_claim_id, "success": False, "verified": False,
+        "receipt": {}, "error": "current worker failure",
+    })
+    assert accepted.status_code == 200
+    assert accepted.json()["task"]["steps"][0]["state"] == "failed"
+
+
+def test_result_api_requires_claim_id_for_all_results():
+    request = agent_api.DeviceStepResultRequest
+    with pytest.raises(Exception):
+        request(success=False, verified=False)
