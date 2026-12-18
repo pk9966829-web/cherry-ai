@@ -241,7 +241,7 @@ PROFILES: dict[str, dict[str, Any]] = {
         ],
     },
     "android-companion": {
-        "description": "Android companion source contracts for manifest permissions, secure pairing credentials, screen privacy, semantic-click guards, backend URL policy, background recovery, voice cancellation/timeout recovery, persistent request-ID reuse after network failure, Activity lifecycle cleanup and TTS shutdown.",
+        "description": "Android companion source contracts for manifest permissions, secure pairing credentials, screen privacy, semantic-click guards, backend URL policy, background recovery, voice cancellation/timeout recovery, persistent request-ID reuse after network failure, Activity lifecycle cleanup, TTS interruption and Android audio-focus acquisition/release.",
         "steps": [{
             "name": "android-companion-contract-tests",
             "command": [sys.executable, "-m", "pytest", "--import-mode=importlib", "-q",
