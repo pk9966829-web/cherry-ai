@@ -156,3 +156,70 @@ def order_provider_candidates(
     indexed = list(enumerate(dict(provider) for provider in providers))
     indexed.sort(key=lambda item: (-_provider_score(item[1], profile, env), item[0]))
     return [provider for _, provider in indexed]
+
+
+_MEMORY_STOP_WORDS = {
+    "about", "after", "again", "also", "and", "are", "because", "been",
+    "before", "being", "but", "can", "could", "did", "does", "doing",
+    "for", "from", "have", "here", "how", "into", "its", "just", "like",
+    "more", "most", "not", "our", "out", "over", "same", "should", "some",
+    "such", "than", "that", "the", "their", "them", "then", "there", "these",
+    "they", "this", "those", "through", "under", "very", "was", "were",
+    "what", "when", "where", "which", "while", "will", "with", "would",
+    "you", "your",
+}
+
+
+def _memory_terms(value: object) -> set[str]:
+    if not isinstance(value, str):
+        return set()
+    return {
+        token for token in re.findall(r"[a-z0-9]{3,}", value.casefold())
+        if token not in _MEMORY_STOP_WORDS
+    }
+
+
+def select_relevant_memories(
+    memories: Sequence[Mapping[str, object]],
+    query: str,
+    limit: int = 12,
+) -> list[dict[str, object]]:
+    """Select a small, deterministic lexical context window for a user request.
+
+    This deliberately uses no external embedding service or cross-account index.
+    It only ranks the already-authorized memory records supplied by the caller.
+    A memory with no query-term overlap is not injected into a specific request.
+    """
+    safe_limit = max(1, min(int(limit), 20))
+    bounded = list(memories)[:50]
+    if not bounded:
+        return []
+    query_terms = _memory_terms(query)
+    if not query_terms:
+        return [dict(item) for item in bounded[:safe_limit]]
+
+    documents: list[set[str]] = []
+    for item in bounded:
+        content = item.get("content", "")
+        category = item.get("category", "")
+        documents.append(_memory_terms(f"{category} {content}"))
+
+    document_frequency = {
+        term: sum(1 for terms in documents if term in terms)
+        for term in query_terms
+    }
+    ranked: list[tuple[float, int, Mapping[str, object]]] = []
+    query_norm = math.sqrt(len(query_terms))
+    for index, (item, terms) in enumerate(zip(bounded, documents)):
+        overlap = query_terms.intersection(terms)
+        if not overlap:
+            continue
+        weighted_overlap = sum(
+            math.log((len(bounded) + 1) / (document_frequency[term] + 1)) + 1.0
+            for term in overlap
+        )
+        score = weighted_overlap / (query_norm * math.sqrt(max(1, len(terms))))
+        ranked.append((score, index, item))
+
+    ranked.sort(key=lambda entry: (-entry[0], entry[1]))
+    return [dict(item) for _, _, item in ranked[:safe_limit]]
