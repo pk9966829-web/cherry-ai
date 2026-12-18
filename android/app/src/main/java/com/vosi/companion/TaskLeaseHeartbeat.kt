@@ -16,6 +16,7 @@ internal class TaskLeaseHeartbeat(
 ) : Closeable {
     private val stopped = AtomicBoolean(false)
     private val rejected = AtomicBoolean(false)
+    private val started = AtomicBoolean(false)
     private val scheduler = Executors.newSingleThreadScheduledExecutor { runnable ->
         Thread(runnable, "cherry-android-task-lease").apply { isDaemon = true }
     }
@@ -27,10 +28,11 @@ internal class TaskLeaseHeartbeat(
     }
 
     fun start() {
+        check(started.compareAndSet(false, true)) { "Task lease heartbeat can only be started once." }
         scheduler.scheduleWithFixedDelay({
             if (stopped.get() || rejected.get()) return@scheduleWithFixedDelay
             try {
-                if (!renew()) {
+                if (!renew() && !stopped.get()) {
                     rejected.set(true)
                     scheduler.shutdown()
                 }
@@ -38,13 +40,22 @@ internal class TaskLeaseHeartbeat(
                 // A timeout/disconnect is ambiguous. Retry at the next interval,
                 // but never replay the native action based on this transport error.
             } catch (_: Exception) {
-                rejected.set(true)
-                scheduler.shutdown()
+                if (!stopped.get()) {
+                    rejected.set(true)
+                    scheduler.shutdown()
+                }
             }
         }, intervalMillis, intervalMillis, TimeUnit.MILLISECONDS)
     }
 
     override fun close() {
-        if (stopped.compareAndSet(false, true)) scheduler.shutdownNow()
+        if (stopped.compareAndSet(false, true)) {
+            scheduler.shutdownNow()
+            try {
+                scheduler.awaitTermination(1L, TimeUnit.SECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
     }
 }
