@@ -660,6 +660,7 @@ class DesktopExecutor:
             return f"approved grounded scroll {delta} at ({x}, {y})", {
                 "kind": "mouse_scroll", "x": x, "y": y, "delta": delta,
                 "observation_session_id": session_id, "window_identity": window_identity,
+                "coordinate_space": "absolute_screen_pixels",
             }
 
         raise UnsupportedCapability(f"Unsupported desktop capability: {capability!r}.")
