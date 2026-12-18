@@ -492,6 +492,11 @@ def get_origin_device_task_updates(authorization: str | None = Header(default=No
                 if task.get("owner_user_id")
                 else task.get("origin_device_id") == device.get("device_id")
             ),
+            "can_cancel_origin": (
+                task.get("origin_device_id") == device.get("device_id")
+                and task.get("owner_user_id") == device.get("user_id")
+                and task.get("state") not in {"completed", "failed", "cancelled"}
+            ),
             **task_presentation(task),
             "steps": [{
                 "step_id": step["step_id"],
