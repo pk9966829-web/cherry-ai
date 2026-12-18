@@ -11,6 +11,18 @@ import uuid
 from typing import Any
 
 
+def _bounded_finite_number(value: Any, *, minimum: float, maximum: float) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        numeric = float(value)
+    except (OverflowError, TypeError, ValueError):
+        return None
+    if not math.isfinite(numeric) or not minimum <= numeric <= maximum:
+        return None
+    return numeric
+
+
 class ScreenObservationSessionStore:
     def __init__(self, *, ttl_seconds: int = 30, max_sessions: int = 8) -> None:
         if isinstance(ttl_seconds, bool) or not isinstance(ttl_seconds, int) or not 1 <= ttl_seconds <= 120:
@@ -94,10 +106,9 @@ class ScreenObservationSessionStore:
                 continue
             region = {"text": str(item.get("text") or "")[:128]}
             confidence = item.get("confidence")
-            if isinstance(confidence, (int, float)) and not isinstance(confidence, bool):
-                numeric_confidence = float(confidence)
-                if math.isfinite(numeric_confidence):
-                    region["confidence"] = max(0.0, min(100.0, numeric_confidence))
+            numeric_confidence = _bounded_finite_number(confidence, minimum=0.0, maximum=100.0)
+            if numeric_confidence is not None:
+                region["confidence"] = numeric_confidence
             bounds = item.get("bounds")
             if isinstance(bounds, dict):
                 safe_bounds = {}
@@ -142,13 +153,8 @@ class ScreenObservationSessionStore:
                         if (source == "ocr" and ocr_sensitive) or (source == "ui_automation" and uia_sensitive)
                         else str(status.get("status") or "")[:16]
                     ),
-                    "age_seconds": (
-                        float(status["age_seconds"])
-                        if isinstance(status.get("age_seconds"), (int, float))
-                        and not isinstance(status.get("age_seconds"), bool)
-                        and math.isfinite(float(status["age_seconds"]))
-                        and 0 <= float(status["age_seconds"]) <= 86400
-                        else None
+                    "age_seconds": _bounded_finite_number(
+                        status.get("age_seconds"), minimum=0.0, maximum=86400.0
                     ),
                     "captured_at": (
                         None if (source == "ocr" and ocr_sensitive) or (source == "ui_automation" and uia_sensitive)
