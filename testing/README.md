@@ -330,3 +330,11 @@ The supervisor reports recovered and exhausted leases separately from dispatcher
 - Android signs receipts using the exact validated claim arguments and account context; it does not substitute empty defaults for malformed fields.
 - Malformed task updates trigger bounded WorkManager retry rather than being silently ignored.
 - JVM regression tests cover malformed envelopes, duplicate queue steps, mismatched claims, coerced attempt numbers, missing arguments/context, invalid renewal data and malformed task updates.
+
+
+### Android task-update payload and notification integrity
+- Validate each task-update step's exact string identity, title, capability and lifecycle state before the worker consumes it.
+- Reject duplicate step IDs, malformed receipt types, oversized receipt confirmations, and malformed/oversized task or step error text.
+- Bound task-update step counts and retain the existing task-level identity/state checks.
+- The notification consumer now uses strict JSON getters for validated task identity, goal and steps; it no longer silently skips malformed entries or invents a fallback task title.
+- JVM protocol tests and a Python source-contract test cover the rejection paths. These checks still require the Android Gradle unit-test/build workflow and physical-device notification acceptance; no runtime pass is inferred from source tests.
