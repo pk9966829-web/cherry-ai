@@ -174,10 +174,9 @@ class WindowsCredentialStore:
         try:
             self._keyring.set_password(self.service_name, DEVICE_ID_ACCOUNT, device_id)
         except Exception:
-            try:
-                self._keyring.delete_password(self.service_name, TOKEN_ACCOUNT)
-            except Exception:
-                pass
+            # A partial write must never leave an old device ID or signing key
+            # paired with a newly issued token.
+            self.clear()
             raise
         stored_token = self._keyring.get_password(self.service_name, TOKEN_ACCOUNT)
         stored_device_id = self._keyring.get_password(self.service_name, DEVICE_ID_ACCOUNT)
