@@ -75,6 +75,18 @@ def _runtime_call(callback, *args, **kwargs):
         raise HTTPException(status_code=status, detail=message) from exc
 
 
+def _invalidate_specialist_work(task: dict[str, Any]) -> int:
+    """Cancel queued and leased specialist work after a parent task becomes terminal."""
+    task_id = task.get("task_id")
+    account_id = task.get("owner_user_id")
+    if not task_id or not account_id or task.get("state") not in {"completed", "failed", "cancelled"}:
+        return 0
+    try:
+        return specialist_work_orders.cancel_pending_for_task(task_id, account_id=account_id)
+    except WorkOrderValidationError as exc:
+        raise HTTPException(status_code=503, detail="Specialist work could not be invalidated safely.") from exc
+
+
 class AgentTaskCreateRequest(BaseModel):
     goal: str = Field(min_length=1, max_length=2000)
     steps: list[dict[str, Any]] = Field(min_length=1, max_length=30)
@@ -813,6 +825,7 @@ def reschedule_agent_task(
 def cancel_agent_task(task_id: str, authorization: str | None = Header(default=None)):
     _authorize(authorization)
     task = _runtime_call(runtime.cancel_task, task_id)
+    _invalidate_specialist_work(task)
     return {"success": True, "task": task}
 @router.post("/tasks/{task_id}/cancel/origin")
 def cancel_origin_agent_task(task_id: str, authorization: str | None = Header(default=None)):
@@ -822,6 +835,7 @@ def cancel_origin_agent_task(task_id: str, authorization: str | None = Header(de
     if task.get("owner_user_id") != device.get("user_id") or task.get("origin_device_id") != device.get("device_id"):
         raise HTTPException(status_code=403, detail="Only the originating paired device may cancel this task.")
     cancelled = _runtime_call(runtime.cancel_task, task_id)
+    _invalidate_specialist_work(cancelled)
     return {"success": True, "task": cancelled}
 
 
@@ -890,7 +904,8 @@ def revoke_paired_device(device_id: str, authorization: str | None = Header(defa
             task.get("origin_device_id") == device_id
             and task.get("state") not in {"completed", "failed", "cancelled"}
         ):
-            _runtime_call(runtime.cancel_task, task["task_id"])
+            cancelled_task = _runtime_call(runtime.cancel_task, task["task_id"])
+            _invalidate_specialist_work(cancelled_task)
     return {"success": True, **result}
 
 
@@ -934,7 +949,8 @@ def claim_agent_task_step(
             None,
         )
         if origin_record and origin_record.get("status") == "revoked":
-            _runtime_call(runtime.cancel_task, task_id)
+            cancelled_task = _runtime_call(runtime.cancel_task, task_id)
+            _invalidate_specialist_work(cancelled_task)
             raise HTTPException(
                 status_code=409,
                 detail="The originating device was revoked; this task has been cancelled and cannot be claimed.",
