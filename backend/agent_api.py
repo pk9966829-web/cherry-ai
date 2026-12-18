@@ -641,11 +641,16 @@ def list_agent_task_events(
     """Read a bounded, account-scoped page of immutable task lifecycle events."""
     device = _authorize_device(authorization)
     task = _runtime_call(runtime.get_task, task_id)
-    if (
-        task.get("owner_user_id") != device.get("user_id")
-        or (not device.get("user_id") and task.get("origin_device_id") != device.get("device_id"))
-    ):
-        raise HTTPException(status_code=403, detail="This task belongs to another account or device.")
+    if task.get("owner_user_id"):
+        if task.get("owner_user_id") != device.get("user_id"):
+            raise HTTPException(status_code=403, detail="This task belongs to another account.")
+    else:
+        claimed_step = next(
+            (item for item in task.get("steps", []) if item.get("step_id") == step_id),
+            None,
+        )
+        if not claimed_step or claimed_step.get("claimed_by") != device.get("device_id"):
+            raise HTTPException(status_code=403, detail="Only the paired desktop currently holding this step claim may submit its verification.")
     page = _runtime_call(
         runtime.list_audit_events, task_id, limit, before_event_id,
         user_id=device.get("user_id"),
