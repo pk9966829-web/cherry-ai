@@ -294,7 +294,7 @@ def _assert_device_active_in_transaction(db: sqlite3.Connection, device_id: str,
         "SELECT revoked_at FROM paired_devices WHERE device_id = ?", (device_id,)
     ).fetchone()
     if registered is None or registered["revoked_at"] is not None:
-        raise AgentRuntimeError(f"Unregistered or revoked devices cannot {action}.")
+        raise AgentRuntimeError(f"Revoked devices or unregistered devices cannot {action}.")
 
 
 class AgentRuntimeError(ValueError):
