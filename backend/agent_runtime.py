@@ -1165,7 +1165,7 @@ class AgentRuntime:
             # be marked failed merely because independent outcome verification is absent.
             receipt_data = dict(receipt or {})
             receipt_data["execution_success"] = bool(success)
-            receipt_data["outcome_verified"] = bool(verified and not step["verification_required"])
+            receipt_data["outcome_verified"] = bool(success and verified and not step["verification_required"])
             # A step can record successful input delivery without asserting the
             # resulting application state. Keep that distinction explicit in
             # receipt_data rather than turning delivery into a false failure.
