@@ -333,7 +333,11 @@ class VosiBackgroundTaskWorker(
             val title = task.getString("goal")
             // Android's tag+ID overload makes repeated delivery update the same
             // task notification, even if the process dies before the ledger write.
-            postStatus(taskId, title, detail, state == "completed")
+            if (!postStatus(taskId, title, detail, state == "completed")) {
+                // Notification permission may be denied. Do not mark this state as
+                // delivered; a later periodic sync can retry if permission changes.
+                continue
+            }
             // Commit only after notify. If the process dies before this commit,
             // WorkManager may retry, but the stable notification tag prevents a
             // second visible notification for the same task.
@@ -343,7 +347,7 @@ class VosiBackgroundTaskWorker(
         }
     }
 
-    private fun postStatus(taskId: String, title: String, detail: String, completed: Boolean = false) {
+    private fun postStatus(taskId: String, title: String, detail: String, completed: Boolean = false): Boolean {
         val channelId = "vosi_background_tasks"
         val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -362,8 +366,12 @@ class VosiBackgroundTaskWorker(
             .setContentText(detail)
             .setStyle(Notification.BigTextStyle().bigText("$title\n$detail"))
             .setAutoCancel(true).build()
-        try { manager.notify("cherry-task:$taskId", 0, notification) } catch (_: SecurityException) {
+        return try {
+            manager.notify("cherry-task:$taskId", 0, notification)
+            true
+        } catch (_: SecurityException) {
             // Execution remains valid when notification permission is denied.
+            false
         }
     }
 
@@ -479,7 +487,7 @@ object VosiBackgroundTaskScheduler {
             .setBackoffCriteria(androidx.work.BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
             .build()
         WorkManager.getInstance(context).enqueueUniqueWork(
-            "vosi-background-task-immediate", ExistingWorkPolicy.REPLACE, request
+            "vosi-background-task-immediate", ExistingWorkPolicy.KEEP, request
         )
     }
 }
