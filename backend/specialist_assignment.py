@@ -18,7 +18,7 @@ from specialist_work_orders import (
 
 MAX_AUTO_SPECIALISTS = 3
 AUTO_ORDER_TTL = timedelta(minutes=15)
-_TERMINAL = {"completed", "failed", "cancelled"}
+_TERMINAL = {"completed", "failed", "cancelled", "skipped"}
 
 # Keywords are intentionally explicit and conservative. This is routing, not
 # natural-language interpretation or permission granting.
