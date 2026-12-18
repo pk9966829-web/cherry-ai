@@ -148,3 +148,20 @@ unidentified results prevent a success claim. Callers without expected IDs retai
 the legacy aggregate behavior, but duplicate identified results are still flagged.
 The runtime's durable receipts remain the source of truth; this evaluator does
 not create or modify receipts.
+
+
+## Dependency-aware evidence and bounded recovery
+
+Execution evidence can receive the plan's expected dependency map. A downstream
+step is counted as verified only if each declared predecessor has a verified
+completed receipt. Unknown dependency IDs, malformed lists, duplicate edges,
+self-dependencies and dependency owners outside the expected plan prevent a
+success claim. This is an evidence consistency guard, not a replacement for
+decomposition validation or runtime dependency enforcement.
+
+Recovery guidance returns a deterministic, capped exponential-backoff delay
+for allowlisted transient infrastructure errors. The caller supplies the attempt
+number, maximum attempts and delay bounds. Invalid budgets fail closed. Terminal
+states, approval/verification waits, unknown errors and ambiguous post-dispatch
+outcomes never receive an automatic retry recommendation. The runtime remains
+responsible for leases, idempotency, cancellation and scheduling.

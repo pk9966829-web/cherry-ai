@@ -178,3 +178,55 @@ def test_plan_quality_flags_self_and_duplicate_dependencies():
     codes = {issue["code"] for issue in result["issues"]}
     assert "self_dependency" in codes
     assert "duplicate_dependencies" in codes
+
+
+def test_dependency_receipt_requires_verified_predecessor():
+    result = evaluate_execution_evidence(
+        [
+            {"step_id": "prepare", "status": "failed", "verified": False},
+            {"step_id": "publish", "status": "completed", "verified": True},
+        ],
+        expected_step_ids=["prepare", "publish"],
+        expected_dependencies={"publish": ["prepare"]},
+    )
+    assert result["verified_steps"] == 0
+    assert result["state"] == "needs_attention"
+    assert result["success_claim_allowed"] is False
+
+
+def test_dependency_receipt_accepts_verified_predecessor():
+    result = evaluate_execution_evidence(
+        [
+            {"step_id": "prepare", "status": "completed", "verified": True},
+            {"step_id": "publish", "status": "completed", "verified": True},
+        ],
+        expected_step_ids=["prepare", "publish"],
+        expected_dependencies={"publish": ["prepare"]},
+    )
+    assert result["verified_steps"] == 2
+    assert result["state"] == "verified_complete"
+
+
+def test_retry_guidance_has_capped_exponential_backoff():
+    result = recovery_guidance(
+        "running", "network_timeout", attempt=4, max_attempts=5,
+        base_delay_seconds=2, max_delay_seconds=10,
+    )
+    assert result["retry"] is True
+    assert result["retry_after_seconds"] == 10
+
+
+def test_retry_guidance_stops_when_attempt_budget_exhausted():
+    result = recovery_guidance("running", "device_busy", attempt=3, max_attempts=3)
+    assert result["retry"] is False
+    assert result["reason"] == "retry_budget_invalid_or_exhausted"
+
+
+def test_retry_guidance_never_replays_ambiguous_dispatch():
+    assert recovery_guidance("running", "outcome_unknown")["retry"] is False
+    assert recovery_guidance("running", "network_timeout", action_started=True)["retry"] is False
+
+
+def test_retry_guidance_rejects_invalid_delay_bounds():
+    result = recovery_guidance("running", "network_timeout", base_delay_seconds=float("nan"))
+    assert result["retry"] is False

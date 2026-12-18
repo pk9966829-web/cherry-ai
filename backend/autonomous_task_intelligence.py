@@ -4,6 +4,7 @@ Model output remains a proposal. This module does not authorize or dispatch work
 """
 from __future__ import annotations
 
+import math
 import re
 from typing import Any, Mapping, Sequence
 
@@ -41,16 +42,47 @@ def assess_plan(plan: DecomposedPlan, capability_policy: Mapping[str, Mapping[st
     }
 
 
-def recovery_guidance(state: str, error_code: str | None, *, action_started: bool = False) -> dict[str, Any]:
-    """Provide bounded advice without automatically replaying ambiguous outcomes."""
-    normalized = (error_code or "").strip().lower()
-    if action_started or normalized in {"outcome_unknown", "connection_lost_after_dispatch"}:
-        return {"strategy": "stop_and_verify", "retry": False, "user_confirmation_required": True}
-    if normalized in {"network_timeout", "device_busy", "executor_unavailable", "rate_limited"}:
-        return {"strategy": "bounded_backoff", "retry": state not in {"completed", "cancelled", "failed"}, "user_confirmation_required": False}
-    if state in {"awaiting_approval", "awaiting_verification", "paused"}:
-        return {"strategy": "wait_for_user_or_evidence", "retry": False, "user_confirmation_required": True}
-    return {"strategy": "surface_failure", "retry": False, "user_confirmation_required": False}
+def recovery_guidance(
+    state: str, error_code: str | None, *, action_started: bool = False,
+    attempt: int = 1, max_attempts: int = 3,
+    base_delay_seconds: float = 1.0, max_delay_seconds: float = 30.0,
+) -> dict[str, Any]:
+    """Return bounded retry advice; ambiguous post-dispatch outcomes never retry."""
+    normalized_state = state.strip().lower() if isinstance(state, str) else ""
+    normalized_error = error_code.strip().lower() if isinstance(error_code, str) else ""
+    if action_started or normalized_error in {"outcome_unknown", "connection_lost_after_dispatch"}:
+        return {"strategy": "stop_and_verify", "retry": False,
+                "user_confirmation_required": True, "retry_after_seconds": None,
+                "reason": "action_outcome_may_be_ambiguous"}
+    if normalized_state in {"awaiting_approval", "awaiting_verification", "paused"}:
+        return {"strategy": "wait_for_user_or_evidence", "retry": False,
+                "user_confirmation_required": True, "retry_after_seconds": None,
+                "reason": "workflow_is_waiting"}
+    if normalized_state in {"completed", "cancelled", "failed", "rejected", "expired"}:
+        return {"strategy": "surface_failure", "retry": False,
+                "user_confirmation_required": False, "retry_after_seconds": None,
+                "reason": "terminal_state"}
+    retryable = {"network_timeout", "device_busy", "executor_unavailable", "rate_limited"}
+    if normalized_error not in retryable:
+        return {"strategy": "surface_failure", "retry": False,
+                "user_confirmation_required": False, "retry_after_seconds": None,
+                "reason": "error_not_allowlisted_for_retry"}
+    try:
+        n, limit = int(attempt), int(max_attempts)
+        base, ceiling = float(base_delay_seconds), float(max_delay_seconds)
+    except (TypeError, ValueError, OverflowError):
+        n, limit, base, ceiling = 1, 1, 1.0, 0.0
+    if (isinstance(attempt, bool) or isinstance(max_attempts, bool)
+            or n < 1 or limit < 1 or n > limit
+            or not math.isfinite(base) or not math.isfinite(ceiling)
+            or base < 0 or ceiling < 0):
+        return {"strategy": "surface_failure", "retry": False,
+                "user_confirmation_required": False, "retry_after_seconds": None,
+                "reason": "retry_budget_invalid_or_exhausted"}
+    delay = min(ceiling, base * (2 ** min(n - 1, 30)))
+    return {"strategy": "bounded_backoff", "retry": True,
+            "user_confirmation_required": False, "retry_after_seconds": round(delay, 3),
+            "attempt": n, "max_attempts": limit, "reason": "allowlisted_transient_error"}
 
 
 
@@ -155,6 +187,7 @@ def evaluate_plan_quality(plan: DecomposedPlan, user_goal: str) -> dict[str, Any
 def evaluate_execution_evidence(
     step_results: list[Mapping[str, Any]],
     expected_step_ids: Sequence[str] | None = None,
+    expected_dependencies: Mapping[str, Sequence[str]] | None = None,
 ) -> dict[str, Any]:
     """Require one verified receipt for every expected step before claiming success."""
     records = [item for item in step_results if isinstance(item, Mapping)]
@@ -187,11 +220,33 @@ def evaluate_execution_evidence(
             issues.append({"code": "duplicate_step_results"})
         if unexpected:
             issues.append({"code": "unexpected_step_results"})
-        verified = sum(
-            1 for step_id in expected
+        verified_ids = {
+            step_id for step_id in expected
             if step_id in by_id and by_id[step_id].get("status") == "completed"
             and by_id[step_id].get("verified") is True
-        )
+        }
+        dependency_blocked: set[str] = set()
+        if expected_dependencies is not None:
+            for step_id, dependencies in expected_dependencies.items():
+                if step_id not in expected_set:
+                    issues.append({"code": "unexpected_dependency_owner"})
+                    continue
+                if not isinstance(dependencies, Sequence) or isinstance(dependencies, (str, bytes)):
+                    issues.append({"code": "invalid_dependency_list"})
+                    dependency_blocked.add(step_id)
+                    continue
+                deps = list(dependencies)
+                if (any(not isinstance(dep, str) or dep not in expected_set for dep in deps)
+                        or len(set(deps)) != len(deps) or step_id in deps):
+                    issues.append({"code": "invalid_dependency_reference"})
+                    dependency_blocked.add(step_id)
+                    continue
+                if any(dep not in verified_ids for dep in deps):
+                    dependency_blocked.add(step_id)
+            if dependency_blocked:
+                issues.append({"code": "dependency_evidence_incomplete"})
+        verified_ids.difference_update(dependency_blocked)
+        verified = len(verified_ids)
         failed = sum(
             1 for step_id in expected
             if step_id in by_id and by_id[step_id].get("status") in {"failed", "rejected"}
@@ -215,7 +270,9 @@ def evaluate_execution_evidence(
         total = len(records)
 
     attention_codes = {"invalid_expected_step_ids", "missing_step_id",
-                       "duplicate_step_results", "unexpected_step_results"}
+                       "duplicate_step_results", "unexpected_step_results",
+                       "unexpected_dependency_owner", "invalid_dependency_list",
+                       "invalid_dependency_reference"}
     if not total:
         state = "needs_attention" if issues else "no_evidence"
     elif any(issue["code"] in attention_codes for issue in issues) or failed:
