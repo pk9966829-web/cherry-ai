@@ -71,3 +71,37 @@ def test_cloud_browser_worker_keeps_account_session_in_authorization_header():
     assert worker.session.headers["Authorization"] == "Bearer worker-secret"
     assert worker.session.headers["X-VOSI-Account-Token"] == "account-session-secret"
     worker.session.close()
+
+
+@pytest.mark.parametrize("fail_search", [False, True])
+def test_cloud_browser_worker_submits_the_claim_attempt_with_every_result(monkeypatch, fail_search):
+    from cloud_browser_worker import VosiCloudBrowserWorker
+
+    worker = VosiCloudBrowserWorker("https://api.example.com", "token", "browser-worker-1")
+    posted = []
+    monkeypatch.setattr(worker, "_heartbeat_loop", lambda *args: None)
+    monkeypatch.setattr(worker, "_post", lambda path, payload, timeout=20: posted.append((path, payload)) or {})
+    if fail_search:
+        def execute_search(query, lease_seconds):
+            raise WorkerError("simulated search failure")
+    else:
+        def execute_search(query, lease_seconds):
+            return {"product_count": 1, "products": [{"name": "Soap"}]}
+    monkeypatch.setattr(worker, "_execute_search", execute_search)
+
+    worker.process_claim({
+        "task": {"task_id": "task-claim-fence"},
+        "step": {
+            "step_id": "step-search",
+            "attempt_count": 3,
+            "capability": "browser.search_products",
+            "arguments": {"query": "soap"},
+        },
+        "lease_seconds": 30,
+    })
+
+    assert len(posted) == 1
+    assert posted[0][0] == "/cloud-worker/task-claim-fence/steps/step-search/result"
+    assert posted[0][1]["claim_attempt"] == 3
+    assert posted[0][1]["success"] is (not fail_search)
+    worker.session.close()

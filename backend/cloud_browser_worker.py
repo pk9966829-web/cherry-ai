@@ -216,6 +216,9 @@ class VosiCloudBrowserWorker:
         task_id, step_id = task.get("task_id"), step.get("step_id")
         if not task_id or not step_id:
             raise WorkerError("Claim response did not contain task and step IDs.")
+        claim_attempt = step.get("attempt_count")
+        if isinstance(claim_attempt, bool) or not isinstance(claim_attempt, int) or claim_attempt < 1:
+            raise WorkerError("Claim response did not contain a valid execution attempt generation.")
         heartbeat_stop = threading.Event()
         heartbeat = threading.Thread(
             target=self._heartbeat_loop,
@@ -230,14 +233,14 @@ class VosiCloudBrowserWorker:
             receipt = self._execute_search(query, int(claim.get("lease_seconds") or 180))
             self._post(
                 f"/cloud-worker/{task_id}/steps/{step_id}/result",
-                {"success": True, "verified": True, "receipt": receipt},
+                {"claim_attempt": claim_attempt, "success": True, "verified": True, "receipt": receipt},
             )
             LOG.info("Completed read-only search task %s (%s products)", task_id[:8], receipt["product_count"])
         except Exception as exc:
             try:
                 self._post(
                     f"/cloud-worker/{task_id}/steps/{step_id}/result",
-                    {"success": False, "verified": False, "receipt": {}, "error": str(exc)[:1500]},
+                    {"claim_attempt": claim_attempt, "success": False, "verified": False, "receipt": {}, "error": str(exc)[:1500]},
                 )
             except Exception as report_exc:
                 LOG.error("Could not report task failure %s: %s", task_id[:8], type(report_exc).__name__)
