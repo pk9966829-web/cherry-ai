@@ -219,7 +219,7 @@ def test_retryable_failure_can_finish_on_verified_second_attempt(tmp_path, monke
     assert done["steps"][0]["error"] is None
 
 
-@pytest.mark.parametrize("terminal_state", ["completed", "failed", "cancelled"])
+@pytest.mark.parametrize("terminal_state", ["completed", "failed", "cancelled", "skipped"])
 @pytest.mark.parametrize("operation", ["approve", "reject"])
 def test_terminal_task_cannot_be_reopened_by_approval_operations(tmp_path, terminal_state, operation):
     agent = runtime(tmp_path)
