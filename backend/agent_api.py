@@ -642,16 +642,11 @@ def list_agent_task_events(
     """Read a bounded, account-scoped page of immutable task lifecycle events."""
     device = _authorize_device(authorization)
     task = _runtime_call(runtime.get_task, task_id)
-    if task.get("owner_user_id"):
-        if task.get("owner_user_id") != device.get("user_id"):
-            raise HTTPException(status_code=403, detail="This task belongs to another account.")
-    else:
-        claimed_step = next(
-            (item for item in task.get("steps", []) if item.get("step_id") == step_id),
-            None,
-        )
-        if not claimed_step or claimed_step.get("claimed_by") != device.get("device_id"):
-            raise HTTPException(status_code=403, detail="Only the paired desktop currently holding this step claim may submit its verification.")
+    if (
+        task.get("owner_user_id") != device.get("user_id")
+        or (not device.get("user_id") and task.get("origin_device_id") != device.get("device_id"))
+    ):
+        raise HTTPException(status_code=403, detail="This task belongs to another account or device.")
     page = _runtime_call(
         runtime.list_audit_events, task_id, limit, before_event_id,
         user_id=device.get("user_id"),
@@ -988,12 +983,35 @@ def verify_agent_step_outcome(
     """Submit a fresh local observation from the paired device holding this step."""
     device = _authorize_device(authorization)
     task = _runtime_call(runtime.get_task, task_id)
-    if (
-        task.get("owner_user_id") != device.get("user_id")
-        or (not device.get("user_id") and task.get("origin_device_id") != device.get("device_id"))
-    ):
-        raise HTTPException(status_code=403, detail="This task belongs to another account or device.")
     capability = request.method
+    if capability == "owner.manual_confirmation":
+        if request.evidence.strip() != "I visually confirmed the expected outcome.":
+            raise HTTPException(status_code=422, detail="Manual confirmation must use the explicit CHERRY AI confirmation statement.")
+        if task.get("owner_user_id"):
+            if task.get("owner_user_id") != device.get("user_id"):
+                raise HTTPException(status_code=403, detail="Only the authenticated account owner may manually confirm this task.")
+        elif task.get("origin_device_id") != device.get("device_id"):
+            raise HTTPException(status_code=403, detail="Only the device that originated this task may manually confirm its result.")
+        evidence = {
+            "method": capability,
+            "evidence": "The authenticated task owner explicitly confirmed the visible outcome in CHERRY AI.",
+            "observed_at": request.observed_at,
+        }
+        verified = _runtime_call(
+            runtime.record_step_verification, task_id, step_id, device["device_id"], evidence,
+            owner_confirmation=True, actor_user_id=device.get("user_id"),
+        )
+        return {"success": True, "task": verified}
+    if task.get("owner_user_id"):
+        if task.get("owner_user_id") != device.get("user_id"):
+            raise HTTPException(status_code=403, detail="This task belongs to another account.")
+    else:
+        claimed_step = next(
+            (item for item in task.get("steps", []) if item.get("step_id") == step_id),
+            None,
+        )
+        if not claimed_step or claimed_step.get("claimed_by") != device.get("device_id"):
+            raise HTTPException(status_code=403, detail="Only the paired desktop currently holding this step claim may submit its verification.")
     if capability not in {"screen.verify_text", "screen.verify_control", "screen.verify_change"}:
         raise HTTPException(status_code=422, detail="Verification method is not supported.")
     if capability not in device.get("capabilities", []):
