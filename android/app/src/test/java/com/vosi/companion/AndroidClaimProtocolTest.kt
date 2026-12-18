@@ -102,4 +102,49 @@ class AndroidClaimProtocolTest {
             AndroidClaimProtocol.parseUpdates("""{"success":true,"updates":[{"task_id":"task-1","goal":"Set volume","state":"completed"}]}""")
         }
     }
+    private fun updateWithStep(step: String): String =
+        """{"success":true,"updates":[{"task_id":"task-1","goal":"Task","state":"completed","steps":[$step]}]}"""
+
+    @Test fun rejectsTaskUpdateStepWithMissingIdentityFields() {
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidClaimProtocol.parseUpdates(updateWithStep("""{"step_id":"step-1","state":"completed"}"""))
+        }
+    }
+
+    @Test fun rejectsUnknownTaskUpdateStepState() {
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidClaimProtocol.parseUpdates(updateWithStep("""{"step_id":"step-1","title":"Do thing","capability":"device.volume.set","state":"mystery","receipt":null,"error":null}"""))
+        }
+    }
+
+    @Test fun rejectsDuplicateTaskUpdateStepIds() {
+        val first = """{"step_id":"step-1","title":"First","capability":"device.volume.set","state":"completed","receipt":null,"error":null}"""
+        val second = """{"step_id":"step-1","title":"Second","capability":"device.alarm.create","state":"failed","receipt":null,"error":"failed"}"""
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidClaimProtocol.parseUpdates("""{"success":true,"updates":[{"task_id":"task-1","goal":"Task","state":"completed","steps":[$first,$second]}]}""")
+        }
+    }
+
+    @Test fun rejectsMalformedTaskUpdateReceiptTypes() {
+        val step = """{"step_id":"step-1","title":"Task","capability":"device.volume.set","state":"completed","receipt":"not-an-object","error":null}"""
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidClaimProtocol.parseUpdates(updateWithStep(step))
+        }
+    }
+
+    @Test fun rejectsOversizedTaskUpdateNotificationText() {
+        val longText = "x".repeat(1501)
+        val step = """{"step_id":"step-1","title":"Task","capability":"device.volume.set","state":"failed","receipt":null,"error":"$longText"}"""
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidClaimProtocol.parseUpdates(updateWithStep(step))
+        }
+    }
+
+    @Test fun rejectsMalformedTaskLevelErrorText() {
+        val body = """{"success":true,"updates":[{"task_id":"task-1","goal":"Task","state":"failed","error":42,"steps":[]}]}"""
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidClaimProtocol.parseUpdates(body)
+        }
+    }
+
 }
