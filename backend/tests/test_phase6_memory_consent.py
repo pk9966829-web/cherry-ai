@@ -464,6 +464,6 @@ def test_opted_in_companion_retrieves_relevant_memories_with_bounded_context(tmp
     assert len(recalled) == 1
     assert recalled[0]["memory_key"] == "cherry_android_project"
     assert "homemade vegetarian recipes" not in json.dumps(recalled)
-    # Relevance ranking is retrieval-only: both durable records remain available
-    # in the user's memory manager and neither is rewritten or deleted.
-    assert len(brain.get_companion_memories(user_id="account-a")) == 2
+    # Relevance ranking is retrieval-only: both manual records remain available,
+    # and the opted-in provider may also capture the new preference candidate.
+    assert len(brain.get_companion_memories(user_id="account-a")) == 3
