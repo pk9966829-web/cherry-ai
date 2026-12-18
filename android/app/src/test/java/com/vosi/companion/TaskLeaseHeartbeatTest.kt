@@ -56,6 +56,18 @@ class TaskLeaseHeartbeatTest {
         assertTrue(calls.get() >= 2)
     }
 
+    @Test fun heartbeatCannotBeStartedTwice() {
+        val heartbeat = TaskLeaseHeartbeat(10L) { true }
+        heartbeat.start()
+        try {
+            org.junit.Assert.fail("A heartbeat must not schedule duplicate renewal loops.")
+        } catch (_: IllegalStateException) {
+            // Expected: only one scheduler lifecycle is permitted per claim.
+        } finally {
+            heartbeat.close()
+        }
+    }
+
     @Test fun closingHeartbeatPreventsFurtherRenewal() {
         val calls = AtomicInteger(0)
         val heartbeat = TaskLeaseHeartbeat(10L) {
