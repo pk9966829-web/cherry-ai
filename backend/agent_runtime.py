@@ -283,6 +283,20 @@ def _claim_timestamp_is_stale(claimed_at: str | None) -> bool:
         return True
 
 
+def _assert_device_active_in_transaction(db: sqlite3.Connection, device_id: str, action: str) -> None:
+    """Fence result/verification writes against device revocation in the same transaction."""
+    table = db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='paired_devices'"
+    ).fetchone()
+    if not table:
+        return
+    registered = db.execute(
+        "SELECT revoked_at FROM paired_devices WHERE device_id = ?", (device_id,)
+    ).fetchone()
+    if registered is None or registered["revoked_at"] is not None:
+        raise AgentRuntimeError(f"Unregistered or revoked devices cannot {action}.")
+
+
 class AgentRuntimeError(ValueError):
     """Raised when a task or step violates the VOSI agent contract."""
 
@@ -1083,19 +1097,9 @@ class AgentRuntime:
                 raise AgentRuntimeError("Only running tasks can renew execution claims.")
             if task["expires_at"] and task["expires_at"] <= now:
                 raise AgentRuntimeError("Task has expired; execution claims cannot be renewed.")
-            # The API authenticates the device before entering the runtime. Recheck
-            # revocation inside this write transaction so a concurrent revoke cannot
-            # be bypassed by a request that authenticated just before revocation.
-            device_table = db.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='paired_devices'"
-            ).fetchone()
-            if device_table:
-                registered_device = db.execute(
-                    "SELECT revoked_at FROM paired_devices WHERE device_id = ?",
-                    (device_id,),
-                ).fetchone()
-                if registered_device is not None and registered_device["revoked_at"] is not None:
-                    raise AgentRuntimeError("Revoked devices cannot renew execution claims.")
+            # Recheck revocation inside this write transaction: a request that
+            # authenticated just before revocation must not renew a claim afterward.
+            _assert_device_active_in_transaction(db, device_id, "renew execution claims")
             step = db.execute(
                 """SELECT state, claimed_by, claimed_at, attempt_count
                    FROM agent_steps WHERE task_id = ? AND step_id = ?""",
@@ -1150,7 +1154,7 @@ class AgentRuntime:
             if task_row["state"] in {"cancelled", "failed", "completed", "skipped"}:
                 raise AgentRuntimeError("Terminal tasks cannot accept execution results.")
             step = db.execute(
-                "SELECT state, claimed_by, capability, attempt_count, max_attempts, verification_required FROM agent_steps WHERE task_id = ? AND step_id = ?",
+                "SELECT state, claimed_by, claimed_at, capability, attempt_count, max_attempts, verification_required FROM agent_steps WHERE task_id = ? AND step_id = ?",
                 (task_id, step_id),
             ).fetchone()
             if not step:
@@ -1159,6 +1163,9 @@ class AgentRuntime:
                 raise AgentRuntimeError("Only the device holding the active execution claim can submit a result.")
             if step["attempt_count"] != claim_attempt:
                 raise AgentRuntimeError("Execution claim was replaced; stale worker results are rejected.")
+            _assert_device_active_in_transaction(db, device_id, "submit execution results")
+            if _claim_timestamp_is_stale(step["claimed_at"]):
+                raise AgentRuntimeError("Execution claim has expired; stale worker results are rejected.")
             # Executor success and outcome verification are separate facts. Native
             # Windows adapters can confirm that an input/action was accepted without
             # proving the app/system's final state; those successful steps must not
@@ -1353,7 +1360,7 @@ class AgentRuntime:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             task = db.execute("SELECT state FROM agent_tasks WHERE task_id = ?", (task_id,)).fetchone()
-            step = db.execute("SELECT state, claimed_by, receipt_json, verification_required, checkpoint_after FROM agent_steps WHERE task_id = ? AND step_id = ?", (task_id, step_id)).fetchone()
+            step = db.execute("SELECT state, claimed_by, claimed_at, receipt_json, verification_required, checkpoint_after FROM agent_steps WHERE task_id = ? AND step_id = ?", (task_id, step_id)).fetchone()
             if not task or not step:
                 raise AgentRuntimeError("Task or step not found.")
             if task["state"] in {"failed", "cancelled", "completed", "skipped"}:
@@ -1362,6 +1369,9 @@ class AgentRuntime:
                 raise AgentRuntimeError("This step is not awaiting independent outcome verification.")
             if step["claimed_by"] != device_id:
                 raise AgentRuntimeError("Only the paired device holding the step claim can submit verification evidence.")
+            _assert_device_active_in_transaction(db, device_id, "submit verification evidence")
+            if _claim_timestamp_is_stale(step["claimed_at"]):
+                raise AgentRuntimeError("Execution claim has expired; verification evidence is rejected.")
             receipt = json.loads(step["receipt_json"] or "{}")
             if not isinstance(receipt, dict) or receipt.get("execution_success") is not True:
                 raise AgentRuntimeError("Outcome verification cannot be accepted without a successful execution receipt.")
