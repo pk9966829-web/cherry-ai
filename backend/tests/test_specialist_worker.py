@@ -100,8 +100,11 @@ def test_worker_rejects_undeclared_proposal_and_records_failure(tmp_path):
         store=store, task=task, work_order=order, worker_id="worker-one",
         client=FakeClient(json.dumps(payload)), model="test-model", now=NOW,
     )
-    assert result["status"] == "failed"
-    assert result["deliverables"] == {}
+    assert result["status"] == "retrying"
+    assert result["error_code"] == "INVALID_WORKER_OUTPUT"
+    stored = store.list_for_task(task["task_id"], account_id=task["owner_user_id"])[0]
+    assert stored["status"] == "assigned"
+    assert stored["result"] is None
 
 
 
