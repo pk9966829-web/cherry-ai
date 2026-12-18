@@ -14,7 +14,7 @@ from typing import Any, Callable
 from specialist_dispatcher import dispatch_specialist_work_orders
 
 logger = logging.getLogger(__name__)
-_TERMINAL_TASK_STATES = {"completed", "failed", "cancelled"}
+_TERMINAL_TASK_STATES = {"completed", "failed", "cancelled", "skipped"}
 
 
 class SpecialistSupervisor:
