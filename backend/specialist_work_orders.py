@@ -430,6 +430,27 @@ class SpecialistWorkOrderStore:
                 raise WorkOrderValidationError("Only the active claim generation may record a worker failure.")
             if not row["lease_until"] or _timestamp(row["lease_until"], "lease_until") <= current:
                 raise WorkOrderValidationError("Specialist work-order claim lease has expired.")
+            # A provider failure must not requeue work after its parent was
+            # completed/cancelled. Serialize this check with the queue mutation.
+            task_table = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_tasks'"
+            ).fetchone()
+            if task_table:
+                parent = db.execute(
+                    "SELECT state, owner_user_id FROM agent_tasks WHERE task_id=?",
+                    (row["task_id"],),
+                ).fetchone()
+                if (parent is None or parent["owner_user_id"] != row["account_id"]
+                        or parent["state"] in {"completed", "failed", "cancelled", "skipped"}):
+                    db.execute(
+                        "UPDATE specialist_work_orders SET status='cancelled', claimed_by=NULL, "
+                        "claimed_at=NULL, lease_until=NULL, updated_at=? "
+                        "WHERE work_order_id=? AND status='claimed' AND claimed_by=? AND attempts=?",
+                        (current.isoformat(), work_order_id, worker_id, attempt),
+                    )
+                    db.commit()
+                    return {"work_order_id": work_order_id, "status": "cancelled",
+                            "error_code": "PARENT_TASK_TERMINAL"}
             order = json.loads(row["order_json"])
             retryable = attempt < int(order["max_attempts"])
             if retryable:
@@ -469,11 +490,29 @@ class SpecialistWorkOrderStore:
         with sqlite3.connect(self.database_path, timeout=10) as db:
             db.row_factory = sqlite3.Row
             db.execute("BEGIN IMMEDIATE")
+            parent_table = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_tasks'"
+            ).fetchone()
+            if parent_table:
+                parent = db.execute(
+                    "SELECT state, owner_user_id FROM agent_tasks WHERE task_id=?",
+                    (task_id,),
+                ).fetchone()
+                if (parent is None or parent["owner_user_id"] != account_id
+                        or parent["state"] in {"completed", "failed", "cancelled", "skipped"}):
+                    db.execute(
+                        "UPDATE specialist_work_orders SET status='cancelled', claimed_by=NULL, "
+                        "claimed_at=NULL, lease_until=NULL, updated_at=? "
+                        "WHERE task_id=? AND account_id=? AND status IN ('assigned','claimed')",
+                        (current.isoformat(), task_id, account_id),
+                    )
+                    db.commit()
+                    return {"requeued": 0, "exhausted": 0}
             rows = db.execute(
                 "SELECT * FROM specialist_work_orders WHERE task_id=? AND account_id=? AND status IN ('assigned','claimed')",
                 (task_id, account_id),
             ).fetchall()
-            for row in rows:
+            for row:
                 order = json.loads(row["order_json"])
                 attempts = int(row["attempts"])
                 order_expired = _timestamp(order["expires_at"], "expires_at") <= current
