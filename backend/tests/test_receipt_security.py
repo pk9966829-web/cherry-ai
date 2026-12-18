@@ -181,4 +181,33 @@ def test_receipt_rejects_unsupported_version_one_fields():
     with pytest.raises(ReceiptVerificationError, match="unsupported fields"):
         verify_receipt(extended, public, {})
 
+def test_receipt_verification_requires_server_claim_bindings():
+    private, public = key_pair()
+    receipt = valid_receipt(private)
+    with pytest.raises(ReceiptVerificationError, match="missing required claim bindings"):
+        verify_receipt(receipt, public, {
+            "account_id": "account-a",
+            "device_id": "device-a",
+            "task_id": "task-a",
+            "step_id": "step-a",
+            "capability": "device.app.launch",
+            "args_sha256": arguments_sha256({"app": "notepad"}),
+        })
+
+
+def test_receipt_verification_rejects_empty_active_claim_id():
+    private, public = key_pair()
+    receipt = valid_receipt(private)
+    expected = {
+        "account_id": "account-a",
+        "device_id": "device-a",
+        "task_id": "task-a",
+        "step_id": "step-a",
+        "claim_id": "",
+        "capability": "device.app.launch",
+        "args_sha256": arguments_sha256({"app": "notepad"}),
+    }
+    with pytest.raises(ReceiptVerificationError, match="no active claim ID"):
+        verify_receipt(receipt, public, expected)
+
 
