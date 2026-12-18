@@ -103,3 +103,15 @@ def test_session_retains_only_bounded_foreground_identity_and_enforces_task_scop
     assert foreground["bounds"] == {"left": 100, "top": 200, "right": 1000, "bottom": 900}
     assert foreground["coordinate_space"] == "absolute_screen_pixels"
     assert other_task is None
+
+def test_latest_returns_only_newest_unexpired_session_for_requested_task():
+    now = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
+    store = ScreenObservationSessionStore(ttl_seconds=30)
+    first = store.begin("task-1", _context(), now=now)
+    second = store.begin("task-2", _context(), now=now + timedelta(seconds=1))
+    third = store.begin("task-1", _context(), now=now + timedelta(seconds=2))
+    latest = store.latest("task-1", now=now + timedelta(seconds=2))
+    assert latest["session_id"] == third["session_id"]
+    assert latest["session_id"] != first["session_id"]
+    assert store.latest("task-3", now=now + timedelta(seconds=2)) is None
+    assert store.latest("task-2", now=now + timedelta(seconds=40)) is None
