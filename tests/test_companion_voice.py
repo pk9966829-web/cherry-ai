@@ -198,3 +198,36 @@ def test_voice_idempotency_scope_does_not_mix_accounts(monkeypatch, tmp_path):
     )
     assert first == second == "claimed"
     assert cached is None
+
+
+
+def test_completed_account_voice_request_and_history_commit_once(monkeypatch, tmp_path):
+    import account_companion_store
+
+    account_companion_store.DB_PATH = tmp_path / "voice-account-history.sqlite3"
+    request_id = "db26d990-69d7-4e7a-b680-2c30a4d30d0b"
+    response = {
+        "success": True,
+        "device_id": "phone-1",
+        "transcript": "Remember this answer",
+        "response": "Saved once.",
+        "voice_mode": "tap_to_talk",
+    }
+    state, cached = account_companion_store.claim_voice_request(
+        "phone-1", request_id, "Remember this answer", user_id="user-42"
+    )
+    assert state == "claimed" and cached is None
+
+    account_companion_store.complete_voice_request(
+        "phone-1", request_id, "Remember this answer", response, user_id="user-42"
+    )
+    replay_state, replay = account_companion_store.claim_voice_request(
+        "phone-1", request_id, "Remember this answer", user_id="user-42"
+    )
+
+    assert replay_state == "completed"
+    assert replay == response
+    turns = account_companion_store.get_recent_turns("user-42")
+    assert len(turns) == 1
+    assert turns[0]["question"] == "Remember this answer"
+    assert turns[0]["answer"] == "Saved once."
