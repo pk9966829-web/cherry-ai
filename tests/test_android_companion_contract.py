@@ -209,3 +209,26 @@ def test_android_voice_tts_and_pending_network_callbacks_are_cleaned_up_with_act
     assert "textToSpeech?.shutdown()" in destroy
     assert "textToSpeech = null" in destroy
     assert "textToSpeechReady = false" in destroy
+
+
+
+def test_android_voice_turn_reuses_persisted_id_for_safe_retry():
+    activity = source("java/com/vosi/companion/MainActivity.kt")
+    voice = activity.split("private fun sendVoiceTurn", 1)[1].split("private fun reviewOriginTaskApprovals", 1)[0]
+    assert "UUID.randomUUID().toString()" in activity
+    assert 'getString("pending_voice_transcript", null)' in voice
+    assert 'getString("pending_voice_request_id", null)' in voice
+    assert 'putString("pending_voice_transcript", transcript)' in voice
+    assert 'putString("pending_voice_request_id", newId)' in voice
+    assert '.put("request_id", requestId)' in voice
+    assert 'remove("pending_voice_request_id")' in voice
+    assert 'remove("pending_voice_transcript")' in voice
+    assert '.commit()' in voice
+
+
+def test_android_voice_retry_id_is_only_cleared_after_a_successful_response():
+    activity = source("java/com/vosi/companion/MainActivity.kt")
+    voice = activity.split("private fun sendVoiceTurn", 1)[1].split("private fun reviewOriginTaskApprovals", 1)[0]
+    assert voice.index('if (code !in 200..299 || !response.optBoolean("success"))') < voice.index('remove("pending_voice_request_id")')
+    assert "catch (_: Exception)" in voice
+    assert voice.index('remove("pending_voice_request_id")') < voice.index("runOnUiThread {")
