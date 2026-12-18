@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 import getpass
+import ipaddress
 import logging
 import os
 import re
@@ -402,18 +403,43 @@ class DesktopExecutor:
 
     @staticmethod
     def _safe_url(value: Any) -> str:
-        if not isinstance(value, str) or len(value) > 2048:
-            raise UnsupportedCapability("A valid HTTPS URL is required.")
-        value = value.strip()
-        parsed = urlsplit(value)
-        if (
-            parsed.scheme.lower() != "https"
-            or not parsed.hostname
-            or parsed.username
-            or parsed.password
-            or any(ord(char) < 32 for char in value)
-        ):
-            raise UnsupportedCapability("Only valid HTTPS URLs without embedded credentials are allowed.")
+        """Validate public HTTPS destinations again at the local OS dispatch boundary."""
+        if not isinstance(value, str) or not 1 <= len(value) <= 2048 or value != value.strip():
+            raise UnsupportedCapability("A valid public HTTPS URL is required.")
+        if any(ord(char) < 33 or ord(char) == 127 for char in value):
+            raise UnsupportedCapability("Browser URLs cannot contain whitespace or control characters.")
+        try:
+            parsed = urlsplit(value)
+            host = parsed.hostname
+            if (parsed.scheme.lower() != "https" or not host
+                    or parsed.username is not None or parsed.password is not None):
+                raise UnsupportedCapability("Only public HTTPS URLs without embedded credentials are allowed.")
+            port = parsed.port
+            if port is not None and not 1 <= port <= 65535:
+                raise UnsupportedCapability("Browser URL port is invalid.")
+            normalized = host.rstrip(".").lower()
+            if (not normalized or normalized == "localhost"
+                    or normalized.endswith((".localhost", ".local", ".internal", ".test"))):
+                raise UnsupportedCapability("Local and internal browser destinations are blocked.")
+            try:
+                address = ipaddress.ip_address(normalized)
+            except ValueError:
+                try:
+                    ascii_host = normalized.encode("idna").decode("ascii")
+                except UnicodeError as exc:
+                    raise UnsupportedCapability("Browser URL hostname is invalid.") from exc
+                labels = ascii_host.split(".")
+                if len(ascii_host) > 253 or len(labels) < 2:
+                    raise UnsupportedCapability("Browser URL must use a public fully qualified hostname.")
+                if re.fullmatch(r"(?:[0-9]+|0x[0-9a-f]+)", labels[-1]):
+                    raise UnsupportedCapability("Ambiguous numeric browser hostnames are blocked.")
+                if any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in labels):
+                    raise UnsupportedCapability("Browser URL hostname is invalid.")
+            else:
+                if not address.is_global:
+                    raise UnsupportedCapability("Private and non-global browser IP addresses are blocked.")
+        except ValueError as exc:
+            raise UnsupportedCapability("Browser URL is malformed.") from exc
         return value
 
     @staticmethod
