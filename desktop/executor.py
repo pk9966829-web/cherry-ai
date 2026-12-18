@@ -620,12 +620,13 @@ class DesktopExecutor:
             x, y = arguments.get("x"), arguments.get("y")
             session_id = arguments.get("observation_session_id")
             window_identity = arguments.get("window_identity")
-            allowed = {"x", "y", "observation_session_id", "window_identity"}
+            allowed = {"x", "y", "observation_session_id", "window_identity", "coordinate_space"}
             if capability == "device.mouse.click":
                 allowed.add("button")
             else:
                 allowed.add("delta")
-            if set(arguments) - allowed or not {"x", "y", "observation_session_id", "window_identity"}.issubset(arguments):
+            if (set(arguments) - allowed or not {"x", "y", "observation_session_id", "window_identity", "coordinate_space"}.issubset(arguments)
+                    or arguments.get("coordinate_space") != "absolute_screen_pixels"):
                 raise UnsupportedCapability("Mouse actions require coordinates bound to a fresh task observation session and foreground window identity.")
             if (isinstance(x, bool) or not isinstance(x, int) or isinstance(y, bool) or not isinstance(y, int)
                     or not (0 <= x <= 32767 and 0 <= y <= 32767)
@@ -862,7 +863,8 @@ class DesktopExecutor:
             raise UnsupportedCapability("Mouse observation is missing, expired, or belongs to another task; inspect the screen again.")
         observation = session.get("observation", {})
         foreground = observation.get("foreground_window") if isinstance(observation, dict) else None
-        if not isinstance(foreground, dict) or foreground.get("window_identity") != expected_window_identity:
+        if (not isinstance(foreground, dict) or foreground.get("window_identity") != expected_window_identity
+                or foreground.get("coordinate_space") != "absolute_screen_pixels"):
             raise UnsupportedCapability("Mouse target does not match the foreground identity in its observation.")
         bounds = foreground.get("bounds")
         if (not isinstance(bounds, dict)
