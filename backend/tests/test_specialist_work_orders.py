@@ -572,7 +572,14 @@ def test_submit_result_checks_live_parent_state_inside_same_database_transaction
     import pytest
     from specialist_work_orders import WorkOrderValidationError
 
-    task = {**parent_task(), "goal": "Set desktop volume", "state": "ready"}
+    task = {
+        "task_id": "task-123", "owner_user_id": "account-abc",
+        "goal": "Set desktop volume", "state": "ready",
+        "steps": [
+            {"capability": "device.volume.set", "target_platform": "desktop"},
+            {"capability": "device.app.launch", "target_platform": "desktop"},
+        ],
+    }
     order = make_order(task, max_attempts=2)
     database = str(tmp_path / "agent.sqlite3")
     store = SpecialistWorkOrderStore(database)
