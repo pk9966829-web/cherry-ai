@@ -75,7 +75,7 @@ class VosiBackgroundTaskWorker(
             val step = JSONObject(claimBody).optJSONObject("step") ?: continue
             val stepId = step.optString("step_id")
             val claimId = step.optJSONObject("receipt_context")?.optString("claim_id").orEmpty()
-            if (stepId.isBlank() || claimId.isBlank()) {
+            if (!AndroidDeviceFoundation.hasCompleteExecutionClaim(stepId, claimId)) {
                 // Do not perform a device action unless its signed result can be
                 // bound to the exact server-issued execution attempt.
                 postStatus("CHERRY AI paused a task", "The execution claim was incomplete. Android will retry the task safely.")
