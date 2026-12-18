@@ -84,3 +84,7 @@ The skill catalogue is exposed through authenticated device endpoints:
 - `GET /agent/skills/{skill_name}` — retrieve one instruction file.
 
 These endpoints require a paired-device token. Skill content is never executed as code. A skill describes a workflow; the planner and existing runtime still determine whether each step maps to an implemented capability and whether approval is required.
+
+
+## Memory retrieval precision
+CHERRY AI's account memory retrieval requires real content-token overlap before category hints may affect ranking. Exact multiword matches receive a stronger relevance score, while stored confidence is a bounded tie-breaker rather than a substitute for relevance. Missing or malformed confidence metadata remains compatible with older memory rows. Regression tests cover category-only false positives, exact phrase ranking, confidence ordering, and legacy metadata.
