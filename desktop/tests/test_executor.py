@@ -158,6 +158,96 @@ def test_available_claim_and_result_use_actual_backend_routes(monkeypatch):
     assert result_payload["receipt"]["signature"]
 
 
+def test_long_running_desktop_action_renews_its_claim(monkeypatch):
+    executor, session, _ = make_executor([
+        FakeResponse(200, {"success": True, "lease": {
+            "task_id": "task-long", "step_id": "step-long", "claimed_by": "device-123",
+        }}),
+    ])
+    executor.lease_heartbeat_interval = 0.01
+    called = []
+
+    def execute(_step):
+        import time
+        time.sleep(0.04)
+        return {"success": True, "verified": True}
+
+    monkeypatch.setattr(executor, "execute_step", execute)
+    outcome, lease_lost = executor._execute_with_lease_heartbeat(
+        "task-long", {"step_id": "step-long", "capability": "device.app.launch"},
+    )
+    assert outcome["success"] is True
+    assert lease_lost is False
+    assert len(session.calls) >= 1
+    assert session.calls[0]["url"].endswith(
+        "/agent/tasks/task-long/steps/step-long/lease"
+    )
+
+
+def test_temporary_backend_failure_retries_desktop_lease_renewal(monkeypatch):
+    executor, session, _ = make_executor([
+        FakeResponse(503, {"detail": "temporarily unavailable"}),
+        FakeResponse(200, {"success": True, "lease": {
+            "task_id": "task-long", "step_id": "step-long", "claimed_by": "device-123",
+        }}),
+    ])
+    executor.lease_heartbeat_interval = 0.01
+
+    def execute(_step):
+        import time
+        time.sleep(0.05)
+        return {"success": True, "verified": True}
+
+    monkeypatch.setattr(executor, "execute_step", execute)
+    outcome, lease_lost = executor._execute_with_lease_heartbeat(
+        "task-long", {"step_id": "step-long", "capability": "device.app.launch"},
+    )
+    assert outcome["success"] is True
+    assert lease_lost is False
+    assert len(session.calls) >= 2
+
+
+def test_rejected_lease_prevents_desktop_success_receipt(monkeypatch):
+    from desktop.executor import ApiError
+    executor, session, _ = make_executor([
+        FakeResponse(409, {"detail": "claim expired"}),
+    ])
+    executor.lease_heartbeat_interval = 0.01
+    import time
+
+    def execute(_step):
+        time.sleep(0.04)
+        return {"success": True, "verified": True}
+
+    monkeypatch.setattr(executor, "execute_step", execute)
+    outcome, lease_lost = executor._execute_with_lease_heartbeat(
+        "task-long", {"step_id": "step-long", "capability": "device.app.launch"},
+    )
+    assert outcome["success"] is True
+    assert lease_lost is True
+    assert len(session.calls) == 1
+
+
+def test_poll_does_not_submit_success_after_worker_lease_is_lost(monkeypatch):
+    executor, session, _ = make_executor([
+        FakeResponse(200, {"success": True, "tasks": [{
+            "task_id": "task-long", "step_id": "step-long", "capability": "device.app.launch",
+        }]}),
+        FakeResponse(200, {"success": True, "step": {
+            "step_id": "step-long", "capability": "device.app.launch",
+            "arguments": {"app": "notepad"}, "target_platform": "desktop",
+        }}),
+    ])
+    monkeypatch.setattr(
+        executor, "_execute_with_lease_heartbeat",
+        lambda _task_id, _step: ({"success": True, "verified": True}, True),
+    )
+    assert executor.poll_once() == 1
+    paths = [call["url"].replace("http://127.0.0.1:8000", "") for call in session.calls]
+    assert paths == ["/agent/tasks/available", "/agent/tasks/task-long/claim"]
+    assert not any(path.endswith("/result") for path in paths)
+
+
 def test_claim_endpoint_does_not_include_step_id_in_path():
     executor, session, _ = make_executor([
         FakeResponse(200, {"success": True, "step": None}),
@@ -484,24 +574,29 @@ def test_keyboard_native_dispatch_rejects_non_windows_without_sending(monkeypatc
 
 
 
-def test_mouse_capabilities_are_bounded_and_require_explicit_targets():
+def test_mouse_capabilities_require_fresh_task_observation_binding(monkeypatch):
     executor, _, _ = make_executor()
+    executor._active_task_id = "task-1"
+    monkeypatch.setattr(executor, "_validate_mouse_observation", lambda *args: {"session_id": args[0]})
+    session_id = "a" * 32
+    window_identity = "b" * 24
     assert "device.mouse.click" in SUPPORTED_CAPABILITIES
     assert "device.mouse.scroll" in SUPPORTED_CAPABILITIES
     _, click = executor._build_command({
         "capability": "device.mouse.click",
-        "arguments": {"x": 640, "y": 480, "button": "left"},
+        "arguments": {"x": 640, "y": 480, "button": "left", "observation_session_id": session_id, "window_identity": window_identity, "coordinate_space": "absolute_screen_pixels"},
     })
-    assert click == {"kind": "mouse_click", "x": 640, "y": 480, "button": "left"}
+    assert click == {"kind": "mouse_click", "x": 640, "y": 480, "button": "left", "observation_session_id": session_id, "window_identity": window_identity, "coordinate_space": "absolute_screen_pixels"}
     _, scroll = executor._build_command({
         "capability": "device.mouse.scroll",
-        "arguments": {"x": 640, "y": 480, "delta": -240},
+        "arguments": {"x": 640, "y": 480, "delta": -240, "observation_session_id": session_id, "window_identity": window_identity, "coordinate_space": "absolute_screen_pixels"},
     })
-    assert scroll == {"kind": "mouse_scroll", "x": 640, "y": 480, "delta": -240}
+    assert scroll == {"kind": "mouse_scroll", "x": 640, "y": 480, "delta": -240, "observation_session_id": session_id, "window_identity": window_identity, "coordinate_space": "absolute_screen_pixels"}
     for arguments in (
-        {"x": -1, "y": 2, "button": "left"},
-        {"x": 2, "y": 2, "button": "middle"},
-        {"x": 2, "y": 2, "button": "left", "double": True},
+        {"x": 640, "y": 480, "button": "left"},
+        {"x": -1, "y": 2, "button": "left", "observation_session_id": session_id, "window_identity": window_identity, "coordinate_space": "absolute_screen_pixels"},
+        {"x": 2, "y": 2, "button": "middle", "observation_session_id": session_id, "window_identity": window_identity, "coordinate_space": "absolute_screen_pixels"},
+        {"x": 2, "y": 2, "button": "left", "double": True, "observation_session_id": session_id, "window_identity": window_identity, "coordinate_space": "absolute_screen_pixels"},
     ):
         with pytest.raises(UnsupportedCapability):
             executor._build_command({"capability": "device.mouse.click", "arguments": arguments})
@@ -509,12 +604,12 @@ def test_mouse_capabilities_are_bounded_and_require_explicit_targets():
         with pytest.raises(UnsupportedCapability):
             executor._build_command({
                 "capability": "device.mouse.scroll",
-                "arguments": {"x": 2, "y": 2, "delta": delta},
+                "arguments": {"x": 2, "y": 2, "delta": delta, "observation_session_id": session_id, "window_identity": window_identity, "coordinate_space": "absolute_screen_pixels"},
             })
     with pytest.raises(UnsupportedCapability):
         executor._build_command({
             "capability": "device.mouse.scroll",
-            "arguments": {"x": 2, "y": 2, "delta": 120, "repeat": 2},
+            "arguments": {"x": 2, "y": 2, "delta": 120, "repeat": 2, "observation_session_id": session_id, "window_identity": window_identity, "coordinate_space": "absolute_screen_pixels"},
         })
 
 
@@ -522,7 +617,7 @@ def test_mouse_dispatch_rejects_non_windows_without_sending(monkeypatch):
     executor, _, _ = make_executor()
     monkeypatch.setattr("desktop.executor._is_windows_platform", lambda: False)
     with pytest.raises(UnsupportedCapability, match="only on Windows"):
-        executor._dispatch_approved_mouse("click", 10, 10, "left")
+        executor._dispatch_approved_mouse("click", 10, 10, "left", "a" * 32, "b" * 24)
 
 
 def test_screen_observation_is_advertised_and_has_no_arguments():
@@ -832,3 +927,237 @@ def test_capability_sync_rejects_backend_mismatch():
     ])
     with pytest.raises(ApiError, match="did not confirm"):
         executor.sync_capabilities_once()
+
+def test_verified_desktop_step_submits_fresh_screen_evidence_after_execution(monkeypatch):
+    executor, session, _ = make_executor([
+        FakeResponse(200, {"success": True, "tasks": [{"task_id": "task-verify", "step_id": "step-verify"}]}),
+        FakeResponse(200, {"success": True, "step": {
+            "step_id": "step-verify",
+            "capability": "device.ui.click_named_element",
+            "arguments": {"name": "Open menu", "control_type": "Button"},
+            "target_platform": "desktop",
+            "verification_required": True,
+            "expected_outcome": "text:Settings",
+            "receipt_context": {"account_id": "account-1"},
+        }}),
+        FakeResponse(200, {"success": True, "task": {"state": "awaiting_verification"}}),
+        FakeResponse(200, {"success": True, "task": {"state": "completed"}}),
+    ])
+    monkeypatch.setattr(executor, "execute_step", lambda step: {
+        "success": True,
+        "verified": True,
+        "receipt": {"verification": {
+            "verified": True,
+            "method": "foreground_app_and_ocr_exact_token_phrase",
+            "detail": "The expected phrase was found in fresh foreground OCR.",
+            "observed_at": "2026-12-18T12:00:00+00:00",
+            "minimum_observed_confidence": 91,
+        }},
+    })
+
+    assert executor.poll_once() == 1
+    assert session.calls[2]["url"].endswith("/agent/tasks/task-verify/steps/step-verify/result")
+    assert session.calls[3]["url"].endswith("/agent/tasks/task-verify/steps/step-verify/verify")
+    assert session.calls[3]["json"]["method"] == "screen.verify_text"
+    assert session.calls[3]["json"]["observed_at"] == "2026-12-18T12:00:00+00:00"
+    assert "fresh foreground OCR" in session.calls[3]["json"]["evidence"]
+    assert "Settings" not in session.calls[3]["json"]["evidence"]
+
+
+def test_verification_required_step_stays_pending_verification_when_evidence_fails(monkeypatch):
+    executor, session, _ = make_executor([
+        FakeResponse(200, {"success": True, "tasks": [{"task_id": "task-verify", "step_id": "step-verify"}]}),
+        FakeResponse(200, {"success": True, "step": {
+            "step_id": "step-verify",
+            "capability": "device.ui.click_named_element",
+            "arguments": {"name": "Open menu", "control_type": "Button"},
+            "target_platform": "desktop",
+            "verification_required": True,
+            "expected_outcome": "text:Settings",
+            "receipt_context": {"account_id": "account-1"},
+        }}),
+        FakeResponse(200, {"success": True, "task": {"state": "awaiting_verification"}}),
+    ])
+    monkeypatch.setattr(executor, "execute_step", lambda step: {
+        "success": True,
+        "verified": False,
+        "receipt": {"verification": {
+            "verified": False,
+            "method": "foreground_app_and_ocr_exact_token_phrase",
+            "detail": "The expected phrase was not found.",
+        }},
+        "error": "Expected outcome was not independently verified.",
+    })
+
+    assert executor.poll_once() == 1
+    assert len(session.calls) == 3
+    assert session.calls[2]["url"].endswith("/result")
+
+def test_mouse_observation_validation_rejects_stale_wrong_task_and_out_of_bounds(monkeypatch):
+    executor, _, _ = make_executor()
+    executor._active_task_id = "task-1"
+    session_id = "a" * 32
+    window_identity = "b" * 24
+    observation = {"foreground_window": {
+        "window_identity": window_identity,
+        "coordinate_space": "absolute_screen_pixels",
+        "bounds": {"left": 100, "top": 100, "right": 900, "bottom": 700},
+    }}
+
+    class Store:
+        def get(self, requested_id, *, task_id=None):
+            if requested_id != session_id or task_id != "task-1":
+                return None
+            return {"observation": observation}
+
+    executor._screen_observation_sessions = Store()
+    monkeypatch.setattr(
+        "desktop.screen_context._read_foreground_window_metadata",
+        lambda: {"window_identity": window_identity, "bounds": {"left": 100, "top": 100, "right": 900, "bottom": 700}},
+    )
+    assert executor._validate_mouse_observation(session_id, window_identity, 200, 200)["observation"] == observation
+
+    with pytest.raises(UnsupportedCapability, match="missing, expired, or belongs to another task"):
+        executor._validate_mouse_observation("c" * 32, window_identity, 200, 200)
+    with pytest.raises(UnsupportedCapability, match="inside the observed foreground"):
+        executor._validate_mouse_observation(session_id, window_identity, 99, 200)
+
+    monkeypatch.setattr(
+        "desktop.screen_context._read_foreground_window_metadata",
+        lambda: {"window_identity": "d" * 24, "bounds": {"left": 100, "top": 100, "right": 900, "bottom": 700}},
+    )
+    with pytest.raises(UnsupportedCapability, match="Foreground application changed"):
+        executor._validate_mouse_observation(session_id, window_identity, 200, 200)
+
+def test_mouse_action_resolves_latest_observation_from_prior_task_step(monkeypatch):
+    executor, _, _ = make_executor()
+    executor._active_task_id = "task-1"
+    session_id = "a" * 32
+    window_identity = "b" * 24
+    observation = {"foreground_window": {
+        "window_identity": window_identity,
+        "coordinate_space": "absolute_screen_pixels",
+        "bounds": {"left": 0, "top": 0, "right": 1200, "bottom": 800},
+    }}
+
+    class Store:
+        def latest(self, task_id):
+            assert task_id == "task-1"
+            return {"session_id": session_id, "observation": observation}
+
+        def get(self, requested_id, *, task_id=None):
+            if requested_id == session_id and task_id == "task-1":
+                return {"session_id": session_id, "observation": observation}
+            return None
+
+    executor._screen_observation_sessions = Store()
+    monkeypatch.setattr(
+        "desktop.screen_context._read_foreground_window_metadata",
+        lambda: {"window_identity": window_identity, "bounds": {"left": 0, "top": 0, "right": 1200, "bottom": 800}},
+    )
+    _, spec = executor._build_command({
+        "capability": "device.mouse.click",
+        "arguments": {"x": 500, "y": 400, "button": "left", "observation_session_id": "latest", "window_identity": "latest", "coordinate_space": "absolute_screen_pixels"},
+    })
+    assert spec["observation_session_id"] == session_id
+    assert spec["window_identity"] == window_identity
+
+def test_declared_text_outcome_uses_fresh_ocr_after_action(monkeypatch):
+    executor, _, _ = make_executor()
+    executor._active_task_id = "task-text"
+    captured = "2026-12-18T12:00:00+00:00"
+    monkeypatch.setattr(
+        "desktop.screen_context.capture_screen_context",
+        lambda: {"observation": {
+            "application_name": "notepad.exe",
+            "text_regions": [{"text": "Untitled - Notepad", "confidence": 96}],
+            "source_captured_at": {"ocr": captured},
+        }},
+    )
+    result = executor._verify_declared_outcome({
+        "verification_required": True,
+        "expected_outcome": "text:Untitled Notepad",
+    })
+    assert result["verified"] is True
+    assert result["method"] == "foreground_app_and_ocr_exact_token_phrase"
+    assert result["observed_at"] == captured
+
+
+def test_declared_control_outcome_rechecks_foreground_identity(monkeypatch):
+    executor, _, _ = make_executor()
+    executor._active_task_id = "task-control"
+    foreground = {
+        "application_name": "notepad.exe",
+        "window_identity": "a" * 24,
+    }
+    monkeypatch.setattr("desktop.screen_context._read_foreground_window_metadata", lambda: dict(foreground))
+    monkeypatch.setattr(
+        "desktop.ui_automation.inspect_foreground_elements",
+        lambda before: {"observation": {"elements": [
+            {"name": "Save", "control_type": "Button", "visible": True, "enabled": True},
+        ], "truncated": False}},
+    )
+    result = executor._verify_declared_outcome({
+        "verification_required": True,
+        "expected_outcome": "control:Save",
+    })
+    assert result["verified"] is True
+    assert result["method"] == "windows_uia_exact_unique_visible_enabled_control"
+
+    identities = iter([
+        {"application_name": "notepad.exe", "window_identity": "a" * 24},
+        {"application_name": "notepad.exe", "window_identity": "c" * 24},
+    ])
+    monkeypatch.setattr(
+        "desktop.screen_context._read_foreground_window_metadata",
+        lambda: next(identities),
+    )
+    changed = executor._verify_declared_outcome({
+        "verification_required": True,
+        "expected_outcome": "control:Save",
+    })
+    assert changed["verified"] is False
+    assert "changed during post-action verification" in changed["detail"]
+
+
+def test_change_outcome_requires_a_fresh_pre_action_baseline(monkeypatch):
+    executor, _, _ = make_executor()
+    executor._active_task_id = "task-change"
+    monkeypatch.setattr(
+        "desktop.screen_context.capture_screen_context",
+        lambda: {"observation": {"foreground_window": {"window_identity": "a" * 24}}},
+    )
+    monkeypatch.setattr("desktop.screen_verification.build_screen_change_baseline", lambda observation: None)
+    with pytest.raises(UnsupportedCapability, match="stable foreground"):
+        executor._capture_declared_outcome_baseline({
+            "verification_required": True,
+            "expected_outcome": "change",
+        })
+
+def test_outcome_recovery_reobserves_once_without_repeating_native_action(monkeypatch):
+    executor, _, _ = make_executor()
+    attempts = iter([
+        {"verified": False, "method": "fresh_screen", "detail": "First observation was inconclusive."},
+        {"verified": True, "method": "fresh_screen", "detail": "Second fresh observation confirmed the result."},
+    ])
+    calls = []
+    monkeypatch.setattr(executor, "_verify_declared_outcome", lambda step: (calls.append(step) or next(attempts)))
+    result = executor._verify_declared_outcome_with_retry({"expected_outcome": "text:Ready"})
+    assert result["verified"] is True
+    assert result["verification_attempts"] == 2
+    assert len(calls) == 2
+
+
+def test_outcome_recovery_stops_before_retry_when_cancelled(monkeypatch):
+    executor, _, _ = make_executor()
+    calls = []
+    monkeypatch.setattr(
+        executor, "_verify_declared_outcome",
+        lambda step: (calls.append(step) or {"verified": False, "detail": "No matching evidence yet."}),
+    )
+    monkeypatch.setattr(executor.stop_event, "wait", lambda seconds: True)
+    result = executor._verify_declared_outcome_with_retry({"expected_outcome": "text:Ready"})
+    assert result["verified"] is False
+    assert result["verification_attempts"] == 1
+    assert len(calls) == 1
+    assert "interrupted" in result["detail"]

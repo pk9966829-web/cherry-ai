@@ -1,4 +1,5 @@
 import sqlite3
+from datetime import datetime, timezone
 import sys
 import time
 import uuid
@@ -107,6 +108,154 @@ def test_device_task_queue_is_scoped_to_paired_platform_and_capabilities(monkeyp
     assert claim.status_code == 200
     assert claim.json()["step"]["step_id"] == "search"
     assert client.get("/agent/tasks/available", headers=browser_headers).json()["tasks"] == []
+
+
+def test_paired_worker_claim_renew_and_result_lifecycle(monkeypatch, tmp_path):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "admin-secret")
+    db_path = tmp_path / "worker-lease-lifecycle.sqlite3"
+    agent_api.devices = DeviceRegistry(db_path)
+    agent_api.runtime = AgentRuntime(db_path)
+    client = make_client()
+    admin = {"Authorization": "Bearer admin-secret"}
+    pairing = client.post(
+        "/agent/devices/pairing",
+        headers=admin,
+        json={"platform": "browser", "label": "Lifecycle browser"},
+    ).json()["pairing"]
+    device = client.post(
+        "/agent/devices/pair",
+        json={
+            "pairing_code": pairing["pairing_code"],
+            "capabilities": ["browser.search_products"],
+        },
+    ).json()["device"]
+    worker_headers = {"Authorization": f"Bearer {device['device_token']}"}
+    task = agent_api.runtime.create_task(
+        "Search for a desk lamp",
+        origin_device_id=device["device_id"],
+        steps=[{
+            "step_id": "lookup",
+            "capability": "browser.search_products",
+            "target_platform": "browser",
+            "title": "Search for a desk lamp",
+            "arguments": {"query": "desk lamp"},
+        }],
+    )
+    task_id = task["task_id"]
+
+    claim = client.post(f"/agent/tasks/{task_id}/claim", headers=worker_headers)
+    assert claim.status_code == 200, claim.text
+    assert claim.json()["step"]["step_id"] == "lookup"
+
+    renewed = client.post(
+        f"/agent/tasks/{task_id}/steps/lookup/lease",
+        headers=worker_headers,
+    )
+    assert renewed.status_code == 200, renewed.text
+    assert renewed.json()["lease"]["claimed_by"] == device["device_id"]
+
+    result = client.post(
+        f"/agent/tasks/{task_id}/steps/lookup/result",
+        headers=worker_headers,
+        json={"success": True, "verified": False, "receipt": {}},
+    )
+    assert result.status_code == 200, result.text
+    assert result.json()["task"]["state"] == "completed"
+    assert result.json()["task"]["steps"][0]["state"] == "completed"
+
+    terminal_renewal = client.post(
+        f"/agent/tasks/{task_id}/steps/lookup/lease",
+        headers=worker_headers,
+    )
+    assert terminal_renewal.status_code == 422, terminal_renewal.text
+
+
+def test_worker_lease_renewal_is_account_device_and_capability_scoped(monkeypatch, tmp_path):
+    runtime = AgentRuntime(tmp_path / "lease-renewal-api.sqlite3")
+    agent_api.runtime = runtime
+    task = runtime.create_task(
+        "Run a browser lookup",
+        origin_device_id="origin-phone",
+        owner_user_id="owner-account",
+        steps=[{
+            "step_id": "lookup",
+            "capability": "browser.search_products",
+            "target_platform": "browser",
+            "title": "Search products",
+            "arguments": {"query": "desk lamp"},
+        }],
+    )
+    runtime.claim_next_step(
+        task["task_id"], "browser-worker", "browser", {"browser.search_products"},
+    )
+    authenticated = {
+        "device_id": "browser-worker",
+        "user_id": "owner-account",
+        "platform": "browser",
+        "capabilities": ["browser.search_products"],
+    }
+    monkeypatch.setattr(agent_api, "_authorize_device", lambda _authorization: authenticated)
+    client = make_client()
+    path = f"/agent/tasks/{task['task_id']}/steps/lookup/lease"
+    headers = {"Authorization": "Bearer worker-token"}
+
+    renewed = client.post(path, headers=headers)
+    assert renewed.status_code == 200, renewed.text
+    assert renewed.json()["lease"]["claimed_by"] == "browser-worker"
+
+    authenticated["device_id"] = "different-worker"
+    denied = client.post(path, headers=headers)
+    assert denied.status_code == 422, denied.text
+
+    authenticated.update({
+        "device_id": "browser-worker",
+        "user_id": "different-account",
+    })
+    denied_account = client.post(path, headers=headers)
+    assert denied_account.status_code == 403, denied_account.text
+
+
+def test_available_queue_hides_stale_non_idempotent_actions(monkeypatch, tmp_path):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "admin-secret")
+    db_path = tmp_path / "stale-action-queue.sqlite3"
+    agent_api.devices = DeviceRegistry(db_path)
+    agent_api.runtime = AgentRuntime(db_path)
+    client = make_client()
+    admin = {"Authorization": "Bearer admin-secret"}
+    pairing = client.post(
+        "/agent/devices/pairing",
+        headers=admin,
+        json={"platform": "desktop", "label": "Windows PC"},
+    ).json()["pairing"]
+    desktop = client.post(
+        "/agent/devices/pair",
+        json={
+            "pairing_code": pairing["pairing_code"],
+            "capabilities": ["device.ui.click_named_element"],
+        },
+    ).json()["device"]
+    task = agent_api.runtime.create_task(
+        "Click the purchase button",
+        [{
+            "step_id": "purchase-click",
+            "capability": "device.ui.click_named_element",
+            "target_platform": "desktop",
+            "title": "Click purchase",
+            "arguments": {"label": "Purchase"},
+        }],
+    )
+    headers = {"Authorization": f"Bearer {desktop['device_token']}"}
+    claimed = client.post(f"/agent/tasks/{task['task_id']}/claim", headers=headers)
+    assert claimed.status_code == 200
+    with sqlite3.connect(db_path) as db:
+        db.execute(
+            "UPDATE agent_steps SET claimed_at = ? WHERE task_id = ? AND step_id = ?",
+            ("2000-01-01T00:00:00+00:00", task["task_id"], "purchase-click"),
+        )
+
+    available = client.get("/agent/tasks/available", headers=headers)
+    assert available.status_code == 200
+    assert available.json()["tasks"] == []
 
 
 def test_device_queue_does_not_skip_an_earlier_step_for_another_platform(monkeypatch, tmp_path):
@@ -852,24 +1001,50 @@ def test_desktop_mouse_tasks_are_bounded_and_approval_gated(monkeypatch, tmp_pat
     click = client.post("/agent/tasks/request", headers=phone_headers, json={
         "goal": "Click a UI control",
         "steps": [{
+            "step_id": "inspect-click-target",
+            "capability": "screen.inspect_context",
+            "target_platform": "desktop",
+            "title": "Inspect the current foreground window",
+            "arguments": {},
+        }, {
             "step_id": "click-one",
+            "depends_on": ["inspect-click-target"],
             "capability": "device.mouse.click",
             "target_platform": "desktop",
             "title": "Click the requested screen point",
-            "arguments": {"x": 640, "y": 360},
+            "arguments": {"x": 640, "y": 360, "observation_session_id": "latest", "window_identity": "latest", "coordinate_space": "absolute_screen_pixels"},
         }],
     })
     assert click.status_code == 200
     assert click.json()["task"]["state"] == "awaiting_approval"
 
+    ungrounded_click = client.post("/agent/tasks/request", headers=phone_headers, json={
+        "goal": "Reject ungrounded click",
+        "steps": [{
+            "step_id": "click-ungrounded",
+            "capability": "device.mouse.click",
+            "target_platform": "desktop",
+            "title": "Click without observation binding",
+            "arguments": {"x": 640, "y": 360, "button": "left"},
+        }],
+    })
+    assert ungrounded_click.status_code == 422
+
     scroll = client.post("/agent/tasks/request", headers=phone_headers, json={
         "goal": "Scroll the current app",
         "steps": [{
+            "step_id": "inspect-scroll-target",
+            "capability": "screen.inspect_context",
+            "target_platform": "desktop",
+            "title": "Inspect the current foreground window",
+            "arguments": {},
+        }, {
             "step_id": "scroll-down",
+            "depends_on": ["inspect-scroll-target"],
             "capability": "device.mouse.scroll",
             "target_platform": "desktop",
             "title": "Scroll down",
-            "arguments": {"x": 640, "y": 360, "delta": -240},
+            "arguments": {"x": 640, "y": 360, "delta": -240, "observation_session_id": "a" * 32, "window_identity": "b" * 24, "coordinate_space": "absolute_screen_pixels"},
         }],
     })
     assert scroll.status_code == 200
@@ -882,7 +1057,7 @@ def test_desktop_mouse_tasks_are_bounded_and_approval_gated(monkeypatch, tmp_pat
             "capability": "device.mouse.click",
             "target_platform": "desktop",
             "title": "Invalid click",
-            "arguments": {"x": -1, "y": 999999},
+            "arguments": {"x": -1, "y": 999999, "observation_session_id": "a" * 32, "window_identity": "b" * 24, "coordinate_space": "absolute_screen_pixels"},
         }],
     })
     assert invalid_click.status_code == 422
@@ -894,8 +1069,511 @@ def test_desktop_mouse_tasks_are_bounded_and_approval_gated(monkeypatch, tmp_pat
             "capability": "device.mouse.scroll",
             "target_platform": "desktop",
             "title": "Invalid scroll",
-            "arguments": {"x": 640, "y": 360, "delta": -1320},
+            "arguments": {"x": 640, "y": 360, "delta": -1320, "observation_session_id": "a" * 32, "window_identity": "b" * 24, "coordinate_space": "absolute_screen_pixels"},
         }],
     })
     assert invalid_scroll.status_code == 422
+
+def test_phone_can_request_full_grounded_desktop_screen_workflow(monkeypatch, tmp_path):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "admin-secret")
+    db_path = tmp_path / "grounded-screen-workflow.sqlite3"
+    agent_api.devices = DeviceRegistry(db_path)
+    agent_api.runtime = AgentRuntime(db_path)
+    client = make_client()
+    pairing = client.post(
+        "/agent/devices/pairing",
+        headers={"Authorization": "Bearer admin-secret"},
+        json={"platform": "android", "label": "CHERRY AI origin phone"},
+    ).json()["pairing"]
+    phone = client.post(
+        "/agent/devices/pair",
+        json={"pairing_code": pairing["pairing_code"], "capabilities": ["agent.task.request"]},
+    ).json()["device"]
+    headers = {"Authorization": f"Bearer {phone['device_token']}"}
+
+    supported = [
+        ("screen.inspect_context", {}),
+        ("screen.verify_text", {"expected_text": "Settings", "minimum_confidence": 70}),
+        ("screen.verify_control", {"expected_name": "Save", "control_type": "Button"}),
+        ("screen.verify_change", {"minimum_change_score": 10}),
+        ("device.ui.click_named_element", {"name": "Open menu", "control_type": "Button"}),
+    ]
+    for index, (capability, arguments) in enumerate(supported):
+        response = client.post(
+            "/agent/tasks/request",
+            headers=headers,
+            json={
+                "goal": f"Grounded screen workflow capability {index}",
+                "idempotency_key": f"grounded-screen-{index}",
+                "steps": [{
+                    "step_id": f"screen-step-{index}",
+                    "capability": capability,
+                    "target_platform": "desktop",
+                    "title": f"Run {capability}",
+                    "arguments": arguments,
+                }],
+            },
+        )
+        assert response.status_code == 200, (capability, response.text)
+        assert response.json()["task"]["steps"][0]["capability"] == capability
+
+    invalid_cases = [
+        ("screen.verify_text", {"expected_text": "Settings", "minimum_confidence": 101}, 422),
+        ("screen.verify_control", {"expected_name": "Save", "control_type": "Text"}, 422),
+        ("screen.verify_control", {"expected_name": "Save", "control_type": ["Button"]}, 422),
+        ("screen.verify_change", {"minimum_change_score": 101}, 422),
+        ("device.ui.click_named_element", {"name": "Open menu", "control_type": ["Button"]}, 422),
+        ("device.ui.click_named_element", {"name": "Delete account", "control_type": "Button"}, 403),
+    ]
+    for index, (capability, arguments, expected_status) in enumerate(invalid_cases):
+        response = client.post(
+            "/agent/tasks/request",
+            headers=headers,
+            json={
+                "goal": f"Reject unsafe screen capability {index}",
+                "idempotency_key": f"reject-screen-{index}",
+                "steps": [{
+                    "step_id": f"unsafe-screen-step-{index}",
+                    "capability": capability,
+                    "target_platform": "desktop",
+                    "title": f"Reject {capability}",
+                    "arguments": arguments,
+                }],
+            },
+        )
+        assert response.status_code == expected_status, (capability, response.text)
+
+def test_unowned_phone_origin_task_can_be_verified_by_desktop_holding_claim(monkeypatch, tmp_path):
+    runtime = AgentRuntime(tmp_path / "cross-device-verification.sqlite3")
+    agent_api.runtime = runtime
+    task = runtime.create_task(
+        "Open a menu and verify the resulting screen",
+        origin_device_id="phone-origin",
+        steps=[{
+            "step_id": "click-menu",
+            "capability": "device.ui.click_named_element",
+            "target_platform": "desktop",
+            "title": "Open menu",
+            "arguments": {"name": "Open menu", "control_type": "Button"},
+            "verification_required": True,
+            "expected_outcome": "text:Settings",
+        }],
+    )
+    runtime.approve_step(task["task_id"], "click-menu")
+    runtime.claim_next_step(
+        task["task_id"], "desktop-worker", "desktop",
+        {"device.ui.click_named_element", "screen.verify_text"},
+    )
+    runtime.record_step_result(
+        task["task_id"], "click-menu", "desktop-worker",
+        True, True, {"execution": "Native click was delivered."},
+    )
+    monkeypatch.setattr(
+        agent_api, "_authorize_device",
+        lambda authorization: {
+            "device_id": "desktop-worker", "user_id": None,
+            "capabilities": ["screen.verify_text"],
+        },
+    )
+
+    response = client.post(
+        f"/agent/tasks/{task['task_id']}/steps/click-menu/verify",
+        headers={"Authorization": "Bearer paired-desktop-token"},
+        json={
+            "method": "screen.verify_text",
+            "evidence": "Fresh OCR confirmed the expected phrase.",
+            "observed_at": datetime.now(timezone.utc).isoformat(),
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["task"]["state"] == "completed"
+
+def test_origin_device_manual_confirmation_route_unblocks_verified_step(monkeypatch, tmp_path):
+    runtime = AgentRuntime(tmp_path / "manual-owner-confirmation.sqlite3")
+    agent_api.runtime = runtime
+    task = runtime.create_task(
+        "Open menu and confirm visible result",
+        origin_device_id="phone-origin",
+        steps=[{
+            "step_id": "click-menu",
+            "capability": "device.ui.click_named_element",
+            "target_platform": "desktop",
+            "title": "Open menu",
+            "arguments": {"name": "Open menu", "control_type": "Button"},
+            "verification_required": True,
+            "expected_outcome": "text:Settings",
+        }],
+    )
+    runtime.approve_step(task["task_id"], "click-menu")
+    runtime.claim_next_step(task["task_id"], "desktop-worker", "desktop", {"device.ui.click_named_element"})
+    runtime.record_step_result(task["task_id"], "click-menu", "desktop-worker", True, True, {"execution": "Delivered"})
+
+    monkeypatch.setattr(
+        agent_api, "_authorize_device",
+        lambda authorization: {"device_id": "phone-origin", "user_id": None, "capabilities": []},
+    )
+    client = make_client()
+    updates = client.get(
+        "/agent/tasks/updates",
+        headers={"Authorization": "Bearer phone-origin-token"},
+    )
+    visible_task = next(item for item in updates.json()["updates"] if item["task_id"] == task["task_id"])
+    assert visible_task["waiting_for_verification"] is True
+    assert visible_task["can_owner_confirm"] is True
+    assert visible_task["current_step"]["step_id"] == "click-menu"
+    assert visible_task["steps"][0]["expected_outcome"] == "text:Settings"
+
+    response = client.post(
+        f"/agent/tasks/{task['task_id']}/steps/click-menu/verify",
+        headers={"Authorization": "Bearer phone-origin-token"},
+        json={
+            "method": "owner.manual_confirmation",
+            "evidence": "I visually confirmed the expected outcome.",
+            "observed_at": datetime.now(timezone.utc).isoformat(),
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["task"]["state"] == "completed"
+
+
+def test_account_owner_manual_confirmation_is_scoped_to_same_account(monkeypatch, tmp_path):
+    runtime = AgentRuntime(tmp_path / "account-owner-confirmation.sqlite3")
+    agent_api.runtime = runtime
+    task = runtime.create_task(
+        "Open settings and confirm the visible result",
+        origin_device_id="desktop-origin",
+        owner_user_id="account-owner-1",
+        steps=[{
+            "step_id": "open-settings",
+            "capability": "device.ui.click_named_element",
+            "target_platform": "desktop",
+            "title": "Open settings",
+            "arguments": {"name": "Settings", "control_type": "Button"},
+            "verification_required": True,
+            "expected_outcome": "text:Settings",
+        }],
+    )
+    runtime.approve_step(task["task_id"], "open-settings")
+    runtime.claim_next_step(task["task_id"], "desktop-worker", "desktop", {"device.ui.click_named_element"})
+    runtime.record_step_result(task["task_id"], "open-settings", "desktop-worker", True, True, {"execution": "Delivered"})
+
+    authenticated = {"device_id": "phone-owner", "user_id": "account-owner-1", "capabilities": []}
+    monkeypatch.setattr(agent_api, "_authorize_device", lambda _authorization: authenticated)
+    client = make_client()
+    payload = {
+        "method": "owner.manual_confirmation",
+        "evidence": "I visually confirmed the expected outcome.",
+        "observed_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+    authenticated.update({"device_id": "other-account-phone", "user_id": "account-owner-2"})
+    denied = client.post(
+        f"/agent/tasks/{task['task_id']}/steps/open-settings/verify",
+        headers={"Authorization": "Bearer other-account-token"},
+        json=payload,
+    )
+    assert denied.status_code == 403
+
+    authenticated.update({"device_id": "phone-owner", "user_id": "account-owner-1"})
+    accepted = client.post(
+        f"/agent/tasks/{task['task_id']}/steps/open-settings/verify",
+        headers={"Authorization": "Bearer owner-phone-token"},
+        json=payload,
+    )
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["task"]["state"] == "completed"
+
+def test_manual_confirmation_requires_exact_owner_statement_and_pending_result(monkeypatch, tmp_path):
+    runtime = AgentRuntime(tmp_path / "manual-confirmation-contract.sqlite3")
+    agent_api.runtime = runtime
+    task = runtime.create_task(
+        "Open settings and verify the result",
+        origin_device_id="phone-origin",
+        steps=[{
+            "step_id": "open-settings",
+            "capability": "device.ui.click_named_element",
+            "target_platform": "desktop",
+            "title": "Open settings",
+            "arguments": {"name": "Settings", "control_type": "Button"},
+            "verification_required": True,
+            "expected_outcome": "text:Settings",
+        }],
+    )
+    runtime.approve_step(task["task_id"], "open-settings")
+    runtime.claim_next_step(
+        task["task_id"], "desktop-worker", "desktop", {"device.ui.click_named_element"}
+    )
+    runtime.record_step_result(
+        task["task_id"], "open-settings", "desktop-worker", True, True,
+        {"execution": "Delivered"},
+    )
+    monkeypatch.setattr(
+        agent_api, "_authorize_device",
+        lambda _authorization: {
+            "device_id": "phone-origin", "user_id": None, "capabilities": []
+        },
+    )
+    client = make_client()
+    response = client.post(
+        f"/agent/tasks/{task['task_id']}/steps/open-settings/verify",
+        headers={"Authorization": "Bearer phone-origin-token"},
+        json={
+            "method": "owner.manual_confirmation",
+            "evidence": "The task probably worked.",
+            "observed_at": datetime.now(timezone.utc).isoformat(),
+        },
+    )
+    assert response.status_code == 422
+    assert runtime.get_task(task["task_id"])["state"] == "awaiting_verification"
+
+def test_unowned_task_manual_confirmation_is_limited_to_origin_device(monkeypatch, tmp_path):
+    runtime = AgentRuntime(tmp_path / "unowned-manual-confirmation-scope.sqlite3")
+    agent_api.runtime = runtime
+    task = runtime.create_task(
+        "Verify the desktop result",
+        origin_device_id="phone-origin",
+        steps=[{
+            "step_id": "open-settings",
+            "capability": "device.ui.click_named_element",
+            "target_platform": "desktop",
+            "title": "Open settings",
+            "arguments": {"name": "Settings", "control_type": "Button"},
+            "verification_required": True,
+            "expected_outcome": "text:Settings",
+        }],
+    )
+    runtime.approve_step(task["task_id"], "open-settings")
+    runtime.claim_next_step(
+        task["task_id"], "desktop-worker", "desktop", {"device.ui.click_named_element"}
+    )
+    runtime.record_step_result(
+        task["task_id"], "open-settings", "desktop-worker", True, True,
+        {"execution": "Delivered"},
+    )
+    authenticated = {"device_id": "unrelated-phone", "user_id": None, "capabilities": []}
+    monkeypatch.setattr(agent_api, "_authorize_device", lambda _authorization: authenticated)
+    client = make_client()
+    payload = {
+        "method": "owner.manual_confirmation",
+        "evidence": "I visually confirmed the expected outcome.",
+        "observed_at": datetime.now(timezone.utc).isoformat(),
+    }
+    denied = client.post(
+        f"/agent/tasks/{task['task_id']}/steps/open-settings/verify",
+        headers={"Authorization": "Bearer unrelated-phone-token"},
+        json=payload,
+    )
+    assert denied.status_code == 403
+    assert runtime.get_task(task["task_id"])["state"] == "awaiting_verification"
+
+    authenticated["device_id"] = "phone-origin"
+    accepted = client.post(
+        f"/agent/tasks/{task['task_id']}/steps/open-settings/verify",
+        headers={"Authorization": "Bearer origin-phone-token"},
+        json=payload,
+    )
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["task"]["state"] == "completed"
+
+def test_task_event_api_paginates_and_trust_summary_verifies_ledger(monkeypatch, tmp_path):
+    runtime = AgentRuntime(tmp_path / "task-event-pagination.sqlite3")
+    agent_api.runtime = runtime
+    task = runtime.create_task(
+        "Inspect and verify desktop state",
+        origin_device_id="owner-phone",
+        owner_user_id="owner-account",
+        steps=[{
+            "step_id": "inspect",
+            "capability": "screen.inspect_context",
+            "target_platform": "desktop",
+            "title": "Inspect screen",
+            "arguments": {},
+        }],
+    )
+    runtime.cancel_task(task["task_id"])
+    authenticated = {"device_id": "owner-phone", "user_id": "owner-account", "capabilities": []}
+    monkeypatch.setattr(agent_api, "_authorize_device", lambda _authorization: authenticated)
+    client = make_client()
+    headers = {"Authorization": "Bearer owner-token"}
+
+    first = client.get(f"/agent/tasks/{task['task_id']}/events?limit=1", headers=headers)
+    assert first.status_code == 200, first.text
+    first_page = first.json()
+    assert len(first_page["events"]) == 1
+    assert first_page["has_more"] is True
+    for invalid_query in ("limit=0", "limit=101", "before_event_id=0"):
+        rejected = client.get(
+            f"/agent/tasks/{task['task_id']}/events?{invalid_query}", headers=headers,
+        )
+        assert rejected.status_code == 422, (invalid_query, rejected.text)
+    before_id = first_page["next_before_event_id"]
+    second = client.get(
+        f"/agent/tasks/{task['task_id']}/events?limit=1&before_event_id={before_id}",
+        headers=headers,
+    )
+    assert second.status_code == 200, second.text
+    second_page = second.json()
+    assert len(second_page["events"]) == 1
+    assert second_page["events"][0]["event_id"] < first_page["events"][0]["event_id"]
+    assert second_page["events"][0]["event_id"] != first_page["events"][0]["event_id"]
+
+    trust = client.get(f"/agent/tasks/{task['task_id']}/trust-summary", headers=headers)
+    assert trust.status_code == 200, trust.text
+    assert trust.json()["ledger_integrity"]["valid"] is True
+    assert trust.json()["ledger_integrity"]["event_count"] >= 2
+    assert trust.json()["events_page"]["total"] >= 2
+
+    authenticated.update({"device_id": "foreign-phone", "user_id": "different-account"})
+    for path in (
+        f"/agent/tasks/{task['task_id']}/events",
+        f"/agent/tasks/{task['task_id']}/events/verify",
+        f"/agent/tasks/{task['task_id']}/trust-summary",
+    ):
+        denied = client.get(path, headers={"Authorization": "Bearer foreign-token"})
+        assert denied.status_code == 403, (path, denied.text)
+
+
+def test_unowned_task_audit_access_is_origin_device_only(monkeypatch, tmp_path):
+    runtime = AgentRuntime(tmp_path / "unowned-task-audit-scope.sqlite3")
+    agent_api.runtime = runtime
+    task = runtime.create_task(
+        "Inspect desktop",
+        origin_device_id="origin-phone",
+        steps=[{
+            "step_id": "inspect",
+            "capability": "screen.inspect_context",
+            "target_platform": "desktop",
+            "title": "Inspect screen",
+            "arguments": {},
+        }],
+    )
+    authenticated = {"device_id": "unrelated-phone", "user_id": None, "capabilities": []}
+    monkeypatch.setattr(agent_api, "_authorize_device", lambda _authorization: authenticated)
+    client = make_client()
+    for suffix in ("events", "events/verify", "trust-summary"):
+        denied = client.get(
+            f"/agent/tasks/{task['task_id']}/{suffix}",
+            headers={"Authorization": "Bearer unrelated-token"},
+        )
+        assert denied.status_code == 403, (suffix, denied.text)
+
+    authenticated["device_id"] = "origin-phone"
+    allowed = client.get(
+        f"/agent/tasks/{task['task_id']}/trust-summary",
+        headers={"Authorization": "Bearer origin-token"},
+    )
+    assert allowed.status_code == 200, allowed.text
+    assert allowed.json()["ledger_integrity"]["valid"] is True
+
+
+def test_origin_cancel_route_is_scoped_to_account_and_origin_device(monkeypatch, tmp_path):
+    runtime = AgentRuntime(tmp_path / "origin-cancel-scope.sqlite3")
+    agent_api.runtime = runtime
+    task = runtime.create_task(
+        "Run a multi-step desktop workflow",
+        origin_device_id="owner-phone",
+        owner_user_id="owner-account",
+        steps=[{
+            "step_id": "open-settings",
+            "capability": "device.ui.click_named_element",
+            "target_platform": "desktop",
+            "title": "Open settings",
+            "arguments": {"name": "Settings", "control_type": "Button"},
+        }],
+    )
+    authenticated = {
+        "device_id": "other-account-phone",
+        "user_id": "other-account",
+        "capabilities": [],
+    }
+    monkeypatch.setattr(agent_api, "_authorize_device", lambda _authorization: authenticated)
+    client = make_client()
+
+    denied_account = client.post(
+        f"/agent/tasks/{task['task_id']}/cancel/origin",
+        headers={"Authorization": "Bearer other-account-token"},
+    )
+    assert denied_account.status_code == 403
+
+    authenticated.update({"device_id": "same-account-secondary", "user_id": "owner-account"})
+    denied_device = client.post(
+        f"/agent/tasks/{task['task_id']}/cancel/origin",
+        headers={"Authorization": "Bearer secondary-device-token"},
+    )
+    assert denied_device.status_code == 403
+    assert runtime.get_task(task["task_id"])["state"] != "cancelled"
+
+    authenticated.update({"device_id": "owner-phone", "user_id": "owner-account"})
+    accepted = client.post(
+        f"/agent/tasks/{task['task_id']}/cancel/origin",
+        headers={"Authorization": "Bearer owner-phone-token"},
+    )
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["task"]["state"] == "cancelled"
+
+
+def test_origin_cancel_updates_only_expose_eligible_nonterminal_task(monkeypatch, tmp_path):
+    runtime = AgentRuntime(tmp_path / "origin-cancel-updates.sqlite3")
+    agent_api.runtime = runtime
+    task = runtime.create_task(
+        "Check desktop status",
+        origin_device_id="owner-phone",
+        owner_user_id="owner-account",
+        steps=[{
+            "step_id": "check-status",
+            "capability": "screen.inspect_context",
+            "target_platform": "desktop",
+            "title": "Inspect status",
+            "arguments": {},
+        }],
+    )
+    authenticated = {"device_id": "owner-phone", "user_id": "owner-account", "capabilities": []}
+    monkeypatch.setattr(agent_api, "_authorize_device", lambda _authorization: authenticated)
+    client = make_client()
+    response = client.get(
+        "/agent/tasks/updates",
+        headers={"Authorization": "Bearer owner-phone-token"},
+    )
+    visible = next(item for item in response.json()["updates"] if item["task_id"] == task["task_id"])
+    assert visible["can_cancel_origin"] is True
+
+    runtime.cancel_task(task["task_id"])
+    refreshed = client.get(
+        "/agent/tasks/updates",
+        headers={"Authorization": "Bearer owner-phone-token"},
+    )
+    cancelled = next(item for item in refreshed.json()["updates"] if item["task_id"] == task["task_id"])
+    assert cancelled["can_cancel_origin"] is False
+
+def test_unowned_task_can_only_be_cancelled_by_its_origin_device(monkeypatch, tmp_path):
+    runtime = AgentRuntime(tmp_path / "unowned-origin-cancel.sqlite3")
+    agent_api.runtime = runtime
+    task = runtime.create_task(
+        "Inspect the desktop",
+        origin_device_id="origin-phone",
+        steps=[{
+            "step_id": "inspect",
+            "capability": "screen.inspect_context",
+            "target_platform": "desktop",
+            "title": "Inspect screen",
+            "arguments": {},
+        }],
+    )
+    authenticated = {"device_id": "other-phone", "user_id": None, "capabilities": []}
+    monkeypatch.setattr(agent_api, "_authorize_device", lambda _authorization: authenticated)
+    client = make_client()
+    denied = client.post(
+        f"/agent/tasks/{task['task_id']}/cancel/origin",
+        headers={"Authorization": "Bearer other-phone-token"},
+    )
+    assert denied.status_code == 403
+    assert runtime.get_task(task["task_id"])["state"] != "cancelled"
+
+    authenticated["device_id"] = "origin-phone"
+    accepted = client.post(
+        f"/agent/tasks/{task['task_id']}/cancel/origin",
+        headers={"Authorization": "Bearer origin-phone-token"},
+    )
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["task"]["state"] == "cancelled"
 

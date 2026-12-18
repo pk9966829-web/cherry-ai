@@ -247,3 +247,98 @@ def test_screen_change_fails_closed_for_stale_identity_or_truncated_evidence():
     truncated = _change_observation()
     truncated["source_observations"]["ui_automation"]["truncated"] = True
     assert build_screen_change_baseline(truncated) is None
+
+def test_failed_verification_includes_safe_diagnostic_and_recommended_action():
+    from desktop.screen_verification import add_verification_guidance
+
+    result = add_verification_guidance({
+        "verified": False,
+        "method": "foreground_app_and_ocr_exact_token_phrase",
+        "detail": "The expected text phrase was not found as a contiguous OCR token sequence.",
+    })
+    assert result["diagnostic_code"] == "expected_result_not_visible"
+    assert "Re-inspect" in result["recommended_action"]
+    assert result["retry_safety"] == "observation_only_native_action_not_replayed"
+
+
+def test_focus_change_diagnostic_never_recommends_repeating_the_action():
+    from desktop.screen_verification import add_verification_guidance
+
+    result = add_verification_guidance({
+        "verified": False,
+        "detail": "Foreground application changed during post-action verification; result discarded.",
+    })
+    assert result["diagnostic_code"] == "foreground_changed"
+    assert "Do not repeat" in result["recommended_action"]
+
+
+def test_successful_verification_does_not_receive_failure_guidance():
+    from desktop.screen_verification import add_verification_guidance
+
+    result = add_verification_guidance({"verified": True, "detail": "Exact result observed."})
+    assert result["diagnostic_code"] is None
+    assert result["recommended_action"] is None
+
+
+def test_verification_rejects_sensitive_expected_text_and_control_labels():
+    from desktop.screen_verification import verify_expected_control
+
+    with pytest.raises(ValueError, match="non-sensitive"):
+        verify_expected_screen_text(
+            _observation([("ordinary", 99.0)]), "cherry.user@example.com"
+        )
+    with pytest.raises(ValueError, match="non-sensitive"):
+        verify_expected_control(
+            _uia_observation([_element("Open")]), "cherry.user+work@example.co.in"
+        )
+
+
+def test_screen_change_baseline_is_withheld_for_sensitive_observation_values():
+    from desktop.screen_verification import build_screen_change_baseline
+
+    observation = _change_observation()
+    observation["text_regions"][0]["text"] = "Account: cherry.user@example.com"
+    assert build_screen_change_baseline(observation) is None
+
+    observation = _change_observation()
+    observation["interactive_elements"][0]["name"] = "Signed in as cherry.user@example.com"
+    assert build_screen_change_baseline(observation) is None
+
+
+def test_screen_change_fingerprint_scans_all_observation_metadata_fields():
+    from desktop.screen_verification import build_screen_change_baseline
+
+    for field, value in [
+        ("text", "Account: cherry.user@example.com"),
+        ("window_title", "Inbox cherry.user@example.com"),
+        ("foreground_window", {"window_title": "Inbox cherry.user@example.com"}),
+        ("source_observations", {"ocr": {"debug": "Password: " + "x" * 12}}),
+    ]:
+        observation = _change_observation()
+        observation[field] = value
+        assert build_screen_change_baseline(observation) is None, field
+
+
+def test_screen_change_rejects_sensitive_expected_application_name():
+    from desktop.screen_verification import verify_screen_context_change
+
+    with pytest.raises(ValueError, match="Expected application name"):
+        verify_screen_context_change(
+            _change_observation(), _change_observation(),
+            expected_application_name="cherry.user@example.com",
+        )
+
+
+def test_text_and_control_verification_reject_sensitive_expected_application_names():
+    from desktop.screen_verification import verify_expected_control
+
+    with pytest.raises(ValueError, match="non-sensitive"):
+        verify_expected_screen_text(
+            _observation([("ordinary", 99.0)]), "ordinary",
+            expected_application_name="cherry.user@example.com",
+        )
+    with pytest.raises(ValueError, match="non-sensitive"):
+        verify_expected_control(
+            _uia_observation([_element("Open")]), "Open",
+            expected_application_name="API_KEY=" + "x" * 24,
+        )

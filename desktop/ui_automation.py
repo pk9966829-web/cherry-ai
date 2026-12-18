@@ -43,6 +43,12 @@ def element_identity(window_handle: int, control_type: str, name: str, automatio
     return hashlib.sha256(encoded).hexdigest()[:20]
 
 
+
+def _contains_private_account_identifier(value: str) -> bool:
+    """Keep account email addresses out of remote task context and evidence."""
+    return bool(re.search(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", value))
+
+
 def _control_snapshot(wrapper: Any, hwnd: int) -> dict[str, Any] | None:
     info = wrapper.element_info
     try:
@@ -55,6 +61,11 @@ def _control_snapshot(wrapper: Any, hwnd: int) -> dict[str, Any] | None:
         if (not name or len(name) > 160
                 or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in name)
                 or not is_safe_click_label(name)):
+            return None
+        # UI Automation is an independent text channel from OCR. Apply the same
+        # local secret detector before an accessible label can leave the PC.
+        from desktop.screen_vision import contains_sensitive_ocr_content
+        if contains_sensitive_ocr_content(name) or _contains_private_account_identifier(name):
             return None
         rectangle = wrapper.rectangle()
         bounds = {

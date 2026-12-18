@@ -46,3 +46,46 @@ def test_ocr_parser_rejects_invalid_output_bounds():
         parse_ocr_data({}, scale=0)
     with pytest.raises(ValueError):
         parse_ocr_data({}, max_regions=0)
+
+def test_sensitive_ocr_detector_blocks_high_confidence_secret_patterns():
+    from desktop.screen_vision import contains_sensitive_ocr_content
+
+    assert contains_sensitive_ocr_content("Your verification code: 482913")
+    assert contains_sensitive_ocr_content("API token sk-abcdefghijklmnopqrstuvwxyz123456")
+    assert contains_sensitive_ocr_content("Authorization eyJabcdefghijk.abcdefghijk.abcdefghijk")
+    assert contains_sensitive_ocr_content("Private key")
+    assert contains_sensitive_ocr_content("Card 4111 1111 1111 1111")
+    assert not contains_sensitive_ocr_content("Open Settings and choose Display")
+    assert not contains_sensitive_ocr_content("Order reference 1234567890123456")
+    # Detection must scan the complete local OCR stream, not just the first
+    # 4,000 characters or the first 30 UI regions returned to the caller.
+    dense_window = ("ordinary interface text " * 250) + "verification code 482913"
+    assert len(dense_window) > 4000
+    assert contains_sensitive_ocr_content(dense_window)
+
+
+def test_sensitive_ocr_detector_handles_invalid_input_safely():
+    from desktop.screen_vision import contains_sensitive_ocr_content
+
+    assert contains_sensitive_ocr_content("") is False
+    assert contains_sensitive_ocr_content("ordinary text") is False
+    assert contains_sensitive_ocr_content(None) is False
+
+
+def test_sensitive_ocr_detector_blocks_account_email_addresses():
+    from desktop.screen_vision import contains_sensitive_ocr_content
+
+    assert contains_sensitive_ocr_content("Signed in as cherry.user@example.com")
+    assert contains_sensitive_ocr_content("Contact: cherry.user+work@example.co.in")
+    assert not contains_sensitive_ocr_content("Open Settings and choose Display")
+
+
+def test_sensitive_ocr_detector_blocks_password_and_credential_assignments():
+    from desktop.screen_vision import contains_sensitive_ocr_content
+
+    assert contains_sensitive_ocr_content("Password: " + "x" * 12)
+    assert contains_sensitive_ocr_content("passcode=" + "8" * 6)
+    assert contains_sensitive_ocr_content("API key: " + "k" * 20)
+    assert contains_sensitive_ocr_content("client_secret=" + "s" * 20)
+    assert not contains_sensitive_ocr_content("Change your password in Settings")
+    assert not contains_sensitive_ocr_content("API key settings are available")

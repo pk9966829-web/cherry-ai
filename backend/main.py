@@ -843,12 +843,48 @@ def get_workflow(x_vosi_account_token: str | None = Header(default=None)):
     }
 
 
+def _screen_image_payload_matches(content_type: str, payload: bytes) -> bool:
+    """Reject empty files and MIME spoofing before an image reaches the screen pipeline."""
+    if not payload:
+        return False
+    if content_type in {"image/jpeg", "image/jpg"}:
+        return len(payload) >= 4 and payload[:3] == b"\xff\xd8\xff" and payload[-2:] == b"\xff\xd9"
+    if content_type == "image/png":
+        return (
+            len(payload) >= 20
+            and payload[:8] == b"\x89PNG\r\n\x1a\n"
+            and payload[-8:-4] == b"IEND"
+        )
+    if content_type == "image/webp":
+        return (
+            len(payload) >= 20
+            and payload[:4] == b"RIFF"
+            and payload[8:12] == b"WEBP"
+            and int.from_bytes(payload[4:8], "little") == len(payload) - 8
+        )
+    return False
+
+
 @app.post("/screen")
 async def receive_screen(
     file: UploadFile = File(...),
     x_vosi_account_token: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
 ):
-    user_id = _account_user_id(x_vosi_account_token)
+    # A paired Windows desktop may upload to its own account-scoped pipeline using
+    # its revocable device credential. Never treat a device token as an account token.
+    if authorization:
+        from agent_api import _authorize_device
+        device = _authorize_device(authorization)
+        if device.get("platform") != "desktop":
+            raise HTTPException(status_code=403, detail="Only a paired desktop can upload native screen observations.")
+        user_id = device.get("user_id")
+        if os.getenv("VOSI_MULTI_TENANT", "").strip().lower() in {"1", "true", "yes"} and not user_id:
+            raise HTTPException(status_code=403, detail="This desktop must be linked to a signed-in account before screen upload.")
+    else:
+        user_id = _account_user_id(x_vosi_account_token)
+        if os.getenv("VOSI_MULTI_TENANT", "").strip().lower() in {"1", "true", "yes"} and not user_id:
+            raise HTTPException(status_code=401, detail="Sign in or use a paired account-linked desktop before uploading screen content.")
     active_pipeline = _pipeline_for_user(user_id)
     # Keep account screenshots outside the public /uploads static mount.
     content_type = (file.content_type or "").lower()
@@ -864,9 +900,33 @@ async def receive_screen(
     payload = await file.read(8 * 1024 * 1024 + 1)
     if len(payload) > 8 * 1024 * 1024:
         raise HTTPException(status_code=413, detail="Screen image exceeds the 8 MB upload limit.")
+    if not _screen_image_payload_matches(content_type, payload):
+        raise HTTPException(status_code=415, detail="Image bytes do not match the declared PNG, JPEG or WebP content type.")
     file_path = _screen_upload_dir(user_id) / f"screen_{uuid4().hex}{suffix}"
     file_path.write_bytes(payload)
     return active_pipeline.process_image(str(file_path))
+
+
+@app.delete("/screen/recent")
+def clear_recent_screen_images(
+    x_vosi_account_token: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
+):
+    """Clear only the authenticated account's local screenshot cache."""
+    if authorization:
+        from agent_api import _authorize_device
+        device = _authorize_device(authorization)
+        if device.get("platform") != "desktop":
+            raise HTTPException(status_code=403, detail="Only a paired desktop can clear its local screen cache.")
+        user_id = device.get("user_id")
+        if os.getenv("VOSI_MULTI_TENANT", "").strip().lower() in {"1", "true", "yes"} and not user_id:
+            raise HTTPException(status_code=403, detail="This desktop must be linked to a signed-in account.")
+    else:
+        user_id = _account_user_id(x_vosi_account_token)
+        if os.getenv("VOSI_MULTI_TENANT", "").strip().lower() in {"1", "true", "yes"} and not user_id:
+            raise HTTPException(status_code=401, detail="Sign in or use a paired account-linked desktop to clear screen images.")
+    result = _pipeline_for_user(user_id).clear_recent_screen_frames()
+    return {"success": result["failed_files"] == 0, **result}
 
 
 

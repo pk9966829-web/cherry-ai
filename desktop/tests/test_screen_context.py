@@ -136,3 +136,166 @@ def test_fresh_source_can_survive_stale_peer_without_stale_title_or_text():
     assert obs["window_title"] == "Current editor"
     assert obs["source_observations"]["ocr"] == {"withheld": True, "reason": "stale"}
     assert obs["freshness"]["sources"]["ui_automation"]["status"] == "fresh"
+
+
+def test_composition_withholds_entire_source_when_sensitive_metadata_is_present():
+    ocr = {"observation": {
+        "window_title": "Inbox - cherry.user@example.com",
+        "text": "Ordinary visible text",
+        "regions": [{"text": "Ordinary", "confidence": 95}],
+    }}
+    uia = {"observation": {
+        "window_title": "Inbox - cherry.user@example.com",
+        "elements": [{"name": "Open"}],
+    }}
+    result = compose_screen_context(ocr, uia)
+    observation = result["observation"]
+    assert result["success"] is False
+    assert observation["text"] == ""
+    assert observation["text_regions"] == []
+    assert observation["interactive_elements"] == []
+    assert observation["source_status"] == {"ocr": "unavailable", "ui_automation": "unavailable"}
+    assert observation["source_observations"] == {"ocr": None, "ui_automation": None}
+    assert "cherry.user@example.com" not in repr(observation)
+
+
+def test_composition_redacts_sensitive_foreground_title_without_leaking_metadata():
+    ocr = {"observation": {"window_title": "Settings", "text": "Network"}}
+    foreground = {
+        "application_name": "settings.exe",
+        "window_title": "Account cherry.user+work@example.co.in",
+        "window_identity": "opaque-window-id",
+        "bounds": {"left": 0, "top": 0, "right": 100, "bottom": 100},
+    }
+    observation = compose_screen_context(ocr, None, foreground_window=foreground)["observation"]
+    assert observation["foreground_window"]["window_title"] is None
+    assert observation["window_title"] == "Settings"
+    assert "cherry.user+work@example.co.in" not in repr(observation)
+
+
+def test_freshness_boundary_withholds_sensitive_source_metadata_and_title():
+    now = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
+    timestamp = (now - timedelta(seconds=2)).isoformat()
+    fixture = _freshness_fixture(timestamp)
+    fixture["observation"]["source_observations"]["ui_automation"]["elements"] = [
+        {"name": "Account cherry.user@example.com"}
+    ]
+    fixture["observation"]["foreground_window"] = {
+        "application_name": "browser.exe",
+        "window_title": "Inbox cherry.user@example.com",
+    }
+    result = enforce_screen_context_freshness(fixture, now=now)
+    observation = result["observation"]
+    assert observation["interactive_elements"] == []
+    assert observation["source_observations"]["ui_automation"] == {
+        "withheld": True, "reason": "sensitive_content"
+    }
+    assert observation["freshness"]["sources"]["ui_automation"]["status"] == "withheld_sensitive"
+    assert observation["foreground_window"]["window_title"] is None
+    assert "cherry.user@example.com" not in repr(observation)
+
+
+def test_freshness_boundary_withholds_sensitive_flattened_ocr_text():
+    now = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
+    timestamp = (now - timedelta(seconds=2)).isoformat()
+    fixture = _freshness_fixture(timestamp)
+    fixture["observation"]["text"] = "Signed in as cherry.user@example.com"
+    fixture["observation"]["source_observations"]["ocr"] = {"text": "Ordinary source record"}
+    result = enforce_screen_context_freshness(fixture, now=now)
+    observation = result["observation"]
+    assert observation["text"] == ""
+    assert observation["text_regions"] == []
+    assert observation["source_observations"]["ocr"] == {
+        "withheld": True, "reason": "sensitive_content"
+    }
+    assert observation["freshness"]["sources"]["ocr"]["status"] == "withheld_sensitive"
+    assert observation["interactive_elements"] == [{"name": "Save"}]
+    assert "cherry.user@example.com" not in repr(observation)
+
+
+def test_freshness_boundary_withholds_sensitive_flattened_uia_metadata():
+    now = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
+    timestamp = (now - timedelta(seconds=2)).isoformat()
+    fixture = _freshness_fixture(timestamp)
+    fixture["observation"]["interactive_elements"] = [
+        {"name": "Open", "automation_id": "account-cherry.user@example.com"}
+    ]
+    fixture["observation"]["source_observations"]["ui_automation"] = {
+        "elements": [{"name": "Open"}]
+    }
+    result = enforce_screen_context_freshness(fixture, now=now)
+    observation = result["observation"]
+    assert observation["interactive_elements"] == []
+    assert observation["source_observations"]["ui_automation"] == {
+        "withheld": True, "reason": "sensitive_content"
+    }
+    assert observation["freshness"]["sources"]["ui_automation"]["status"] == "withheld_sensitive"
+    assert observation["text"] == "Visible text"
+    assert "cherry.user@example.com" not in repr(observation)
+
+
+def test_freshness_boundary_withholds_both_sources_for_sensitive_flattened_title():
+    now = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
+    timestamp = (now - timedelta(seconds=2)).isoformat()
+    fixture = _freshness_fixture(timestamp)
+    fixture["observation"]["window_title"] = "Inbox - cherry.user@example.com"
+    result = enforce_screen_context_freshness(fixture, now=now)
+    observation = result["observation"]
+    assert observation["window_title"] is None
+    assert observation["text"] == ""
+    assert observation["interactive_elements"] == []
+    assert observation["freshness"]["sources"]["ocr"]["status"] == "withheld_sensitive"
+    assert observation["freshness"]["sources"]["ui_automation"]["status"] == "withheld_sensitive"
+    assert "cherry.user@example.com" not in repr(observation)
+
+def test_composition_withholds_entire_foreground_metadata_when_any_field_is_sensitive():
+    ocr = {"observation": {"window_title": "Settings", "text": "Network"}}
+    foreground = {
+        "application_name": "settings.exe",
+        "window_title": "Settings",
+        "window_identity": "account cherry.user@example.com",
+        "bounds": {"left": 0, "top": 0, "right": 100, "bottom": 100},
+    }
+    observation = compose_screen_context(
+        ocr, None, foreground_window=foreground
+    )["observation"]
+    assert observation["foreground_window"] is None
+    assert observation["application_name"] is None
+    assert observation["window_title"] == "Settings"
+    assert "cherry.user@example.com" not in repr(observation)
+
+
+def test_freshness_withholds_foreground_identity_with_sensitive_non_title_metadata():
+    now = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
+    timestamp = (now - timedelta(seconds=2)).isoformat()
+    fixture = _freshness_fixture(timestamp)
+    fixture["observation"]["foreground_window"] = {
+        "application_name": "browser.exe",
+        "window_title": "Inbox",
+        "window_identity": "account cherry.user@example.com",
+    }
+    fixture["observation"]["application_name"] = "cherry.user@example.com"
+    result = enforce_screen_context_freshness(fixture, now=now)
+    observation = result["observation"]
+    assert observation["foreground_window"] is None
+    assert observation["application_name"] is None
+    assert observation["freshness"]["sources"]["ocr"]["status"] == "withheld_sensitive"
+    assert observation["freshness"]["sources"]["ui_automation"]["status"] == "withheld_sensitive"
+    assert "cherry.user@example.com" not in repr(observation)
+
+def test_freshness_withholds_foreground_record_when_only_application_name_is_sensitive():
+    now = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
+    timestamp = (now - timedelta(seconds=2)).isoformat()
+    fixture = _freshness_fixture(timestamp)
+    fixture["observation"]["application_name"] = "cherry.user@example.com"
+    fixture["observation"]["foreground_window"] = {
+        "application_name": "browser.exe",
+        "window_title": "Inbox",
+        "window_identity": "opaque-window-id",
+    }
+    observation = enforce_screen_context_freshness(fixture, now=now)["observation"]
+    assert observation["foreground_window"] is None
+    assert observation["application_name"] is None
+    assert observation["window_title"] is None
+    assert "cherry.user@example.com" not in repr(observation)
+

@@ -14,6 +14,18 @@ from typing import Any
 _CHANGE_FINGERPRINT_KEY = secrets.token_bytes(32)
 
 
+def _contains_sensitive_text(value: Any) -> bool:
+    """Use the same local high-confidence detector at verification boundaries."""
+    from desktop.screen_vision import contains_sensitive_ocr_content
+    if isinstance(value, str):
+        return contains_sensitive_ocr_content(value)
+    if isinstance(value, dict):
+        return any(_contains_sensitive_text(item) for item in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(_contains_sensitive_text(item) for item in value)
+    return False
+
+
 def _tokens(value: str) -> list[str]:
     return re.findall(r"\w+", value.casefold(), flags=re.UNICODE)
 
@@ -27,6 +39,22 @@ def _fingerprint(value: str) -> str:
 def _context_fingerprints(observation: Any) -> dict[str, Any] | None:
     """Return bounded fingerprints only for a stable, identified observation."""
     if not isinstance(observation, dict):
+        return None
+    # Fingerprints must not be created from a partially redacted or caller-built
+    # observation. Scan every metadata field before extracting any evidence.
+    if _contains_sensitive_text(observation):
+        return None
+    regions = observation.get("text_regions")
+    elements = observation.get("interactive_elements")
+    if isinstance(regions, list) and any(
+        _contains_sensitive_text(region.get("text"))
+        for region in regions[:30] if isinstance(region, dict)
+    ):
+        return None
+    if isinstance(elements, list) and any(
+        _contains_sensitive_text(element.get("name"))
+        for element in elements[:60] if isinstance(element, dict)
+    ):
         return None
     foreground = observation.get("foreground_window")
     identity = foreground.get("window_identity") if isinstance(foreground, dict) else None
@@ -129,6 +157,7 @@ def verify_screen_context_change(
         not isinstance(expected_application_name, str)
         or not 1 <= len(expected_application_name.strip()) <= 128
         or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in expected_application_name)
+        or _contains_sensitive_text(expected_application_name)
     ):
         raise ValueError("Expected application name must contain 1 to 128 characters without control characters.")
 
@@ -190,8 +219,9 @@ def verify_expected_screen_text(
     if not isinstance(observation, dict):
         raise ValueError("Screen observation must be an object.")
     if (not isinstance(expected_text, str) or not 1 <= len(expected_text.strip()) <= 200
-            or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in expected_text)):
-        raise ValueError("Expected text must contain 1 to 200 characters without control characters.")
+            or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in expected_text)
+            or _contains_sensitive_text(expected_text)):
+        raise ValueError("Expected text must contain 1 to 200 non-sensitive characters without control characters.")
     if isinstance(minimum_confidence, bool) or not isinstance(minimum_confidence, int) or not 35 <= minimum_confidence <= 95:
         raise ValueError("Minimum OCR confidence must be an integer from 35 to 95.")
 
@@ -202,8 +232,9 @@ def verify_expected_screen_text(
     app_name = observation.get("application_name")
     if expected_application_name is not None:
         if (not isinstance(expected_application_name, str) or not 1 <= len(expected_application_name.strip()) <= 128
-                or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in expected_application_name)):
-            raise ValueError("Expected application name must contain 1 to 128 characters without control characters.")
+                or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in expected_application_name)
+                or _contains_sensitive_text(expected_application_name)):
+            raise ValueError("Expected application name must contain 1 to 128 non-sensitive characters without control characters.")
         app_matches = isinstance(app_name, str) and app_name.casefold() == expected_application_name.strip().casefold()
         if not app_matches:
             return {
@@ -276,8 +307,9 @@ def verify_expected_control(
     if not isinstance(observation, dict):
         raise ValueError("UI Automation observation must be an object.")
     if (not isinstance(expected_name, str) or not 1 <= len(expected_name.strip()) <= 160
-            or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in expected_name)):
-        raise ValueError("Expected control label must contain 1 to 160 characters without control characters.")
+            or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in expected_name)
+            or _contains_sensitive_text(expected_name)):
+        raise ValueError("Expected control label must contain 1 to 160 non-sensitive characters without control characters.")
     allowed_types = {"Button", "Hyperlink", "MenuItem", "TabItem", "CheckBox", "RadioButton"}
     if control_type is not None and control_type not in allowed_types:
         raise ValueError("Expected control type is not supported.")
@@ -346,3 +378,38 @@ def verify_expected_control(
             "coordinate_space": matches[0].get("coordinate_space"),
         }
     return result
+
+def add_verification_guidance(result: dict[str, Any]) -> dict[str, Any]:
+    """Attach deterministic next-step guidance without changing verification truth."""
+    if not isinstance(result, dict):
+        raise ValueError("Verification result must be an object.")
+    enriched = dict(result)
+    if enriched.get("verified") is True:
+        enriched["diagnostic_code"] = None
+        enriched["recommended_action"] = None
+        return enriched
+
+    detail = str(enriched.get("detail") or "").casefold()
+    if "foreground" in detail or "window identity" in detail or "focus" in detail:
+        code = "foreground_changed"
+        action = "Return to the intended application and window, then run a new screen inspection. Do not repeat the previous action."
+    elif "baseline" in detail and ("missing" in detail or "older" in detail or "invalid" in detail):
+        code = "screen_baseline_unavailable"
+        action = "Inspect the intended window again to create a fresh baseline, then retry only the verification."
+    elif "truncated" in detail or "ambiguous" in detail or "exactly one" in detail:
+        code = "control_not_unique"
+        action = "Keep the intended window visible, close unrelated menus or panels, and inspect controls again. Do not click an ambiguous match."
+    elif "not found" in detail or "did not meet" in detail or "not verified" in detail:
+        code = "expected_result_not_visible"
+        action = "Check whether the application finished loading and whether the expected result is visible. Re-inspect; use manual confirmation only after personally checking the screen."
+    elif "ocr" in detail or "automation" in detail or "observation" in detail or "capture" in detail:
+        code = "screen_observation_unavailable"
+        action = "Restore the target window and check Windows accessibility permissions and Tesseract OCR installation/language data, then retry observation only."
+    else:
+        code = "verification_inconclusive"
+        action = "Keep the task paused. Inspect the target application manually and either correct the visible issue or explicitly confirm the result after checking it."
+
+    enriched["diagnostic_code"] = code
+    enriched["recommended_action"] = action
+    enriched["retry_safety"] = "observation_only_native_action_not_replayed"
+    return enriched

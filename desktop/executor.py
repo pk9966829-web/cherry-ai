@@ -118,6 +118,10 @@ class ApiError(ExecutorError):
     """Raised when the backend returns an unsuccessful HTTP response."""
 
 
+class TransientApiError(ApiError):
+    """Raised for retryable backend overload or temporary HTTP failures."""
+
+
 class UnsupportedCapability(ExecutorError):
     """Raised when a task requests an operation not implemented by this adapter."""
 
@@ -200,6 +204,7 @@ class DesktopExecutor:
         credential_store: Any | None = None,
         poll_interval: float | None = None,
         heartbeat_interval: float | None = None,
+        lease_heartbeat_interval: float | None = None,
         request_timeout: float = 15.0,
         verification_timeout: float = 4.0,
         stop_event: threading.Event | None = None,
@@ -216,6 +221,10 @@ class DesktopExecutor:
         self.heartbeat_interval = max(
             10.0, float(heartbeat_interval or os.getenv("CHERRY_HEARTBEAT_INTERVAL", "60"))
         )
+        self.lease_heartbeat_interval = max(
+            1.0, float(lease_heartbeat_interval or min(self.heartbeat_interval, 60.0))
+        )
+        self._request_lock = threading.RLock()
         self.request_timeout = max(2.0, float(request_timeout))
         self.verification_timeout = max(0.5, float(verification_timeout))
         self.stop_event = stop_event or threading.Event()
@@ -253,13 +262,14 @@ class DesktopExecutor:
         if bearer:
             headers["Authorization"] = f"Bearer {bearer}"
         try:
-            response = self.session.request(
-                method,
-                f"{self.base_url}{path}",
-                headers=headers,
-                json=payload,
-                timeout=self.request_timeout,
-            )
+            with self._request_lock:
+                response = self.session.request(
+                    method,
+                    f"{self.base_url}{path}",
+                    headers=headers,
+                    json=payload,
+                    timeout=self.request_timeout,
+                )
         except requests.RequestException:
             raise
         status = int(getattr(response, "status_code", 0))
@@ -268,6 +278,8 @@ class DesktopExecutor:
                 "The backend rejected the credential. The device may be revoked; "
                 "revoke it administratively and pair it again."
             )
+        if status in {408, 429} or 500 <= status <= 599:
+            raise TransientApiError(f"{method} {path} returned temporary HTTP {status}.")
         if status < 200 or status >= 300:
             try:
                 body = response.json()
@@ -396,6 +408,59 @@ class DesktopExecutor:
         )
         step = data.get("step")
         return step if isinstance(step, dict) else None
+
+    def renew_step_lease(self, task_id: str, step_id: str) -> dict[str, Any]:
+        token, _ = self._require_device_credentials()
+        data = self._request(
+            "POST",
+            f"/agent/tasks/{task_id}/steps/{step_id}/lease",
+            token=token,
+        )
+        lease = data.get("lease")
+        if not isinstance(lease, dict) or lease.get("claimed_by") != self.device_id:
+            raise ApiError("Backend did not confirm renewal for this desktop's execution claim.")
+        return lease
+
+    def _execute_with_lease_heartbeat(
+        self, task_id: str, step: dict[str, Any]
+    ) -> tuple[dict[str, Any], bool]:
+        """Keep a live claim renewed while an OS action runs; never replay on lease loss."""
+        step_id = step.get("step_id")
+        if not isinstance(step_id, str) or not step_id:
+            raise ApiError("Cannot heartbeat a task step without a valid step ID.")
+        stop_heartbeat = threading.Event()
+        lease_lost = threading.Event()
+
+        def renew_loop() -> None:
+            while not stop_heartbeat.wait(self.lease_heartbeat_interval):
+                try:
+                    self.renew_step_lease(task_id, step_id)
+                except AuthenticationError:
+                    LOGGER.exception("Desktop task lease authentication failed; execution claim is no longer trusted.")
+                    lease_lost.set()
+                    return
+                except ApiError as exc:
+                    LOGGER.error("Desktop task lease renewal was rejected; refusing to report this action as verified: %s", exc)
+                    lease_lost.set()
+                    return
+                except TransientApiError as exc:
+                    LOGGER.warning("Temporary backend response during lease renewal; retrying without replay: %s", exc)
+                except requests.RequestException as exc:
+                    # A transient network failure is not proof that the lease
+                    # expired; retry on the next interval. The backend remains
+                    # authoritative and rejects late results if ownership changed.
+                    LOGGER.warning("Task lease renewal network error; retrying without replay: %s", type(exc).__name__)
+
+        heartbeat = threading.Thread(
+            target=renew_loop, name="cherry-task-lease-heartbeat", daemon=True,
+        )
+        heartbeat.start()
+        try:
+            outcome = self.execute_step(step)
+        finally:
+            stop_heartbeat.set()
+            heartbeat.join(timeout=min(self.request_timeout + 1.0, 5.0))
+        return outcome, lease_lost.is_set()
 
     @staticmethod
     def _safe_url(value: Any) -> str:
@@ -541,7 +606,7 @@ class DesktopExecutor:
             if (set(arguments) - {"expected_name", "control_type", "expected_application_name"}
                     or not isinstance(expected, str) or not 1 <= len(expected.strip()) <= 160
                     or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in expected)
-                    or (control_type is not None and control_type not in {"Button", "Hyperlink", "MenuItem", "TabItem", "CheckBox", "RadioButton"})
+                    or (control_type is not None and (not isinstance(control_type, str) or control_type not in {"Button", "Hyperlink", "MenuItem", "TabItem", "CheckBox", "RadioButton"}))
                     or (app_name is not None and (not isinstance(app_name, str) or not 1 <= len(app_name.strip()) <= 128
                         or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in app_name)))):
                 raise UnsupportedCapability("UI control verification requires an exact bounded label, an optional supported control type, and an optional executable name.")
@@ -616,27 +681,52 @@ class DesktopExecutor:
                 "kind": "files_list", "root": root, "relative_path": relative_path,
             }
 
-        if capability == "device.mouse.click":
+        if capability in {"device.mouse.click", "device.mouse.scroll"}:
             x, y = arguments.get("x"), arguments.get("y")
-            button = arguments.get("button", "left")
-            if set(arguments) - {"x", "y", "button"}:
-                raise UnsupportedCapability("Mouse click arguments contain unsupported fields.")
-            if isinstance(x, bool) or not isinstance(x, int) or isinstance(y, bool) or not isinstance(y, int):
-                raise UnsupportedCapability("Mouse click requires integer screen coordinates.")
-            if not (0 <= x <= 32767 and 0 <= y <= 32767) or button not in {"left", "right"}:
-                raise UnsupportedCapability("Mouse click target or button is outside the supported bounds.")
-            return f"approved {button} click at ({x}, {y})", {"kind": "mouse_click", "x": x, "y": y, "button": button}
-
-        if capability == "device.mouse.scroll":
+            session_id = arguments.get("observation_session_id")
+            window_identity = arguments.get("window_identity")
+            allowed = {"x", "y", "observation_session_id", "window_identity", "coordinate_space"}
+            if capability == "device.mouse.click":
+                allowed.add("button")
+            else:
+                allowed.add("delta")
+            if (set(arguments) - allowed or not {"x", "y", "observation_session_id", "window_identity", "coordinate_space"}.issubset(arguments)
+                    or arguments.get("coordinate_space") != "absolute_screen_pixels"):
+                raise UnsupportedCapability("Mouse actions require coordinates bound to a fresh task observation session and foreground window identity.")
+            if (isinstance(x, bool) or not isinstance(x, int) or isinstance(y, bool) or not isinstance(y, int)
+                    or not (0 <= x <= 32767 and 0 <= y <= 32767)
+                    or not isinstance(session_id, str) or not isinstance(window_identity, str)):
+                raise UnsupportedCapability("Mouse target coordinates or observation identity are invalid.")
+            if session_id == "latest" and window_identity == "latest":
+                if not self._active_task_id:
+                    raise UnsupportedCapability("Latest observation can only be resolved inside an active task.")
+                latest = self._screen_observation_sessions.latest(self._active_task_id)
+                if not isinstance(latest, dict):
+                    raise UnsupportedCapability("No fresh screen observation exists for this task; inspect the screen first.")
+                session_id = latest["session_id"]
+                foreground = latest.get("observation", {}).get("foreground_window", {})
+                window_identity = foreground.get("window_identity")
+            if (not re.fullmatch(r"[0-9a-f]{32}", session_id)
+                    or not isinstance(window_identity, str) or not re.fullmatch(r"[0-9a-f]{24}", window_identity)):
+                raise UnsupportedCapability("Mouse target coordinates or observation identity are invalid.")
+            self._validate_mouse_observation(session_id, window_identity, x, y)
+            if capability == "device.mouse.click":
+                button = arguments.get("button", "left")
+                if not isinstance(button, str) or button not in {"left", "right"}:
+                    raise UnsupportedCapability("Only left and right mouse clicks are supported.")
+                return f"approved grounded {button} click at ({x}, {y})", {
+                    "kind": "mouse_click", "x": x, "y": y, "button": button,
+                    "observation_session_id": session_id, "window_identity": window_identity,
+                    "coordinate_space": "absolute_screen_pixels",
+                }
             delta = arguments.get("delta")
-            x, y = arguments.get("x"), arguments.get("y")
-            if set(arguments) != {"x", "y", "delta"}:
-                raise UnsupportedCapability("Mouse scroll requires only coordinates and a delta.")
             if isinstance(delta, bool) or not isinstance(delta, int) or delta == 0 or abs(delta) > 1200 or delta % 120:
                 raise UnsupportedCapability("Scroll delta must be a non-zero multiple of 120 between -1200 and 1200.")
-            if isinstance(x, bool) or not isinstance(x, int) or isinstance(y, bool) or not isinstance(y, int) or not (0 <= x <= 32767 and 0 <= y <= 32767):
-                raise UnsupportedCapability("Mouse scroll requires bounded integer screen coordinates.")
-            return f"approved scroll {delta} at ({x}, {y})", {"kind": "mouse_scroll", "x": x, "y": y, "delta": delta}
+            return f"approved grounded scroll {delta} at ({x}, {y})", {
+                "kind": "mouse_scroll", "x": x, "y": y, "delta": delta,
+                "observation_session_id": session_id, "window_identity": window_identity,
+                "coordinate_space": "absolute_screen_pixels",
+            }
 
         raise UnsupportedCapability(f"Unsupported desktop capability: {capability!r}.")
 
@@ -660,6 +750,7 @@ class DesktopExecutor:
         user32.MessageBoxW.argtypes = [wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.UINT]
         user32.MessageBoxW.restype = ctypes.c_int
 
+        self._validate_mouse_observation(observation_session_id, window_identity, x, y)
         hwnd = user32.GetForegroundWindow()
         if not hwnd:
             raise UnsupportedCapability("No foreground application is available.")
@@ -828,8 +919,42 @@ class DesktopExecutor:
         listing["method"] = "known_folder_listing_after_native_local_approval"
         return {"success": True, "listing": listing}
 
-    @staticmethod
-    def _dispatch_approved_mouse(kind: str, x: int, y: int, value: int | str) -> dict[str, Any]:
+    def _validate_mouse_observation(
+        self, session_id: str, expected_window_identity: str, x: int, y: int
+    ) -> dict[str, Any]:
+        task_id = self._active_task_id
+        if not task_id:
+            raise UnsupportedCapability("Grounded mouse input must be part of an active task.")
+        session = self._screen_observation_sessions.get(session_id, task_id=task_id)
+        if not isinstance(session, dict):
+            raise UnsupportedCapability("Mouse observation is missing, expired, or belongs to another task; inspect the screen again.")
+        observation = session.get("observation", {})
+        foreground = observation.get("foreground_window") if isinstance(observation, dict) else None
+        if (not isinstance(foreground, dict) or foreground.get("window_identity") != expected_window_identity
+                or foreground.get("coordinate_space") != "absolute_screen_pixels"):
+            raise UnsupportedCapability("Mouse target does not match the foreground identity in its observation.")
+        bounds = foreground.get("bounds")
+        if (not isinstance(bounds, dict)
+                or any(isinstance(bounds.get(key), bool) or not isinstance(bounds.get(key), int) for key in ("left", "top", "right", "bottom"))
+                or not (bounds["left"] <= x < bounds["right"] and bounds["top"] <= y < bounds["bottom"])):
+            raise UnsupportedCapability("Mouse coordinates must fall inside the observed foreground window bounds.")
+        from desktop.screen_context import ScreenContextError, _read_foreground_window_metadata
+        try:
+            current = _read_foreground_window_metadata()
+        except ScreenContextError as exc:
+            raise UnsupportedCapability(f"Could not re-identify the current foreground window: {exc}") from exc
+        if current.get("window_identity") != expected_window_identity:
+            raise UnsupportedCapability("Foreground application changed after observation; inspect the new screen before acting.")
+        current_bounds = current.get("bounds", {})
+        if not (current_bounds.get("left", 1) <= x < current_bounds.get("right", 0)
+                and current_bounds.get("top", 1) <= y < current_bounds.get("bottom", 0)):
+            raise UnsupportedCapability("Foreground window moved after observation; inspect it again before acting.")
+        return session
+
+    def _dispatch_approved_mouse(
+        self, kind: str, x: int, y: int, value: int | str,
+        observation_session_id: str, window_identity: str,
+    ) -> dict[str, Any]:
         """Dispatch one bounded mouse action after target-bound Windows consent."""
         if not _is_windows_platform():
             raise UnsupportedCapability("Approved mouse input is available only on Windows.")
@@ -868,6 +993,7 @@ class DesktopExecutor:
             raise UnsupportedCapability("Local Windows user declined mouse input.")
         if user32.GetForegroundWindow() != hwnd:
             raise UnsupportedCapability("Foreground app changed after approval; no mouse input was sent.")
+        self._validate_mouse_observation(observation_session_id, window_identity, x, y)
         approved_rect = wintypes.RECT()
         if not user32.GetWindowRect(hwnd, ctypes.byref(approved_rect)) or not (
             approved_rect.left <= x < approved_rect.right
@@ -1069,6 +1195,100 @@ class DesktopExecutor:
             except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError):
                 continue
         return False
+
+    def _capture_declared_outcome_baseline(self, step: dict[str, Any]) -> None:
+        """Capture same-window evidence before an action whose contract expects a change."""
+        if not step.get("verification_required") or str(step.get("expected_outcome") or "").strip().casefold() != "change":
+            return
+        task_id = self._active_task_id
+        if not task_id:
+            raise UnsupportedCapability("A change-verification step must belong to an active task.")
+        from desktop.screen_context import ScreenContextError, capture_screen_context
+        from desktop.screen_verification import build_screen_change_baseline
+        try:
+            context = capture_screen_context()
+            observation = context.get("observation", {})
+            baseline = build_screen_change_baseline(observation)
+            if baseline is None:
+                raise UnsupportedCapability("A stable foreground OCR/UI Automation baseline is required before this action.")
+            self._screen_change_baselines[task_id] = {
+                "baseline": baseline,
+                "captured_monotonic": time.monotonic(),
+                "window_identity": (observation.get("foreground_window") or {}).get("window_identity"),
+            }
+        except ScreenContextError as exc:
+            raise UnsupportedCapability(f"Could not capture a safe pre-action screen baseline: {exc}") from exc
+
+    def _verify_declared_outcome(self, step: dict[str, Any]) -> dict[str, Any]:
+        """Verify a declared text, control, or same-window change outcome after dispatch."""
+        contract = str(step.get("expected_outcome") or "").strip()
+        task_id = self._active_task_id
+        from desktop.screen_context import ScreenContextError, capture_screen_context
+        from desktop.screen_verification import (
+            verify_expected_screen_text, verify_expected_control,
+            verify_screen_context_change,
+        )
+        from desktop.ui_automation import UIAutomationError
+        try:
+            if contract.casefold() == "change":
+                stored = self._screen_change_baselines.get(task_id or "")
+                baseline = stored.get("baseline") if isinstance(stored, dict) else None
+                if not isinstance(baseline, dict) or not stored or time.monotonic() - float(stored.get("captured_monotonic", 0)) > 120:
+                    return {"verified": False, "method": "same_foreground_ocr_uia_fingerprint_change", "detail": "The pre-action baseline is missing or older than 120 seconds; action outcome remains unverified."}
+                context = capture_screen_context()
+                observation = context.get("observation", {})
+                result = verify_screen_context_change(baseline, observation, minimum_change_score=10)
+                result["observed_at"] = (
+                    (observation.get("source_captured_at") or {}).get("ocr")
+                    or (observation.get("source_captured_at") or {}).get("ui_automation")
+                    or datetime.now(timezone.utc).isoformat()
+                )
+                result["observed_application_name"] = observation.get("application_name")
+                return result
+
+            prefix, separator, expected = contract.partition(":")
+            if not separator or prefix not in {"text", "control"} or not expected.strip():
+                raise UnsupportedCapability("Expected outcome must be text:<phrase>, control:<label>, or change.")
+            if prefix == "text":
+                context = capture_screen_context()
+                observation = context.get("observation", {})
+                result = verify_expected_screen_text(observation, expected.strip(), minimum_confidence=70)
+                result["observed_at"] = (
+                    (observation.get("source_captured_at") or {}).get("ocr")
+                    or datetime.now(timezone.utc).isoformat()
+                )
+                result["observed_application_name"] = observation.get("application_name")
+                return result
+
+            from desktop.screen_context import _read_foreground_window_metadata
+            from desktop.ui_automation import inspect_foreground_elements
+            before = _read_foreground_window_metadata()
+            observed = inspect_foreground_elements(before)
+            after = _read_foreground_window_metadata()
+            if before.get("window_identity") != after.get("window_identity"):
+                return {"verified": False, "method": "windows_uia_exact_unique_visible_enabled_control", "detail": "Foreground application changed during post-action verification; result discarded."}
+            observation = observed.get("observation", {})
+            observation["application_name"] = after.get("application_name")
+            result = verify_expected_control(observation, expected.strip())
+            result["observed_at"] = datetime.now(timezone.utc).isoformat()
+            result["observed_application_name"] = after.get("application_name")
+            return result
+        except (ScreenContextError, UIAutomationError, ValueError) as exc:
+            return {"verified": False, "method": "fresh_screen_outcome_verification", "detail": f"Fresh outcome verification was unavailable: {str(exc)[:300]}", "observed_at": datetime.now(timezone.utc).isoformat()}
+
+    def _verify_declared_outcome_with_retry(self, step: dict[str, Any]) -> dict[str, Any]:
+        """Retry observation once, never repeat the native action, when evidence is transient."""
+        from desktop.screen_verification import add_verification_guidance
+        for attempt in range(1, 3):
+            result = self._verify_declared_outcome(step)
+            result["verification_attempts"] = attempt
+            if result.get("verified") is True or attempt == 2:
+                return add_verification_guidance(result)
+            # A stop request interrupts the recovery observation before it starts.
+            if self.stop_event.wait(0.45):
+                result["detail"] = str(result.get("detail") or "")[:700] + " Verification retry was interrupted by the stop request."
+                return add_verification_guidance(result)
+        return {"verified": False, "method": "fresh_screen_outcome_verification", "detail": "Outcome verification did not complete."}
 
     def _verify(self, specification: dict[str, Any], before_volume: float | None = None, local_result: dict[str, Any] | None = None) -> dict[str, Any]:
         kind = specification.get("kind")
@@ -1292,6 +1512,7 @@ class DesktopExecutor:
             command, specification = self._build_command(step)
             if specification.get("kind") == "volume_action":
                 before_volume = self._read_windows_volume_percent()
+            self._capture_declared_outcome_baseline(step)
 
             # Re-check at the final dispatch boundary as stop requests can
             # arrive after poll_once has claimed the task.
@@ -1453,9 +1674,15 @@ class DesktopExecutor:
                     specification["root"], specification["relative_path"]
                 )
             elif specification.get("kind") == "mouse_click":
-                local_result = self._dispatch_approved_mouse("click", specification["x"], specification["y"], specification["button"])
+                local_result = self._dispatch_approved_mouse(
+                    "click", specification["x"], specification["y"], specification["button"],
+                    specification["observation_session_id"], specification["window_identity"],
+                )
             elif specification.get("kind") == "mouse_scroll":
-                local_result = self._dispatch_approved_mouse("scroll", specification["x"], specification["y"], specification["delta"])
+                local_result = self._dispatch_approved_mouse(
+                    "scroll", specification["x"], specification["y"], specification["delta"],
+                    specification["observation_session_id"], specification["window_identity"],
+                )
             else:
                 local_result = route_local_command(command)
             if not isinstance(local_result, dict):
@@ -1480,7 +1707,11 @@ class DesktopExecutor:
 
             if specification.get("kind") == "volume_action":
                 self.stop_event.wait(0.3)
-            verification = self._verify(specification, before_volume, local_result)
+            verification = (
+                self._verify_declared_outcome_with_retry(step)
+                if step.get("verification_required")
+                else self._verify(specification, before_volume, local_result)
+            )
             verified = bool(verification.get("verified"))
             error = None if verified else str(
                 verification.get("detail") or "The action ran, but its resulting state was not independently verified."
@@ -1564,6 +1795,43 @@ class DesktopExecutor:
             payload=payload,
         )
 
+    def submit_step_verification(
+        self, task_id: str, step_id: str, verification: dict[str, Any],
+        expected_outcome: str,
+    ) -> dict[str, Any]:
+        """Complete the server's independent-verification state only with fresh local evidence."""
+        token, _ = self._require_device_credentials()
+        prefix = expected_outcome.partition(":")[0].strip().casefold()
+        method = {
+            "text": "screen.verify_text",
+            "control": "screen.verify_control",
+            "change": "screen.verify_change",
+        }.get(prefix if prefix != "change" else "change")
+        observed_at = verification.get("observed_at")
+        detail = verification.get("detail")
+        if (method is None or verification.get("verified") is not True
+                or not isinstance(observed_at, str) or len(observed_at) < 20
+                or not isinstance(detail, str) or not detail.strip()):
+            raise ExecutorError("Fresh successful screen evidence is required to complete outcome verification.")
+        evidence = detail.strip()
+        metric = verification.get("minimum_observed_confidence")
+        if isinstance(metric, (int, float)) and not isinstance(metric, bool):
+            evidence += f" Minimum OCR confidence: {metric}."
+        score = verification.get("change_score")
+        if isinstance(score, (int, float)) and not isinstance(score, bool):
+            evidence += f" Screen change score: {score}."
+        payload = {
+            "method": method,
+            "evidence": evidence[:1000],
+            "observed_at": observed_at,
+        }
+        return self._request(
+            "POST",
+            f"/agent/tasks/{task_id}/steps/{step_id}/verify",
+            token=token,
+            payload=payload,
+        )
+
     def poll_once(self) -> int:
         tasks = self.list_available_tasks()
         processed = 0
@@ -1606,10 +1874,27 @@ class DesktopExecutor:
 
             self._active_task_id = task_id
             try:
-                outcome = self.execute_step(step)
+                outcome, lease_lost = self._execute_with_lease_heartbeat(task_id, step)
             finally:
                 self._active_task_id = None
+            if lease_lost:
+                # The external action may already have happened. Do not submit
+                # a success receipt from a worker whose lease was rejected and
+                # do not attempt the action again; owner review is required.
+                LOGGER.error(
+                    "Task action outcome is unknown after lease loss: task=%s step=%s; no automatic replay or success receipt.",
+                    task_id, step_id,
+                )
+                processed += 1
+                continue
             response = self.submit_result(task_id, step_id, outcome, step=step)
+            if step.get("verification_required") and outcome.get("success") and outcome.get("verified"):
+                receipt_evidence = outcome.get("receipt") if isinstance(outcome.get("receipt"), dict) else {}
+                verification = receipt_evidence.get("verification") if isinstance(receipt_evidence, dict) else None
+                if isinstance(verification, dict):
+                    response = self.submit_step_verification(
+                        task_id, step_id, verification, str(step.get("expected_outcome") or "")
+                    )
             task_result = response.get("task") if isinstance(response, dict) else None
             if isinstance(task_result, dict) and task_result.get("state") in {"completed", "failed", "cancelled"}:
                 self._screen_change_baselines.pop(task_id, None)

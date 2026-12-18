@@ -3,11 +3,12 @@ import hashlib
 import hmac
 import json
 import os
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from agent_runtime import AgentRuntime, AgentRuntimeError
@@ -17,6 +18,13 @@ from execution_limits import claim_slot
 from task_presentation import task_presentation
 
 router = APIRouter(prefix="/agent", tags=["VOSI Agent"])
+
+_BLOCKED_UI_CLICK_LABEL = re.compile(
+    r"\b(delete|remove|purchase|buy|pay|payment|checkout|place\s+order|submit|send|transfer|publish|post|confirm|"
+    r"share|invite|grant|revoke|sign\s*out|log\s*out|shutdown|restart|format|"
+    r"reset|install|uninstall|close\s+account|cancel\s+subscription)\b",
+    re.IGNORECASE,
+)
 
 _database_path = Path(os.getenv("VOSI_AGENT_DB_PATH", str(Path(__file__).with_name("vosi_agent.db"))))
 runtime = AgentRuntime(_database_path)
@@ -202,7 +210,14 @@ def list_available_device_tasks(authorization: str | None = Header(default=None)
                 step["state"] in {"pending", "ready", "awaiting_approval", "running"}
                 and step["target_platform"] == device["platform"]
                 and step["capability"] in device["capabilities"]
-                and (step["state"] in {"pending", "ready"} or runtime.is_claim_stale(step))
+                and (
+                    step["state"] in {"pending", "ready"}
+                    or (
+                        runtime.is_claim_stale(step)
+                        and step["capability"] in {"device.volume.set", "browser.search_products"}
+                        and step.get("attempt_count", 0) < step.get("max_attempts", 1)
+                    )
+                )
                 and (not step["approval_required"] or step["state"] == "ready")
                 and all(
                     next((
@@ -252,7 +267,7 @@ def request_agent_task(
             "desktop": {
                 "device.alarm.create", "device.volume.action", "device.timer.create", "device.app.launch", "device.app.wait_foreground", "device.explorer.open_known_folder", "device.browser.open_url",
                 "device.bluetooth.settings.open", "device.wifi.settings.open",
-                "device.pc.shutdown", "device.pc.restart", "device.keyboard.type_text", "device.keyboard.shortcut", "device.mouse.click", "device.mouse.scroll", "device.files.list", "device.files.preview", "device.files.create_text", "screen.observe", "screen.capture_ocr", "screen.inspect_elements", "device.ui.click_element",
+                "device.pc.shutdown", "device.pc.restart", "device.keyboard.type_text", "device.keyboard.shortcut", "device.mouse.click", "device.mouse.scroll", "device.files.list", "device.files.preview", "device.files.create_text", "screen.observe", "screen.capture_ocr", "screen.inspect_elements", "screen.inspect_context", "screen.verify_text", "screen.verify_control", "screen.verify_change", "device.ui.click_element", "device.ui.click_named_element",
             },
             "android": {"device.alarm.create", "device.volume.set"},
         }
@@ -301,6 +316,61 @@ def request_agent_task(
             element_id = arguments.get("element_id") if isinstance(arguments, dict) else None
             if not isinstance(arguments, dict) or set(arguments) != {"element_id"} or not isinstance(element_id, str) or len(element_id) != 20 or any(char not in "0123456789abcdef" for char in element_id):
                 raise HTTPException(status_code=422, detail="UI click requires a fresh 20-character element ID from screen inspection.")
+        elif capability == "screen.inspect_context":
+            if target_platform != "desktop" or not details or details["risk"] != "medium" or not details["requires_approval"]:
+                raise HTTPException(status_code=403, detail="Unified screen inspection must remain medium-risk, desktop-only, and approval-gated.")
+            if arguments not in (None, {}):
+                raise HTTPException(status_code=422, detail="Unified screen inspection does not accept arguments.")
+        elif capability == "screen.verify_text":
+            expected = arguments.get("expected_text") if isinstance(arguments, dict) else None
+            confidence = arguments.get("minimum_confidence", 70) if isinstance(arguments, dict) else 70
+            app_name = arguments.get("expected_application_name") if isinstance(arguments, dict) else None
+            if target_platform != "desktop" or not details or details["risk"] != "medium" or not details["requires_approval"]:
+                raise HTTPException(status_code=403, detail="Screen text verification must remain medium-risk, desktop-only, and approval-gated.")
+            if (not isinstance(arguments, dict) or set(arguments) - {"expected_text", "minimum_confidence", "expected_application_name"}
+                    or not isinstance(expected, str) or not 1 <= len(expected.strip()) <= 200
+                    or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in expected)
+                    or isinstance(confidence, bool) or not isinstance(confidence, int) or not 35 <= confidence <= 95
+                    or (app_name is not None and (not isinstance(app_name, str) or not 1 <= len(app_name.strip()) <= 128
+                        or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in app_name)))):
+                raise HTTPException(status_code=422, detail="Screen text verification requires a bounded exact phrase, confidence from 35 to 95, and an optional executable name.")
+        elif capability == "screen.verify_control":
+            expected = arguments.get("expected_name") if isinstance(arguments, dict) else None
+            control_type = arguments.get("control_type") if isinstance(arguments, dict) else None
+            app_name = arguments.get("expected_application_name") if isinstance(arguments, dict) else None
+            allowed_control_types = {"Button", "Hyperlink", "MenuItem", "TabItem", "CheckBox", "RadioButton"}
+            if target_platform != "desktop" or not details or details["risk"] != "medium" or not details["requires_approval"]:
+                raise HTTPException(status_code=403, detail="UI control verification must remain medium-risk, desktop-only, and approval-gated.")
+            if (not isinstance(arguments, dict) or set(arguments) - {"expected_name", "control_type", "expected_application_name"}
+                    or not isinstance(expected, str) or not 1 <= len(expected.strip()) <= 160
+                    or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in expected)
+                    or (control_type is not None and (not isinstance(control_type, str) or control_type not in allowed_control_types))
+                    or (app_name is not None and (not isinstance(app_name, str) or not 1 <= len(app_name.strip()) <= 128
+                        or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in app_name)))):
+                raise HTTPException(status_code=422, detail="UI control verification requires an exact label and optional supported control type and executable name.")
+        elif capability == "screen.verify_change":
+            threshold = arguments.get("minimum_change_score", 10) if isinstance(arguments, dict) else 10
+            app_name = arguments.get("expected_application_name") if isinstance(arguments, dict) else None
+            if target_platform != "desktop" or not details or details["risk"] != "medium" or not details["requires_approval"]:
+                raise HTTPException(status_code=403, detail="Screen change verification must remain medium-risk, desktop-only, and approval-gated.")
+            if (not isinstance(arguments, dict) or set(arguments) - {"minimum_change_score", "expected_application_name"}
+                    or isinstance(threshold, bool) or not isinstance(threshold, int) or not 5 <= threshold <= 100
+                    or (app_name is not None and (not isinstance(app_name, str) or not 1 <= len(app_name.strip()) <= 128
+                        or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in app_name)))):
+                raise HTTPException(status_code=422, detail="Screen change verification requires a threshold from 5 to 100 and an optional executable name.")
+        elif capability == "device.ui.click_named_element":
+            name = arguments.get("name") if isinstance(arguments, dict) else None
+            control_type = arguments.get("control_type") if isinstance(arguments, dict) else None
+            allowed_control_types = {"Button", "Hyperlink", "MenuItem", "TabItem", "CheckBox", "RadioButton"}
+            if target_platform != "desktop" or not details or details["risk"] != "high" or not details["requires_approval"]:
+                raise HTTPException(status_code=403, detail="Named UI clicks must remain high-risk, desktop-only, and approval-gated.")
+            if (not isinstance(arguments, dict) or set(arguments) not in ({"name"}, {"name", "control_type"})
+                    or not isinstance(name, str) or not 1 <= len(name.strip()) <= 160
+                    or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in name)
+                    or (control_type is not None and control_type not in allowed_control_types)):
+                raise HTTPException(status_code=422, detail="Named UI click requires an exact bounded label and an optional supported control type.")
+            if _BLOCKED_UI_CLICK_LABEL.search(name):
+                raise HTTPException(status_code=403, detail="This UI control label is blocked as a consequential action.")
         elif capability == "device.files.create_text":
             if target_platform != "desktop" or not details or details["risk"] != "medium" or not details["requires_approval"]:
                 raise HTTPException(status_code=403, detail="File creation must remain medium-risk, desktop-only, and approval-gated.")
@@ -351,8 +421,20 @@ def request_agent_task(
             if not isinstance(arguments, dict):
                 raise HTTPException(status_code=422, detail="Mouse actions require structured arguments.")
             x, y = arguments.get("x"), arguments.get("y")
-            if isinstance(x, bool) or not isinstance(x, int) or isinstance(y, bool) or not isinstance(y, int) or not (0 <= x <= 32767 and 0 <= y <= 32767):
-                raise HTTPException(status_code=422, detail="Mouse coordinates must be bounded screen integers.")
+            required = {"x", "y", "observation_session_id", "window_identity", "coordinate_space"}
+            allowed = required | ({"button"} if capability == "device.mouse.click" else {"delta"})
+            session_id = arguments.get("observation_session_id")
+            window_identity = arguments.get("window_identity")
+            if (set(arguments) - allowed or not required.issubset(arguments)
+                    or isinstance(x, bool) or not isinstance(x, int) or isinstance(y, bool) or not isinstance(y, int)
+                    or not (0 <= x <= 32767 and 0 <= y <= 32767)
+                    or arguments.get("coordinate_space") != "absolute_screen_pixels"
+                    or not isinstance(session_id, str) or not isinstance(window_identity, str)
+                    or not (
+                        (session_id == "latest" and window_identity == "latest")
+                        or (re.fullmatch(r"[0-9a-f]{32}", session_id) and re.fullmatch(r"[0-9a-f]{24}", window_identity))
+                    )):
+                raise HTTPException(status_code=422, detail="Mouse actions require bounded coordinates and a valid fresh observation session/window identity.")
             if capability == "device.mouse.click" and arguments.get("button", "left") not in {"left", "right"}:
                 raise HTTPException(status_code=422, detail="Only left and right mouse clicks are supported.")
             if capability == "device.mouse.scroll":
@@ -362,7 +444,7 @@ def request_agent_task(
         elif capability in {"device.keyboard.shortcut", "device.keyboard.type_text"}:
             if target_platform != "desktop" or not details or details["risk"] != "medium" or not details["requires_approval"]:
                 raise HTTPException(status_code=403, detail="Keyboard actions must remain medium-risk, desktop-only, and approval-gated.")
-        elif capability in {"device.files.list", "device.files.preview", "device.files.create_text", "screen.observe", "screen.capture_ocr", "screen.inspect_elements", "device.ui.click_element"}:
+        elif capability in {"device.files.list", "device.files.preview", "device.files.create_text", "screen.observe", "screen.capture_ocr", "screen.inspect_elements", "screen.inspect_context", "screen.verify_text", "screen.verify_control", "screen.verify_change", "device.ui.click_element", "device.ui.click_named_element"}:
             # These capabilities have already passed their dedicated
             # desktop-only, argument-bound, approval-required checks above.
             pass
@@ -391,6 +473,9 @@ def get_origin_device_task_updates(authorization: str | None = Header(default=No
                 continue
         elif task.get("origin_device_id") != device["device_id"]:
             continue
+        display_step = task.get("current_step") or (
+            task.get("next_step") if task.get("waiting_for_verification") else None
+        )
         updates.append({
             "task_id": task["task_id"],
             "origin_device_id": task.get("origin_device_id"),
@@ -400,14 +485,25 @@ def get_origin_device_task_updates(authorization: str | None = Header(default=No
             "error": task["error"],
             "progress": task.get("progress"),
             "current_step": (
-                {key: task["current_step"].get(key) for key in ("step_id", "title", "capability", "state")}
-                if task.get("current_step") else None
+                {key: display_step.get(key) for key in ("step_id", "title", "capability", "state")}
+                if display_step else None
             ),
             "next_step": (
                 {key: task["next_step"].get(key) for key in ("step_id", "title", "capability", "state")}
                 if task.get("next_step") else None
             ),
             "waiting_for_approval": task.get("waiting_for_approval", False),
+            "waiting_for_verification": task.get("waiting_for_verification", False),
+            "can_owner_confirm": (
+                task.get("owner_user_id") == device.get("user_id")
+                if task.get("owner_user_id")
+                else task.get("origin_device_id") == device.get("device_id")
+            ),
+            "can_cancel_origin": (
+                task.get("origin_device_id") == device.get("device_id")
+                and task.get("owner_user_id") == device.get("user_id")
+                and task.get("state") not in {"completed", "failed", "cancelled"}
+            ),
             **task_presentation(task),
             "steps": [{
                 "step_id": step["step_id"],
@@ -415,6 +511,8 @@ def get_origin_device_task_updates(authorization: str | None = Header(default=No
                 "capability": step["capability"],
                 "state": step["state"],
                 "receipt": step["receipt"],
+                "expected_outcome": step.get("expected_outcome"),
+                "verification_required": step.get("verification_required", False),
                 "error": step["error"],
             } for step in task["steps"]],
         })
@@ -559,8 +657,8 @@ def reject_desktop_task_step(task_id: str, step_id: str, authorization: str | No
 @router.get("/tasks/{task_id}/events")
 def list_agent_task_events(
     task_id: str,
-    limit: int = 50,
-    before_event_id: int | None = None,
+    limit: int = Query(default=50, ge=1, le=100),
+    before_event_id: int | None = Query(default=None, gt=0),
     authorization: str | None = Header(default=None),
 ):
     """Read a bounded, account-scoped page of immutable task lifecycle events."""
@@ -843,6 +941,24 @@ def claim_agent_task_step(
     return {"success": True, "step": step}
 
 
+@router.post("/tasks/{task_id}/steps/{step_id}/lease")
+def renew_agent_task_claim(
+    task_id: str,
+    step_id: str,
+    authorization: str | None = Header(default=None),
+):
+    """Renew a live execution lease for the exact authenticated paired worker."""
+    device = _authorize_device(authorization)
+    task = _runtime_call(runtime.get_task, task_id)
+    if task.get("owner_user_id") != device.get("user_id"):
+        raise HTTPException(status_code=403, detail="This task belongs to another VOSI account.")
+    step = next((item for item in task.get("steps", []) if item.get("step_id") == step_id), None)
+    if not step or step.get("target_platform") != device.get("platform") or step.get("capability") not in device.get("capabilities", []):
+        raise HTTPException(status_code=403, detail="This paired device is not authorized for the claimed step.")
+    lease = _runtime_call(runtime.renew_claim, task_id, step_id, device["device_id"])
+    return {"success": True, "lease": lease}
+
+
 @router.post("/tasks/{task_id}/steps/{step_id}/result")
 def record_agent_step_result(
     task_id: str,
@@ -907,12 +1023,35 @@ def verify_agent_step_outcome(
     """Submit a fresh local observation from the paired device holding this step."""
     device = _authorize_device(authorization)
     task = _runtime_call(runtime.get_task, task_id)
-    if (
-        task.get("owner_user_id") != device.get("user_id")
-        or (not device.get("user_id") and task.get("origin_device_id") != device.get("device_id"))
-    ):
-        raise HTTPException(status_code=403, detail="This task belongs to another account or device.")
     capability = request.method
+    if capability == "owner.manual_confirmation":
+        if request.evidence.strip() != "I visually confirmed the expected outcome.":
+            raise HTTPException(status_code=422, detail="Manual confirmation must use the explicit CHERRY AI confirmation statement.")
+        if task.get("owner_user_id"):
+            if task.get("owner_user_id") != device.get("user_id"):
+                raise HTTPException(status_code=403, detail="Only the authenticated account owner may manually confirm this task.")
+        elif task.get("origin_device_id") != device.get("device_id"):
+            raise HTTPException(status_code=403, detail="Only the device that originated this task may manually confirm its result.")
+        evidence = {
+            "method": capability,
+            "evidence": "The authenticated task owner explicitly confirmed the visible outcome in CHERRY AI.",
+            "observed_at": request.observed_at,
+        }
+        verified = _runtime_call(
+            runtime.record_step_verification, task_id, step_id, device["device_id"], evidence,
+            owner_confirmation=True, actor_user_id=device.get("user_id"),
+        )
+        return {"success": True, "task": verified}
+    if task.get("owner_user_id"):
+        if task.get("owner_user_id") != device.get("user_id"):
+            raise HTTPException(status_code=403, detail="This task belongs to another account.")
+    else:
+        claimed_step = next(
+            (item for item in task.get("steps", []) if item.get("step_id") == step_id),
+            None,
+        )
+        if not claimed_step or claimed_step.get("claimed_by") != device.get("device_id"):
+            raise HTTPException(status_code=403, detail="Only the paired desktop currently holding this step claim may submit its verification.")
     if capability not in {"screen.verify_text", "screen.verify_control", "screen.verify_change"}:
         raise HTTPException(status_code=422, detail="Verification method is not supported.")
     if capability not in device.get("capabilities", []):

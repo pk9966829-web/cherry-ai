@@ -17,6 +17,19 @@ class ScreenContextError(RuntimeError):
     """Raised when no safe foreground-screen observation can be collected."""
 
 
+def _contains_sensitive_metadata(value: Any) -> bool:
+    """Detect high-confidence secrets anywhere in screen metadata before composition."""
+    from desktop.screen_vision import contains_sensitive_ocr_content
+
+    if isinstance(value, str):
+        return contains_sensitive_ocr_content(value)
+    if isinstance(value, dict):
+        return any(_contains_sensitive_metadata(item) for item in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(_contains_sensitive_metadata(item) for item in value)
+    return False
+
+
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -46,6 +59,35 @@ def enforce_screen_context_freshness(
     freshness: dict[str, dict[str, Any]] = {}
     source_observations = observation.get("source_observations")
     source_observations = dict(source_observations) if isinstance(source_observations, dict) else {}
+    # Validate both raw provenance records and the flattened fields consumed by
+    # downstream agents. Callers may construct or modify a composed context.
+    sensitive_sources: set[str] = set()
+    if (
+        _contains_sensitive_metadata(source_observations.get("ocr"))
+        or _contains_sensitive_metadata(observation.get("text"))
+        or _contains_sensitive_metadata(observation.get("text_regions"))
+    ):
+        sensitive_sources.add("ocr")
+    if (
+        _contains_sensitive_metadata(source_observations.get("ui_automation"))
+        or _contains_sensitive_metadata(observation.get("interactive_elements"))
+    ):
+        sensitive_sources.add("ui_automation")
+    foreground = observation.get("foreground_window")
+    foreground_metadata_sensitive = _contains_sensitive_metadata(foreground)
+    application_name_sensitive = _contains_sensitive_metadata(observation.get("application_name"))
+    if (
+        foreground_metadata_sensitive
+        or application_name_sensitive
+        or _contains_sensitive_metadata(observation.get("window_title"))
+    ):
+        # Foreground metadata is a shared identity record. If any field contains
+        # sensitive text, withhold the whole record rather than retaining a
+        # partially scrubbed object that future consumers may reinterpret.
+        sensitive_sources.update(("ocr", "ui_automation"))
+    if foreground_metadata_sensitive or application_name_sensitive:
+        observation["foreground_window"] = None
+        observation["application_name"] = None
     for source in ("ocr", "ui_automation"):
         timestamp = captured.get(source)
         fresh = False
@@ -58,16 +100,16 @@ def enforce_screen_context_freshness(
                     fresh = 0 <= age_seconds <= max_age_seconds
             except (ValueError, OverflowError):
                 pass
-        source_available = statuses.get(source) == "available"
+        source_available = statuses.get(source) == "available" and source not in sensitive_sources
         fresh = bool(fresh and source_available)
-        state = "fresh" if fresh else ("unavailable" if not source_available else "stale")
+        state = "fresh" if fresh else ("withheld_sensitive" if source in sensitive_sources else ("unavailable" if not source_available else "stale"))
         freshness[source] = {
             "status": state,
             "age_seconds": round(age_seconds, 3) if age_seconds is not None else None,
             "captured_at": timestamp if isinstance(timestamp, str) else None,
         }
         if not fresh:
-            source_observations[source] = {"withheld": True, "reason": state}
+            source_observations[source] = {"withheld": True, "reason": "sensitive_content" if source in sensitive_sources else state}
     ocr_fresh = freshness["ocr"]["status"] == "fresh"
     ui_fresh = freshness["ui_automation"]["status"] == "fresh"
     if not ocr_fresh:
@@ -116,12 +158,24 @@ def compose_screen_context(
     if ui_observation is not None and not isinstance(ui_observation, dict):
         raise ValueError("UI Automation observation must be an object.")
 
+    # Defense in depth: adapters already filter OCR/UIA, but composition is also
+    # a trust boundary for injected, stale, or future observation providers.
+    if ocr_observation is not None and _contains_sensitive_metadata(ocr_observation):
+        ocr_observation = None
+    if ui_observation is not None and _contains_sensitive_metadata(ui_observation):
+        ui_observation = None
+    safe_foreground = dict(foreground_window) if isinstance(foreground_window, dict) else {}
+    if _contains_sensitive_metadata(safe_foreground):
+        # Treat the foreground identity as one privacy unit; do not leak a
+        # sensitive value through application name or future metadata fields.
+        safe_foreground = {}
+
     ocr_title = str(ocr_observation.get("window_title") or "") if ocr_observation else ""
     ui_title = str(ui_observation.get("window_title") or "") if ui_observation else ""
     both_sources = bool(ocr_observation and ui_observation)
     consistent: bool | None = (ocr_title == ui_title and bool(ocr_title)) if both_sources else None
     available_title = ocr_title or ui_title
-    foreground_title = str((foreground_window or {}).get("window_title") or "")
+    foreground_title = str(safe_foreground.get("window_title") or "")
     if foreground_title and available_title and foreground_title != available_title:
         consistent = False
     if window_identity_consistent is False:
@@ -142,8 +196,8 @@ def compose_screen_context(
         "observation": {
             "schema_version": 1,
             "window_title": available_title if may_compose else None,
-            "application_name": (foreground_window or {}).get("application_name"),
-            "foreground_window": foreground_window,
+            "application_name": safe_foreground.get("application_name"),
+            "foreground_window": safe_foreground or None,
             "window_consistent": consistent,
             "window_identity_consistent": window_identity_consistent,
             "consistency_rule": "exact_window_title_match_only_when_both_sources_exist",

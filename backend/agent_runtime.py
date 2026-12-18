@@ -606,11 +606,29 @@ class AgentRuntime:
                     or step_id in dependencies
                     or any(dep not in seen_ids for dep in dependencies)):
                 raise AgentRuntimeError("Step dependencies must be unique references to earlier steps (maximum 5).")
+            if capability in {"device.mouse.click", "device.mouse.scroll"}:
+                grounded_predecessors = {
+                    prior["step_id"] for prior in normalized
+                    if prior["capability"] == "screen.inspect_context"
+                }
+                if not grounded_predecessors.intersection(dependencies):
+                    raise AgentRuntimeError("Raw mouse actions must directly depend on a prior screen.inspect_context step in the same task.")
             verification_required = raw.get("verification_required", False)
             if not isinstance(verification_required, bool):
                 raise AgentRuntimeError("verification_required must be a boolean.")
-            if verification_required and not isinstance(raw.get("expected_outcome"), str):
-                raise AgentRuntimeError("Steps requiring outcome verification must declare an expected_outcome.")
+            if verification_required:
+                declared = raw.get("expected_outcome")
+                if not isinstance(declared, str) or not declared.strip() or len(declared.strip()) > 220:
+                    raise AgentRuntimeError("Steps requiring outcome verification must declare a supported outcome: text:<phrase>, control:<label>, or change.")
+                normalized_outcome = declared.strip()
+                prefix, separator, detail = normalized_outcome.partition(":")
+                if prefix not in {"text", "control"} or not separator or not detail.strip():
+                    if normalized_outcome.casefold() != "change":
+                        raise AgentRuntimeError("Expected outcome must use text:<exact phrase>, control:<exact label>, or change.")
+                elif len(detail.strip()) > 200 or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in detail):
+                    raise AgentRuntimeError("Expected screen outcome details must be bounded plain text.")
+                if platform != "desktop":
+                    raise AgentRuntimeError("Automatic screen outcome verification is currently supported for desktop steps only.")
             checkpoint_after = raw.get("checkpoint_after", False)
             if not isinstance(checkpoint_after, bool):
                 raise AgentRuntimeError("checkpoint_after must be a boolean.")
@@ -842,6 +860,43 @@ class AgentRuntime:
     def is_claim_stale(step: dict[str, Any]) -> bool:
         return step.get("state") == "running" and _claim_timestamp_is_stale(step.get("claimed_at"))
 
+    def renew_claim(self, task_id: str, step_id: str, device_id: str) -> dict[str, Any]:
+        """Extend only a live claim held by this exact worker; expired claims cannot be revived."""
+        if not device_id or len(device_id) > 100:
+            raise AgentRuntimeError("A valid device ID is required.")
+        now = _now()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            task = db.execute(
+                "SELECT state FROM agent_tasks WHERE task_id = ?", (task_id,)
+            ).fetchone()
+            if not task:
+                raise AgentRuntimeError("Task not found.")
+            if task["state"] in {"completed", "failed", "cancelled", "paused"}:
+                raise AgentRuntimeError("Terminal or paused tasks cannot renew execution claims.")
+            step = db.execute(
+                "SELECT state, claimed_by, claimed_at FROM agent_steps WHERE task_id = ? AND step_id = ?",
+                (task_id, step_id),
+            ).fetchone()
+            if not step:
+                raise AgentRuntimeError("Step not found.")
+            if step["state"] != "running" or step["claimed_by"] != device_id:
+                raise AgentRuntimeError("Only the device holding the active execution claim can renew it.")
+            if _claim_timestamp_is_stale(step["claimed_at"]):
+                raise AgentRuntimeError("The execution claim has expired and cannot be renewed; inspect the external outcome before retrying.")
+            cursor = db.execute(
+                """UPDATE agent_steps SET claimed_at = ?
+                   WHERE task_id = ? AND step_id = ? AND state = 'running'
+                     AND claimed_by = ? AND claimed_at = ?""",
+                (now, task_id, step_id, device_id, step["claimed_at"]),
+            )
+            if cursor.rowcount != 1:
+                raise AgentRuntimeError("The execution claim changed before it could be renewed.")
+            db.commit()
+        expires_at = (datetime.now(timezone.utc) + timedelta(seconds=CLAIM_LEASE_SECONDS)).isoformat()
+        return {"task_id": task_id, "step_id": step_id, "claimed_by": device_id,
+                "claimed_at": now, "lease_expires_at": expires_at}
+
     def claim_next_step(self, task_id: str, device_id: str, device_platform: str, granted_capabilities: set[str]) -> dict[str, Any] | None:
         if not device_id or len(device_id) > 100:
             raise AgentRuntimeError("A valid device ID is required.")
@@ -912,6 +967,42 @@ class AgentRuntime:
                     candidate["state"] == "running"
                     and _claim_timestamp_is_stale(candidate["claimed_at"])
                 )
+                # Only the matching registered platform/capability may act on this claim.
+                if candidate["target_platform"] != device_platform or candidate["capability"] not in granted_capabilities:
+                    continue
+                if candidate_stale and (
+                    candidate["capability"] not in RETRYABLE_CAPABILITIES
+                    or candidate["attempt_count"] >= candidate["max_attempts"]
+                ):
+                    # A lease timeout does not prove that a native action did not
+                    # happen. Never replay non-idempotent work (or exceed the
+                    # explicit retry budget); mark the outcome unknown and stop
+                    # the task instead of risking a duplicate external action.
+                    now = _now()
+                    reason = "Worker lease expired; external action outcome is unknown. Manual review is required before retrying."
+                    db.execute(
+                        "UPDATE agent_steps SET state = 'failed', finished_at = ?, error = ?, claimed_by = NULL, claimed_at = NULL WHERE task_id = ? AND step_id = ? AND state = 'running' AND claimed_at = ?",
+                        (now, reason, task_id, candidate["step_id"], candidate["claimed_at"]),
+                    )
+                    db.execute(
+                        "UPDATE agent_steps SET state = 'skipped', finished_at = ?, error = 'Skipped because a prior action has an unknown outcome.' WHERE task_id = ? AND state IN ('pending','ready','awaiting_approval')",
+                        (now, task_id),
+                    )
+                    db.execute(
+                        "UPDATE agent_tasks SET state = 'failed', error = ?, updated_at = ? WHERE task_id = ?",
+                        (reason, now, task_id),
+                    )
+                    self._record_audit_event(
+                        db, task_id, "stale_claim_outcome_unknown", step_id=candidate["step_id"],
+                        actor_device_id=device_id,
+                        metadata={"capability": candidate["capability"], "state": "failed", "outcome": "unknown_external_action_not_replayed"},
+                    )
+                    self._record_task_state_change(
+                        db, task_id, task["state"], "failed", actor_device_id=device_id,
+                        outcome="stale_claim_outcome_unknown",
+                    )
+                    db.commit()
+                    return None
                 if candidate["state"] not in {"pending", "ready"} and not candidate_stale:
                     continue
                 if candidate["state"] == "pending" and candidate["retry_at"] and candidate["retry_at"] > _now():
@@ -945,9 +1036,6 @@ class AgentRuntime:
                             break
                     if not satisfied:
                         continue
-                # Only a device with the exact registered platform/capability may claim it.
-                if candidate["target_platform"] != device_platform or candidate["capability"] not in granted_capabilities:
-                    continue
                 row = candidate
                 stale_running_claim = candidate_stale
                 break
@@ -1173,14 +1261,20 @@ class AgentRuntime:
             db.commit()
         return self.get_task(task_id)
 
-    def record_step_verification(self, task_id: str, step_id: str, device_id: str, evidence: dict[str, Any]) -> dict[str, Any]:
-        """Accept independent, bounded outcome evidence for a step awaiting verification."""
+    def record_step_verification(
+        self, task_id: str, step_id: str, device_id: str, evidence: dict[str, Any],
+        *, owner_confirmation: bool = False, actor_user_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Accept fresh local evidence or an explicit origin-owner visual confirmation."""
         if not isinstance(evidence, dict) or len(json.dumps(evidence, ensure_ascii=False)) > 10000:
             raise AgentRuntimeError("Verification evidence must be an object under 10 KB.")
         method = evidence.get("method")
         detail = evidence.get("evidence")
         observed_at = evidence.get("observed_at")
-        if method not in {"screen.verify_text", "screen.verify_control", "screen.verify_change"}:
+        allowed_methods = {"screen.verify_text", "screen.verify_control", "screen.verify_change"}
+        if owner_confirmation:
+            allowed_methods.add("owner.manual_confirmation")
+        if method not in allowed_methods:
             raise AgentRuntimeError("Verification method is not allow-listed.")
         if not isinstance(detail, str) or not detail.strip() or len(detail) > 1000:
             raise AgentRuntimeError("Verification evidence must contain bounded observable details.")
@@ -1196,16 +1290,33 @@ class AgentRuntime:
         self._expire_task_if_needed(task_id)
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            task = db.execute("SELECT state FROM agent_tasks WHERE task_id = ?", (task_id,)).fetchone()
-            step = db.execute("SELECT state, claimed_by, receipt_json, verification_required, checkpoint_after FROM agent_steps WHERE task_id = ? AND step_id = ?", (task_id, step_id)).fetchone()
+            task = db.execute("SELECT state, owner_user_id, origin_device_id FROM agent_tasks WHERE task_id = ?", (task_id,)).fetchone()
+            step = db.execute("SELECT state, claimed_by, receipt_json, verification_required, checkpoint_after, expected_outcome FROM agent_steps WHERE task_id = ? AND step_id = ?", (task_id, step_id)).fetchone()
             if not task or not step:
                 raise AgentRuntimeError("Task or step not found.")
             if task["state"] in {"failed", "cancelled", "completed"}:
                 raise AgentRuntimeError("Terminal tasks cannot accept verification evidence.")
             if step["state"] != "awaiting_verification" or not step["verification_required"]:
                 raise AgentRuntimeError("This step is not awaiting independent outcome verification.")
-            if step["claimed_by"] != device_id:
-                raise AgentRuntimeError("Only the paired device holding the step claim can submit verification evidence.")
+            if not owner_confirmation:
+                expected_prefix = str(step["expected_outcome"] or "").partition(":")[0].strip().casefold()
+                required_method = {
+                    "text": "screen.verify_text",
+                    "control": "screen.verify_control",
+                    "change": "screen.verify_change",
+                }.get(expected_prefix)
+                if method != required_method:
+                    raise AgentRuntimeError("Verification evidence method does not match the step's declared expected outcome.")
+            is_claimant = step["claimed_by"] == device_id
+            is_owner = bool(
+                owner_confirmation
+                and (
+                    (task["owner_user_id"] and actor_user_id == task["owner_user_id"])
+                    or (not task["owner_user_id"] and task["origin_device_id"] == device_id)
+                )
+            )
+            if not is_claimant and not is_owner:
+                raise AgentRuntimeError("Only the paired device holding the step claim or the authenticated task owner may submit verification evidence.")
             receipt = json.loads(step["receipt_json"] or "{}")
             if not isinstance(receipt, dict) or receipt.get("execution_success") is not True:
                 raise AgentRuntimeError("Outcome verification cannot be accepted without a successful execution receipt.")
