@@ -18,7 +18,7 @@ Deliver a native Windows computer-use loop that can observe the desktop, reason 
 
 1. **Observation paths:** a native one-shot Windows screenshot command now exists and uploads to the existing local screen pipeline. The agent executor separately has consent-gated foreground OCR and UI Automation. These are not yet one unified observation stream.
 2. **Grounding:** OCR/UI Automation observations carry foreground identity, timestamps, bounds and coordinate provenance. Named UIA clicks re-identify the exact live control. Raw mouse coordinates are still not cryptographically or structurally bound to a specific observation and must not be generated from guessed screen positions.
-3. **Observe-act-verify:** the durable task runner claims and executes one step at a time. Explicit OCR, control and screen-change verification capabilities exist. However, a mouse/keyboard delivery receipt only proves Windows accepted the input; the planner does not yet force a fresh state verification after every state-changing action.
+3. **Observe-act-verify:** the durable task runner claims and executes one step at a time. A step can now declare a strict desktop outcome contract (`text:<phrase>`, `control:<label>`, or `change`). For such steps, the executor captures a same-window baseline when needed, executes once, obtains fresh OCR/UIA evidence, and submits the independent verification to the task ledger. If evidence is unavailable or mismatched, the step remains awaiting verification and downstream steps do not run. Ordinary input delivery still is not represented as application success.
 4. **Interruptibility:** task cancellation and executor stop signaling exist between steps. A unified visible stop control and guaranteed interruption of every in-progress native operation still need end-to-end validation.
 5. **Consent and privacy:** OCR/UIA paths have per-operation local Windows consent and sensitive-foreground checks. The new screenshot is user-initiated, and the companion now exposes an authenticated control to clear recent local image files. Whole-display capture still needs a stronger sensitive-content warning. The local screen pipeline keeps a bounded recent-frame window for context.
 6. **Recovery:** task checkpoints and bounded recovery foundations exist. Screen-specific recovery must always re-observe and verify before retrying; no blind coordinate retry is acceptable.
@@ -48,14 +48,14 @@ Deliver a native Windows computer-use loop that can observe the desktop, reason 
 - [x] Reuse short-lived observation sessions and task-bound screen-change baselines.
 - [x] Expose unified screen inspection, exact text/control verification and safe named UI clicks through the paired-device task API.
 - [x] Keep exact UIA target re-identification and native Windows consent before UI mutations.
-- [ ] Bind raw mouse coordinates to an observation/session ID and reject stale or changed-window coordinates.
+- [x] Bind raw mouse coordinates to a fresh task-scoped observation session and foreground identity; reject expired sessions, wrong-task sessions, out-of-window points and focus changes, including after the native consent prompt.
 
 ### C3 — Closed-loop task runner
 - [x] Reuse the durable task ledger, sequential device claims, per-step approval and signed execution receipts.
 - [x] Expose independent OCR, exact-control and screen-change verification steps to the task API.
 - [x] Clear task-bound observation sessions and screen-change baselines when tasks terminate.
-- [ ] Automatically require a fresh verification step after every state-changing UI action where a meaningful criterion is available.
-- [ ] Add screen-aware, bounded recovery that always re-observes before retrying.
+- [x] Support explicit per-step fresh post-action verification contracts (`text:<phrase>`, `control:<label>`, `change`) and only advance the task after evidence is accepted by the server task ledger.
+- [ ] Add screen-aware, bounded recovery that always re-observes before retrying; a failed verification currently pauses the task in `awaiting_verification` rather than auto-retrying.
 
 ### C4 — Voice and UI integration
 - [x] Reuse the paired-device voice route and existing companion planner.
@@ -83,4 +83,4 @@ Deliver a native Windows computer-use loop that can observe the desktop, reason 
 
 Native one-shot Windows screen capture and its voice-companion UI are implemented on this branch. The user must explicitly press “Observe screen once”; the image is previewed locally and submitted as a single frame to the local backend. The upload now uses the paired desktop credential, and the backend resolves the account from the authenticated device rather than trusting a client-supplied account identifier. No continuous native capture or autonomous screenshot-coordinate clicking is enabled.
 
-The branch now exposes the existing OCR/UIA inspection, verification and safe named-control click capabilities through the paired-device task API, with server-side schema/risk checks. Remaining work is raw-coordinate observation binding, automatic post-action verification, screen-aware recovery, target-application/verification detail in the companion UI, stronger whole-display sensitive-content protection, and real Windows hardware validation. Automated CI and a real Windows Tauri build/capture test must pass before this can be called complete.
+The branch now exposes the existing OCR/UIA inspection, verification and safe named-control click capabilities through the paired-device task API, with server-side schema/risk checks. Remaining work is screen-aware, bounded recovery; clearer target-application and verification evidence in the companion UI; stronger whole-display sensitive-content protection; and real Windows hardware validation. Failed automatic verification intentionally blocks downstream execution pending a separate verification/recovery flow. Automated CI and a real Windows Tauri build/capture test must pass before this can be called complete.
