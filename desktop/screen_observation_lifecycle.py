@@ -106,9 +106,11 @@ class ScreenObservationSessionStore:
                 continue
             region = {"text": str(item.get("text") or "")[:128]}
             confidence = item.get("confidence")
-            numeric_confidence = _bounded_finite_number(confidence, minimum=0.0, maximum=100.0)
+            numeric_confidence = _bounded_finite_number(
+                confidence, minimum=0.0, maximum=1.7976931348623157e308
+            )
             if numeric_confidence is not None:
-                region["confidence"] = numeric_confidence
+                region["confidence"] = min(100.0, numeric_confidence)
             bounds = item.get("bounds")
             if isinstance(bounds, dict):
                 safe_bounds = {}
