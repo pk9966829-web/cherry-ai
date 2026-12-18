@@ -1614,9 +1614,13 @@ class DesktopExecutor:
                 "evidence": evidence,
             }
             receipt = sign_receipt(receipt_payload, self.signing_private_key_pem)
+        claim_attempt = step.get("attempt_count") if isinstance(step, dict) else None
+        if isinstance(claim_attempt, bool) or not isinstance(claim_attempt, int) or claim_attempt < 1:
+            raise ExecutorError("The claimed step is missing its execution attempt generation.")
         payload = {
             "success": success,
             "verified": verified,
+            "claim_attempt": claim_attempt,
             "receipt": receipt if success else evidence,
             "error": outcome.get("error"),
             "retryable": bool(outcome.get("retryable")),
