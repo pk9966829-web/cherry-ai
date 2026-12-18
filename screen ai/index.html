@@ -2144,6 +2144,8 @@
             let recognitionGeneration = 0;
             let handsFreeRetryTimer = null;
             let handsFreeRetryDelay = 500;
+            let handsFreeRetryAttempts = 0;
+            const maxHandsFreeRetryAttempts = 8;
             let voiceAnswerResolver = null;
             let lastInputWasVoice = false;
             let activeSpeechUtterance = null;
@@ -2191,6 +2193,11 @@
             }
             function scheduleHandsFreeRetry(sessionGeneration) {
                 if (handsFreeRetryTimer !== null) return;
+                if (handsFreeRetryAttempts >= maxHandsFreeRetryAttempts) {
+                    setVoiceStatus('Wake listening paused after repeated connection failures. Check your internet connection, then press Resume wake listening.');
+                    return;
+                }
+                handsFreeRetryAttempts += 1;
                 const delay = handsFreeRetryDelay;
                 handsFreeRetryDelay = Math.min(handsFreeRetryDelay * 2, 8000);
                 handsFreeRetryTimer = window.setTimeout(() => {
@@ -2230,7 +2237,10 @@
                     }
                     transcript = transcript.trim();
                     if (!transcript) return;
-                    if (sessionGeneration === recognitionGeneration) handsFreeRetryDelay = 500;
+                    if (sessionGeneration === recognitionGeneration) {
+                        handsFreeRetryDelay = 500;
+                        handsFreeRetryAttempts = 0;
+                    }
                     if (mode === 'push') {
                         if (voiceAnswerResolver) {
                             const resolveVoiceAnswer = voiceAnswerResolver;
@@ -2333,6 +2343,7 @@
                     if (micBtn) { micBtn.classList.remove('text-rose-400', 'animate-pulse'); micBtn.setAttribute('aria-pressed', 'false'); }
                     if (userInput) userInput.placeholder = 'Ask CHERRY AI anything...';
                     setVoiceStatus('Could not start voice input. Check browser microphone permissions and reconnect your microphone.');
+                    if (mode === 'handsfree' && document.getElementById('setting-hands-free')?.checked && vosiSettings.voiceInput) scheduleHandsFreeRetry(sessionGeneration);
                     return false;
                 }
             }
@@ -2433,6 +2444,8 @@
             });
             document.getElementById('setting-hands-free')?.addEventListener('change', event => {
                 if (event.currentTarget.checked) {
+                    handsFreeRetryAttempts = 0;
+                    handsFreeRetryDelay = 500;
                     if (!startVoiceRecognition('handsfree')) { event.currentTarget.checked = false; saveCherryAISettings(); }
                 }
                 else { stopVoiceRecognition(); setVoiceStatus('Hands-free listening is off.'); }
