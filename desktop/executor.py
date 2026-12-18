@@ -652,6 +652,7 @@ class DesktopExecutor:
                 return f"approved grounded {button} click at ({x}, {y})", {
                     "kind": "mouse_click", "x": x, "y": y, "button": button,
                     "observation_session_id": session_id, "window_identity": window_identity,
+                    "coordinate_space": "absolute_screen_pixels",
                 }
             delta = arguments.get("delta")
             if isinstance(delta, bool) or not isinstance(delta, int) or delta == 0 or abs(delta) > 1200 or delta % 120:
