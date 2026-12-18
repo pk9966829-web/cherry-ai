@@ -946,6 +946,7 @@ def test_mouse_action_resolves_latest_observation_from_prior_task_step(monkeypat
     window_identity = "b" * 24
     observation = {"foreground_window": {
         "window_identity": window_identity,
+        "coordinate_space": "absolute_screen_pixels",
         "bounds": {"left": 0, "top": 0, "right": 1200, "bottom": 800},
     }}
 
