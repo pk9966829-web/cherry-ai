@@ -1,6 +1,7 @@
 """Schema-versioned, privacy-conscious SelfTest evidence helpers."""
 from __future__ import annotations
 import json
+import math
 import os
 import platform
 import subprocess
@@ -72,6 +73,11 @@ def validate_report(report: dict[str, Any]) -> None:
             not isinstance(failure_code, str) or failure_code not in VALID_FAILURE_CODES
         ):
             raise ValueError("Every evidence failure_code must be recognized")
+        duration = step.get("duration_seconds")
+        if duration is not None and (
+            type(duration) not in (int, float) or not math.isfinite(duration) or duration < 0
+        ):
+            raise ValueError("Every evidence duration_seconds must be a finite non-negative number")
 
     step_statuses = {step["status"] for step in report["steps"]}
     if report["status"] == "PASS" and step_statuses != {"PASS"}:
