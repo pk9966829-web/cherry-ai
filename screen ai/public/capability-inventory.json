@@ -201,6 +201,17 @@
       "manual_required": [
         "Run a disposable real account with a paired Windows device, Android companion and browser worker; verify real local/network behavior and user-visible task receipts."
       ]
+    },
+    {
+      "id": "android-device-connectivity",
+      "name": "Android ADB device connectivity",
+      "profiles": [
+        "android-device"
+      ],
+      "evidence": "single-authorized-device-adb-probe",
+      "manual_required": [
+        "After the probe passes, verify CHERRY AI installation, launch, pairing, LAN reconnect and OEM background behavior on the physical phone."
+      ]
     }
   ],
   "hardware_suites": [
