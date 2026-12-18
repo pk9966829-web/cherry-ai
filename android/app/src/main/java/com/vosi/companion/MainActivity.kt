@@ -1845,12 +1845,7 @@ class MainActivity : Activity() {
                 if (granted) {
                     startVoiceConversation()
                 } else {
-                    val permanentlyDenied = !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)
-                    deviceStatus.text = if (permanentlyDenied) {
-                        "Microphone permission is disabled. Allow it in Android Settings to use voice."
-                    } else {
-                        "Microphone permission denied. Allow it when you are ready to talk to CHERRY AI."
-                    }
+                    deviceStatus.text = "Microphone permission was not granted. You can enable it in Android Settings whenever you want to use voice."
                 }
             }
             102 -> deviceStatus.text =
