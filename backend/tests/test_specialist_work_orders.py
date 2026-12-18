@@ -672,3 +672,75 @@ def test_expired_worker_cannot_overwrite_recovered_and_reclaimed_order(parent_ta
     assert current["claimed_by"] == "replacement-worker"
     assert current["attempts"] == replacement["attempts"]
     assert current["result"] is None
+
+
+def test_active_claim_can_renew_lease_without_changing_generation(parent_task, tmp_path):
+    from specialist_work_orders import SpecialistWorkOrderStore
+    store = SpecialistWorkOrderStore(str(tmp_path / "renew-active.sqlite3"))
+    order = make_order(parent_task, max_attempts=2)
+    store.assign(order, task=parent_task, now=NOW)
+    claim = store.claim(
+        order["work_order_id"], specialist="software_engineer",
+        worker_id="worker-one", task=parent_task, lease_seconds=30, now=NOW,
+    )
+    renewed = store.renew_claim(
+        order["work_order_id"], worker_id="worker-one",
+        attempt=claim["attempts"], lease_seconds=90, now=NOW + timedelta(seconds=10),
+    )
+    assert renewed["attempt"] == claim["attempts"] == 1
+    assert renewed["lease_until"] == (NOW + timedelta(seconds=100)).isoformat()
+    saved = store.list_for_task(parent_task["task_id"], account_id=parent_task["owner_user_id"])[0]
+    assert saved["claimed_by"] == "worker-one"
+    assert saved["attempts"] == 1
+    assert saved["lease_until"] == renewed["lease_until"]
+
+
+def test_expired_or_replaced_claim_cannot_be_renewed(parent_task, tmp_path):
+    from specialist_work_orders import SpecialistWorkOrderStore
+    store = SpecialistWorkOrderStore(str(tmp_path / "renew-fencing.sqlite3"))
+    order = make_order(parent_task, max_attempts=2)
+    store.assign(order, task=parent_task, now=NOW)
+    first = store.claim(
+        order["work_order_id"], specialist="software_engineer",
+        worker_id="slow-worker", task=parent_task, lease_seconds=30, now=NOW,
+    )
+    with pytest.raises(WorkOrderValidationError, match="Expired"):
+        store.renew_claim(
+            order["work_order_id"], worker_id="slow-worker",
+            attempt=first["attempts"], lease_seconds=60, now=NOW + timedelta(seconds=31),
+        )
+    replacement = store.claim(
+        order["work_order_id"], specialist="software_engineer",
+        worker_id="replacement-worker", task=parent_task, lease_seconds=60,
+        now=NOW + timedelta(seconds=31),
+    )
+    with pytest.raises(WorkOrderValidationError, match="active claim generation"):
+        store.renew_claim(
+            order["work_order_id"], worker_id="slow-worker",
+            attempt=first["attempts"], lease_seconds=120, now=NOW + timedelta(seconds=32),
+        )
+    saved = store.list_for_task(parent_task["task_id"], account_id=parent_task["owner_user_id"])[0]
+    assert saved["claimed_by"] == "replacement-worker"
+    assert saved["attempts"] == replacement["attempts"] == 2
+
+
+def test_renewal_never_extends_beyond_work_order_expiry(parent_task, tmp_path):
+    from specialist_work_orders import SpecialistWorkOrderStore
+    store = SpecialistWorkOrderStore(str(tmp_path / "renew-order-expiry.sqlite3"))
+    order = make_order(parent_task, max_attempts=2)
+    store.assign(order, task=parent_task, now=NOW)
+    claim = store.claim(
+        order["work_order_id"], specialist="software_engineer",
+        worker_id="worker-one", task=parent_task, lease_seconds=30, now=NOW,
+    )
+    expiry = datetime.fromisoformat(order["expires_at"])
+    renewed = store.renew_claim(
+        order["work_order_id"], worker_id="worker-one",
+        attempt=claim["attempts"], lease_seconds=300, now=expiry - timedelta(seconds=10),
+    )
+    assert renewed["lease_until"] == expiry.isoformat()
+    with pytest.raises(WorkOrderValidationError, match="Expired work orders"):
+        store.renew_claim(
+            order["work_order_id"], worker_id="worker-one",
+            attempt=claim["attempts"], lease_seconds=60, now=expiry,
+        )
