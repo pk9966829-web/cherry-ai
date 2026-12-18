@@ -1086,3 +1086,51 @@ def test_origin_device_manual_confirmation_route_unblocks_verified_step(monkeypa
     )
     assert response.status_code == 200, response.text
     assert response.json()["task"]["state"] == "completed"
+
+
+def test_account_owner_manual_confirmation_is_scoped_to_same_account(monkeypatch, tmp_path):
+    runtime = AgentRuntime(tmp_path / "account-owner-confirmation.sqlite3")
+    agent_api.runtime = runtime
+    task = runtime.create_task(
+        "Open settings and confirm the visible result",
+        origin_device_id="desktop-origin",
+        owner_user_id="account-owner-1",
+        steps=[{
+            "step_id": "open-settings",
+            "capability": "device.ui.click_named_element",
+            "target_platform": "desktop",
+            "title": "Open settings",
+            "arguments": {"name": "Settings", "control_type": "Button"},
+            "verification_required": True,
+            "expected_outcome": "text:Settings",
+        }],
+    )
+    runtime.approve_step(task["task_id"], "open-settings")
+    runtime.claim_next_step(task["task_id"], "desktop-worker", "desktop", {"device.ui.click_named_element"})
+    runtime.record_step_result(task["task_id"], "open-settings", "desktop-worker", True, True, {"execution": "Delivered"})
+
+    authenticated = {"device_id": "phone-owner", "user_id": "account-owner-1", "capabilities": []}
+    monkeypatch.setattr(agent_api, "_authorize_device", lambda _authorization: authenticated)
+    client = make_client()
+    payload = {
+        "method": "owner.manual_confirmation",
+        "evidence": "I visually confirmed the expected outcome.",
+        "observed_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+    authenticated.update({"device_id": "other-account-phone", "user_id": "account-owner-2"})
+    denied = client.post(
+        f"/agent/tasks/{task['task_id']}/steps/open-settings/verify",
+        headers={"Authorization": "Bearer other-account-token"},
+        json=payload,
+    )
+    assert denied.status_code == 403
+
+    authenticated.update({"device_id": "phone-owner", "user_id": "account-owner-1"})
+    accepted = client.post(
+        f"/agent/tasks/{task['task_id']}/steps/open-settings/verify",
+        headers={"Authorization": "Bearer owner-phone-token"},
+        json=payload,
+    )
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["task"]["state"] == "completed"
