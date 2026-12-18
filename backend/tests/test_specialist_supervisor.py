@@ -161,7 +161,7 @@ def test_supervisor_cancels_persisted_orders_when_parent_is_terminal(tmp_path):
     from datetime import datetime, timedelta, timezone
     from specialist_work_orders import SpecialistWorkOrderStore, create_work_order
 
-    now = datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc)
+    now = datetime.now(timezone.utc) - timedelta(seconds=31)
     database = str(tmp_path / "agent.sqlite3")
     task = {
         "task_id": "terminal-task", "owner_user_id": "terminal-account",
