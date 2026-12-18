@@ -41,7 +41,7 @@ def test_dependent_step_waits_until_required_outcome_is_independently_verified(t
     assert runtime.claim_next_step(task["task_id"], "pc-a", "desktop", {"device.keyboard.type_text"}) is None
 
     verified = runtime.record_step_verification(
-        task["task_id"], "launch", "pc-a",
+        task["task_id"], "launch", "pc-a", claimed["claim_id"],
         {
             "method": "screen.verify_text",
             "evidence": "Calculator foreground contains the expected application title.",
@@ -87,7 +87,7 @@ def test_final_completion_receipt_is_bound_to_task_and_audit_chain(tmp_path):
     claimed = runtime.claim_next_step(task["task_id"], "pc-a", "desktop", {"device.app.launch"})
     runtime.record_step_result(task["task_id"], "launch", "pc-a", True, False, {"executor_accepted": True})
     completed = runtime.record_step_verification(
-        task["task_id"], "launch", "pc-a",
+        task["task_id"], "launch", "pc-a", claimed["claim_id"],
         {
             "method": "screen.verify_text",
             "evidence": "The requested app is the foreground process.",
@@ -143,7 +143,7 @@ def test_completion_receipt_remains_stable_after_sensitive_step_receipt_redactio
     claimed = runtime.claim_next_step(task["task_id"], "pc-a", "desktop", {"device.app.launch"})
     runtime.record_step_result(task["task_id"], "launch", "pc-a", True, False, {"executor_accepted": True})
     completed = runtime.record_step_verification(
-        task["task_id"], "launch", "pc-a",
+        task["task_id"], "launch", "pc-a", claimed["claim_id"],
         {
             "method": "screen.verify_text",
             "evidence": "The requested app is foreground.",
