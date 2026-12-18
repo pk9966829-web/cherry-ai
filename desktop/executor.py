@@ -263,6 +263,7 @@ class DesktopExecutor:
                 headers=headers,
                 json=payload,
                 timeout=self.request_timeout,
+                allow_redirects=False,
             )
         except requests.RequestException:
             raise
