@@ -1732,3 +1732,32 @@ def test_browser_device_cannot_complete_task_with_unsigned_client_receipt(monkey
     saved = agent_api.runtime.get_task(task["task_id"])
     assert saved["steps"][0]["state"] == "running"
     assert saved["steps"][0]["receipt"] is None
+def test_verification_api_requires_active_claim_id(monkeypatch, tmp_path):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "admin-secret")
+    db_path = tmp_path / "verification-claim-id.sqlite3"
+    agent_api.devices = DeviceRegistry(db_path)
+    agent_api.runtime = AgentRuntime(db_path)
+    client = make_client()
+    pairing = client.post(
+        "/agent/devices/pairing",
+        headers={"Authorization": "Bearer admin-secret"},
+        json={"platform": "android", "label": "Verification phone"},
+    ).json()["pairing"]
+    phone = client.post(
+        "/agent/devices/pair",
+        json={"pairing_code": pairing["pairing_code"], "capabilities": ["device.volume.set"]},
+    ).json()["device"]
+
+    response = client.post(
+        "/agent/tasks/fake-task/steps/fake-step/verify",
+        headers={"Authorization": f"Bearer {phone['device_token']}"},
+        json={
+            "method": "screen.verify_text",
+            "evidence": "Observed the expected state",
+            "observed_at": "2026-12-18T12:00:00+00:00",
+        },
+    )
+    assert response.status_code == 422
+    assert any(error["loc"][-1] == "claim_id" for error in response.json()["detail"])
+
+
