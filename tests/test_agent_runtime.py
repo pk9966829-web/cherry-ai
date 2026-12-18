@@ -641,7 +641,7 @@ def test_revoked_device_cannot_submit_result_or_verification(tmp_path, operation
     _revoke_runtime_test_device(agent, "chrome-1")
 
     from datetime import datetime, timezone
-    with pytest.raises(AgentRuntimeError, match="revoked"):
+    with pytest.raises(AgentRuntimeError, match="[Rr]evoked"):
         if operation == "result":
             agent.record_step_result(
                 task["task_id"], "search", "chrome-1",
