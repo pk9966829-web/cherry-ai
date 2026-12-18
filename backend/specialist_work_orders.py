@@ -302,7 +302,8 @@ class SpecialistWorkOrderStore:
             if attempts > order['max_attempts']:
                 raise WorkOrderValidationError("Work order has exhausted its allowed attempts.")
             claimed_at = current.isoformat()
-            lease_until = (current + timedelta(seconds=lease_seconds)).isoformat()
+            order_expiry = _timestamp(order["expires_at"], "expires_at")
+            lease_until = min(current + timedelta(seconds=lease_seconds), order_expiry).isoformat()
             db.execute("UPDATE specialist_work_orders SET status='claimed', claimed_by=?, claimed_at=?, lease_until=?, attempts=?, updated_at=? WHERE work_order_id=?",
                 (worker_id, claimed_at, lease_until, attempts, claimed_at, work_order_id))
             db.commit()
