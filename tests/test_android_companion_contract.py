@@ -297,3 +297,14 @@ def test_android_background_task_notifications_use_cherry_ai_product_identity():
     assert '"CHERRY AI alarm"' in worker
     assert '"CHERRY AI background tasks"' in worker
     assert '"VOSI task completed"' not in worker
+
+ 
+def test_android_background_worker_validates_actual_claim_before_side_effects():
+    worker = source("java/com/vosi/companion/VosiBackgroundTaskWorker.kt")
+    claim_guard = worker.split("val step = JSONObject(claimBody)", 1)[1].split("val result = try", 1)[0]
+    assert "stepId.isBlank()" in claim_guard
+    assert "claimAttempt < 1" in claim_guard
+    assert 'step.optString("target_platform") != "android"' in claim_guard
+    assert "capability !in setOf(" in claim_guard
+    assert claim_guard.index("postStatus(") < len(claim_guard)
+    assert claim_guard.index("if (stepId.isBlank()") < claim_guard.index("postStatus(")
