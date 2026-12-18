@@ -327,3 +327,18 @@ def test_screen_change_rejects_sensitive_expected_application_name():
             _change_observation(), _change_observation(),
             expected_application_name="cherry.user@example.com",
         )
+
+
+def test_text_and_control_verification_reject_sensitive_expected_application_names():
+    from desktop.screen_verification import verify_expected_control
+
+    with pytest.raises(ValueError, match="non-sensitive"):
+        verify_expected_screen_text(
+            _observation([("ordinary", 99.0)]), "ordinary",
+            expected_application_name="cherry.user@example.com",
+        )
+    with pytest.raises(ValueError, match="non-sensitive"):
+        verify_expected_control(
+            _uia_observation([_element("Open")]), "Open",
+            expected_application_name="API_KEY=" + "x" * 24,
+        )
