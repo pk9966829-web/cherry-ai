@@ -34,7 +34,7 @@ class FakeRuntime:
         return {
             "task_id": task_id,
             "owner_user_id": {"task-a": "account-a", "task-b": "different-owner", "task-c": "account-c"}[task_id],
-            "state": "running" if task_id != "task-c" else "completed",
+            "state": "running" if task_id != "task-c" else "skipped",
         }
 
 
