@@ -106,6 +106,7 @@ class VosiBackgroundTaskWorker(
             val capability = claimed.capability
             val claimAttempt = claimed.claimAttempt
             val args = claimed.arguments
+            AndroidClaimProtocol.validateArguments(capability, args)
             val result = try {
                 val (confirmation, screenObservation) = withClaimHeartbeat(
                     baseUrl, token, taskId, stepId, claimAttempt
@@ -229,7 +230,7 @@ class VosiBackgroundTaskWorker(
             .put("age_ms", age)
             .put("package_name", snapshot.optString("package_name"))
             .put("elements", safeElements)
-        require(safeSnapshot.toString().length <= 16_000) {
+        require(safeSnapshot.toString().length <= 7_000) {
             "The Android screen snapshot exceeds the response size limit."
         }
         return safeSnapshot

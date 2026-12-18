@@ -81,6 +81,33 @@ class AndroidClaimProtocolTest {
         }
     }
 
+    @Test fun validatesExactAndroidCapabilityArgumentSchemas() {
+        AndroidClaimProtocol.validateArguments("device.volume.set", org.json.JSONObject("""{"volume":75}"""))
+        AndroidClaimProtocol.validateArguments("device.alarm.create", org.json.JSONObject("""{"hour":7,"minute":30}"""))
+        AndroidClaimProtocol.validateArguments("device.android.app.launch", org.json.JSONObject("""{"app_label":"Chrome"}"""))
+        AndroidClaimProtocol.validateArguments("device.ui.click_named_element", org.json.JSONObject("""{"name":"Settings"}"""))
+        AndroidClaimProtocol.validateArguments("screen.observe", org.json.JSONObject("""{}"""))
+    }
+
+    @Test fun rejectsCoercedOrUnexpectedAndroidCapabilityArguments() {
+        val fractionalVolume = org.json.JSONObject("""{"volume":75.5}""")
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidClaimProtocol.validateArguments("device.volume.set", fractionalVolume)
+        }
+        val extraVolumeKey = org.json.JSONObject("""{"volume":75,"force":true}""")
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidClaimProtocol.validateArguments("device.volume.set", extraVolumeKey)
+        }
+        val fractionalAlarm = org.json.JSONObject("""{"hour":7,"minute":30.5}""")
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidClaimProtocol.validateArguments("device.alarm.create", fractionalAlarm)
+        }
+        val unexpectedScreenArgument = org.json.JSONObject("""{"package_name":"com.example"}""")
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidClaimProtocol.validateArguments("screen.observe", unexpectedScreenArgument)
+        }
+    }
+
     @Test fun acceptsAllBackendTaskLifecycleStates() {
         val states = listOf(
             "pending", "scheduled", "ready", "running", "awaiting_approval",

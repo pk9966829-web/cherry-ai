@@ -23,7 +23,7 @@ internal object AndroidReceiptProtocol {
     fun canonicalJson(value: Any?): String = when (value) {
         null, JSONObject.NULL -> "null"
         is JSONObject -> {
-            val keys = value.keys().asSequence().toList().sortedWith(::compareCodePoints)
+            val keys = value.keys().asSequence().toList().sortedWith(Comparator(::compareCodePoints))
             keys.joinToString(prefix = "{", postfix = "}", separator = ",") { key ->
                 quote(key) + ":" + canonicalJson(value.get(key))
             }

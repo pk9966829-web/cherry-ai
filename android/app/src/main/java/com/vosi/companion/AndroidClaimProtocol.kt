@@ -23,6 +23,49 @@ internal object AndroidClaimProtocol {
         require(JSONObject(body).opt("success") == true) { "Backend response did not confirm success." }
     }
 
+    fun validateArguments(capability: String, arguments: JSONObject) {
+        val keys = arguments.keys().asSequence().toSet()
+        fun exact(expected: Set<String>) {
+            require(keys == expected) { "Android task arguments do not match the capability schema." }
+        }
+        fun integer(name: String, minimum: Int, maximum: Int) {
+            val raw = arguments.opt(name)
+            require((raw is Int || raw is Long) && (raw as Number).toLong() in minimum.toLong()..maximum.toLong()) {
+                "Android task argument '$name' must be an integer in range."
+            }
+        }
+        fun string(name: String, minimum: Int, maximum: Int) {
+            val raw = arguments.opt(name)
+            require(raw is String && raw.length in minimum..maximum && raw.isNotBlank() &&
+                raw.none { it.code < 32 || it.code in 127..159 }) {
+                "Android task argument '$name' is malformed."
+            }
+        }
+        when (capability) {
+            "device.volume.set" -> {
+                exact(setOf("volume"))
+                integer("volume", 0, 100)
+            }
+            "device.alarm.create" -> {
+                require(keys == setOf("hour") || keys == setOf("hour", "minute")) {
+                    "Android alarm arguments must contain hour and optional minute only."
+                }
+                integer("hour", 0, 23)
+                if ("minute" in keys) integer("minute", 0, 59)
+            }
+            "device.android.app.launch" -> {
+                exact(setOf("app_label"))
+                string("app_label", 1, 80)
+            }
+            "device.ui.click_named_element" -> {
+                exact(setOf("name"))
+                string("name", 1, 160)
+            }
+            "screen.observe" -> exact(emptySet())
+            else -> throw IllegalArgumentException("This Android capability is not supported in background.")
+        }
+    }
+
     fun parseQueue(body: String): List<AndroidQueuedTask> {
         val root = JSONObject(body)
         require(root.opt("success") == true) { "Task queue did not confirm success." }
