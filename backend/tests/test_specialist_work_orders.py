@@ -503,3 +503,17 @@ def test_pending_task_scopes_are_bounded_and_account_scoped(parent_task, tmp_pat
         result=result, task=parent_task, now=NOW + timedelta(seconds=1),
     )
     assert store.list_pending_task_scopes(limit=10) == []
+
+def test_specialist_result_rejects_non_finite_values_and_aggregate_oversize(parent_task):
+    order = make_order(parent_task)
+    result = valid_result(order)
+    result["proposed_actions"][0]["arguments"]["value"] = float("inf")
+    with pytest.raises(WorkOrderValidationError, match="finite JSON-safe"):
+        validate_work_result(result, order=order, task=parent_task, now=NOW)
+
+    deliverables = [f"deliverable-{index}" for index in range(8)]
+    order = make_order(parent_task, deliverables=deliverables)
+    result = valid_result(order)
+    result["deliverables"] = {name: "x" * 6000 for name in deliverables}
+    with pytest.raises(WorkOrderValidationError, match="48 KB total size"):
+        validate_work_result(result, order=order, task=parent_task, now=NOW)
