@@ -55,10 +55,9 @@ def get_task(owner_id: str, task_id: str):
 def list_tasks(owner_id: str, limit: int=25):
     if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id) > 128:
         raise ValueError("Valid owner identifier required.")
-    try:
-        limit = max(1, min(int(limit), 50))
-    except (TypeError, ValueError, OverflowError) as exc:
-        raise ValueError("Task list limit must be an integer.") from exc
+    if not isinstance(limit, int) or isinstance(limit, bool):
+        raise ValueError("Task list limit must be an integer.")
+    limit = max(1, min(limit, 50))
     with _db() as db:
         rows=db.execute("SELECT task_id FROM browser_tasks WHERE owner_id=? ORDER BY updated_at DESC LIMIT ?",(owner_id,limit)).fetchall()
     return [get_task(owner_id,row["task_id"]) for row in rows]
@@ -66,7 +65,13 @@ def list_tasks(owner_id: str, limit: int=25):
 def update_task(owner_id: str, task_id: str, *, status: str|None=None, step: dict|None=None, result: dict|None=None, verified: bool|None=None, expected_version: int|None=None):
     if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id)>128:
         raise ValueError("Valid owner identifier required.")
-    if status is not None and status not in TASK_STATES: raise ValueError("Unsupported task state.")
+    if status is not None and (not isinstance(status, str) or status not in TASK_STATES): raise ValueError("Unsupported task state.")
+    if verified is not None and not isinstance(verified, bool):
+        raise ValueError("Task verification flag must be a boolean.")
+    if expected_version is not None and (
+        not isinstance(expected_version, int) or isinstance(expected_version, bool) or expected_version < 0
+    ):
+        raise ValueError("Expected task version must be a non-negative integer.")
     if step is not None and not isinstance(step, dict):
         raise ValueError("Task step must be an object.")
     if result is not None:
