@@ -12,14 +12,14 @@ def _steps():
             "step_id": "launch", "capability": "device.app.launch",
             "target_platform": "desktop", "title": "Launch calculator",
             "arguments": {"app": "calculator"}, "depends_on": [],
-            "expected_outcome": "Calculator is visible in the foreground",
+            "expected_outcome": "text:Calculator",
             "verification_required": True,
         },
         {
             "step_id": "type", "capability": "device.keyboard.type_text",
             "target_platform": "desktop", "title": "Type 42",
             "arguments": {"text": "42"}, "depends_on": ["launch"],
-            "expected_outcome": "The text 42 is visible",
+            "expected_outcome": "text:42",
         },
     ]
 
@@ -193,7 +193,7 @@ def test_decomposition_contract_carries_checkpoint_and_verification_flags():
             "step_id": "launch", "title": "Launch calculator",
             "capability": "device.app.launch", "target_platform": "desktop",
             "arguments": {"app": "calculator"}, "depends_on": [],
-            "expected_outcome": "Calculator is visible",
+            "expected_outcome": "text:Calculator",
             "checkpoint_after": True, "verification_required": True,
         }],
     }
@@ -255,19 +255,19 @@ def test_checkpoint_blocks_new_claims_and_pauses_after_existing_work_settles(tmp
             "step_id": "checkpoint", "capability": "device.app.launch",
             "target_platform": "desktop", "title": "Open the app",
             "arguments": {"app": "calculator"}, "depends_on": [],
-            "expected_outcome": "Calculator is open", "checkpoint_after": True,
+            "expected_outcome": "text:Calculator", "checkpoint_after": True,
         },
         {
             "step_id": "already_running", "capability": "device.volume.set",
             "target_platform": "desktop", "title": "Set volume",
             "arguments": {"level": 30}, "depends_on": [],
-            "expected_outcome": "Volume is set",
+            "expected_outcome": "text:Volume",
         },
         {
             "step_id": "must_wait", "capability": "device.app.launch",
             "target_platform": "desktop", "title": "Open another app",
             "arguments": {"app": "notepad"}, "depends_on": [],
-            "expected_outcome": "Notepad is open",
+            "expected_outcome": "text:Notepad",
         },
     ]
     task = runtime.create_task("Pause at the checkpoint", steps, origin_device_id="pc-a")
