@@ -937,3 +937,35 @@ def test_mouse_observation_validation_rejects_stale_wrong_task_and_out_of_bounds
     )
     with pytest.raises(UnsupportedCapability, match="Foreground application changed"):
         executor._validate_mouse_observation(session_id, window_identity, 200, 200)
+
+def test_mouse_action_resolves_latest_observation_from_prior_task_step(monkeypatch):
+    executor, _, _ = make_executor()
+    executor._active_task_id = "task-1"
+    session_id = "a" * 32
+    window_identity = "b" * 24
+    observation = {"foreground_window": {
+        "window_identity": window_identity,
+        "bounds": {"left": 0, "top": 0, "right": 1200, "bottom": 800},
+    }}
+
+    class Store:
+        def latest(self, task_id):
+            assert task_id == "task-1"
+            return {"session_id": session_id, "observation": observation}
+
+        def get(self, requested_id, *, task_id=None):
+            if requested_id == session_id and task_id == "task-1":
+                return {"session_id": session_id, "observation": observation}
+            return None
+
+    executor._screen_observation_sessions = Store()
+    monkeypatch.setattr(
+        "desktop.screen_context._read_foreground_window_metadata",
+        lambda: {"window_identity": window_identity, "bounds": {"left": 0, "top": 0, "right": 1200, "bottom": 800}},
+    )
+    _, spec = executor._build_command({
+        "capability": "device.mouse.click",
+        "arguments": {"x": 500, "y": 400, "button": "left", "observation_session_id": "latest", "window_identity": "latest"},
+    })
+    assert spec["observation_session_id"] == session_id
+    assert spec["window_identity"] == window_identity
