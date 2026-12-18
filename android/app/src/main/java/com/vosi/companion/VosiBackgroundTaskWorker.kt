@@ -33,6 +33,9 @@ import java.util.concurrent.TimeUnit
  */
 internal const val MAX_EXECUTION_ATTEMPTS = 5
 
+internal fun shouldRetryBackgroundExecution(runAttemptCount: Int): Boolean =
+    runAttemptCount + 1 < MAX_EXECUTION_ATTEMPTS
+
 class VosiBackgroundTaskWorker(
     appContext: Context,
     workerParams: WorkerParameters
@@ -58,7 +61,7 @@ class VosiBackgroundTaskWorker(
             publishTaskUpdates(baseUrl, token)
             Result.success()
         } catch (_: IOException) {
-            if (runAttemptCount < MAX_EXECUTION_ATTEMPTS) {
+            if (shouldRetryBackgroundExecution(runAttemptCount)) {
                 postStatus("background_retry", "Connection issue; CHERRY AI will retry the pending task.")
                 Result.retry()
             } else {
@@ -66,7 +69,7 @@ class VosiBackgroundTaskWorker(
                 Result.failure()
             }
         } catch (_: Exception) {
-            if (runAttemptCount < MAX_EXECUTION_ATTEMPTS) {
+            if (shouldRetryBackgroundExecution(runAttemptCount)) {
                 postStatus("background_retry", "The task could not be completed; CHERRY AI will retry safely.")
                 Result.retry()
             } else {
