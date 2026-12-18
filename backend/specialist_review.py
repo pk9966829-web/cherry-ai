@@ -17,7 +17,7 @@ def build_specialist_review(work_orders: Sequence[Mapping[str, Any]]) -> dict[st
     reviewed = []
     deliverables: dict[str, list[dict[str, str]]] = {}
     action_groups: dict[str, dict[str, Any]] = {}
-    counts = {"assigned": 0, "claimed": 0, "completed": 0, "blocked": 0, "failed": 0}
+    counts = {"assigned": 0, "claimed": 0, "completed": 0, "blocked": 0, "failed": 0, "cancelled": 0}
 
     for item in work_orders:
         if not isinstance(item, Mapping):
@@ -79,6 +79,8 @@ def build_specialist_review(work_orders: Sequence[Mapping[str, Any]]) -> dict[st
 
     if counts["assigned"] or counts["claimed"]:
         review_status = "incomplete"
+    elif counts["cancelled"]:
+        review_status = "cancelled"
     elif counts["failed"]:
         review_status = "contains_failures"
     elif counts["blocked"]:
