@@ -241,18 +241,30 @@ def evaluate_execution_evidence(
 ) -> dict[str, Any]:
     """Require one verified receipt for every expected step before claiming success."""
     valid_collection = isinstance(step_results, Sequence) and not isinstance(step_results, (str, bytes))
-    records = [item for item in step_results if isinstance(item, Mapping)] if valid_collection else []
+    raw_records = list(step_results[:2000]) if valid_collection else []
+    records = [item for item in raw_records if isinstance(item, Mapping)]
     issues: list[dict[str, str]] = []
     if not valid_collection:
         issues.append({"code": "invalid_step_results"})
-    elif len(records) != len(step_results):
+    elif len(step_results) > 2000:
+        issues.append({"code": "receipt_count_exceeds_limit"})
+    if valid_collection and len(records) != len(raw_records):
         issues.append({"code": "invalid_receipt_record"})
     duplicates: set[str] = set()
     unexpected: set[str] = set()
 
     if expected_step_ids is not None:
-        expected = [item for item in expected_step_ids if isinstance(item, str) and item.strip()]
-        if len(expected) != len(expected_step_ids) or len(set(expected)) != len(expected):
+        valid_expected_collection = (
+            isinstance(expected_step_ids, Sequence)
+            and not isinstance(expected_step_ids, (str, bytes))
+        )
+        raw_expected = list(expected_step_ids[:1000]) if valid_expected_collection else []
+        if not valid_expected_collection:
+            issues.append({"code": "invalid_expected_step_ids"})
+        elif len(expected_step_ids) > 1000:
+            issues.append({"code": "expected_step_count_exceeds_limit"})
+        expected = [item for item in raw_expected if isinstance(item, str) and item.strip()]
+        if len(expected) != len(raw_expected) or len(set(expected)) != len(expected):
             issues.append({"code": "invalid_expected_step_ids"})
         expected_set = set(expected)
         by_id: dict[str, Mapping[str, Any]] = {}
@@ -339,17 +351,26 @@ def evaluate_execution_evidence(
             if cycle_nodes:
                 dependency_blocked.update(cycle_nodes)
                 issues.append({"code": "dependency_cycle"})
-            changed = True
-            while changed:
-                changed = False
-                for step_id, deps in dependency_graph.items():
-                    if step_id in verified_ids and (
-                        step_id in dependency_blocked
-                        or any(dep not in verified_ids or dep in dependency_blocked for dep in deps)
-                    ):
-                        verified_ids.remove(step_id)
-                        dependency_blocked.add(step_id)
-                        changed = True
+            # Propagate dependency failures iteratively in linear graph time.
+            dependents_for_blocked: dict[str, list[str]] = {
+                node: [] for node in expected_set
+            }
+            for node, predecessors in dependency_graph.items():
+                for predecessor in predecessors:
+                    dependents_for_blocked.setdefault(predecessor, []).append(node)
+            blocked_queue = list(dependency_blocked)
+            for node, predecessors in dependency_graph.items():
+                if node in verified_ids and any(dep not in verified_ids for dep in predecessors):
+                    dependency_blocked.add(node)
+                    blocked_queue.append(node)
+            while blocked_queue:
+                blocked_node = blocked_queue.pop()
+                for downstream in dependents_for_blocked.get(blocked_node, []):
+                    if downstream in verified_ids and downstream not in dependency_blocked:
+                        verified_ids.remove(downstream)
+                        dependency_blocked.add(downstream)
+                        blocked_queue.append(downstream)
+            verified_ids.difference_update(dependency_blocked)
             if dependency_blocked:
                 issues.append({"code": "dependency_evidence_incomplete"})
         verified = len(verified_ids)
@@ -377,7 +398,8 @@ def evaluate_execution_evidence(
         pending = len(records) - verified - failed
         total = len(records)
 
-    attention_codes = {"invalid_expected_step_ids", "missing_step_id",
+    attention_codes = {"invalid_expected_step_ids", "expected_step_count_exceeds_limit",
+                       "receipt_count_exceeds_limit", "missing_step_id",
                        "invalid_step_results", "invalid_receipt_record",
                        "duplicate_step_results", "unexpected_step_results",
                        "unexpected_dependency_owner", "invalid_dependency_map",
