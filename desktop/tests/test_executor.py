@@ -349,6 +349,7 @@ def test_poll_uses_authoritative_claim_when_advertisement_is_stale(monkeypatch):
         }]}),
         FakeResponse(200, {"success": True, "step": {
             "step_id": "step-now-claimed",
+            "claim_attempt": 1,
             "capability": "device.app.launch",
             "arguments": {"app": "notepad"},
             "target_platform": "desktop",
