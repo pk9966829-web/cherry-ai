@@ -35,6 +35,7 @@ def valid_receipt(private_pem, now=None):
     payload = {
         "version": 1,
         "receipt_id": "receipt-unique-0001",
+        "claim_id": "claim-unique-0001",
         "account_id": "account-a",
         "device_id": "device-a",
         "task_id": "task-a",
