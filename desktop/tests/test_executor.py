@@ -28,6 +28,9 @@ class MemoryCredentials:
     def save_signing_key(self, private_key_pem: str) -> None:
         self.signing_key = private_key_pem
 
+    def clear_signing_key(self) -> None:
+        self.signing_key = None
+
     def load(self):
         return self.token, self.device_id
 
@@ -117,6 +120,59 @@ def test_pairing_uses_admin_only_for_pairing_code_and_saves_device_token():
     assert "Authorization" not in session.calls[1]["headers"]
     assert session.calls[1]["json"]["pairing_code"] == "p" * 32
     assert session.calls[1]["json"]["capabilities"] == list(SUPPORTED_CAPABILITIES)
+
+
+
+def test_pairing_preflights_key_store_before_consuming_pairing_code():
+    class IncompleteCredentials(MemoryCredentials):
+        save_signing_key = None
+    session = FakeSession([FakeResponse(200, {"success": True, "pairing": {"pairing_code": "p" * 32}})])
+    executor = DesktopExecutor(base_url="http://127.0.0.1:8000", session=session, credential_store=IncompleteCredentials())
+    with pytest.raises(ExecutorError, match="cannot securely persist"):
+        executor.pair_device("admin-secret")
+    assert session.calls == []
+
+
+def test_pairing_stages_key_before_exchange_and_cleans_up_on_api_failure():
+    credentials = MemoryCredentials()
+    session = FakeSession([
+        FakeResponse(200, {"success": True, "pairing": {"pairing_code": "p" * 32}}),
+        FakeResponse(503, {"detail": "temporarily unavailable"}),
+    ])
+    executor = DesktopExecutor(base_url="http://127.0.0.1:8000", session=session, credential_store=credentials)
+    with pytest.raises(ApiError):
+        executor.pair_device("admin-secret")
+    assert credentials.signing_key is None and credentials.token is None and credentials.device_id is None
+
+
+def test_pairing_refuses_to_replace_existing_device_credentials():
+    executor, session, _ = make_executor()
+    with pytest.raises(ExecutorError, match="already has paired credentials"):
+        executor.pair_device("admin-secret")
+    assert session.calls == []
+
+
+def test_successful_receipt_rejects_invalid_claim_context():
+    executor, session, _ = make_executor()
+    base = {"capability": "device.app.launch", "arguments": {"app": "notepad"}, "receipt_context": {"account_id": "account-1"}}
+    for step in (
+        {"step_id": "other", "attempt_count": 1, **base},
+        {"step_id": "step-1", "attempt_count": True, **base},
+        {"step_id": "step-1", "attempt_count": 1, **{**base, "receipt_context": {"account_id": " "}}},
+        {"step_id": "step-1", "attempt_count": 1, **{**base, "arguments": ["bad"]}},
+    ):
+        with pytest.raises(ExecutorError, match="valid account"):
+            executor.submit_result("task-1", "step-1", {"success": True, "verified": True}, step)
+    assert session.calls == []
+
+
+def test_private_key_loader_rejects_non_p256_and_malformed_keys():
+    from desktop.executor import _load_p256_private_key
+    non_p256 = ec.generate_private_key(ec.SECP384R1()).private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode("ascii")
+    with pytest.raises(ExecutorError, match="P-256"):
+        _load_p256_private_key(non_p256)
+    with pytest.raises(ExecutorError, match="invalid"):
+        _load_p256_private_key("not a PEM private key")
 
 
 def test_available_claim_and_result_use_actual_backend_routes(monkeypatch):

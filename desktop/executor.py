@@ -124,6 +124,19 @@ class UnsupportedCapability(ExecutorError):
     """Raised when a task requests an operation not implemented by this adapter."""
 
 
+def _load_p256_private_key(private_key_pem: str):
+    """Load only an unencrypted P-256 key suitable for device receipt signing."""
+    if not isinstance(private_key_pem, str) or not 100 <= len(private_key_pem) <= 4096:
+        raise ExecutorError("The stored device signing key is missing or malformed.")
+    try:
+        key = serialization.load_pem_private_key(private_key_pem.encode("ascii"), password=None)
+    except (ValueError, TypeError, UnicodeError) as exc:
+        raise ExecutorError("The stored device signing key is invalid.") from exc
+    if not isinstance(key, ec.EllipticCurvePrivateKey) or not isinstance(key.curve, ec.SECP256R1):
+        raise ExecutorError("Only a P-256 device signing key is accepted.")
+    return key
+
+
 class WindowsCredentialStore:
     """Store device credentials in Windows Credential Manager through keyring."""
 
@@ -154,13 +167,30 @@ class WindowsCredentialStore:
     def load(self) -> tuple[str | None, str | None]:
         token = self._keyring.get_password(self.service_name, TOKEN_ACCOUNT)
         device_id = self._keyring.get_password(self.service_name, DEVICE_ID_ACCOUNT)
-        if bool(token) != bool(device_id):
+        signing_key = self._keyring.get_password(self.service_name, SIGNING_KEY_ACCOUNT)
+        present = (bool(token), bool(device_id), bool(signing_key))
+        if any(present) and not all(present):
             self.clear()
             return None, None
+        if signing_key:
+            try:
+                _load_p256_private_key(signing_key)
+            except ExecutorError:
+                self.clear()
+                return None, None
         return token, device_id
 
     def load_signing_key(self) -> str | None:
-        return self._keyring.get_password(self.service_name, SIGNING_KEY_ACCOUNT)
+        value = self._keyring.get_password(self.service_name, SIGNING_KEY_ACCOUNT)
+        if value:
+            _load_p256_private_key(value)
+        return value
+
+    def clear_signing_key(self) -> None:
+        try:
+            self._keyring.delete_password(self.service_name, SIGNING_KEY_ACCOUNT)
+        except Exception:
+            pass
 
     def save_signing_key(self, private_key_pem: str) -> None:
         self._keyring.set_password(self.service_name, SIGNING_KEY_ACCOUNT, private_key_pem)
@@ -294,6 +324,10 @@ class DesktopExecutor:
         """Create a one-time pairing code, exchange it, and store only device credentials."""
         if not admin_token or not admin_token.strip():
             raise ExecutorError("An administrator token is required for initial pairing.")
+        if self.device_token or self.device_id:
+            raise ExecutorError("This desktop already has paired credentials. Revoke/disconnect it before pairing again.")
+        if not all(callable(getattr(self.credentials, name, None)) for name in ("save", "load", "load_signing_key", "save_signing_key", "clear_signing_key", "clear")):
+            raise ExecutorError("Credential store cannot securely persist the device token and signing key.")
         pairing_response = self._request(
             "POST",
             "/agent/devices/pairing",
@@ -319,28 +353,23 @@ class DesktopExecutor:
             serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo,
         ).decode("ascii")
 
-        # The pairing code is the one-time bootstrap credential. The admin token
-        # is deliberately not sent to the completion endpoint or stored anywhere.
-        completed = self._request(
-            "POST",
-            "/agent/devices/pair",
-            payload={
-                "pairing_code": code,
-                "capabilities": list(SUPPORTED_CAPABILITIES),
-                "public_key_pem": public_key_pem,
-            },
-        )
-        device = completed.get("device")
-        if not isinstance(device, dict):
-            raise ApiError("The pairing endpoint did not return a device object.")
-        token = device.get("device_token")
-        device_id = device.get("device_id")
-        self.credentials.save(str(token or ""), str(device_id or ""))
-        if not hasattr(self.credentials, "save_signing_key"):
-            self.credentials.clear()
-            raise ExecutorError("Credential store cannot securely persist the device signing key.")
+        # Stage and verify the private key before consuming the one-time pairing code.
+        self.credentials.save_signing_key(private_key_pem)
         try:
-            self.credentials.save_signing_key(private_key_pem)
+            if self.credentials.load_signing_key() != private_key_pem:
+                raise ExecutorError("Credential store did not verify the staged device signing key.")
+            completed = self._request(
+                "POST", "/agent/devices/pair",
+                payload={"pairing_code": code, "capabilities": list(SUPPORTED_CAPABILITIES), "public_key_pem": public_key_pem},
+            )
+            device = completed.get("device")
+            if not isinstance(device, dict):
+                raise ApiError("The pairing endpoint did not return a device object.")
+            token = device.get("device_token")
+            device_id = device.get("device_id")
+            self.credentials.save(str(token or ""), str(device_id or ""))
+            if self.credentials.load() != (str(token or ""), str(device_id or "")):
+                raise ExecutorError("Credential store did not verify the paired device credentials.")
         except Exception:
             self.credentials.clear()
             raise
@@ -1638,15 +1667,23 @@ class DesktopExecutor:
         if success:
             if not step or not self.signing_private_key_pem:
                 raise ExecutorError("A device signing key and claimed step context are required for verified completion.")
+            context = step.get("receipt_context")
+            attempt, capability, arguments = step.get("attempt_count"), step.get("capability"), step.get("arguments")
+            if (not isinstance(context, dict) or not isinstance(context.get("account_id"), str)
+                    or not context["account_id"].strip() or step.get("step_id") != step_id
+                    or isinstance(attempt, bool) or not isinstance(attempt, int) or attempt < 1
+                    or not isinstance(capability, str) or not capability.strip()
+                    or not isinstance(arguments, dict)):
+                raise ExecutorError("The claimed step is missing valid account, step, attempt, capability, or argument context.")
+            _load_p256_private_key(self.signing_private_key_pem)
             issued_at = int(time.time())
-            context = step.get("receipt_context") or {}
             receipt_payload = {
                 "version": 1, "receipt_id": str(uuid.uuid4()),
-                "account_id": str(context.get("account_id") or ""),
+                "account_id": context["account_id"],
                 "device_id": device_id, "task_id": task_id, "step_id": step_id,
-                "claim_attempt": int(step.get("attempt_count") or 0),
-                "capability": str(step.get("capability") or ""),
-                "args_sha256": arguments_sha256(step.get("arguments") or {}),
+                "claim_attempt": attempt,
+                "capability": capability,
+                "args_sha256": arguments_sha256(arguments),
                 "success": True, "verified": verified,
                 "issued_at": issued_at, "expires_at": issued_at + 120,
                 "evidence": evidence,

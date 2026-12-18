@@ -297,3 +297,10 @@ The supervisor reports recovered and exhausted leases separately from dispatcher
 - Execution receipts cannot claim an outcome was verified when the execution itself failed.
 - Android background sync treats stale-queue claim conflicts (404/409) as benign races, but sends other non-success claim responses through WorkManager's bounded retry path. Malformed successful claim responses fail closed.
 - Regression coverage is source/runtime-level. Android compilation, WorkManager scheduling and physical-device recovery still require their dedicated SelfTest/manual checks.
+
+
+## Windows desktop signing-key and receipt safeguards
+- Desktop pairing verifies that the credential store can persist and read back a P-256 private signing key before consuming the one-time pairing code. If exchange or credential commit fails, the local token/key set is cleared rather than leaving a partial credential.
+- A paired desktop cannot silently overwrite its existing credential set; revoke/disconnect first, then start a fresh pairing flow.
+- Startup rejects incomplete token/device/key triples and malformed or non-P-256 private keys. Successful result submission requires a non-empty account-bound receipt context, exact claimed step ID, valid attempt generation, capability and argument mapping before signing.
+- Regression tests cover key-store preflight, failure cleanup, re-pair refusal and malformed claim context. They require CI confirmation and do not prove Windows Credential Manager behavior on a physical PC.
