@@ -86,3 +86,44 @@ def test_android_task_update_notifications_use_validated_strict_fields():
     assert "task.getString(\"goal\")" in source
     assert "updates.optJSONObject(index) ?: continue" not in source
     assert 'task.optString("goal", "VOSI task")' not in source
+
+
+def test_android_task_notifications_use_stable_task_scoped_identity():
+    source = _source()
+    assert 'manager.notify("cherry-task:$taskId", 0, notification)' in source
+    assert "manager.notify(title.hashCode(), notification)" not in source
+
+
+def test_android_task_notification_ledger_is_task_and_state_scoped():
+    source = _source()
+    assert 'val ledgerKey = "terminal_state:$taskId"' in source
+    assert 'preferences.getString(ledgerKey, null) == state' in source
+
+
+def test_android_task_notification_ledger_commits_only_after_successful_notify():
+    source = _source()
+    notify = source.index('if (!postStatus(taskId, title, detail, state == "completed"))')
+    commit = source.index('preferences.edit().putString(ledgerKey, state).commit()')
+    assert notify < commit
+    assert 'if (!preferences.edit().putString(ledgerKey, state).commit())' in source
+
+
+def test_android_denied_notification_permission_does_not_mark_delivery():
+    source = _source()
+    assert 'private fun postStatus(taskId: String, title: String, detail: String, completed: Boolean = false): Boolean' in source
+    assert 'catch (_: SecurityException)' in source
+    assert '            false' in source
+    assert 'if (!postStatus(taskId, title, detail, state == "completed"))' in source
+
+
+def test_android_terminal_notification_prefers_explicit_error_details():
+    source = _source()
+    assert 'val taskError = task.optString("error")' in source
+    assert 'if (error.isNotBlank()) detail = error' in source
+    assert 'if (taskError.isBlank()' in source
+
+
+def test_android_immediate_sync_does_not_replace_active_execution():
+    source = _source()
+    assert '"vosi-background-task-immediate", ExistingWorkPolicy.KEEP, request' in source
+    assert '"vosi-background-task-immediate", ExistingWorkPolicy.REPLACE, request' not in source
