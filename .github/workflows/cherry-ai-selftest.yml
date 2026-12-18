@@ -5,10 +5,6 @@ on:
     branches:
       - main
       - integration/open-source-agent-upgrades
-  # Feature branches are validated by pull_request; avoid duplicate push runs.
-  push:
-    branches:
-      - integration/open-source-agent-upgrades
   workflow_dispatch:
 
 permissions:
@@ -16,8 +12,9 @@ permissions:
 
 # Latest-run-wins per branch/PR: avoid stale runs exhausting Actions capacity.
 concurrency:
-  group: cherry-ai-selftest-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: cherry-ai-selftest-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # Do not kill an active full-system run; GitHub retains only the newest pending run per group.
+  cancel-in-progress: false
 
 jobs:
   backend-and-desktop-python:

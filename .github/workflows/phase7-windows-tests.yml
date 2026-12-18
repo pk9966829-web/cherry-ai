@@ -14,8 +14,9 @@ permissions:
 
 # Latest-run-wins per branch/PR; stale runs must not exhaust Actions capacity.
 concurrency:
-  group: cherry-ai-full-ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: cherry-ai-full-ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # Finish the active platform matrix instead of cancelling it on every new commit.
+  cancel-in-progress: false
 
 jobs:
   python-tests:

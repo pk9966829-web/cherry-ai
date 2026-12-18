@@ -616,3 +616,55 @@ def test_selftest_dashboard_commands_match_real_profiles_and_unique_reports():
         report_paths.append(report_path)
     assert len(report_paths) == len(set(report_paths)), "each dashboard profile must write a distinct report"
 
+
+
+
+def test_selftest_report_destination_is_confined_to_repository_artifacts(tmp_path, monkeypatch):
+    from scripts import selftest
+
+    monkeypatch.setattr(selftest, "ROOT", tmp_path)
+    report_root = tmp_path / "artifacts" / "selftest"
+    report_root.mkdir(parents=True)
+
+    assert selftest.resolve_report_destination("artifacts/selftest/backend.json") == (
+        report_root / "backend.json"
+    )
+    assert selftest.resolve_report_destination(report_root / "voice.json") == (
+        report_root / "voice.json"
+    )
+    with pytest.raises(ValueError, match="inside artifacts/selftest"):
+        selftest.resolve_report_destination("../outside.json")
+    with pytest.raises(ValueError, match="JSON files"):
+        selftest.resolve_report_destination("artifacts/selftest/README.md")
+
+
+def test_selftest_report_destination_rejects_symlink_escape(tmp_path, monkeypatch):
+    from scripts import selftest
+
+    monkeypatch.setattr(selftest, "ROOT", tmp_path)
+    report_root = tmp_path / "artifacts" / "selftest"
+    report_root.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    link = report_root / "external"
+    try:
+        link.symlink_to(outside, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("Directory symlinks are unavailable on this platform")
+
+    with pytest.raises(ValueError, match="inside artifacts/selftest"):
+        selftest.resolve_report_destination("artifacts/selftest/external/report.json")
+
+
+def test_selftest_report_destination_rejects_report_root_symlink_escape(tmp_path, monkeypatch):
+    from scripts import selftest
+
+    monkeypatch.setattr(selftest, "ROOT", tmp_path)
+    artifacts = tmp_path / "artifacts"
+    artifacts.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (artifacts / "selftest").symlink_to(outside, target_is_directory=True)
+
+    with pytest.raises(ValueError, match="inside the repository"):
+        selftest.resolve_report_destination("artifacts/selftest/report.json")

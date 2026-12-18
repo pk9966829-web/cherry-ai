@@ -440,6 +440,26 @@ def run_profile(name: str) -> dict[str, Any]:
     }
 
 
+def resolve_report_destination(destination: Path) -> Path:
+    """Confine CLI evidence writes to the ignored repository artifact directory."""
+    root = ROOT.resolve()
+    reports_root = root / "artifacts" / "selftest"
+    resolved_reports_root = reports_root.resolve()
+    if not resolved_reports_root.is_relative_to(root):
+        raise ValueError("SelfTest report directory must remain inside the repository")
+    candidate = Path(destination).expanduser()
+    if not candidate.is_absolute():
+        candidate = root / candidate
+    resolved = candidate.resolve()
+    if resolved == resolved_reports_root or resolved.suffix.lower() != ".json":
+        raise ValueError("SelfTest reports must be JSON files inside artifacts/selftest")
+    try:
+        resolved.relative_to(resolved_reports_root)
+    except ValueError as exc:
+        raise ValueError("SelfTest report path must stay inside artifacts/selftest") from exc
+    return resolved
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", required=True, choices=sorted(PROFILES))
@@ -449,7 +469,11 @@ def main() -> int:
     report = run_profile(args.profile)
     rendered = json.dumps(report, indent=2)
     if args.report:
-        destination = write_report_atomic(report, args.report)
+        try:
+            destination = resolve_report_destination(args.report)
+        except ValueError as exc:
+            parser.error(str(exc))
+        destination = write_report_atomic(report, destination)
         print(f"Report written to {destination}")
     print(rendered)
     return 0 if report["status"] == "PASS" else 1

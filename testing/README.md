@@ -16,7 +16,7 @@ py -3.12 scripts/selftest.py --profile full --report artifacts/selftest/full.jso
 
 For a connected Android emulator/device, run `--profile android-instrumentation`.
 
-The runner only exposes named, hard-coded profiles. It does not accept shell commands, scripts, file paths to execute or arbitrary test arguments. A missing tool or timed-out environment is **BLOCKED**, not PASS.
+The runner only exposes named, hard-coded profiles. It does not accept shell commands, scripts, file paths to execute or arbitrary test arguments. Optional `--report` output is restricted to JSON files under the ignored `artifacts/selftest/` directory; paths that escape it (including symlinks) are rejected. A missing tool or timed-out environment is **BLOCKED**, not PASS.
 
 ## What is not automatically proven
 
@@ -33,7 +33,7 @@ These require dedicated hardware/provider tests and should be recorded as **MANU
 
 ## CI
 
-The GitHub Actions workflow `.github/workflows/cherry-ai-selftest.yml` runs the main automated suites on pull requests and pushes. Review each job independently; a green build is not a substitute for physical-device verification.
+The GitHub Actions workflow `.github/workflows/cherry-ai-selftest.yml` runs the main automated suites on pull requests. Direct pushes do not create a duplicate SelfTest run. Active validation jobs are allowed to finish; GitHub retains only the newest pending run in each workflow concurrency group. Review each job independently; a green build is not a substitute for physical-device verification.
 
 ## Focused test profiles
 
