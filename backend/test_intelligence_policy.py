@@ -494,7 +494,7 @@ def test_memory_recency_adjustment_ignores_invalid_reference_clock():
 def test_interaction_sanitizer_removes_actual_control_characters_and_rejects_bool_limits():
     from intelligence_policy import sanitize_recent_interactions
     result = sanitize_recent_interactions([
-        {"role": "user", "content": "hello\\x00world\\x1f!"}
+        {"role": "user", "content": "hello\x00world\x1f!"}
     ])
     assert result == [{"role": "user", "content": "helloworld!"}]
     assert sanitize_recent_interactions([{"role": "user", "content": "ok"}],

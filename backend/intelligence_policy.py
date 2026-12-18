@@ -497,7 +497,7 @@ def sanitize_recent_interactions(
         content = item.get("content")
         if not isinstance(role, str) or role not in {"user", "assistant"} or not isinstance(content, str):
             continue
-        content = re.sub(r"[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]", "", content).strip()
+        content = re.sub(r"[\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]", "", content).strip()
         if not content:
             continue
         safe.append({"role": role, "content": content[:char_limit]})
@@ -756,7 +756,7 @@ def sanitize_task_state(value: object, *, max_chars: int = 2000) -> dict[str, ob
         if item is None or isinstance(item, (Mapping, bytes, bytearray)):
             continue
         if isinstance(item, str):
-            cleaned = re.sub(r"[\\x00-\\x1f\\x7f]", "", item).strip()[:500]
+            cleaned = re.sub(r"[\x00-\\x1f\\x7f]", "", item).strip()[:500]
             projected: object = cleaned
         elif type(item) in {int, float, bool}:
             if isinstance(item, float) and not math.isfinite(item):
