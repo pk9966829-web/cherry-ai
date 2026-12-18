@@ -578,3 +578,20 @@ def test_specialist_review_discloses_same_provider_fallback():
     assert result["reviewer_mode"] == "same_provider_fallback"
     assert result["reviewer_provider"] is None
     assert result["reviewer_model"] == "one-model"
+
+ 
+def test_browser_plan_blocks_non_global_ip_ranges_and_numeric_host_aliases():
+    for url in (
+        "https://169.254.1.2/",
+        "https://100.64.0.1/",
+        "https://0.0.0.0/",
+        "https://[::1]/",
+        "https://[fc00::1]/",
+        "https://0177.0.0.1/",
+        "https://0x7f.0.0.1/",
+        "https://example.123/",
+    ):
+        assert not _validate_plan_arguments("device.browser.open_url", {"url": url})
+    assert _validate_plan_arguments(
+        "device.browser.open_url", {"url": "https://example.com:8443/path"}
+    )
