@@ -1038,3 +1038,39 @@ def test_unowned_phone_origin_task_can_be_verified_by_desktop_holding_claim(monk
     )
     assert response.status_code == 200, response.text
     assert response.json()["task"]["state"] == "completed"
+
+def test_origin_device_manual_confirmation_route_unblocks_verified_step(monkeypatch, tmp_path):
+    runtime = AgentRuntime(tmp_path / "manual-owner-confirmation.sqlite3")
+    agent_api.runtime = runtime
+    task = runtime.create_task(
+        "Open menu and confirm visible result",
+        origin_device_id="phone-origin",
+        steps=[{
+            "step_id": "click-menu",
+            "capability": "device.ui.click_named_element",
+            "target_platform": "desktop",
+            "title": "Open menu",
+            "arguments": {"name": "Open menu", "control_type": "Button"},
+            "verification_required": True,
+            "expected_outcome": "text:Settings",
+        }],
+    )
+    runtime.approve_step(task["task_id"], "click-menu")
+    runtime.claim_next_step(task["task_id"], "desktop-worker", "desktop", {"device.ui.click_named_element"})
+    runtime.record_step_result(task["task_id"], "click-menu", "desktop-worker", True, True, {"execution": "Delivered"})
+
+    monkeypatch.setattr(
+        agent_api, "_authorize_device",
+        lambda authorization: {"device_id": "phone-origin", "user_id": None, "capabilities": []},
+    )
+    response = make_client().post(
+        f"/agent/tasks/{task['task_id']}/steps/click-menu/verify",
+        headers={"Authorization": "Bearer phone-origin-token"},
+        json={
+            "method": "owner.manual_confirmation",
+            "evidence": "I visually confirmed the expected outcome.",
+            "observed_at": "2026-12-18T12:00:00+00:00",
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["task"]["state"] == "completed"
