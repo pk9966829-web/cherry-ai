@@ -91,6 +91,27 @@ def test_capability_inventory_covers_every_profile_and_manual_check():
         )
 
 
+def test_full_profile_declares_its_actual_automated_coverage():
+    from scripts.selftest import PROFILES
+
+    steps = {step["name"]: step["command"] for step in PROFILES["full"]["steps"]}
+    assert {
+        "backend-and-root-tests",
+        "desktop-python-tests",
+        "telephony-and-call-followup-tests",
+        "agent-end-to-end-acceptance",
+        "frontend-production-build",
+        "android-companion-contract-tests",
+        "android-unit-tests-and-apk",
+    } == set(steps)
+    assert steps["backend-and-root-tests"][-2:] == ["tests", "backend/tests"]
+    assert steps["desktop-python-tests"][-1] == "desktop/tests"
+    assert steps["frontend-production-build"][-2:] == ["run", "build"]
+    assert ":app:testDebugUnitTest" in steps["android-unit-tests-and-apk"]
+    assert ":app:assembleDebug" in steps["android-unit-tests-and-apk"]
+    assert ":app:connectedDebugAndroidTest" not in steps["android-unit-tests-and-apk"]
+
+
 def test_evidence_report_is_versioned_validated_and_written_atomically(tmp_path):
     import json
     from scripts.selftest_evidence import SCHEMA_VERSION, validate_report, write_report_atomic
