@@ -24,6 +24,14 @@ Deliver a native Windows computer-use loop that can observe the desktop, reason 
 6. **Recovery:** task checkpoints exist. Screen verification retries one fresh observation only; it never repeats the native action. Persistent uncertainty requires explicit owner confirmation or task cancellation; no blind coordinate retry is acceptable.
 
 
+### Worker lease renewal for long-running execution
+
+- A paired worker may renew a live task-step lease through the authenticated step lease endpoint while it is still executing a long operation.
+- Renewal is scoped to the owning account, the paired device's platform/capabilities, and the exact device holding the active claim. Another device cannot extend or take over that claim.
+- An expired lease cannot be revived. Once stale, the existing recovery policy still applies: only explicitly idempotent low-risk work within its attempt budget may be retried; consequential work is marked outcome-unknown and is never blindly replayed.
+- Lease refreshes update the claim timestamp atomically without adding noisy heartbeat events to the immutable audit ledger. Backend runtime and API regression tests cover owner/device isolation, renewal success, and stale-lease rejection.
+- The native desktop and Android executors still need to call this endpoint periodically during any operation that can exceed the five-minute lease. Until client heartbeat integration and physical-device tests are complete, this endpoint is a backend capability, not proof that long-running client actions are protected from expiry.
+
 ### Stale worker claims and unknown external outcomes
 
 A worker lease expiring is not proof that a native action was never dispatched. The runtime therefore permits stale-claim recovery only for explicitly idempotent, low-risk capabilities (device.volume.set and browser.search_products) while their attempt budget remains. If a stale claim belongs to a non-idempotent action, or its retry budget is exhausted, the task is failed with an explicit unknown-outcome record, dependent/unstarted steps are skipped, and the action is not automatically replayed. The device queue does not advertise those stale claims as available. The owner must inspect the real device state before creating a new task. This avoids duplicate clicks, calls, messages, purchases, or other consequential actions after a worker crash.
