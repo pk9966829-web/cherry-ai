@@ -118,6 +118,10 @@ class ApiError(ExecutorError):
     """Raised when the backend returns an unsuccessful HTTP response."""
 
 
+class TransientApiError(ApiError):
+    """Raised for retryable backend overload or temporary HTTP failures."""
+
+
 class UnsupportedCapability(ExecutorError):
     """Raised when a task requests an operation not implemented by this adapter."""
 
@@ -274,6 +278,8 @@ class DesktopExecutor:
                 "The backend rejected the credential. The device may be revoked; "
                 "revoke it administratively and pair it again."
             )
+        if status in {408, 429} or 500 <= status <= 599:
+            raise TransientApiError(f"{method} {path} returned temporary HTTP {status}.")
         if status < 200 or status >= 300:
             try:
                 body = response.json()
@@ -437,6 +443,8 @@ class DesktopExecutor:
                     LOGGER.error("Desktop task lease renewal was rejected; refusing to report this action as verified: %s", exc)
                     lease_lost.set()
                     return
+                except TransientApiError as exc:
+                    LOGGER.warning("Temporary backend response during lease renewal; retrying without replay: %s", exc)
                 except requests.RequestException as exc:
                     # A transient network failure is not proof that the lease
                     # expired; retry on the next interval. The backend remains
