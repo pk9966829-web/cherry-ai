@@ -599,7 +599,9 @@ class AgentRuntime:
         scheduled_at: str | None = None,
         owner_user_id: str | None = None,
     ) -> dict[str, Any]:
-        goal = str(goal or "").strip()
+        if not isinstance(goal, str):
+            raise AgentRuntimeError("Goal must be text.")
+        goal = goal.strip()
         if not goal or len(goal) > 2000:
             raise AgentRuntimeError("Goal must contain 1 to 2000 characters.")
         if not isinstance(steps, list) or not 1 <= len(steps) <= 30:
@@ -618,8 +620,11 @@ class AgentRuntime:
             step_id = raw.get("step_id") or f"step-{position + 1}"
             capability = raw.get("capability")
             platform = raw.get("target_platform")
-            title = str(raw.get("title") or "").strip()
-            arguments = raw.get("arguments") or {}
+            raw_title = raw.get("title")
+            if not isinstance(raw_title, str):
+                raise AgentRuntimeError("Each step title must be text.")
+            title = raw_title.strip()
+            arguments = raw.get("arguments", {})
             if not isinstance(step_id, str) or not _ID_RE.fullmatch(step_id) or step_id in seen_ids:
                 raise AgentRuntimeError("Step IDs must be unique and use letters, numbers, '.', '_', ':', or '-'.")
             if capability not in CAPABILITIES:
@@ -629,7 +634,15 @@ class AgentRuntime:
                 raise AgentRuntimeError(f"Capability {capability} is not available on {platform!r}.")
             if not title or len(title) > 200:
                 raise AgentRuntimeError("Each step needs a title of 1 to 200 characters.")
-            if not isinstance(arguments, dict) or len(json.dumps(arguments, ensure_ascii=False)) > 10000:
+            if not isinstance(arguments, dict):
+                raise AgentRuntimeError("Step arguments must be an object under 10 KB.")
+            try:
+                encoded_arguments = json.dumps(
+                    arguments, ensure_ascii=False, separators=(",", ":"), allow_nan=False,
+                ).encode("utf-8")
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise AgentRuntimeError("Step arguments must contain finite JSON-safe values.") from exc
+            if len(encoded_arguments) > 10_000:
                 raise AgentRuntimeError("Step arguments must be an object under 10 KB.")
             # Callers predating Phase 7.2 supplied only an ordered list.
             # Preserve their sequential semantics; an explicit [] means independent.
