@@ -34,7 +34,7 @@ import java.util.concurrent.TimeUnit
 internal const val MAX_EXECUTION_ATTEMPTS = 5
 
 internal fun shouldRetryBackgroundExecution(runAttemptCount: Int): Boolean =
-    runAttemptCount + 1 < MAX_EXECUTION_ATTEMPTS
+    runAttemptCount >= 0 && runAttemptCount + 1 < MAX_EXECUTION_ATTEMPTS
 
 class VosiBackgroundTaskWorker(
     appContext: Context,
