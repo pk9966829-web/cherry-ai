@@ -60,6 +60,7 @@ class TaskLeaseHeartbeatTest {
         val heartbeat = TaskLeaseHeartbeat(10L) { true }
         heartbeat.start()
         try {
+            heartbeat.start()
             org.junit.Assert.fail("A heartbeat must not schedule duplicate renewal loops.")
         } catch (_: IllegalStateException) {
             // Expected: only one scheduler lifecycle is permitted per claim.
