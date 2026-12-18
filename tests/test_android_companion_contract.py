@@ -201,11 +201,11 @@ def test_android_voice_tts_and_pending_network_callbacks_are_cleaned_up_with_act
     pause = activity.split("override fun onPause()", 1)[1].split("private fun showPhoneBatteryStatus", 1)[0]
     destroy = activity.split("override fun onDestroy()", 1)[1].split("private fun disconnectPhoneDevice", 1)[0]
     assert "activityResumed = false" in pause
-    assert "textToSpeech?.stop()" in pause
+    assert "stopCompanionSpeech()" in pause
     assert "voiceSessionGeneration += 1" in destroy
     assert "voiceRecognitionPending = false" in destroy
     assert "voiceTurnInProgress = false" in destroy
-    assert "textToSpeech?.stop()" in destroy
+    assert "stopCompanionSpeech()" in destroy
     assert "textToSpeech?.shutdown()" in destroy
     assert "textToSpeech = null" in destroy
     assert "textToSpeechReady = false" in destroy
@@ -232,3 +232,25 @@ def test_android_voice_retry_id_is_only_cleared_after_a_successful_response():
     assert voice.index('if (code !in 200..299 || !response.optBoolean("success"))') < voice.index('remove("pending_voice_request_id")')
     assert "catch (_: Exception)" in voice
     assert voice.index('remove("pending_voice_request_id")') < voice.index("runOnUiThread {")
+
+
+def test_android_voice_tts_uses_audio_focus_and_releases_it_on_completion_or_interruption():
+    activity = source("java/com/vosi/companion/MainActivity.kt")
+    assert "AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)" in activity
+    assert "AudioAttributes.USAGE_ASSISTANT" in activity
+    assert "AudioAttributes.CONTENT_TYPE_SPEECH" in activity
+    assert "audioManager.requestAudioFocus(request)" in activity
+    assert "audioManager.abandonAudioFocusRequest(request)" in activity
+    assert "override fun onDone(utteranceId: String?)" in activity
+    assert "override fun onError(utteranceId: String?)" in activity
+    assert "focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT" in activity
+    assert "runOnUiThread { stopCompanionSpeech() }" in activity
+
+
+def test_android_talking_to_cherry_ai_interrupts_current_tts_before_listening():
+    activity = source("java/com/vosi/companion/MainActivity.kt")
+    start = activity.split("private fun startVoiceConversation()", 1)[1].split("private fun showPhoneBatteryStatus", 1)[0]
+    assert "stopCompanionSpeech()" in start
+    assert "speakCompanionSpeech(answer," in activity
+    assert "speakCompanionSpeech(message," in activity
+    assert "textToSpeech?.speak(answer" not in activity
