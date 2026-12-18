@@ -589,6 +589,7 @@ def _safe_task_plan(
     paired_devices: list[dict[str, Any]] | None = None,
     origin_device_id: str | None = None,
     user_id: str | None = None,
+    idempotency_key: str | None = None,
 ) -> dict[str, Any] | None:
     """Validate model-generated plans against the runtime capability allow-list."""
     if not isinstance(plan, dict) or not isinstance(plan.get("steps"), list):
@@ -699,7 +700,7 @@ def _safe_task_plan(
         return runtime.create_task(
             goal=goal,
             steps=normalized,
-            idempotency_key="brain-" + hashlib.sha256((user_message.strip().lower() + datetime.now(timezone.utc).strftime("%Y%m%d%H%M")).encode("utf-8")).hexdigest()[:48],
+            idempotency_key=idempotency_key or "brain-" + hashlib.sha256((user_message.strip().lower() + datetime.now(timezone.utc).strftime("%Y%m%d%H%M")).encode("utf-8")).hexdigest()[:48],
             origin_device_id=origin_device_id,
             scheduled_at=plan.get("scheduled_at"),
             owner_user_id=user_id,
@@ -931,6 +932,7 @@ def answer_companion(
     paired_devices: list[dict[str, Any]] | None = None,
     origin_device_id: str | None = None,
     user_id: str | None = None,
+    request_id: str | None = None,
 ) -> dict[str, Any]:
     """Generate a conversational answer, update safe memories, and optionally queue a validated plan."""
     initialize_companion_memory()
@@ -1079,7 +1081,10 @@ Do not put markdown fences around JSON."""
             memory_saved = _save_memory_candidates(payload.get("memory_candidates"), user_id=user_id) if memory_enabled else 0
             planned_task = None
             if runtime is not None and payload.get("task_plan") is not None:
-                planned_task = _safe_task_plan(payload.get("task_plan"), message, runtime, paired_devices, origin_device_id, user_id)
+                planned_task = _safe_task_plan(
+                    payload.get("task_plan"), message, runtime, paired_devices, origin_device_id, user_id,
+                    idempotency_key=f"voice-{request_id}" if request_id else None,
+                )
                 if planned_task:
                     if planned_task.get("state") == "awaiting_approval":
                         answer += "\n\nThis action is waiting for the required approval on the authorized device."
