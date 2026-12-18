@@ -770,33 +770,43 @@ _TASK_STATE_FIELDS = {
 
 
 def sanitize_task_state(value: object, *, max_chars: int = 2000) -> dict[str, object]:
-    """Project workflow state onto a small allowlist of non-secret status fields."""
+    """Project workflow state onto typed, bounded, non-secret status fields."""
     if not isinstance(value, Mapping) or type(max_chars) is not int:
         return {}
     budget = max(0, min(max_chars, 4000))
+    string_fields = {
+        "task_id", "state", "status", "next_step", "updated_at", "summary",
+    }
+    collection_fields = {"completed_steps", "failed_steps", "pending_steps"}
     safe: dict[str, object] = {}
-    used = 2
     for key in sorted(_TASK_STATE_FIELDS):
         item = value.get(key)
-        if item is None or isinstance(item, (Mapping, bytes, bytearray)):
+        if item is None:
             continue
-        if isinstance(item, str):
-            cleaned = re.sub(r"[\x00-\x1f\x7f]", "", item).strip()[:500]
-            projected: object = cleaned
-        elif type(item) in {int, float, bool}:
-            if isinstance(item, float) and not math.isfinite(item):
+        if key in string_fields:
+            if not isinstance(item, str):
                 continue
-            projected = item
-        elif isinstance(item, (list, tuple)):
+            projected: object = re.sub(r"[\\x00-\\x1f\\x7f]", "", item).strip()[:500]
+            if not projected:
+                continue
+        elif key == "progress":
+            if (isinstance(item, bool) or not isinstance(item, (int, float))
+                    or not math.isfinite(float(item)) or not 0 <= float(item) <= 100):
+                continue
+            projected = float(item)
+        elif key in collection_fields:
+            if not isinstance(item, (list, tuple)):
+                continue
             projected = [
-                str(part)[:120] for part in item[:10]
-                if isinstance(part, (str, int)) and not isinstance(part, bool)
+                re.sub(r"[\\x00-\\x1f\\x7f]", "", part).strip()[:120]
+                for part in item[:10]
+                if isinstance(part, str) and part.strip()
             ]
         else:
             continue
-        encoded = json.dumps({key: projected}, ensure_ascii=False, separators=(",", ":"))
-        if used + len(encoded) + 1 > budget:
-            continue
-        safe[key] = projected
-        used += len(encoded) + 1
+        candidate = dict(safe)
+        candidate[key] = projected
+        encoded_size = len(json.dumps(candidate, ensure_ascii=False, separators=(",", ":")))
+        if encoded_size <= budget:
+            safe[key] = projected
     return safe
