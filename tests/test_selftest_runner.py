@@ -30,13 +30,18 @@ def test_focused_pytest_profiles_reference_existing_test_files():
     from pathlib import Path
     from scripts.selftest import ROOT
 
-    for name in ("desktop-safety", "voice", "calls", "agents", "memory", "connectors", "security", "pairing", "models", "android-companion", "e2e", "integration"):
-        for step in PROFILES[name]["steps"]:
+    for name, profile in PROFILES.items():
+        for step in profile["steps"]:
             command = step["command"]
-            assert "-m" in command and "pytest" in command
+            if "-m" not in command or "pytest" not in command:
+                continue
+            assert "-q" in command, f"{name}/{step['name']}: pytest step must be quiet and deterministic"
             for argument in command[command.index("-q") + 1:]:
-                if argument.endswith(".py"):
-                    assert (ROOT / argument).is_file(), f"{name}: missing test file {argument}"
+                if argument.endswith(".py") or "/" in argument:
+                    target = ROOT / argument
+                    assert target.is_file() or target.is_dir(), (
+                        f"{name}/{step['name']}: missing pytest target {argument}"
+                    )
 
 
 def test_capability_inventory_covers_every_profile_and_manual_check():
