@@ -3,6 +3,7 @@ from specialist_supervisor import SpecialistSupervisor, build_configured_supervi
 
 class FakeStore:
     def __init__(self):
+        self.cancelled = []
         self.scopes = [
             {"task_id": "task-a", "account_id": "account-a"},
             {"task_id": "task-b", "account_id": "account-b"},
@@ -14,6 +15,10 @@ class FakeStore:
 
     def recover_expired_claims(self, task_id, *, account_id):
         return {"requeued": 0, "exhausted": 0}
+
+    def cancel_pending_for_task(self, task_id, *, account_id):
+        self.cancelled.append((task_id, account_id))
+        return 1
 
     def list_for_task(self, task_id, *, account_id):
         if task_id == "task-a":
@@ -50,6 +55,7 @@ def test_supervisor_dispatches_only_live_account_bound_tasks():
     result = supervisor.run_once()
     assert result == {"scopes_seen": 3, "dispatched": 1, "skipped": 2, "errors": 0}
     assert calls == [("task-a", "order-a")]
+    assert store.cancelled == [("task-c", "account-c")]
 
 
 def test_supervisor_is_single_flight_and_validates_bounds():
