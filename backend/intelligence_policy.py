@@ -594,11 +594,7 @@ def assemble_context_bundle(
     memory_limit: int = 8,
     interaction_limit: int = 8,
 ) -> dict[str, object]:
-    """Build a deterministic context window with evidence-first priority.
-
-    Recent conversation and current research evidence are packed before long-term
-    memories. The budget includes JSON field overhead, not just content text.
-    """
+    """Build a deterministic context window with an exact serialized-entry budget."""
     if type(max_chars) is not int or type(memory_limit) is not int or type(interaction_limit) is not int:
         budget, memory_limit, interaction_limit = 0, 0, 0
     else:
@@ -632,40 +628,38 @@ def assemble_context_bundle(
             entries.append({"kind": "memory", "content": content.strip()[:2000]})
 
     packed: list[dict[str, str]] = []
-    # Measure the exact JSON representation sent to the model, including escaping,
-    # object keys, list delimiters and commas.
-    used = 2  # [] delimiters
+    used = 0
+
+    def serialized_size(items: list[dict[str, str]]) -> int:
+        # Count JSON escaping, quotes, keys and separators exactly as serialized.
+        return len(json.dumps(items, ensure_ascii=False, separators=(",", ":"))) - 2
+
     truncated = False
     for entry in entries:
-        separator = 1 if packed else 0
-        remaining = budget - used - separator
-        if remaining <= 0:
-            truncated = True
-            break
-        serialized = json.dumps(entry, ensure_ascii=False, separators=(",", ":"))
-        if len(serialized) <= remaining:
+        candidate = packed + [entry]
+        candidate_size = serialized_size(candidate)
+        if candidate_size <= budget:
             packed.append(entry)
-            used += separator + len(serialized)
+            used = candidate_size
             continue
-
-        # Keep the longest safe prefix that fits the remaining serialized budget.
-        low, high = 0, len(entry["content"])
-        best: dict[str, str] | None = None
-        best_size = 0
-        while low <= high:
-            middle = (low + high) // 2
-            candidate = {"kind": entry["kind"], "content": entry["content"][:middle]}
-            size = len(json.dumps(candidate, ensure_ascii=False, separators=(",", ":")))
-            if size <= remaining:
-                best, best_size = candidate, size
-                low = middle + 1
-            else:
-                high = middle - 1
-        if best is not None and best["content"]:
-            packed.append(best)
-            used += separator + best_size
+        remaining = budget - serialized_size(packed)
+        if remaining > 0:
+            low, high = 0, len(entry["content"])
+            best: dict[str, str] | None = None
+            while low <= high:
+                middle = (low + high) // 2
+                partial = {"kind": entry["kind"], "content": entry["content"][:middle]}
+                if serialized_size(packed + [partial]) <= budget:
+                    best = partial
+                    low = middle + 1
+                else:
+                    high = middle - 1
+            if best is not None and best["content"]:
+                packed.append(best)
+                used = serialized_size(packed)
         truncated = True
         break
+
     counts: dict[str, int] = {}
     for entry in packed:
         counts[entry["kind"]] = counts.get(entry["kind"], 0) + 1
