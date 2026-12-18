@@ -8,6 +8,10 @@ from desktop.screen_observation_lifecycle import ScreenObservationSessionStore
 def _context():
     return {"observation": {
         "window_title": "Editor", "application_name": "code.exe",
+        "foreground_window": {
+            "application_name": "code.exe", "window_identity": "b" * 24,
+            "bounds": {"left": 100, "top": 200, "right": 1000, "bottom": 900},
+        },
         "text": "x" * 5000, "text_regions": [{"text": str(i)} for i in range(40)],
         "interactive_elements": [{"name": str(i)} for i in range(70)],
         "source_status": {"ocr": "available"},
@@ -88,3 +92,14 @@ def test_each_retained_region_and_control_field_is_individually_bounded():
     assert "untrusted_extra" not in saved["interactive_elements"][0]
     assert len(saved["source_captured_at"]["ocr"]) == 80
     assert len(saved["freshness"]["evaluated_at"]) == 80
+
+def test_session_retains_only_bounded_foreground_identity_and_enforces_task_scope():
+    store = ScreenObservationSessionStore()
+    lifecycle = store.begin("task-1", _context())
+    same_task = store.get(lifecycle["session_id"], task_id="task-1")
+    other_task = store.get(lifecycle["session_id"], task_id="task-2")
+    foreground = same_task["observation"]["foreground_window"]
+    assert foreground["window_identity"] == "b" * 24
+    assert foreground["bounds"] == {"left": 100, "top": 200, "right": 1000, "bottom": 900}
+    assert foreground["coordinate_space"] == "absolute_screen_pixels"
+    assert other_task is None
