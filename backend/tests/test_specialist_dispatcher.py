@@ -129,3 +129,18 @@ def test_dispatcher_rejects_duplicate_and_invalid_work_order_ids():
             store=invalid, task=task, account_id="acct-1",
             worker_runner=lambda **kwargs: None,
         )
+
+
+def test_dispatcher_rejects_malformed_queue_rows():
+    import pytest
+
+    class MalformedStore(FakeStore):
+        def list_for_task(self, task_id, *, account_id):
+            return ["not-a-work-order"]
+
+    with pytest.raises(ValueError, match="malformed work-order row"):
+        dispatch_specialist_work_orders(
+            store=MalformedStore([]),
+            task={"task_id": "task-1", "owner_user_id": "acct-1"},
+            account_id="acct-1", worker_runner=lambda **kwargs: None,
+        )
