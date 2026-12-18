@@ -175,3 +175,38 @@ def test_supervisor_rejects_invalid_shutdown_timeout():
     for timeout in (-1, 31, float("nan"), True):
         with pytest.raises(ValueError):
             supervisor.stop(timeout=timeout)
+
+
+def test_supervisor_counts_worker_errors_and_cools_down_scope():
+    class OneScopeStore:
+        def list_pending_task_scopes(self, *, limit):
+            return [{"task_id": "task-a", "account_id": "account-a"}]
+
+        def recover_expired_claims(self, task_id, *, account_id):
+            return {"requeued": 0, "exhausted": 0}
+
+        def list_for_task(self, task_id, *, account_id):
+            return [{
+                "work_order_id": "order-a", "status": "assigned",
+                "specialist": "researcher", "result": None,
+            }]
+
+        def get_order(self, work_order_id):
+            return {"work_order_id": work_order_id}
+
+    class OneScopeRuntime:
+        def get_task(self, task_id):
+            return {"task_id": task_id, "owner_user_id": "account-a", "state": "running"}
+
+    supervisor = SpecialistSupervisor(
+        store=OneScopeStore(), runtime=OneScopeRuntime(),
+        runner_factory=lambda **kwargs: (
+            lambda **worker_kwargs: (_ for _ in ()).throw(RuntimeError("provider secret")),
+            {},
+        ),
+        backoff_base_seconds=30,
+    )
+    first = supervisor.run_once()
+    second = supervisor.run_once()
+    assert first == {"scopes_seen": 1, "dispatched": 1, "skipped": 0, "errors": 1}
+    assert second == {"scopes_seen": 1, "dispatched": 0, "skipped": 1, "errors": 0}
