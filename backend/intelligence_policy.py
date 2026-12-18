@@ -545,23 +545,33 @@ def sanitize_research_context(context: object, *, max_sources: int = 4) -> dict[
             if not isinstance(source, Mapping):
                 continue
             raw_url = source.get("url")
-            if not isinstance(raw_url, str) or len(raw_url) > 2048:
+            if (not isinstance(raw_url, str) or len(raw_url) > 2048
+                    or raw_url != raw_url.strip()
+                    or re.search(r"[\\x00-\\x20\\x7f]", raw_url)):
                 continue
             try:
-                parsed = urlsplit(raw_url.strip())
-                if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+                parsed = urlsplit(raw_url)
+                hostname = parsed.hostname
+                port = parsed.port
+                if (parsed.scheme.lower() != "https" or not hostname
+                        or parsed.username or parsed.password or port not in {None, 443}
+                        or hostname.lower() in {"localhost", "localhost.localdomain"}
+                        or hostname.lower().endswith(".local")):
                     continue
             except ValueError:
                 continue
-            normalized_url = raw_url.strip()
+            normalized_url = raw_url
             if normalized_url in seen_urls:
                 continue
             seen_urls.add(normalized_url)
+            source_id = source.get("source_id")
+            title = source.get("title")
+            snippet = source.get("snippet")
             safe["sources"].append({
-                "source_id": str(source.get("source_id") or "")[:40],
-                "title": str(source.get("title") or "")[:300],
+                "source_id": source_id[:40] if isinstance(source_id, str) else "",
+                "title": title[:300] if isinstance(title, str) else "",
                 "url": normalized_url,
-                "snippet": str(source.get("snippet") or "")[:800],
+                "snippet": snippet[:800] if isinstance(snippet, str) else "",
             })
             if len(safe["sources"]) >= source_limit:
                 break
