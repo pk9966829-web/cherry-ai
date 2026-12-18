@@ -269,3 +269,7 @@ Lease renewal is also refused after the task's originating paired device has bee
 - Android WorkManager now renews a live device claim every 60 seconds during long background actions, using the exact step ID and claim-attempt generation. It stops and joins the heartbeat thread before reporting a result; a lost/mismatched renewal produces an uncertain unsuccessful result.
 - Desktop heartbeat shutdown now has a bounded join matching the HTTP request timeout, so shutdown cannot wait forever on a stuck renewal request.
 - Added Android source-contract assertions and a terminal-task renewal rejection regression test. CI must verify compilation and runtime behavior; source-contract tests are not physical Android acceptance.
+
+## Interpreting CI run state
+
+Treat each GitHub Actions job independently. `success` means that job completed; `failure` means inspect its job log and fix the reported cause; `cancelled`, `skipped`, `queued` or `in_progress` is not a passing result. A cancelled run with no jobs has produced no test evidence and must be replaced by a fresh push or workflow dispatch before the commit is considered validated. Record the exact commit SHA for every result. Physical hardware/provider checks remain MANUAL REQUIRED even when every hosted CI job succeeds.
