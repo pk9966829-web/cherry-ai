@@ -12,6 +12,8 @@ This checklist is deliberately separate from hosted CI. Mark a check complete on
 
 ## Android companion and pairing
 
+- [ ] Run the source-contract regression profile: `py -3.12 scripts/selftest.py --profile android-companion`. This checks manifest declarations and critical privacy/security guards; it does not replace a physical phone test.
+
 - [ ] Run the non-invasive connection preflight: `py -3.12 scripts/selftest.py --profile android-device`; continue only when exactly one authorized target is detected.
 - [ ] Record the Android build identifier and run the Android unit/build profile: `py -3.12 scripts/selftest.py --profile android`.
 - [ ] Install the current debug/release candidate on the supported physical phone.
@@ -45,3 +47,17 @@ This checklist is deliberately separate from hosted CI. Mark a check complete on
 
 ## Evidence requirements
 For each completed section record: UTC time, CHERRY AI commit/build identifier, OS/device model and version, test profile, result (PASS/FAIL/BLOCKED/MANUAL REQUIRED), and a short sanitized observation. Never include API keys, OAuth tokens, phone numbers, personal recordings, account identifiers or production user data. A build or unit-test result never substitutes for a physical check.
+
+
+## Android permission and recovery acceptance
+
+- [ ] Deny Contacts permission and verify contact capability is not advertised and no contact data is read.
+- [ ] Deny Call Phone permission (or use a device without telephony) and verify call capability is not advertised.
+- [ ] Keep notification-listener access disabled and verify notification-derived capabilities remain unavailable.
+- [ ] Keep CHERRY AI Accessibility disabled and verify screen observation and semantic-click capabilities are not advertised.
+- [ ] Enable Accessibility explicitly; verify password-containing screens clear the last observation and editable/password/PIN/OTP/secret fields are never included.
+- [ ] Verify the service cannot perform gestures or capture key events; test exact-label clicks only against a disposable app and confirm ambiguous, stale, disabled or changed-foreground targets are rejected.
+- [ ] Pair the phone and verify credential storage is app-private and Android Keystore-backed; disconnect/revoke and verify local credential/signing material is cleared.
+- [ ] Verify HTTPS is accepted for hosted backends and plain HTTP is rejected for public hosts; only loopback/private LAN HTTP is accepted for local development.
+- [ ] Verify background heartbeat handles revoked credentials by asking the owner to reconnect, retries transient network failures, and does not process more than the configured small task batch.
+- [ ] Repeat after force-stop, reboot, battery optimization and Wi-Fi changes; record the OS/OEM outcome without assuming WorkManager can override Android force-stop or OEM restrictions.
