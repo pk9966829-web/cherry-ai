@@ -63,5 +63,6 @@ def configured_specialist_runner(
         "model": provider["model"],
         "fallback_count": len(fallback_clients),
         "route_category": category,
-        "route_selected": selected_name,
+        "route_preferred": selected_name,
+        "route_selected": provider["name"],
     }
