@@ -307,3 +307,22 @@ def test_browser_task_store_rejects_oversized_or_non_json_payloads(monkeypatch, 
     assert saved["version"] == 0
     assert saved["result"] is None
     assert saved["steps"] == []
+
+
+
+def test_browser_action_rejects_malformed_envelopes_before_session_lookup():
+    from browser_agent_core import BrowserAgentError
+
+    for session_id, action, target, text_value in (
+        ("session", [], None, None),
+        ("", "inspect", None, None),
+        ("session", "run_shell", None, None),
+        ("session", "inspect", "x" * 2049, None),
+        ("session", "fill_field", "Search", "x" * 501),
+    ):
+        try:
+            actions.act(session_id, action, "unused", target, text_value)
+        except BrowserAgentError as exc:
+            assert "request is invalid" in str(exc)
+        else:
+            raise AssertionError("Malformed browser action envelope was accepted")
