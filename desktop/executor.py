@@ -1607,6 +1607,7 @@ class DesktopExecutor:
                 "version": 1, "receipt_id": str(uuid.uuid4()),
                 "account_id": str(context.get("account_id") or ""),
                 "device_id": device_id, "task_id": task_id, "step_id": step_id,
+                "claim_attempt": int(step.get("attempt_count") or 0),
                 "capability": str(step.get("capability") or ""),
                 "args_sha256": arguments_sha256(step.get("arguments") or {}),
                 "success": True, "verified": verified,
