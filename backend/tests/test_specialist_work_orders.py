@@ -217,7 +217,7 @@ def test_durable_queue_assigns_claims_and_persists_results(parent_task, tmp_path
     assert claimed["attempts"] == 1
 
     result = store.submit_result(
-        order["work_order_id"], worker_id="worker-one",
+        order["work_order_id"], worker_id="worker-one", claim_token=claimed["claim_token"],
         result=valid_result(order), task=parent_task,
         now=NOW + timedelta(seconds=10),
     )
@@ -271,10 +271,10 @@ def test_durable_queue_rejects_result_from_non_claiming_worker(parent_task, tmp_
     store = SpecialistWorkOrderStore(str(tmp_path / "agent.sqlite3"))
     order = make_order(parent_task)
     store.assign(order, task=parent_task, now=NOW)
-    store.claim(order["work_order_id"], specialist="software_engineer", worker_id="worker-one", task=parent_task, now=NOW)
+    claimed = store.claim(order["work_order_id"], specialist="software_engineer", worker_id="worker-one", task=parent_task, now=NOW)
     with pytest.raises(WorkOrderValidationError, match="Only the active worker"):
         store.submit_result(
-            order["work_order_id"], worker_id="worker-two",
+            order["work_order_id"], worker_id="worker-two", claim_token=claimed["claim_token"],
             result=valid_result(order), task=parent_task, now=NOW,
         )
 
@@ -285,10 +285,10 @@ def test_durable_queue_rejects_result_after_lease_expiry(parent_task, tmp_path):
     store = SpecialistWorkOrderStore(str(tmp_path / "agent.sqlite3"))
     order = make_order(parent_task)
     store.assign(order, task=parent_task, now=NOW)
-    store.claim(order["work_order_id"], specialist="software_engineer", worker_id="worker-one", task=parent_task, lease_seconds=30, now=NOW)
+    claimed = store.claim(order["work_order_id"], specialist="software_engineer", worker_id="worker-one", task=parent_task, lease_seconds=30, now=NOW)
     with pytest.raises(WorkOrderValidationError, match="lease has expired"):
         store.submit_result(
-            order["work_order_id"], worker_id="worker-one",
+            order["work_order_id"], worker_id="worker-one", claim_token=claimed["claim_token"],
             result=valid_result(order), task=parent_task,
             now=NOW + timedelta(seconds=31),
         )
@@ -330,6 +330,7 @@ def test_authenticated_api_routes_assign_claim_and_submit_work_order(monkeypatch
 
     result_request = agent_api.SpecialistWorkOrderResultRequest(
         worker_id="api-worker",
+        claim_token=claimed["work_order"]["claim_token"],
         result={
             "work_order_id": order["work_order_id"],
             "task_id": "task-api-1",
@@ -411,15 +412,15 @@ def test_durable_queue_rejects_stale_result_from_prior_claim_generation(parent_t
     store = SpecialistWorkOrderStore(str(tmp_path / "agent.sqlite3"))
     order = make_order(parent_task, max_attempts=2)
     store.assign(order, task=parent_task, now=NOW)
-    store.claim(order["work_order_id"], specialist="software_engineer", worker_id="same-worker", task=parent_task, lease_seconds=30, now=NOW)
-    store.claim(
+    first_claim = store.claim(order["work_order_id"], specialist="software_engineer", worker_id="same-worker", task=parent_task, lease_seconds=30, now=NOW)
+    current_claim = store.claim(
         order["work_order_id"], specialist="software_engineer",
         worker_id="same-worker", task=parent_task, lease_seconds=30,
         now=NOW + timedelta(seconds=31),
     )
     with pytest.raises(WorkOrderValidationError, match="attempt does not match"):
         store.submit_result(
-            order["work_order_id"], worker_id="same-worker",
+            order["work_order_id"], worker_id="same-worker", claim_token=current_claim["claim_token"],
             result=valid_result(order), task=parent_task,
             now=NOW + timedelta(seconds=32),
         )
@@ -490,7 +491,7 @@ def test_pending_task_scopes_are_bounded_and_account_scoped(parent_task, tmp_pat
         "task_id": parent_task["task_id"],
         "account_id": parent_task["owner_user_id"],
     }]
-    store.claim(
+    claimed = store.claim(
         first["work_order_id"], specialist="software_engineer",
         worker_id="worker-one", task=parent_task, lease_seconds=30, now=NOW,
     )
@@ -499,7 +500,7 @@ def test_pending_task_scopes_are_bounded_and_account_scoped(parent_task, tmp_pat
     assert len(store.list_pending_task_scopes(limit=10)) == 1
     result = valid_result(first)
     store.submit_result(
-        first["work_order_id"], worker_id="worker-one",
+        first["work_order_id"], worker_id="worker-one", claim_token=claimed["claim_token"],
         result=result, task=parent_task, now=NOW + timedelta(seconds=1),
     )
     assert store.list_pending_task_scopes(limit=10) == []
