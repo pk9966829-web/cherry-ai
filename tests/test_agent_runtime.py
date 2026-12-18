@@ -215,3 +215,63 @@ def test_retryable_failure_can_finish_on_verified_second_attempt(tmp_path, monke
     assert done["state"] == "completed"
     assert done["steps"][0]["attempt_count"] == 2
     assert done["steps"][0]["error"] is None
+
+def test_verification_required_desktop_step_uses_supported_screen_contract(tmp_path):
+    from datetime import datetime, timezone
+
+    agent = runtime(tmp_path)
+    action = step(
+        "device.app.launch", "desktop",
+        arguments={"app": "notepad"},
+        verification_required=True,
+        expected_outcome="text:Untitled",
+    )
+    task = agent.create_task("Open Notepad and confirm it is ready", [action])
+    agent.approve_step(task["task_id"], "search")
+    claimed = agent.claim_next_step(task["task_id"], "desktop-1", "desktop", {"device.app.launch"})
+    assert claimed["state"] == "running"
+    assert claimed["verification_required"] is True
+    assert claimed["expected_outcome"] == "text:Untitled"
+
+    pending = agent.record_step_result(
+        task["task_id"], "search", "desktop-1",
+        success=True, verified=True,
+        receipt={"execution": "Windows accepted the app launch"},
+    )
+    assert pending["state"] == "awaiting_verification"
+    assert pending["steps"][0]["state"] == "awaiting_verification"
+
+    completed = agent.record_step_verification(
+        task["task_id"], "search", "desktop-1",
+        {
+            "method": "screen.verify_text",
+            "evidence": "Fresh foreground OCR confirmed the declared phrase.",
+            "observed_at": datetime.now(timezone.utc).isoformat(),
+        },
+    )
+    assert completed["state"] == "completed"
+    assert completed["steps"][0]["receipt"]["outcome_verified"] is True
+
+
+@pytest.mark.parametrize("expected_outcome", ["ready", "text:", "control:" + ("x" * 201), "change-now"])
+def test_verification_required_rejects_ambiguous_or_unbounded_contracts(tmp_path, expected_outcome):
+    agent = runtime(tmp_path)
+    action = step(
+        "device.app.launch", "desktop",
+        arguments={"app": "notepad"},
+        verification_required=True,
+        expected_outcome=expected_outcome,
+    )
+    with pytest.raises(AgentRuntimeError, match="Expected outcome"):
+        agent.create_task("Open Notepad", [action])
+
+
+def test_verification_required_is_not_available_for_non_desktop_steps(tmp_path):
+    agent = runtime(tmp_path)
+    action = step(
+        "browser.search_products", "browser",
+        verification_required=True,
+        expected_outcome="text:Search results",
+    )
+    with pytest.raises(AgentRuntimeError, match="desktop steps only"):
+        agent.create_task("Search", [action])
