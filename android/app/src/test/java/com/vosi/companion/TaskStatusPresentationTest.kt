@@ -70,6 +70,19 @@ class TaskStatusPresentationTest {
         assertEquals(true, label.contains("safe-stepscriptalert1script"))
     }
 
+    @Test fun staleWorkerClaimClearlyWarnsThatExternalOutcomeIsUnknown() {
+        val events = org.json.JSONArray().put(JSONObject("""{
+            "event_type":"stale_claim_outcome_unknown",
+            "step_id":"native-action",
+            "occurred_at":"2026-12-18T10:20:30Z",
+            "metadata":{"private":"not shown"}
+        }"""))
+        val label = TaskStatusPresentation.eventLabels(events).single()
+        org.junit.Assert.assertTrue(label.contains("action outcome unknown"))
+        org.junit.Assert.assertTrue(label.contains("owner review required"))
+        org.junit.Assert.assertEquals(false, label.contains("not shown"))
+    }
+
     @Test fun eventTimelineOmitsRawMetadataAndSanitizesLabels() {
         val events = org.json.JSONArray().put(JSONObject("""{
             "event_type":"step_approved",
