@@ -55,6 +55,8 @@ def run_specialist_work_order(
     """Claim one order, produce a bounded proposal, validate it, and persist it."""
     # Provider failover is deliberately limited to one fallback. Two provider
     # requests at the configured timeout fit inside the 120-second lease.
+    if client is None:
+        raise WorkOrderValidationError("Primary specialist provider client is required.")
     if not isinstance(model, str) or not model.strip() or len(model) > 200:
         raise WorkOrderValidationError("Primary specialist model identifier is invalid.")
     if fallback_clients is None:
