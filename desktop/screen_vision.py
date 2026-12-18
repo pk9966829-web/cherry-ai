@@ -11,6 +11,40 @@ class ScreenVisionError(RuntimeError):
     pass
 
 
+_SENSITIVE_OCR_PATTERNS = (
+    re.compile(r"(?i)\\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16})\\b"),
+    re.compile(r"(?i)\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\b"),
+    re.compile(r"(?i)\\b(?:private key|seed phrase|recovery phrase|secret key)\\b"),
+    re.compile(r"(?i)\\b(?:one[- ]time password|one[- ]time code|verification code|security code|otp)\\s*[:#-]?\\s*[0-9]{4,8}\\b"),
+)
+
+
+def contains_sensitive_ocr_content(value: str) -> bool:
+    """Detect high-confidence secret/token patterns before OCR text leaves the PC."""
+    if not isinstance(value, str) or not value:
+        return False
+    if any(pattern.search(value) for pattern in _SENSITIVE_OCR_PATTERNS):
+        return True
+
+    # Payment card candidates are accepted only when the Luhn checksum matches.
+    for candidate in re.findall(r"(?<!\\d)(?:\\d[ -]?){13,19}(?!\\d)", value):
+        digits = re.sub(r"\\D", "", candidate)
+        if not 13 <= len(digits) <= 19:
+            continue
+        checksum = 0
+        parity = len(digits) % 2
+        for index, char in enumerate(digits):
+            number = int(char)
+            if index % 2 == parity:
+                number *= 2
+                if number > 9:
+                    number -= 9
+            checksum += number
+        if checksum % 10 == 0:
+            return True
+    return False
+
+
 def parse_ocr_data(
     data: dict[str, Any],
     scale: float = 1.0,
@@ -202,6 +236,11 @@ def capture_foreground_ocr(app_metadata: dict[str, Any] | None = None) -> dict[s
             "height": [row.get("height", "0") for row in rows],
         }
         text, regions = parse_ocr_data(data, scale=scale, max_chars=4000, max_regions=30, min_confidence=35.0)
+        if contains_sensitive_ocr_content(text):
+            raise ScreenVisionError(
+                "Screen text appears to contain a credential, one-time code, private key or payment-card number. "
+                "OCR results were discarded; close or mask the sensitive content before trying again."
+            )
         if user32.GetForegroundWindow() != hwnd:
             raise ScreenVisionError("Foreground app changed during OCR; results discarded.")
         return {
