@@ -104,6 +104,7 @@ class DeviceCapabilitiesUpdateRequest(BaseModel):
 
 
 class DeviceStepResultRequest(BaseModel):
+    claim_id: str = Field(min_length=32, max_length=64)
     success: bool
     verified: bool
     receipt: dict[str, Any] = Field(default_factory=dict)
@@ -1069,6 +1070,18 @@ def record_agent_step_result(
     if existing_task.get("owner_user_id") != device.get("user_id"):
         raise HTTPException(status_code=403, detail="This task belongs to another VOSI account.")
 
+    claimed_step = next((item for item in existing_task.get("steps", []) if item.get("step_id") == step_id), None)
+    if (
+        not claimed_step
+        or claimed_step.get("claimed_by") != device["device_id"]
+        or claimed_step.get("state") != "running"
+    ):
+        raise HTTPException(status_code=409, detail="The device does not hold the active claim for this step.")
+    if not claimed_step.get("claim_id") or not hmac.compare_digest(
+        str(claimed_step.get("claim_id")), request.claim_id
+    ):
+        raise HTTPException(status_code=409, detail="The result does not match the active execution claim.")
+
     receipt_id = None
     if request.success:
         public_key = device.get("public_key_pem")
@@ -1082,9 +1095,6 @@ def record_agent_step_result(
             )
         if public_key:
             receipt = request.receipt
-            claimed_step = next((item for item in existing_task.get("steps", []) if item.get("step_id") == step_id), None)
-            if not claimed_step or claimed_step.get("claimed_by") != device["device_id"] or claimed_step.get("state") != "running":
-                raise HTTPException(status_code=409, detail="The device does not hold the active claim for this step.")
             expected = {
                 "account_id": existing_task.get("owner_user_id") or "",
                 "device_id": device["device_id"],
@@ -1112,6 +1122,7 @@ def record_agent_step_result(
         request.error,
         request.retryable,
         receipt_id=receipt_id,
+        claim_id=request.claim_id,
     )
     return {"success": True, "task": task}
 
