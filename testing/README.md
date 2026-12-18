@@ -346,3 +346,12 @@ The supervisor reports recovered and exhausted leases separately from dispatcher
 - Receipt payloads are capped before signing with room reserved for the signature; the complete signed receipt is checked against the backend's 10 KB limit.
 - Android now requires an explicit successful JSON envelope from the receipt-result endpoint rather than treating any HTTP 2xx body as an acknowledgement.
 - JVM regression coverage includes canonical JSON vectors, Unicode, floating-point values, digest parity, receipt schema failures, oversized receipts and expiry bounds.
+
+
+### Android background notification and worker lifecycle recovery
+- Terminal task notifications use a stable task-scoped Android notification tag, so a WorkManager retry updates the same visible notification instead of creating a second one or colliding on task-title hashes.
+- Notification delivery is deduplicated by task ID and terminal state. The persisted ledger is committed only after notification posting succeeds; denied notification permission does not falsely record delivery, allowing a later periodic sync to retry.
+- Notification detail selection preserves explicit task/step failure messages and uses receipt confirmation only as a fallback.
+- Immediate sync requests use unique-work `KEEP` rather than `REPLACE`, so a new trigger cannot cancel an already-running worker in the middle of a local device action.
+- Six source-contract tests cover stable notification identity, task-scoped dedupe, ledger ordering, permission-denial recovery, error-detail precedence and non-replacement of active work.
+- These source tests do not prove process-death recovery, OEM scheduling, or notification permission behavior on a physical Android device. Run Android JVM/Gradle tests and the physical-device checklist before treating this lifecycle batch as verified.
