@@ -26,6 +26,8 @@ import java.net.URL
 import java.util.Calendar
 import java.util.concurrent.TimeUnit
 
+private const val MAX_BACKGROUND_ATTEMPTS = 5
+
 /**
  * Best-effort persistent task polling for low-risk Android-local actions.
  * WorkManager persists the schedule across process death and device reboot.
@@ -55,11 +57,22 @@ class VosiBackgroundTaskWorker(
             executeAvailableTasks(baseUrl, token)
             publishTaskUpdates(baseUrl, token)
             Result.success()
-        } catch (_: IOException) {
-            Result.retry()
-        } catch (_: Exception) {
-            Result.retry()
+        } catch (error: IOException) {
+            retryOrFail(error)
+        } catch (error: Exception) {
+            retryOrFail(error)
         }
+    }
+
+    private fun retryOrFail(error: Exception): Result {
+        if (runAttemptCount + 1 >= MAX_BACKGROUND_ATTEMPTS) {
+            postStatus(
+                "CHERRY AI background sync paused",
+                "Background sync stopped after repeated errors. Open CHERRY AI to reconnect or retry."
+            )
+            return Result.failure()
+        }
+        return Result.retry()
     }
 
     private fun executeAvailableTasks(baseUrl: String, token: String) {
