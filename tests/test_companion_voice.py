@@ -231,3 +231,39 @@ def test_completed_account_voice_request_and_history_commit_once(monkeypatch, tm
     assert len(turns) == 1
     assert turns[0]["question"] == "Remember this answer"
     assert turns[0]["answer"] == "Saved once."
+
+
+
+def test_voice_request_id_also_deduplicates_agent_task_creation(tmp_path):
+    import companion_brain
+    from agent_runtime import AgentRuntime
+
+    runtime = AgentRuntime(tmp_path / "voice-task-idempotency.sqlite3")
+    plan = {
+        "goal": "Search public product listings",
+        "steps": [{
+            "step_id": "search",
+            "capability": "browser.search_products",
+            "target_platform": "browser",
+            "title": "Search requested products",
+            "arguments": {"query": "test item"},
+        }],
+    }
+    devices = [{
+        "device_id": "browser-1",
+        "platform": "browser",
+        "status": "online",
+        "capabilities": ["browser.search_products"],
+    }]
+    first = companion_brain._safe_task_plan(
+        plan, "Search for a test item", runtime, devices,
+        idempotency_key="voice-same-request-id",
+    )
+    second = companion_brain._safe_task_plan(
+        plan, "Search for a test item", runtime, devices,
+        idempotency_key="voice-same-request-id",
+    )
+
+    assert first is not None and second is not None
+    assert first["task_id"] == second["task_id"]
+    assert len(runtime.list_tasks(100)) == 1
