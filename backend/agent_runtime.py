@@ -329,6 +329,7 @@ class AgentRuntime:
                     idempotency_key TEXT NOT NULL,
                     claimed_by TEXT,
                     claimed_at TEXT,
+                    claim_id TEXT,
                     attempt_count INTEGER NOT NULL DEFAULT 0,
                     max_attempts INTEGER NOT NULL DEFAULT 1,
                     finished_at TEXT,
@@ -359,6 +360,8 @@ class AgentRuntime:
                 db.execute("ALTER TABLE agent_tasks ADD COLUMN audit_head_hash TEXT NOT NULL DEFAULT ''")
             db.execute("CREATE INDEX IF NOT EXISTS idx_agent_tasks_owner_created ON agent_tasks(owner_user_id, created_at)")
             step_columns = {row["name"] for row in db.execute("PRAGMA table_info(agent_steps)").fetchall()}
+            if "claim_id" not in step_columns:
+                db.execute("ALTER TABLE agent_steps ADD COLUMN claim_id TEXT")
             if "attempt_count" not in step_columns:
                 db.execute("ALTER TABLE agent_steps ADD COLUMN attempt_count INTEGER NOT NULL DEFAULT 0")
             if "max_attempts" not in step_columns:
@@ -1067,10 +1070,10 @@ class AgentRuntime:
                     },
                 )
             db.execute(
-                """UPDATE agent_steps SET state = 'running', claimed_by = ?, claimed_at = ?, attempt_count = attempt_count + 1
+                """UPDATE agent_steps SET state = 'running', claimed_by = ?, claimed_at = ?, claim_id = ?, attempt_count = attempt_count + 1
                    WHERE task_id = ? AND step_id = ?
                      AND (state IN ('pending', 'ready') OR (state = 'running' AND claimed_at = ?))""",
-                (device_id, _now(), task_id, row["step_id"], row["claimed_at"]),
+                (device_id, _now(), uuid.uuid4().hex, task_id, row["step_id"], row["claimed_at"]),
             )
             db.execute("UPDATE agent_tasks SET state = 'running', updated_at = ? WHERE task_id = ?", (_now(), task_id))
             self._record_task_state_change(
@@ -1891,6 +1894,7 @@ class AgentRuntime:
             "idempotency_key": row["idempotency_key"],
             "claimed_by": row["claimed_by"],
             "claimed_at": row["claimed_at"],
+            "claim_id": row["claim_id"],
             "attempt_count": row["attempt_count"],
             "max_attempts": row["max_attempts"],
             "retry_at": row["retry_at"],
