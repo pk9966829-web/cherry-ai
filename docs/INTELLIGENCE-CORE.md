@@ -165,3 +165,9 @@ number, maximum attempts and delay bounds. Invalid budgets fail closed. Terminal
 states, approval/verification waits, unknown errors and ambiguous post-dispatch
 outcomes never receive an automatic retry recommendation. The runtime remains
 responsible for leases, idempotency, cancellation and scheduling.
+
+
+Evidence validation now rejects unknown receipt statuses and non-boolean
+verification flags. Dependency checks detect cycles and propagate an unverified
+predecessor through all downstream steps, so a chain of superficially completed
+receipts cannot bypass an earlier failure.

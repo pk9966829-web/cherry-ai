@@ -225,6 +225,17 @@ def evaluate_execution_evidence(
             if step_id in by_id and by_id[step_id].get("status") == "completed"
             and by_id[step_id].get("verified") is True
         }
+        for step_id, item in by_id.items():
+            status = item.get("status")
+            verified_flag = item.get("verified")
+            if not isinstance(status, str) or status not in {
+                "completed", "failed", "rejected", "pending", "running",
+                "cancelled", "skipped", "awaiting_approval", "awaiting_verification",
+            }:
+                issues.append({"code": "invalid_step_status"})
+            if not isinstance(verified_flag, bool):
+                issues.append({"code": "invalid_verification_flag"})
+        dependency_graph: dict[str, list[str]] = {}
         dependency_blocked: set[str] = set()
         if expected_dependencies is not None:
             for step_id, dependencies in expected_dependencies.items():
@@ -241,11 +252,45 @@ def evaluate_execution_evidence(
                     issues.append({"code": "invalid_dependency_reference"})
                     dependency_blocked.add(step_id)
                     continue
-                if any(dep not in verified_ids for dep in deps):
-                    dependency_blocked.add(step_id)
+                dependency_graph[step_id] = deps
+
+            visiting: set[str] = set()
+            visited: set[str] = set()
+            cycle_nodes: set[str] = set()
+
+            def visit(node: str, stack: list[str]) -> None:
+                if node in visiting:
+                    if node in stack:
+                        cycle_nodes.update(stack[stack.index(node):])
+                    return
+                if node in visited:
+                    return
+                visiting.add(node)
+                stack.append(node)
+                for predecessor in dependency_graph.get(node, []):
+                    visit(predecessor, stack)
+                stack.pop()
+                visiting.remove(node)
+                visited.add(node)
+
+            for node in dependency_graph:
+                visit(node, [])
+            if cycle_nodes:
+                dependency_blocked.update(cycle_nodes)
+                issues.append({"code": "dependency_cycle"})
+            changed = True
+            while changed:
+                changed = False
+                for step_id, deps in dependency_graph.items():
+                    if step_id in verified_ids and (
+                        step_id in dependency_blocked
+                        or any(dep not in verified_ids or dep in dependency_blocked for dep in deps)
+                    ):
+                        verified_ids.remove(step_id)
+                        dependency_blocked.add(step_id)
+                        changed = True
             if dependency_blocked:
                 issues.append({"code": "dependency_evidence_incomplete"})
-        verified_ids.difference_update(dependency_blocked)
         verified = len(verified_ids)
         failed = sum(
             1 for step_id in expected
@@ -272,7 +317,8 @@ def evaluate_execution_evidence(
     attention_codes = {"invalid_expected_step_ids", "missing_step_id",
                        "duplicate_step_results", "unexpected_step_results",
                        "unexpected_dependency_owner", "invalid_dependency_list",
-                       "invalid_dependency_reference"}
+                       "invalid_dependency_reference", "dependency_cycle",
+                       "invalid_step_status", "invalid_verification_flag"}
     if not total:
         state = "needs_attention" if issues else "no_evidence"
     elif any(issue["code"] in attention_codes for issue in issues) or failed:

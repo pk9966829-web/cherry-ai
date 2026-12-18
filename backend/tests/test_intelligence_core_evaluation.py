@@ -230,3 +230,40 @@ def test_retry_guidance_never_replays_ambiguous_dispatch():
 def test_retry_guidance_rejects_invalid_delay_bounds():
     result = recovery_guidance("running", "network_timeout", base_delay_seconds=float("nan"))
     assert result["retry"] is False
+
+
+def test_dependency_evidence_propagates_transitively():
+    result = evaluate_execution_evidence(
+        [
+            {"step_id": "a", "status": "failed", "verified": False},
+            {"step_id": "b", "status": "completed", "verified": True},
+            {"step_id": "c", "status": "completed", "verified": True},
+        ],
+        expected_step_ids=["a", "b", "c"],
+        expected_dependencies={"b": ["a"], "c": ["b"]},
+    )
+    assert result["verified_steps"] == 0
+    assert result["success_claim_allowed"] is False
+
+
+def test_dependency_cycle_prevents_false_completion():
+    result = evaluate_execution_evidence(
+        [
+            {"step_id": "a", "status": "completed", "verified": True},
+            {"step_id": "b", "status": "completed", "verified": True},
+        ],
+        expected_step_ids=["a", "b"],
+        expected_dependencies={"a": ["b"], "b": ["a"]},
+    )
+    assert result["state"] == "needs_attention"
+    assert result["success_claim_allowed"] is False
+    assert "dependency_cycle" in {issue["code"] for issue in result["issues"]}
+
+
+def test_malformed_receipt_status_or_verification_flag_is_not_success():
+    result = evaluate_execution_evidence(
+        [{"step_id": "a", "status": "complete", "verified": "true"}],
+        expected_step_ids=["a"],
+    )
+    assert result["state"] == "needs_attention"
+    assert result["success_claim_allowed"] is False
