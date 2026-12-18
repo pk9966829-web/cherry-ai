@@ -179,9 +179,11 @@ class WindowsCredentialStore:
             except Exception:
                 pass
             raise
-        if self._keyring.get_password(self.service_name, TOKEN_ACCOUNT) != token:
+        stored_token = self._keyring.get_password(self.service_name, TOKEN_ACCOUNT)
+        stored_device_id = self._keyring.get_password(self.service_name, DEVICE_ID_ACCOUNT)
+        if stored_token != token or stored_device_id != device_id:
             self.clear()
-            raise ExecutorError("Windows Credential Manager did not verify the stored token.")
+            raise ExecutorError("Windows Credential Manager did not verify the stored device credentials.")
 
     def clear(self) -> None:
         for account in (TOKEN_ACCOUNT, DEVICE_ID_ACCOUNT, SIGNING_KEY_ACCOUNT):
