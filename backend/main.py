@@ -847,8 +847,22 @@ def get_workflow(x_vosi_account_token: str | None = Header(default=None)):
 async def receive_screen(
     file: UploadFile = File(...),
     x_vosi_account_token: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
 ):
-    user_id = _account_user_id(x_vosi_account_token)
+    # A paired Windows desktop may upload to its own account-scoped pipeline using
+    # its revocable device credential. Never treat a device token as an account token.
+    if authorization:
+        from agent_api import _authorize_device
+        device = _authorize_device(authorization)
+        if device.get("platform") != "desktop":
+            raise HTTPException(status_code=403, detail="Only a paired desktop can upload native screen observations.")
+        user_id = device.get("user_id")
+        if os.getenv("VOSI_MULTI_TENANT", "").strip().lower() in {"1", "true", "yes"} and not user_id:
+            raise HTTPException(status_code=403, detail="This desktop must be linked to a signed-in account before screen upload.")
+    else:
+        user_id = _account_user_id(x_vosi_account_token)
+        if os.getenv("VOSI_MULTI_TENANT", "").strip().lower() in {"1", "true", "yes"} and not user_id:
+            raise HTTPException(status_code=401, detail="Sign in or use a paired account-linked desktop before uploading screen content.")
     active_pipeline = _pipeline_for_user(user_id)
     # Keep account screenshots outside the public /uploads static mount.
     content_type = (file.content_type or "").lower()
