@@ -110,6 +110,49 @@ def test_device_task_queue_is_scoped_to_paired_platform_and_capabilities(monkeyp
     assert client.get("/agent/tasks/available", headers=browser_headers).json()["tasks"] == []
 
 
+def test_available_queue_hides_stale_non_idempotent_actions(monkeypatch, tmp_path):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "admin-secret")
+    db_path = tmp_path / "stale-action-queue.sqlite3"
+    agent_api.devices = DeviceRegistry(db_path)
+    agent_api.runtime = AgentRuntime(db_path)
+    client = make_client()
+    admin = {"Authorization": "Bearer admin-secret"}
+    pairing = client.post(
+        "/agent/devices/pairing",
+        headers=admin,
+        json={"platform": "desktop", "label": "Windows PC"},
+    ).json()["pairing"]
+    desktop = client.post(
+        "/agent/devices/pair",
+        json={
+            "pairing_code": pairing["pairing_code"],
+            "capabilities": ["device.ui.click_named_element"],
+        },
+    ).json()["device"]
+    task = agent_api.runtime.create_task(
+        "Click the purchase button",
+        [{
+            "step_id": "purchase-click",
+            "capability": "device.ui.click_named_element",
+            "target_platform": "desktop",
+            "title": "Click purchase",
+            "arguments": {"label": "Purchase"},
+        }],
+    )
+    headers = {"Authorization": f"Bearer {desktop['device_token']}"}
+    claimed = client.post(f"/agent/tasks/{task['task_id']}/claim", headers=headers)
+    assert claimed.status_code == 200
+    with sqlite3.connect(db_path) as db:
+        db.execute(
+            "UPDATE agent_steps SET claimed_at = ? WHERE task_id = ? AND step_id = ?",
+            ("2000-01-01T00:00:00+00:00", task["task_id"], "purchase-click"),
+        )
+
+    available = client.get("/agent/tasks/available", headers=headers)
+    assert available.status_code == 200
+    assert available.json()["tasks"] == []
+
+
 def test_device_queue_does_not_skip_an_earlier_step_for_another_platform(monkeypatch, tmp_path):
     monkeypatch.setenv("VOSI_AGENT_TOKEN", "admin-secret")
     db_path = tmp_path / "ordered-device-queue.sqlite3"
