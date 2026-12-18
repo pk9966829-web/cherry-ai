@@ -38,13 +38,14 @@ async function observeScreenOnce(){
  if(observeButton)observeButton.disabled=true;
  if(screenStatus)screenStatus.textContent="Capturing the primary display once...";
  try{
+  const credential=await readDesktopCredential();
   const observation=await invoke("capture_primary_screen") as {image_data_url:string;captured_at_unix_ms:number;width:number;height:number;display_width:number;display_height:number;monitor_left:number;monitor_top:number};
   if(!observation?.image_data_url?.startsWith("data:image/jpeg;base64,"))throw new Error("The desktop returned an invalid screen image.");
   if(screenPreview){screenPreview.src=observation.image_data_url;screenPreview.hidden=false}
   if(screenStatus)screenStatus.textContent="Captured "+observation.display_width+"×"+observation.display_height+" display (analysis image "+observation.width+"×"+observation.height+"). Sending this one frame to your local CHERRY AI backend...";
   const blob=await (await fetch(observation.image_data_url)).blob();
   const form=new FormData();form.append("file",blob,"cherry-screen-observation.jpg");
-  const response=await fetch(API+"/screen",{method:"POST",body:form});
+  const response=await fetch(API+"/screen",{method:"POST",headers:{"Authorization":"Bearer "+credential.device_token},body:form});
   const payload=await response.json().catch(()=>({}));
   if(!response.ok)throw new Error(String(payload.detail||"Screen analysis failed with HTTP "+response.status));
   const summary=typeof payload.summary==="string"?payload.summary:typeof payload.description==="string"?payload.description:JSON.stringify(payload);
