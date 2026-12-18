@@ -191,3 +191,7 @@ Within one API process, supervisor start/stop transitions are serialized so conc
 
 ### Parent completion and conflicting deliverables
 When an agent step result or independent verification moves the parent task into a terminal state, the API immediately invalidates its still-pending specialist assignments and claims; it does not rely solely on the background supervisor polling interval. The invalidation guard covers completed, failed, cancelled, and skipped parent states. Specialist review packets also report `conflicts_require_resolution` when two specialists return different content for the same deliverable. Such packets remain proposal-only and require an explicit parent decision before any result is used.
+
+
+### Terminal-state and account-scope fences
+All four parent terminal states—`completed`, `failed`, `cancelled`, and `skipped`—are treated consistently by automatic assignment, API dispatch, supervisor cleanup, and the parent-side dispatcher. The dispatcher independently verifies that the supplied task owner matches its account scope before it reads or invokes any worker. This is defense in depth for internal callers as well as the authenticated HTTP route.
