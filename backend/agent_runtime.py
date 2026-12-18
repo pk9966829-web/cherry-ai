@@ -1191,14 +1191,20 @@ class AgentRuntime:
             db.commit()
         return self.get_task(task_id)
 
-    def record_step_verification(self, task_id: str, step_id: str, device_id: str, evidence: dict[str, Any]) -> dict[str, Any]:
-        """Accept independent, bounded outcome evidence for a step awaiting verification."""
+    def record_step_verification(
+        self, task_id: str, step_id: str, device_id: str, evidence: dict[str, Any],
+        *, owner_confirmation: bool = False, actor_user_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Accept fresh local evidence or an explicit origin-owner visual confirmation."""
         if not isinstance(evidence, dict) or len(json.dumps(evidence, ensure_ascii=False)) > 10000:
             raise AgentRuntimeError("Verification evidence must be an object under 10 KB.")
         method = evidence.get("method")
         detail = evidence.get("evidence")
         observed_at = evidence.get("observed_at")
-        if method not in {"screen.verify_text", "screen.verify_control", "screen.verify_change"}:
+        allowed_methods = {"screen.verify_text", "screen.verify_control", "screen.verify_change"}
+        if owner_confirmation:
+            allowed_methods.add("owner.manual_confirmation")
+        if method not in allowed_methods:
             raise AgentRuntimeError("Verification method is not allow-listed.")
         if not isinstance(detail, str) or not detail.strip() or len(detail) > 1000:
             raise AgentRuntimeError("Verification evidence must contain bounded observable details.")
@@ -1214,7 +1220,7 @@ class AgentRuntime:
         self._expire_task_if_needed(task_id)
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            task = db.execute("SELECT state FROM agent_tasks WHERE task_id = ?", (task_id,)).fetchone()
+            task = db.execute("SELECT state, owner_user_id, origin_device_id FROM agent_tasks WHERE task_id = ?", (task_id,)).fetchone()
             step = db.execute("SELECT state, claimed_by, receipt_json, verification_required, checkpoint_after FROM agent_steps WHERE task_id = ? AND step_id = ?", (task_id, step_id)).fetchone()
             if not task or not step:
                 raise AgentRuntimeError("Task or step not found.")
@@ -1222,8 +1228,16 @@ class AgentRuntime:
                 raise AgentRuntimeError("Terminal tasks cannot accept verification evidence.")
             if step["state"] != "awaiting_verification" or not step["verification_required"]:
                 raise AgentRuntimeError("This step is not awaiting independent outcome verification.")
-            if step["claimed_by"] != device_id:
-                raise AgentRuntimeError("Only the paired device holding the step claim can submit verification evidence.")
+            is_claimant = step["claimed_by"] == device_id
+            is_owner = bool(
+                owner_confirmation
+                and (
+                    (task["owner_user_id"] and actor_user_id == task["owner_user_id"])
+                    or (not task["owner_user_id"] and task["origin_device_id"] == device_id)
+                )
+            )
+            if not is_claimant and not is_owner:
+                raise AgentRuntimeError("Only the paired device holding the step claim or the authenticated task owner may submit verification evidence.")
             receipt = json.loads(step["receipt_json"] or "{}")
             if not isinstance(receipt, dict) or receipt.get("execution_success") is not True:
                 raise AgentRuntimeError("Outcome verification cannot be accepted without a successful execution receipt.")
