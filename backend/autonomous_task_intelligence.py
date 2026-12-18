@@ -72,7 +72,12 @@ def recovery_guidance(
         base, ceiling = float(base_delay_seconds), float(max_delay_seconds)
     except (TypeError, ValueError, OverflowError):
         n, limit, base, ceiling = 1, 1, 1.0, 0.0
-    if (isinstance(attempt, bool) or isinstance(max_attempts, bool)
+    if (isinstance(attempt, bool) or not isinstance(attempt, int)
+            or isinstance(max_attempts, bool) or not isinstance(max_attempts, int)
+            or isinstance(base_delay_seconds, bool)
+            or not isinstance(base_delay_seconds, (int, float))
+            or isinstance(max_delay_seconds, bool)
+            or not isinstance(max_delay_seconds, (int, float))
             or n < 1 or limit < 1 or n >= limit
             or not math.isfinite(base) or not math.isfinite(ceiling)
             or base < 0 or ceiling < 0):
@@ -110,7 +115,10 @@ def evaluate_plan_quality(plan: DecomposedPlan, user_goal: str) -> dict[str, Any
     goal_terms = tokens(user_goal)
     plan_terms: set[str] = set()
     for step in plan.steps:
-        plan_terms.update(tokens(f"{step.title} {step.expected_outcome}"))
+        title = getattr(step, "title", "")
+        outcome = getattr(step, "expected_outcome", "")
+        plan_terms.update(tokens(f"{title if isinstance(title, str) else ''} "
+                                 f"{outcome if isinstance(outcome, str) else ''}"))
     matched_terms = sorted(goal_terms.intersection(plan_terms))
     unmatched_terms = sorted(goal_terms.difference(plan_terms))
     coverage = len(matched_terms) / len(goal_terms) if goal_terms else 0.0
@@ -120,7 +128,14 @@ def evaluate_plan_quality(plan: DecomposedPlan, user_goal: str) -> dict[str, Any
         issues.append({"code": "empty_plan", "message": "Plan has no actionable steps."})
     if not goal_terms:
         issues.append({"code": "empty_goal_terms", "message": "Goal has no searchable terms for coverage assessment."})
-    if len({step.title.casefold() for step in plan.steps}) != len(plan.steps):
+    normalized_titles = [
+        step.title.strip().casefold()
+        for step in plan.steps
+        if isinstance(getattr(step, "title", None), str) and step.title.strip()
+    ]
+    if len(normalized_titles) != len(plan.steps):
+        issues.append({"code": "invalid_step_title", "message": "Every plan step needs a non-empty text title."})
+    if len(set(normalized_titles)) != len(normalized_titles):
         issues.append({"code": "duplicate_steps", "message": "Plan contains duplicate step titles."})
     seen_step_ids: set[str] = set()
     known_step_ids: set[str] = set()
@@ -168,7 +183,9 @@ def evaluate_plan_quality(plan: DecomposedPlan, user_goal: str) -> dict[str, Any
                            "message": "Step is missing capability or target platform."})
 
     completeness = 1.0 if plan.steps and all(
-        step.title.strip() and step.expected_outcome.strip()
+        isinstance(getattr(step, "title", None), str) and step.title.strip()
+        and isinstance(getattr(step, "expected_outcome", None), str)
+        and step.expected_outcome.strip()
         for step in plan.steps
     ) else 0.0
     score = round(max(0.0, min(100.0, 65.0 * coverage + 35.0 * completeness)), 1)
@@ -254,27 +271,25 @@ def evaluate_execution_evidence(
                     continue
                 dependency_graph[step_id] = deps
 
-            visiting: set[str] = set()
-            visited: set[str] = set()
-            cycle_nodes: set[str] = set()
-
-            def visit(node: str, stack: list[str]) -> None:
-                if node in visiting:
-                    if node in stack:
-                        cycle_nodes.update(stack[stack.index(node):])
-                    return
-                if node in visited:
-                    return
-                visiting.add(node)
-                stack.append(node)
-                for predecessor in dependency_graph.get(node, []):
-                    visit(predecessor, stack)
-                stack.pop()
-                visiting.remove(node)
-                visited.add(node)
-
-            for node in dependency_graph:
-                visit(node, [])
+            # Kahn topological pass avoids recursive DFS depth failures on large plans.
+            dependents: dict[str, list[str]] = {node: [] for node in expected_set}
+            remaining_dependencies: dict[str, int] = {node: 0 for node in expected_set}
+            for node, predecessors in dependency_graph.items():
+                remaining_dependencies[node] = len(predecessors)
+                for predecessor in predecessors:
+                    dependents.setdefault(predecessor, []).append(node)
+            ready = [node for node, count in remaining_dependencies.items() if count == 0]
+            processed: set[str] = set()
+            while ready:
+                node = ready.pop()
+                if node in processed:
+                    continue
+                processed.add(node)
+                for downstream in dependents.get(node, []):
+                    remaining_dependencies[downstream] -= 1
+                    if remaining_dependencies[downstream] == 0:
+                        ready.append(downstream)
+            cycle_nodes = expected_set.difference(processed)
             if cycle_nodes:
                 dependency_blocked.update(cycle_nodes)
                 issues.append({"code": "dependency_cycle"})
