@@ -956,3 +956,45 @@ def test_recovery_cancels_assigned_and_claimed_work_for_terminal_parent(parent_t
     assert {item["status"] for item in rows} == {"cancelled"}
     assert store.list_pending_task_scopes(limit=10) == []
 
+
+
+
+def test_reused_worker_id_cannot_submit_result_from_previous_attempt(parent_task, tmp_path):
+    """Attempt fencing must hold even if a worker process reuses the same ID."""
+    from specialist_work_orders import SpecialistWorkOrderStore
+
+    store = SpecialistWorkOrderStore(str(tmp_path / "same-worker-stale-attempt.sqlite3"))
+    order = make_order(parent_task, max_attempts=2)
+    store.assign(order, task=parent_task, now=NOW)
+    first = store.claim(
+        order["work_order_id"], specialist="software_engineer",
+        worker_id="restarted-worker", task=parent_task, lease_seconds=30, now=NOW,
+    )
+    recovered = store.recover_expired_claims(
+        parent_task["task_id"], account_id=parent_task["owner_user_id"],
+        now=NOW + timedelta(seconds=31),
+    )
+    assert recovered == {"requeued": 1, "exhausted": 0}
+    second = store.claim(
+        order["work_order_id"], specialist="software_engineer",
+        worker_id="restarted-worker", task=parent_task, lease_seconds=60,
+        now=NOW + timedelta(seconds=32),
+    )
+    assert first["attempts"] == 1
+    assert second["attempts"] == 2
+
+    stale = valid_result(order)
+    stale["attempt"] = first["attempts"]
+    with pytest.raises(WorkOrderValidationError, match="result attempt"):
+        store.submit_result(
+            order["work_order_id"], worker_id="restarted-worker",
+            result=stale, task=parent_task, now=NOW + timedelta(seconds=33),
+        )
+
+    current = store.list_for_task(
+        parent_task["task_id"], account_id=parent_task["owner_user_id"],
+    )[0]
+    assert current["status"] == "claimed"
+    assert current["claimed_by"] == "restarted-worker"
+    assert current["attempts"] == 2
+    assert current["result"] is None

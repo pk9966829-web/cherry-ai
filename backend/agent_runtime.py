@@ -1083,6 +1083,19 @@ class AgentRuntime:
                 raise AgentRuntimeError("Only running tasks can renew execution claims.")
             if task["expires_at"] and task["expires_at"] <= now:
                 raise AgentRuntimeError("Task has expired; execution claims cannot be renewed.")
+            # The API authenticates the device before entering the runtime. Recheck
+            # revocation inside this write transaction so a concurrent revoke cannot
+            # be bypassed by a request that authenticated just before revocation.
+            device_table = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='paired_devices'"
+            ).fetchone()
+            if device_table:
+                registered_device = db.execute(
+                    "SELECT revoked_at FROM paired_devices WHERE device_id = ?",
+                    (device_id,),
+                ).fetchone()
+                if registered_device is not None and registered_device["revoked_at"] is not None:
+                    raise AgentRuntimeError("Revoked devices cannot renew execution claims.")
             step = db.execute(
                 """SELECT state, claimed_by, claimed_at, attempt_count
                    FROM agent_steps WHERE task_id = ? AND step_id = ?""",

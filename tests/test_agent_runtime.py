@@ -454,6 +454,24 @@ def test_paused_task_cannot_renew_an_existing_device_claim(tmp_path):
         agent.renew_step_claim(task["task_id"], "search", "phone-1", claimed["attempt_count"])
 
 
+def test_revoked_device_cannot_renew_claim_even_after_prior_authentication(tmp_path):
+    agent = runtime(tmp_path)
+    task = agent.create_task("Set phone volume", [step("device.volume.set", "android")])
+    claimed = agent.claim_next_step(task["task_id"], "phone-1", "android", {"device.volume.set"})
+    with sqlite3.connect(agent.database_path) as db:
+        db.execute(
+            "CREATE TABLE paired_devices (device_id TEXT PRIMARY KEY, revoked_at TEXT)"
+        )
+        db.execute(
+            "INSERT INTO paired_devices (device_id, revoked_at) VALUES (?, ?)",
+            ("phone-1", "2026-12-19T00:00:00+00:00"),
+        )
+    with pytest.raises(AgentRuntimeError, match="Revoked devices"):
+        agent.renew_step_claim(
+            task["task_id"], "search", "phone-1", claimed["attempt_count"]
+        )
+
+
 def test_completed_task_cannot_renew_a_device_claim(tmp_path):
     agent = runtime(tmp_path)
     task = agent.create_task("Set phone volume", [step("device.volume.set", "android")])

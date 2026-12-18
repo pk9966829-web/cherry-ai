@@ -60,10 +60,12 @@ def assess_plan(plan: DecomposedPlan, capability_policy: Mapping[str, Mapping[st
 def recovery_guidance(state: str, error_code: str | None, *, action_started: bool = False) -> dict[str, Any]:
     """Provide bounded advice without automatically replaying ambiguous outcomes."""
     normalized = (error_code or "").strip().lower()
-    if action_started or normalized in {"outcome_unknown", "connection_lost_after_dispatch"}:
-        return {"strategy": "stop_and_verify", "retry": False, "user_confirmation_required": True}
+    # Terminal task state is authoritative. A stale caller's action_started
+    # flag must not turn completed/cancelled work into a new confirmation flow.
     if state in {"completed", "cancelled", "failed", "skipped"}:
         return {"strategy": "surface_failure", "retry": False, "user_confirmation_required": False}
+    if action_started or normalized in {"outcome_unknown", "connection_lost_after_dispatch"}:
+        return {"strategy": "stop_and_verify", "retry": False, "user_confirmation_required": True}
     if normalized in {"network_timeout", "device_busy", "executor_unavailable", "rate_limited"}:
         return {"strategy": "bounded_backoff", "retry": state not in {"completed", "cancelled", "failed", "skipped"}, "user_confirmation_required": False}
     if state in {"awaiting_approval", "awaiting_verification", "paused"}:

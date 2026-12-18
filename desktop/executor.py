@@ -1714,6 +1714,11 @@ class DesktopExecutor:
         finally:
             stop_heartbeat.set()
             heartbeat.join(timeout=25)
+            # A timed-out renewal request may still be in flight. Do not submit
+            # a success receipt while its lease state is unknown.
+            is_alive = getattr(heartbeat, "is_alive", None)
+            if callable(is_alive) and is_alive():
+                lease_lost.set()
         if lease_lost.is_set():
             outcome = dict(outcome) if isinstance(outcome, dict) else {}
             outcome["success"] = False
