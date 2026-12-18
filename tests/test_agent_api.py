@@ -1296,6 +1296,11 @@ def test_task_event_api_paginates_and_trust_summary_verifies_ledger(monkeypatch,
     first_page = first.json()
     assert len(first_page["events"]) == 1
     assert first_page["has_more"] is True
+    for invalid_query in ("limit=0", "limit=101", "before_event_id=0"):
+        rejected = client.get(
+            f"/agent/tasks/{task['task_id']}/events?{invalid_query}", headers=headers,
+        )
+        assert rejected.status_code == 422, (invalid_query, rejected.text)
     before_id = first_page["next_before_event_id"]
     second = client.get(
         f"/agent/tasks/{task['task_id']}/events?limit=1&before_event_id={before_id}",
