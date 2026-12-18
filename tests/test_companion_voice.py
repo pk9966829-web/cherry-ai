@@ -110,3 +110,91 @@ def test_voice_turn_rejects_empty_or_oversized_transcripts(monkeypatch):
     headers = {"Authorization": "Bearer phone-token"}
     assert client.post("/companion/voice", headers=headers, json={"transcript": "  "}).status_code == 422
     assert client.post("/companion/voice", headers=headers, json={"transcript": "x" * 4001}).status_code == 422
+
+
+
+def test_voice_request_id_replays_cached_response_without_generating_twice(monkeypatch, tmp_path):
+    import account_companion_store
+
+    account_companion_store.DB_PATH = tmp_path / "voice-idempotency.sqlite3"
+    monkeypatch.setattr(voice_api.agent_api, "devices", FakeDevices())
+    calls = []
+    monkeypatch.setattr(voice_api, "answer_companion", lambda message, **kwargs: (
+        calls.append(message) or {
+            "success": True, "understanding": "One answer only.", "task_plan": None,
+            "provider": "test-provider", "memory_count": 0,
+        }
+    ))
+    monkeypatch.setattr(voice_api, "get_recent_interactions", lambda limit: [])
+    monkeypatch.setattr(voice_api, "get_active_task", lambda: {})
+    saved = []
+    monkeypatch.setattr(voice_api, "save_interaction", lambda *args, **kwargs: saved.append(args))
+    request_id = "e71c8c41-2d1c-4ed2-a9d4-3a4cbb65a002"
+    client = make_client()
+    headers = {"Authorization": "Bearer phone-token"}
+    body = {"transcript": "Hello CHERRY AI", "request_id": request_id}
+
+    first = client.post("/companion/voice", headers=headers, json=body)
+    second = client.post("/companion/voice", headers=headers, json=body)
+
+    assert first.status_code == second.status_code == 200
+    assert first.json() == second.json()
+    assert len(calls) == 1
+    assert len(saved) == 1
+
+
+def test_voice_request_id_rejects_transcript_reuse_and_in_progress_duplicates(monkeypatch, tmp_path):
+    import account_companion_store
+
+    account_companion_store.DB_PATH = tmp_path / "voice-idempotency.sqlite3"
+    monkeypatch.setattr(voice_api.agent_api, "devices", FakeDevices())
+    monkeypatch.setattr(voice_api, "get_recent_interactions", lambda limit: [])
+    monkeypatch.setattr(voice_api, "get_active_task", lambda: {})
+    monkeypatch.setattr(voice_api, "answer_companion", lambda *args, **kwargs: {
+        "success": True, "understanding": "Done.", "task_plan": None,
+        "provider": "test-provider", "memory_count": 0,
+    })
+    monkeypatch.setattr(voice_api, "save_interaction", lambda *args, **kwargs: None)
+    request_id = "9d0f5e21-1d72-48d4-a9bd-2db0a1c9b091"
+    status, cached = account_companion_store.claim_voice_request(
+        "phone-1", request_id, "Original transcript"
+    )
+    assert status == "claimed" and cached is None
+
+    client = make_client()
+    headers = {"Authorization": "Bearer phone-token"}
+    pending = client.post("/companion/voice", headers=headers, json={
+        "transcript": "Original transcript", "request_id": request_id,
+    })
+    mismatch = client.post("/companion/voice", headers=headers, json={
+        "transcript": "Different transcript", "request_id": request_id,
+    })
+    assert pending.status_code == 409
+    assert pending.headers["Retry-After"] == "2"
+    assert mismatch.status_code == 409
+    assert "different transcript" in mismatch.json()["detail"]
+
+
+def test_voice_request_id_is_validated_as_uuid(monkeypatch):
+    monkeypatch.setattr(voice_api.agent_api, "devices", FakeDevices())
+    response = make_client().post(
+        "/companion/voice",
+        headers={"Authorization": "Bearer phone-token"},
+        json={"transcript": "Hello", "request_id": "not-a-valid-request-id"},
+    )
+    assert response.status_code == 422
+
+
+def test_voice_idempotency_scope_does_not_mix_accounts(monkeypatch, tmp_path):
+    import account_companion_store
+
+    account_companion_store.DB_PATH = tmp_path / "voice-idempotency.sqlite3"
+    request_id = "af37d65a-4e2f-4a72-b85e-8d49f9f73f11"
+    first, _ = account_companion_store.claim_voice_request(
+        "phone-1", request_id, "Hello", user_id="account-a"
+    )
+    second, cached = account_companion_store.claim_voice_request(
+        "phone-1", request_id, "Hello", user_id="account-b"
+    )
+    assert first == second == "claimed"
+    assert cached is None
