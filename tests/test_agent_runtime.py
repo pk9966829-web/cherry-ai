@@ -322,3 +322,14 @@ def test_skipped_parent_task_cannot_be_claimed_or_accept_late_results(tmp_path):
             receipt={"confirmation": "late result"},
             claim_attempt=claimed["attempt_count"],
         )
+
+ 
+def test_cancelled_step_is_not_reported_as_remaining_work(tmp_path):
+    agent = runtime(tmp_path)
+    task = agent.create_task("Cancel this work", [step()])
+    with sqlite3.connect(agent.database_path) as db:
+        db.execute("UPDATE agent_steps SET state = 'cancelled' WHERE task_id = ?", (task["task_id"],))
+    snapshot = agent.get_task(task["task_id"])
+    assert snapshot["steps"][0]["state"] == "cancelled"
+    assert snapshot["progress"]["remaining"] == 0
+    assert snapshot["summary"]["remaining"] == 0
