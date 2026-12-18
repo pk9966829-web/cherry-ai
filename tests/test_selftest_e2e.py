@@ -370,13 +370,12 @@ def test_specialist_delegation_is_authenticated_bounded_and_never_executes_propo
         "max_attempts": 1,
     }
 
-    # A general API token is not a specialist worker credential.
-    rejected = client.post(
+    rejected_parent_auth = client.post(
         f"/agent/tasks/{task['task_id']}/specialist-work-orders",
         headers={"Authorization": "Bearer wrong-token"},
         json=create_payload,
     )
-    assert rejected.status_code == 401
+    assert rejected_parent_auth.status_code == 401
 
     assigned = client.post(
         f"/agent/tasks/{task['task_id']}/specialist-work-orders",
@@ -387,6 +386,14 @@ def test_specialist_delegation_is_authenticated_bounded_and_never_executes_propo
     order = assigned.json()["work_order"]
     assert order["status"] == "assigned"
     assert order["execution_policy"] == "propose-through-agent-runtime-only"
+
+    # A parent API token cannot impersonate a role-specific specialist worker.
+    denied_claim = client.post(
+        f"/agent/specialist-work-orders/{order['work_order_id']}/claim",
+        headers=parent_headers,
+        json={"specialist": "software_engineer", "worker_id": "forged-worker", "lease_seconds": 30},
+    )
+    assert denied_claim.status_code == 401
 
     # The role-specific worker claims a bounded lease and submits a proposal.
     claim = client.post(
