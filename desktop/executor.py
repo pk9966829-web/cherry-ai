@@ -1713,7 +1713,7 @@ class DesktopExecutor:
             outcome = self.execute_step(step)
         finally:
             stop_heartbeat.set()
-            heartbeat.join(timeout=2)
+            heartbeat.join()
         if lease_lost.is_set():
             outcome = dict(outcome) if isinstance(outcome, dict) else {}
             outcome["success"] = False
