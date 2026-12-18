@@ -547,3 +547,26 @@ def test_legacy_database_migrates_audit_checkpoint_without_changing_event_histor
     assert [tuple(row) for row in migrated_events] == [tuple(row) for row in original_events]
     assert anchor[0] == len(original_events)
     assert anchor[1] == original_events[-1][1]
+
+
+def test_stale_failure_result_cannot_mutate_a_newer_execution_claim(tmp_path):
+    agent = runtime(tmp_path)
+    task = agent.create_task("Search", [step()])
+    claimed = agent.claim_next_step(task["task_id"], "chrome-1", "browser", {"browser.search_products"})
+    replacement_claim_id = "b" * 32
+    with sqlite3.connect(agent.database_path) as db:
+        db.execute(
+            "UPDATE agent_steps SET claim_id = ? WHERE task_id = ? AND step_id = ?",
+            (replacement_claim_id, task["task_id"], "search"),
+        )
+
+    with pytest.raises(AgentRuntimeError, match="does not match the active execution claim"):
+        agent.record_step_result(
+            task["task_id"], "search", "chrome-1",
+            success=False, verified=False, receipt={"error_code": "temporary"},
+            claim_id=claimed["claim_id"],
+        )
+
+    saved = agent.get_task(task["task_id"])
+    assert saved["steps"][0]["state"] == "running"
+    assert saved["steps"][0]["claim_id"] == replacement_claim_id
