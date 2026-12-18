@@ -217,14 +217,36 @@ def test_two_supervisor_instances_dispatch_one_provider_call_for_same_order(tmp_
     setup_store.assign(order, task=task, now=now)
     stores = [SpecialistWorkOrderStore(database), SpecialistWorkOrderStore(database)]
     runtime = type("Runtime", (), {"get_task": lambda self, _task_id: task})()
-    gate = threading.Barrier(2)
+    # Synchronize both dispatchers after they have taken their assigned-order
+    # snapshots. Do not block inside the runner: a correct early claim by one
+    # supervisor may make the second dispatcher skip the order entirely.
+    snapshot_gate = threading.Barrier(2)
+    synchronized_stores = []
+    for store in stores:
+        class SnapshotStore:
+            def __init__(self, inner):
+                self.inner = inner
+                self.waited = False
+
+            def recover_expired_claims(self, *args, **kwargs):
+                return self.inner.recover_expired_claims(*args, **kwargs)
+
+            def list_for_task(self, *args, **kwargs):
+                rows = self.inner.list_for_task(*args, **kwargs)
+                if not self.waited:
+                    self.waited = True
+                    snapshot_gate.wait(timeout=5)
+                return rows
+
+            def __getattr__(self, name):
+                return getattr(self.inner, name)
+        synchronized_stores.append(SnapshotStore(store))
     provider_calls = []
     provider_lock = threading.Lock()
 
     def make_supervisor(store):
         def runner_factory(*, store, task):
             def runner(*, task, work_order, worker_id):
-                gate.wait(timeout=5)
                 claim = store.claim(
                     work_order["work_order_id"], specialist=work_order["specialist"],
                     worker_id=worker_id, task=task, lease_seconds=60,
@@ -239,7 +261,7 @@ def test_two_supervisor_instances_dispatch_one_provider_call_for_same_order(tmp_
             interval_seconds=5, scope_limit=10, max_concurrency=1,
         )
 
-    supervisors = [make_supervisor(store) for store in stores]
+    supervisors = [make_supervisor(store) for store in synchronized_stores]
     with ThreadPoolExecutor(max_workers=2) as pool:
         outcomes = list(pool.map(lambda supervisor: supervisor.run_once(), supervisors))
 
