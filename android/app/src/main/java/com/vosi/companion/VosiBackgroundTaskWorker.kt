@@ -92,11 +92,14 @@ class VosiBackgroundTaskWorker(
         for (index in 0 until minOf(tasks.length(), 3)) {
             val task = tasks.optJSONObject(index)
                 ?: throw IOException("CHERRY AI returned a malformed task-queue item.")
-            val taskId = task.optString("task_id")
-            val queuedCapability = task.optString("capability")
-            if (taskId.isBlank() || queuedCapability.isBlank()) {
+            val rawTaskId = task.opt("task_id")
+            val rawCapability = task.opt("capability")
+            if (rawTaskId !is String || rawCapability !is String ||
+                rawTaskId.isBlank() || rawCapability.isBlank()) {
                 throw IOException("CHERRY AI returned a task without its required identity or capability.")
             }
+            val taskId = rawTaskId
+            val queuedCapability = rawCapability
             if (queuedCapability !in setOf("device.alarm.create", "device.volume.set", "device.android.app.launch", "screen.observe", "device.ui.click_named_element")) continue
             val (claimCode, claimBody) = request(baseUrl, "/agent/tasks/${segment(taskId)}/claim", "POST", token)
             // A stale queue snapshot is an expected race, not a worker failure.
