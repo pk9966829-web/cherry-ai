@@ -9,8 +9,8 @@ const statusElement=document.getElementById("status"),transcriptBox=document.get
 const talkButton=document.getElementById("talk") as HTMLButtonElement|null,stopButton=document.getElementById("stop-speaking") as HTMLButtonElement|null,closeButton=document.getElementById("close") as HTMLButtonElement|null,observeButton=document.getElementById("observe-once") as HTMLButtonElement|null,clearScreenButton=document.getElementById("clear-screen-cache") as HTMLButtonElement|null;
 const screenStatus=document.getElementById("screen-status"),screenPreview=document.getElementById("screen-preview") as HTMLImageElement|null;
 const textForm=document.getElementById("text-form") as HTMLFormElement|null,textInput=document.getElementById("text-input") as HTMLInputElement|null,voiceOrb=document.getElementById("voice-orb");
-const taskPanel=document.getElementById("task-panel"),taskStatus=document.getElementById("task-status"),cancelTaskButton=document.getElementById("cancel-task") as HTMLButtonElement|null;
-type AgentTaskUpdate={task_id:string;origin_device_id?:string;goal?:string;state:string;progress?:{completed?:number;total?:number;percent?:number};current_step?:{step_id?:string;title?:string;capability?:string;state?:string}|null;steps?:Array<{step_id:string;state:string;receipt?:{verification?:{verified?:boolean;detail?:string;observed_application_name?:string;method?:string}};error?:string|null}>;waiting_for_approval?:boolean;waiting_for_verification?:boolean;error?:string|null;updated_at?:string};
+const taskPanel=document.getElementById("task-panel"),taskStatus=document.getElementById("task-status"),cancelTaskButton=document.getElementById("cancel-task") as HTMLButtonElement|null,confirmTaskButton=document.getElementById("confirm-result") as HTMLButtonElement|null;
+type AgentTaskUpdate={task_id:string;origin_device_id?:string;goal?:string;state:string;progress?:{completed?:number;total?:number;percent?:number};current_step?:{step_id?:string;title?:string;capability?:string;state?:string}|null;steps?:Array<{step_id:string;state:string;expected_outcome?:string|null;verification_required?:boolean;receipt?:{verification?:{verified?:boolean;detail?:string;observed_application_name?:string;method?:string}};error?:string|null}>;waiting_for_approval?:boolean;waiting_for_verification?:boolean;can_owner_confirm?:boolean;error?:string|null;updated_at?:string};
 let recognition:RecognitionInstance|null=null,busy=false,pairedCredential:VoiceCredential|null=null,activeTaskId:string|null=null,taskPollHandle:number|null=null;
 function setStatus(message:string){if(statusElement)statusElement.textContent=message}
 function setListening(active:boolean){voiceOrb?.classList.toggle("listening",active);if(talkButton){talkButton.disabled=active||busy;talkButton.textContent=active?"Listening...":"Start speaking"}}
@@ -32,9 +32,11 @@ function renderTask(task:AgentTaskUpdate){
  const evidence=currentStep?.receipt?.verification;
  if(evidence?.observed_application_name)message+=" · target: "+evidence.observed_application_name;
  if(evidence?.detail)message+=" · verification: "+evidence.detail;
+ if(task.waiting_for_verification&&currentStep?.expected_outcome)message+=" · expected: "+currentStep.expected_outcome;
  if(task.error)message+=" · "+task.error;if(state==="cancelled")message+=" · any native action already in progress may finish; later steps are stopped";
  if(taskStatus)taskStatus.textContent=message;
  const terminal=taskIsTerminal(state);if(cancelTaskButton){cancelTaskButton.hidden=terminal;cancelTaskButton.disabled=false}
+ if(confirmTaskButton){confirmTaskButton.hidden=terminal||!task.waiting_for_verification||!task.can_owner_confirm;confirmTaskButton.disabled=false}
  if(terminal)stopTaskPolling();
 }
 function scheduleTaskRefresh(taskId:string){
@@ -119,6 +121,24 @@ observeButton?.addEventListener("click",()=>void observeScreenOnce());
 talkButton?.addEventListener("click",startListening);
 stopButton?.addEventListener("click",()=>window.speechSynthesis?.cancel());
 textForm?.addEventListener("submit",(event)=>{event.preventDefault();const message=textInput?.value||"";if(textInput)textInput.value="";void sendToCHERRYAI(message)});
+confirmTaskButton?.addEventListener("click",async()=>{
+ const taskId=activeTaskId;if(!taskId||!confirmTaskButton)return;
+ if(!window.confirm("Only continue if you have personally checked the PC screen and confirmed the expected result. This records your manual confirmation."))return;
+ confirmTaskButton.disabled=true;if(taskStatus)taskStatus.textContent="Recording your manual confirmation...";
+ try{
+  const credential=pairedCredential||await readDesktopCredential();
+  const updatesResponse=await fetch(API+"/agent/tasks/updates",{headers:{"Authorization":"Bearer "+credential.device_token}});
+  const updatesPayload=await updatesResponse.json().catch(()=>({}));
+  if(!updatesResponse.ok)throw new Error(String(updatesPayload.detail||"Task status is unavailable."));
+  const task=(Array.isArray(updatesPayload.updates)?updatesPayload.updates as AgentTaskUpdate[]:[]).find(item=>item.task_id===taskId);
+  const stepId=task?.current_step?.step_id;
+  if(!task||!task.waiting_for_verification||!task.can_owner_confirm||!stepId)throw new Error("This task is no longer waiting for an owner confirmation.");
+  const response=await fetch(API+"/agent/tasks/"+encodeURIComponent(taskId)+"/steps/"+encodeURIComponent(stepId)+"/verify",{method:"POST",headers:{"Authorization":"Bearer "+credential.device_token,"Content-Type":"application/json"},body:JSON.stringify({method:"owner.manual_confirmation",evidence:"I visually confirmed the expected outcome.",observed_at:new Date().toISOString()})});
+  const payload=await response.json().catch(()=>({}));if(!response.ok)throw new Error(String(payload.detail||"Manual confirmation was rejected."));
+  if(taskStatus)taskStatus.textContent="Manual confirmation recorded. Updating task...";
+  await refreshTask(taskId);
+ }catch(error){if(taskStatus)taskStatus.textContent="Could not confirm the result: "+(error instanceof Error?error.message:String(error));confirmTaskButton.disabled=false}
+});
 cancelTaskButton?.addEventListener("click",async()=>{
  const button=cancelTaskButton;if(!button)return;const taskId=activeTaskId;if(!taskId)return;button.disabled=true;if(taskStatus)taskStatus.textContent="Sending stop request...";
  try{const credential=pairedCredential||await readDesktopCredential();const response=await fetch(API+"/agent/tasks/"+encodeURIComponent(taskId)+"/cancel/origin",{method:"POST",headers:{"Authorization":"Bearer "+credential.device_token}});const payload=await response.json().catch(()=>({}));if(!response.ok)throw new Error(String(payload.detail||"CHERRY AI could not stop this task."));if(payload.task)renderTask(payload.task as AgentTaskUpdate);else if(taskStatus)taskStatus.textContent="Stop request accepted.";stopTaskPolling()}
