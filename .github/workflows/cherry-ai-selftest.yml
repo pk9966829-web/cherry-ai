@@ -50,6 +50,18 @@ jobs:
           PYTHONPATH: backend:desktop
         run: |
           python scripts/selftest.py --profile integration --report artifacts/selftest/integration.json
+      - name: Run Android companion security and recovery contract profile
+        env:
+          PYTHONPATH: backend:desktop
+        run: |
+          python scripts/selftest.py --profile android-companion --report artifacts/selftest/android-companion.json
+      - name: Upload Android companion contract evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cherry-ai-android-companion-contract-evidence
+          path: artifacts/selftest/android-companion.json
+          if-no-files-found: ignore
       - name: Run telephony and call follow-up SelfTest profile
         env:
           PYTHONPATH: backend:desktop
