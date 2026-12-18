@@ -439,12 +439,14 @@ class DesktopExecutor:
                     LOGGER.exception("Desktop task lease authentication failed; execution claim is no longer trusted.")
                     lease_lost.set()
                     return
+                except TransientApiError as exc:
+                    # TransientApiError subclasses ApiError; catch it first so
+                    # temporary 408/429/5xx responses retry without fencing the claim.
+                    LOGGER.warning("Temporary backend response during lease renewal; retrying without replay: %s", exc)
                 except ApiError as exc:
                     LOGGER.error("Desktop task lease renewal was rejected; refusing to report this action as verified: %s", exc)
                     lease_lost.set()
                     return
-                except TransientApiError as exc:
-                    LOGGER.warning("Temporary backend response during lease renewal; retrying without replay: %s", exc)
                 except requests.RequestException as exc:
                     # A transient network failure is not proof that the lease
                     # expired; retry on the next interval. The backend remains
