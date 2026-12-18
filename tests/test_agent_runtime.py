@@ -222,6 +222,7 @@ def test_unknown_interrupted_action_waits_for_other_active_claim_to_settle(tmp_p
         "target_platform": "android",
         "title": "Set volume",
         "arguments": {"level": 30},
+        "depends_on": [],
     }
     task = agent.create_task("Create alarm and set volume", [first, second])
     alarm_claim = agent.claim_next_step(task["task_id"], "phone-1", "android", {"device.alarm.create", "device.volume.set"})
