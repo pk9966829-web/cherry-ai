@@ -93,3 +93,35 @@ def test_voice_recognition_constructor_failure_is_handled_without_crashing_ui():
 def test_voice_no_speech_result_gives_push_to_talk_recovery_guidance():
     assert "event.error === 'no-speech'" in HTML
     assert "No speech was detected. Check your microphone and try again." in HTML
+
+
+def test_hands_free_reconnect_attempts_are_bounded_and_pause_with_guidance():
+    assert "let handsFreeRetryAttempts = 0;" in HTML
+    assert "const maxHandsFreeRetryAttempts = 8;" in HTML
+    retry = HTML[HTML.index("function scheduleHandsFreeRetry"):HTML.index("function startVoiceRecognition")]
+    assert "handsFreeRetryAttempts >= maxHandsFreeRetryAttempts" in retry
+    assert "handsFreeRetryAttempts += 1;" in retry
+    assert "Wake listening paused after repeated connection failures." in retry
+    assert "press Resume wake listening." in retry
+
+
+def test_manual_resume_resets_hands_free_retry_budget_and_backoff():
+    handler = HTML[HTML.index("document.getElementById('setting-hands-free')?.addEventListener"):HTML.index("document.getElementById('voice-pause-button')")]
+    assert "handsFreeRetryAttempts = 0;" in handler
+    assert "handsFreeRetryDelay = 500;" in handler
+    assert "startVoiceRecognition('handsfree')" in handler
+
+
+def test_successful_voice_recognition_resets_reconnect_budget():
+    start = HTML.index("function startVoiceRecognition(mode)")
+    body = HTML[start:HTML.index("function speechPersona()", start)]
+    assert "handsFreeRetryAttempts = 0;" in body
+    assert "handsFreeRetryDelay = 500;" in body
+    assert "scheduleHandsFreeRetry(sessionGeneration)" in body
+
+
+def test_hands_free_start_failure_uses_the_same_bounded_recovery_path():
+    start = HTML.index("function startVoiceRecognition(mode)")
+    body = HTML[start:HTML.index("function speechPersona()", start)]
+    assert "if (mode === 'handsfree'" in body
+    assert "scheduleHandsFreeRetry(sessionGeneration);" in body
