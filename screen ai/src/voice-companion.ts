@@ -6,7 +6,8 @@ declare global{interface Window{__TAURI__?:any;SpeechRecognition?:RecognitionCon
 const API="http://127.0.0.1:8001";
 const invoke=window.__TAURI__?.core?.invoke as ((command:string,args?:Record<string,unknown>)=>Promise<any>)|undefined;
 const statusElement=document.getElementById("status"),transcriptBox=document.getElementById("transcript"),replyBox=document.getElementById("reply");
-const talkButton=document.getElementById("talk") as HTMLButtonElement|null,stopButton=document.getElementById("stop-speaking") as HTMLButtonElement|null,closeButton=document.getElementById("close") as HTMLButtonElement|null,observeButton=document.getElementById("observe-once") as HTMLButtonElement|null;\nconst screenStatus=document.getElementById("screen-status"),screenPreview=document.getElementById("screen-preview") as HTMLImageElement|null;
+const talkButton=document.getElementById("talk") as HTMLButtonElement|null,stopButton=document.getElementById("stop-speaking") as HTMLButtonElement|null,closeButton=document.getElementById("close") as HTMLButtonElement|null,observeButton=document.getElementById("observe-once") as HTMLButtonElement|null;
+const screenStatus=document.getElementById("screen-status"),screenPreview=document.getElementById("screen-preview") as HTMLImageElement|null;
 const textForm=document.getElementById("text-form") as HTMLFormElement|null,textInput=document.getElementById("text-input") as HTMLInputElement|null,voiceOrb=document.getElementById("voice-orb");
 let recognition:RecognitionInstance|null=null,busy=false;
 function setStatus(message:string){if(statusElement)statusElement.textContent=message}
