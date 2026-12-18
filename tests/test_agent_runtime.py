@@ -167,6 +167,38 @@ def test_expired_claim_cannot_submit_outcome_verification(tmp_path):
     assert saved["steps"][0]["receipt"]["outcome_verified"] is False
 
 
+def test_verification_rejects_receipt_from_another_claim_attempt(tmp_path):
+    agent = runtime(tmp_path)
+    task = agent.create_task(
+        "Verify desktop app state",
+        [step("device.volume.action", "desktop", verification_required=True, expected_outcome="Desktop volume reflects the requested setting")],
+    )
+    claimed = agent.claim_next_step(task["task_id"], "desktop-1", "desktop", {"device.volume.action"})
+    agent.record_step_result(
+        task["task_id"], "search", "desktop-1",
+        success=True, verified=False, receipt={"status": "command accepted"},
+    )
+    with sqlite3.connect(agent.database_path) as db:
+        db.execute(
+            "UPDATE agent_steps SET claim_id = ? WHERE task_id = ? AND step_id = ?",
+            ("newer-claim-attempt-id-000000000000", task["task_id"], "search"),
+        )
+
+    with pytest.raises(AgentRuntimeError, match="does not match the active execution claim"):
+        agent.record_step_verification(
+            task["task_id"], "search", "desktop-1", claimed["claim_id"],
+            {
+                "method": "screen.verify_text",
+                "evidence": "Late evidence from the previous worker attempt",
+                "observed_at": agent_runtime._now(),
+            },
+        )
+
+    saved = agent.get_task(task["task_id"])
+    assert saved["steps"][0]["state"] == "awaiting_verification"
+    assert saved["steps"][0]["receipt"]["outcome_verified"] is False
+
+
 def test_supported_desktop_verification_method_completes_verification_step(tmp_path):
     agent = runtime(tmp_path)
     task = agent.create_task(
