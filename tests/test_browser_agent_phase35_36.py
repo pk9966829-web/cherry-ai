@@ -5,6 +5,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"backend"))
 import browser_agent_task_store as store
 import browser_agent_policy as policy
 import browser_agent_actions as actions
+import browser_agent_approval as approvals
 import time
 
 def test_task_store_create_update_and_idempotent_step(monkeypatch,tmp_path):
@@ -229,3 +230,80 @@ def test_expired_browser_session_is_removed_even_if_resource_cleanup_fails(monke
         assert calls == ["close", "close", "stop"]
     finally:
         actions._SESSIONS.pop("expired-cleanup-test", None)
+
+
+
+def test_browser_startup_failure_disposes_every_resource(monkeypatch):
+    monkeypatch.setenv("CHERRY_BROWSER_ACTION_APPROVAL_TOKEN", "test-approval")
+    monkeypatch.setattr(actions, "validate_public_https_url", lambda url: url)
+    calls = []
+
+    class Manager:
+        def start(self):
+            return type("Playwright", (), {"chromium": Chromium()})()
+        def stop(self):
+            calls.append("manager")
+
+    class Chromium:
+        def launch(self, **kwargs):
+            return Browser()
+
+    class Browser:
+        def new_context(self, **kwargs):
+            calls.append("context-created")
+            raise RuntimeError("context creation failed")
+        def close(self):
+            calls.append("browser")
+
+    monkeypatch.setattr(actions, "_browser", lambda: Manager())
+    actions._SESSIONS.clear()
+    try:
+        try:
+            actions.start_session("https://example.com", "test-approval")
+        except Exception as exc:
+            assert "partial resources were closed" in str(exc)
+        else:
+            raise AssertionError("Failed browser startup unexpectedly succeeded")
+        assert calls == ["context-created", "browser", "manager"]
+        assert actions._SESSIONS == {}
+    finally:
+        actions._SESSIONS.clear()
+
+
+def test_browser_approval_tickets_only_cover_mutating_allowlisted_actions():
+    approvals._TICKETS.clear()
+    for action in ("purchase", "submit_form", "execute_script", ""):
+        try:
+            approvals.approve(action, "session-1", None, None)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"Unexpected approval ticket issued for {action!r}")
+    ticket = approvals.approve("fill_field", "session-1", "Search", "cats")
+    assert approvals.consume(ticket, "fill_field", "session-1", "Search", "cats")
+    assert not approvals.consume(ticket, "fill_field", "session-1", "Search", "cats")
+    assert not approvals.consume("x" * 10000, "fill_field", "session-1", "Search", "cats")
+    approvals._TICKETS.clear()
+
+
+def test_browser_task_store_rejects_oversized_or_non_json_payloads(monkeypatch, tmp_path):
+    monkeypatch.setattr(store, "DB_PATH", tmp_path / "tasks.sqlite")
+    task = store.create_task("owner", "Bounded task")
+    for result in (["not", "an", "object"], {"payload": "x" * 21000}, {"bad": object()}):
+        try:
+            store.update_task("owner", task["task_id"], result=result)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Invalid or oversized result was stored")
+    for step in (["not", "an", "object"], {"step_id": "s1", "payload": "x" * 5100}):
+        try:
+            store.update_task("owner", task["task_id"], step=step)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Invalid or oversized step was stored")
+    saved = store.get_task("owner", task["task_id"])
+    assert saved["version"] == 0
+    assert saved["result"] is None
+    assert saved["steps"] == []
