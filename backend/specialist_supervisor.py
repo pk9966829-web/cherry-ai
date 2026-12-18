@@ -9,7 +9,7 @@ import logging
 import os
 import threading
 import uuid
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 from specialist_dispatcher import dispatch_specialist_work_orders
 
@@ -49,15 +49,23 @@ class SpecialistSupervisor:
 
     def run_once(self) -> dict[str, int]:
         if not self._run_lock.acquire(blocking=False):
-            return {"scopes_seen": 0, "dispatched": 0, "skipped": 0, "errors": 0}
-        counts = {"scopes_seen": 0, "dispatched": 0, "skipped": 0, "errors": 0}
+            return {"scopes_seen": 0, "dispatched": 0, "skipped": 0, "errors": 0, "worker_errors": 0, "requeued": 0, "exhausted": 0}
+        counts = {"scopes_seen": 0, "dispatched": 0, "skipped": 0, "errors": 0, "worker_errors": 0, "requeued": 0, "exhausted": 0}
         try:
             scopes = self.store.list_pending_task_scopes(limit=self.scope_limit)
             for scope in scopes:
                 counts["scopes_seen"] += 1
-                task_id, account_id = scope["task_id"], scope["account_id"]
                 try:
+                    if not isinstance(scope, Mapping):
+                        raise ValueError("Pending specialist scope must be an object.")
+                    task_id, account_id = scope.get("task_id"), scope.get("account_id")
+                    if (not isinstance(task_id, str) or not task_id.strip()
+                            or not isinstance(account_id, str) or not account_id.strip()):
+                        raise ValueError("Pending specialist scope is missing its task or account ID.")
                     task = self.runtime.get_task(task_id)
+                    if not isinstance(task, Mapping):
+                        counts["skipped"] += 1
+                        continue
                     if task.get("owner_user_id") != account_id:
                         counts["skipped"] += 1
                         continue
@@ -68,16 +76,27 @@ class SpecialistSupervisor:
                         counts["skipped"] += 1
                         continue
                     runner, _provider_info = self.runner_factory(store=self.store, task=task)
+                    if not callable(runner):
+                        raise ValueError("Specialist runner factory did not return a callable worker.")
                     result = dispatch_specialist_work_orders(
                         store=self.store, task=task, account_id=account_id,
                         worker_runner=runner, worker_id_prefix=self._worker_prefix,
                         max_concurrency=self.max_concurrency,
                     )
                     counts["dispatched"] += int(result.get("dispatched_count", 0))
-                except Exception:
-                    # Keep polling other accounts/tasks; never log provider errors or secrets.
+                    recovery = result.get("lease_recovery", {})
+                    if isinstance(recovery, Mapping):
+                        counts["requeued"] += int(recovery.get("requeued", 0))
+                        counts["exhausted"] += int(recovery.get("exhausted", 0))
+                    outcomes = result.get("outcomes", [])
+                    if isinstance(outcomes, list):
+                        counts["worker_errors"] += sum(
+                            1 for item in outcomes
+                            if isinstance(item, Mapping) and item.get("status") == "dispatcher_error"
+                        )
+                except Exception as exc:
                     counts["errors"] += 1
-                    logger.warning("Specialist supervisor skipped a task after %s", type(__import__("sys").exc_info()[1]).__name__)
+                    logger.warning("Specialist supervisor skipped a task after %s", type(exc).__name__)
             return counts
         finally:
             self._run_lock.release()

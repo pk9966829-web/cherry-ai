@@ -284,3 +284,8 @@ Cloud browser worker result contract: every success or failure report must inclu
 ### Imported evidence validation hardening
 
 Schema-v2 evidence is limited to 100 steps. Timestamp pairs must be timezone-aware and ordered, process exit codes must agree with PASS/FAIL, and the environment object accepts only non-secret platform/runtime fields plus a validated Git commit SHA. The browser importer applies the same checks and continues to reject files larger than 1 MB.
+
+
+### Specialist supervisor and parent-review safeguards
+
+The supervisor reports recovered and exhausted leases separately from dispatcher-level worker failures and infrastructure errors. Malformed pending scopes are isolated so one bad queue row does not prevent later account scopes from being processed. Parent review rejects duplicate work-order IDs, oversized review batches, excessive proposed-action lists, and oversized deliverables. Specialist proposals remain untrusted and never receive execution authority from review.

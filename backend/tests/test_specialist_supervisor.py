@@ -53,7 +53,10 @@ def test_supervisor_dispatches_only_live_account_bound_tasks():
         interval_seconds=5, scope_limit=10, max_concurrency=2,
     )
     result = supervisor.run_once()
-    assert result == {"scopes_seen": 3, "dispatched": 1, "skipped": 2, "errors": 0}
+    assert result == {
+        "scopes_seen": 3, "dispatched": 1, "skipped": 2, "errors": 0,
+        "worker_errors": 0, "requeued": 0, "exhausted": 0,
+    }
     assert calls == [("task-a", "order-a")]
     assert store.cancelled == [("task-c", "account-c")]
 
@@ -82,6 +85,7 @@ def test_supervisor_run_once_does_not_overlap():
     try:
         assert supervisor.run_once() == {
             "scopes_seen": 0, "dispatched": 0, "skipped": 0, "errors": 0,
+            "worker_errors": 0, "requeued": 0, "exhausted": 0,
         }
     finally:
         supervisor._run_lock.release()
@@ -287,3 +291,32 @@ def test_concurrent_supervisor_start_creates_only_one_polling_thread():
     finally:
         supervisor.stop(timeout=2)
     assert supervisor.running is False
+
+
+def test_supervisor_rejects_malformed_scope_and_continues_other_scopes():
+    store = FakeStore()
+    store.scopes = [
+        {"task_id": "", "account_id": "account-a"},
+        {"task_id": "task-a", "account_id": "account-a"},
+    ]
+    supervisor = SpecialistSupervisor(
+        store=store, runtime=FakeRuntime(),
+        runner_factory=lambda **kwargs: (lambda **kw: {"status": "completed"}, {}),
+    )
+    result = supervisor.run_once()
+    assert result["scopes_seen"] == 2
+    assert result["errors"] == 1
+    assert result["dispatched"] == 1
+
+
+def test_supervisor_reports_worker_errors_separately():
+    store = FakeStore()
+    store.scopes = [{"task_id": "task-a", "account_id": "account-a"}]
+    def runner_factory(*, store, task):
+        def runner(**kwargs):
+            raise RuntimeError("provider secret must not appear in diagnostics")
+        return runner, {}
+    supervisor = SpecialistSupervisor(store=store, runtime=FakeRuntime(), runner_factory=runner_factory)
+    result = supervisor.run_once()
+    assert result["worker_errors"] == 1
+    assert result["errors"] == 0

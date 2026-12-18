@@ -70,3 +70,27 @@ def test_parent_review_rejects_result_without_safety_metadata():
         assert "safety boundary" in str(exc)
     else:
         raise AssertionError("unsafe result was accepted")
+
+
+def test_parent_review_rejects_duplicate_work_order_ids():
+    import pytest
+    duplicate = order("researcher", order_id="same-order")
+    with pytest.raises(ValueError, match="duplicate work order ID"):
+        build_specialist_review([duplicate, {**duplicate, "specialist": "writer"}])
+
+
+def test_parent_review_rejects_unbounded_results_and_action_lists():
+    import pytest
+    too_many_actions = result(actions=[{"index": i} for i in range(21)])
+    with pytest.raises(ValueError, match="proposed-action review limit"):
+        build_specialist_review([order("researcher", payload=too_many_actions)])
+    too_large = result(deliverables={"notes": "x" * 6001})
+    with pytest.raises(ValueError, match="deliverable is invalid"):
+        build_specialist_review([order("writer", payload=too_large)])
+
+
+def test_parent_review_rejects_more_than_one_hundred_orders():
+    import pytest
+    orders = [order("researcher", order_id=f"order-{index}") for index in range(101)]
+    with pytest.raises(ValueError, match="limited to 100"):
+        build_specialist_review(orders)

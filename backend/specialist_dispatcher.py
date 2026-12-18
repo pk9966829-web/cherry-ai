@@ -94,6 +94,7 @@ def dispatch_specialist_work_orders(
         "task_id": task_id,
         "account_id": account_id,
         "dispatched_count": sum(1 for item in ordered_outcomes if item.get("status") == "dispatched"),
+        "worker_error_count": sum(1 for item in ordered_outcomes if item.get("status") == "dispatcher_error"),
         "lease_recovery": recovery,
         "outcomes": ordered_outcomes,
         "review": review,
