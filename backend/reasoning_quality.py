@@ -69,7 +69,10 @@ def extract_goal_requirements(goal: str, *, max_requirements: int = 30) -> dict[
     clauses = re.split(r"[\n\r;]+|(?<=[.!?])\s+", text)
     requirements: list[dict[str, str]] = []
     seen: set[str] = set()
-    for clause in clauses:
+    if limit == 0:
+        return {"requirements": [], "count": 0, "truncated": bool(text), "has_goal": bool(text)}
+    truncated = False
+    for clause_index, clause in enumerate(clauses):
         normalized = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", clause).strip()
         normalized = re.sub(r"\s+", " ", normalized)[:500]
         key = normalized.casefold().strip(" .!?")
@@ -79,11 +82,12 @@ def extract_goal_requirements(goal: str, *, max_requirements: int = 30) -> dict[
         kind = next((name for name, pattern in _KIND_RULES if pattern.search(normalized)), "requirement")
         requirements.append({"text": normalized, "kind": kind})
         if len(requirements) >= limit:
+            truncated = any(part.strip() for part in clauses[clause_index + 1:])
             break
     return {
         "requirements": requirements,
         "count": len(requirements),
-        "truncated": len(requirements) >= limit and bool(clauses),
+        "truncated": truncated,
         "has_goal": bool(text),
     }
 
