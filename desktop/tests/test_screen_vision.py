@@ -70,3 +70,11 @@ def test_sensitive_ocr_detector_handles_invalid_input_safely():
     assert contains_sensitive_ocr_content("") is False
     assert contains_sensitive_ocr_content("ordinary text") is False
     assert contains_sensitive_ocr_content(None) is False
+
+
+def test_sensitive_ocr_detector_blocks_account_email_addresses():
+    from desktop.screen_vision import contains_sensitive_ocr_content
+
+    assert contains_sensitive_ocr_content("Signed in as cherry.user@example.com")
+    assert contains_sensitive_ocr_content("Contact: cherry.user+work@example.co.in")
+    assert not contains_sensitive_ocr_content("Open Settings and choose Display")
