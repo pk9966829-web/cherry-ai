@@ -93,6 +93,13 @@ Deliver a native Windows computer-use loop that can observe the desktop, reason 
 - Screen-change verification scans the complete observation, including nested provenance metadata, before creating keyed fingerprints. Sensitive expected text, control labels and application names are rejected.
 - These safeguards protect local OCR/UIA-derived context. They do not provide pixel-level classification for arbitrary content in a whole-display screenshot; the native capture preflight still relies on visible-window process names and title heuristics.
 
+### Session-retention privacy boundary
+
+- The task-scoped in-memory observation store independently rechecks OCR text/regions, UI Automation controls, raw source provenance, foreground identity, source statuses and retained timestamps before storing a session.
+- A detected sensitive OCR or UI Automation source is withheld independently; sensitive foreground identity or evaluation metadata withholds both sources and clears the identity record.
+- Withheld source timestamps are redacted from the retained session, and source/freshness status is marked `withheld_sensitive`.
+- This is defense in depth for structured observation metadata. It does not classify arbitrary screenshot pixels and does not replace the native capture warning or the need for Windows hardware validation.
+
 ## Current status
 
 Native one-shot Windows screen capture and its voice-companion UI are implemented on this branch. The user must explicitly press “Observe screen once”, confirm the whole-display warning, and then the image is previewed locally and submitted as a single frame to the local backend. The upload uses the paired desktop credential, and the backend resolves the account from the authenticated device. No continuous native capture is enabled.
