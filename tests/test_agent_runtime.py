@@ -83,6 +83,47 @@ def test_successful_executor_action_completes_even_when_outcome_unverified(tmp_p
     assert result["steps"][0]["receipt"]["verification_scope"] == "Adapter acceptance only"
 
 
+def test_live_worker_can_renew_its_lease_without_changing_claim_owner(tmp_path):
+    agent = runtime(tmp_path)
+    task = agent.create_task("Long-running inspection", [step()])
+    claimed = agent.claim_next_step(
+        task["task_id"], "worker-one", "browser", {"browser.search_products"},
+    )
+    renewed = agent.renew_claim(task["task_id"], "search", "worker-one")
+    assert renewed["claimed_by"] == "worker-one"
+    assert renewed["lease_expires_at"]
+    current = agent.get_step(task["task_id"], "search")
+    assert current["claimed_by"] == claimed["claimed_by"]
+    assert current["claimed_at"] == renewed["claimed_at"]
+
+
+def test_other_worker_cannot_renew_or_steal_a_live_claim(tmp_path):
+    agent = runtime(tmp_path)
+    task = agent.create_task("Long-running inspection", [step()])
+    agent.claim_next_step(
+        task["task_id"], "worker-one", "browser", {"browser.search_products"},
+    )
+    with pytest.raises(AgentRuntimeError, match="holding the active execution claim"):
+        agent.renew_claim(task["task_id"], "search", "worker-two")
+    assert agent.get_step(task["task_id"], "search")["claimed_by"] == "worker-one"
+
+
+def test_expired_claim_cannot_be_resurrected_by_heartbeat(tmp_path):
+    agent = runtime(tmp_path)
+    task = agent.create_task("Long-running inspection", [step()])
+    agent.claim_next_step(
+        task["task_id"], "worker-one", "browser", {"browser.search_products"},
+    )
+    with sqlite3.connect(agent.database_path) as db:
+        db.execute(
+            "UPDATE agent_steps SET claimed_at = ? WHERE task_id = ? AND step_id = ?",
+            ("2000-01-01T00:00:00+00:00", task["task_id"], "search"),
+        )
+    with pytest.raises(AgentRuntimeError, match="claim has expired"):
+        agent.renew_claim(task["task_id"], "search", "worker-one")
+    assert agent.get_step(task["task_id"], "search")["claimed_at"] == "2000-01-01T00:00:00+00:00"
+
+
 def test_only_claiming_device_can_submit_execution_receipt(tmp_path):
     agent = runtime(tmp_path)
     task = agent.create_task("Search", [step()])
