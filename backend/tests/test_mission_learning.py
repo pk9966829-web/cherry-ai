@@ -176,10 +176,10 @@ def test_receipt_tampering_after_task_completion_is_detected_by_audit_hash(tmp_p
     store = MissionLearningStore(tmp_path / "learning.sqlite3")
     task = _task()
     events = _events(task)
-    task["steps"][0]["receipt"]["execution_success"] = False
+    task["steps"][0]["receipt"]["verification"]["evidence"] = "changed after audit"
     result = store.record_task("account-a", task, _ledger(), events)
     assert result["outcome_state"] == "unverified"
-    assert result["reason"] == "execution_not_successful"
+    assert result["reason"] == "receipt_does_not_match_completion_audit"
 
 
 def test_completed_task_without_completion_audit_is_unverified():
