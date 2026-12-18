@@ -1,4 +1,4 @@
-from intelligence_policy import classify_task, order_provider_candidates
+from intelligence_policy import classify_task, order_provider_candidates, select_relevant_memories
 
 
 def test_classifies_complex_repository_work_as_high_reasoning():
@@ -69,3 +69,34 @@ def test_priority_is_bounded_and_stable():
 def test_non_string_input_is_safe():
     profile = classify_task(None)  # type: ignore[arg-type]
     assert profile.category == "conversation"
+
+
+
+def test_memory_retrieval_prefers_relevant_project_context():
+    memories = [
+        {"category": "project", "content": "CHERRY AI uses a FastAPI backend and Windows desktop client."},
+        {"category": "preference", "content": "The user prefers concise email drafts."},
+        {"category": "goal", "content": "Build an Android companion application."},
+    ]
+    selected = select_relevant_memories(memories, "Help me debug the FastAPI backend")
+    assert selected
+    assert "FastAPI" in selected[0]["content"]
+    assert len(selected) == 1
+
+
+def test_memory_retrieval_does_not_inject_unrelated_records():
+    memories = [
+        {"category": "preference", "content": "Prefers concise writing."},
+        {"category": "project", "content": "Maintains a Python desktop application."},
+    ]
+    assert select_relevant_memories(memories, "What is the weather?") == []
+
+
+def test_memory_retrieval_is_bounded_and_preserves_recent_tie_order():
+    memories = [
+        {"category": "project", "content": "Python backend development"},
+        {"category": "project", "content": "Python backend testing"},
+    ] * 12
+    selected = select_relevant_memories(memories, "Python backend", limit=50)
+    assert len(selected) <= 20
+    assert selected[0] == memories[0]
