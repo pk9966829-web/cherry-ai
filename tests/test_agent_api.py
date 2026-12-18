@@ -651,7 +651,8 @@ def test_device_result_api_accepts_bounded_retry_hint(monkeypatch, tmp_path):
             "arguments": {"volume": 40},
         }],
     }).json()["task"]
-    assert client.post(f"/agent/tasks/{task['task_id']}/claim", headers=device_headers).status_code == 200
+    claim = client.post(f"/agent/tasks/{task['task_id']}/claim", headers=device_headers)
+    assert claim.status_code == 200
     response = client.post(
         f"/agent/tasks/{task['task_id']}/steps/volume/result",
         headers=device_headers,
