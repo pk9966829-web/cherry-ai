@@ -10,7 +10,7 @@ const talkButton=document.getElementById("talk") as HTMLButtonElement|null,stopB
 const screenStatus=document.getElementById("screen-status"),screenPreview=document.getElementById("screen-preview") as HTMLImageElement|null;
 const textForm=document.getElementById("text-form") as HTMLFormElement|null,textInput=document.getElementById("text-input") as HTMLInputElement|null,voiceOrb=document.getElementById("voice-orb");
 const taskPanel=document.getElementById("task-panel"),taskStatus=document.getElementById("task-status"),cancelTaskButton=document.getElementById("cancel-task") as HTMLButtonElement|null,confirmTaskButton=document.getElementById("confirm-result") as HTMLButtonElement|null;
-type AgentTaskUpdate={task_id:string;origin_device_id?:string;goal?:string;state:string;progress?:{completed?:number;total?:number;percent?:number};current_step?:{step_id?:string;title?:string;capability?:string;state?:string}|null;steps?:Array<{step_id:string;state:string;expected_outcome?:string|null;verification_required?:boolean;receipt?:{verification?:{verified?:boolean;detail?:string;observed_application_name?:string;method?:string}};error?:string|null}>;waiting_for_approval?:boolean;waiting_for_verification?:boolean;can_owner_confirm?:boolean;error?:string|null;updated_at?:string};
+type AgentTaskUpdate={task_id:string;origin_device_id?:string;goal?:string;state:string;progress?:{completed?:number;total?:number;percent?:number};current_step?:{step_id?:string;title?:string;capability?:string;state?:string}|null;steps?:Array<{step_id:string;state:string;expected_outcome?:string|null;verification_required?:boolean;receipt?:{verification?:{verified?:boolean;detail?:string;observed_application_name?:string;method?:string;diagnostic_code?:string|null;recommended_action?:string|null;retry_safety?:string}};error?:string|null}>;waiting_for_approval?:boolean;waiting_for_verification?:boolean;can_owner_confirm?:boolean;error?:string|null;updated_at?:string};
 let recognition:RecognitionInstance|null=null,busy=false,pairedCredential:VoiceCredential|null=null,activeTaskId:string|null=null,taskPollHandle:number|null=null;
 function setStatus(message:string){if(statusElement)statusElement.textContent=message}
 function setListening(active:boolean){voiceOrb?.classList.toggle("listening",active);if(talkButton){talkButton.disabled=active||busy;talkButton.textContent=active?"Listening...":"Start speaking"}}
@@ -32,6 +32,7 @@ function renderTask(task:AgentTaskUpdate){
  const evidence=currentStep?.receipt?.verification;
  if(evidence?.observed_application_name)message+=" · target: "+evidence.observed_application_name;
  if(evidence?.detail)message+=" · verification: "+evidence.detail;
+ if(evidence?.recommended_action)message+=" · next step: "+evidence.recommended_action;
  if(task.waiting_for_verification&&currentStep?.expected_outcome)message+=" · expected: "+currentStep.expected_outcome;
  if(task.error)message+=" · "+task.error;if(state==="cancelled")message+=" · any native action already in progress may finish; later steps are stopped";
  if(taskStatus)taskStatus.textContent=message;
