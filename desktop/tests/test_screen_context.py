@@ -247,3 +247,39 @@ def test_freshness_boundary_withholds_both_sources_for_sensitive_flattened_title
     assert observation["freshness"]["sources"]["ocr"]["status"] == "withheld_sensitive"
     assert observation["freshness"]["sources"]["ui_automation"]["status"] == "withheld_sensitive"
     assert "cherry.user@example.com" not in repr(observation)
+
+def test_composition_withholds_entire_foreground_metadata_when_any_field_is_sensitive():
+    ocr = {"observation": {"window_title": "Settings", "text": "Network"}}
+    foreground = {
+        "application_name": "settings.exe",
+        "window_title": "Settings",
+        "window_identity": "account cherry.user@example.com",
+        "bounds": {"left": 0, "top": 0, "right": 100, "bottom": 100},
+    }
+    observation = compose_screen_context(
+        ocr, None, foreground_window=foreground
+    )["observation"]
+    assert observation["foreground_window"] is None
+    assert observation["application_name"] is None
+    assert observation["window_title"] == "Settings"
+    assert "cherry.user@example.com" not in repr(observation)
+
+
+def test_freshness_withholds_foreground_identity_with_sensitive_non_title_metadata():
+    now = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
+    timestamp = (now - timedelta(seconds=2)).isoformat()
+    fixture = _freshness_fixture(timestamp)
+    fixture["observation"]["foreground_window"] = {
+        "application_name": "browser.exe",
+        "window_title": "Inbox",
+        "window_identity": "account cherry.user@example.com",
+    }
+    fixture["observation"]["application_name"] = "cherry.user@example.com"
+    result = enforce_screen_context_freshness(fixture, now=now)
+    observation = result["observation"]
+    assert observation["foreground_window"] is None
+    assert observation["application_name"] is None
+    assert observation["freshness"]["sources"]["ocr"]["status"] == "withheld_sensitive"
+    assert observation["freshness"]["sources"]["ui_automation"]["status"] == "withheld_sensitive"
+    assert "cherry.user@example.com" not in repr(observation)
+
