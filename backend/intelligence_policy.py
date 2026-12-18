@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 import os
 import re
+from datetime import datetime, timedelta, timezone
 from collections import Counter
 from dataclasses import dataclass
 from typing import Mapping, Sequence
@@ -22,6 +23,7 @@ class TaskProfile:
     reasoning_tier: str
     latency_tier: str
     modalities: tuple[str, ...]
+    secondary_categories: tuple[str, ...] = ()
 
 
 _CATEGORY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -49,11 +51,11 @@ def classify_task(message: str) -> TaskProfile:
     """
     text = message if isinstance(message, str) else ""
     normalized = text.strip()
-    category = "conversation"
-    for candidate, pattern in _CATEGORY_PATTERNS:
-        if pattern.search(normalized):
-            category = candidate
-            break
+    matched_categories = tuple(
+        candidate for candidate, pattern in _CATEGORY_PATTERNS
+        if pattern.search(normalized)
+    )
+    category = matched_categories[0] if matched_categories else "conversation"
 
     words = re.findall(r"\b[\w'-]+\b", normalized)
     score = 0
@@ -83,6 +85,7 @@ def classify_task(message: str) -> TaskProfile:
         reasoning_tier=reasoning_tier,
         latency_tier=latency_tier,
         modalities=tuple(modalities),
+        secondary_categories=matched_categories[1:],
     )
 
 
@@ -102,27 +105,50 @@ def _tier(value: str) -> int:
             "slow": 0}.get(value.strip().lower(), 1)
 
 
+def _fresh_performance_metrics(metrics: Mapping[str, object]) -> bool:
+    """Reject telemetry older than 24h or implausibly future-dated."""
+    measured_at = metrics.get("measured_at")
+    if measured_at is None:
+        return True  # legacy callers may supply an already-fresh snapshot
+    if not isinstance(measured_at, str):
+        return False
+    try:
+        parsed = datetime.fromisoformat(measured_at.strip().replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        age = datetime.now(timezone.utc) - parsed.astimezone(timezone.utc)
+        return timedelta(minutes=-5) <= age <= timedelta(hours=24)
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
 def _provider_performance_score(
     provider: Mapping[str, object],
     profile: TaskProfile,
     performance: Mapping[str, Mapping[str, object]] | None,
+    max_cost_per_1k_tokens: float | None = None,
 ) -> int:
-    """Apply bounded, caller-supplied outcome telemetry without persisting it."""
+    """Apply bounded, fresh caller-supplied telemetry without persisting it."""
     if not isinstance(performance, Mapping):
         return 0
     name = str(provider.get("name", "")).strip().lower()
     metrics = performance.get(name)
-    if not isinstance(metrics, Mapping):
+    if not isinstance(metrics, Mapping) or not _fresh_performance_metrics(metrics):
         return 0
     score = 0
     success_rate = metrics.get("success_rate")
+    sample_count = metrics.get("sample_count", 1)
     if (isinstance(success_rate, (int, float)) and not isinstance(success_rate, bool)
-            and math.isfinite(float(success_rate)) and 0.0 <= float(success_rate) <= 1.0):
-        score += round((float(success_rate) - 0.5) * 40)
+            and math.isfinite(float(success_rate)) and 0.0 <= float(success_rate) <= 1.0
+            and isinstance(sample_count, int) and not isinstance(sample_count, bool)
+            and 1 <= sample_count <= 100000):
+        # Beta(2,2) shrinkage avoids overreacting to tiny samples.
+        posterior_rate = (float(success_rate) * sample_count + 1.0) / (sample_count + 2.0)
+        score += round((posterior_rate - 0.5) * 40)
 
     latency_ms = metrics.get("latency_ms")
     if (isinstance(latency_ms, (int, float)) and not isinstance(latency_ms, bool)
-            and math.isfinite(float(latency_ms)) and float(latency_ms) > 0):
+            and math.isfinite(float(latency_ms)) and 0 < float(latency_ms) <= 600000):
         latency = float(latency_ms)
         if latency <= 500:
             latency_score = 8
@@ -135,12 +161,28 @@ def _provider_performance_score(
         else:
             latency_score = -8
         score += latency_score if profile.latency_tier == "fast" else round(latency_score / 2)
-    return max(-28, min(score, 28))
+
+    cost = metrics.get("cost_usd_per_1k_tokens")
+    if (isinstance(cost, (int, float)) and not isinstance(cost, bool)
+            and math.isfinite(float(cost)) and 0 <= float(cost) <= 100):
+        cost_value = float(cost)
+        if max_cost_per_1k_tokens is not None and cost_value > max_cost_per_1k_tokens:
+            score -= 24  # prefer compliant alternatives; retain this provider for fallback
+        elif cost_value <= 0.001:
+            score += 8
+        elif cost_value <= 0.01:
+            score += 4
+        elif cost_value > 0.20:
+            score -= 8
+        elif cost_value > 0.05:
+            score -= 4
+    return max(-40, min(score, 40))
 
 
 def _provider_score(provider: Mapping[str, object], profile: TaskProfile,
                     environ: Mapping[str, str],
-                    performance: Mapping[str, Mapping[str, object]] | None = None) -> int:
+                    performance: Mapping[str, Mapping[str, object]] | None = None,
+                    max_cost_per_1k_tokens: float | None = None) -> int:
     prefix = _provider_env_prefix(provider)
     if not prefix:
         return 0
@@ -177,7 +219,7 @@ def _provider_score(provider: Mapping[str, object], profile: TaskProfile,
     except (TypeError, ValueError):
         priority = 0
     score += max(-20, min(priority, 20))
-    score += _provider_performance_score(provider, profile, performance)
+    score += _provider_performance_score(provider, profile, performance, max_cost_per_1k_tokens)
     return score
 
 
@@ -186,21 +228,60 @@ def order_provider_candidates(
     message: str,
     environ: Mapping[str, str] | None = None,
     performance: Mapping[str, Mapping[str, object]] | None = None,
+    *,
+    max_cost_per_1k_tokens: float | None = None,
 ) -> list[dict[str, object]]:
-    """Stable-sort providers using capability metadata and optional measured outcomes.
+    """Stable-sort providers using capabilities, measured outcomes and a cost ceiling.
 
-    Performance values are supplied by the caller (for example, Part 4 telemetry);
-    this policy layer neither stores metrics nor treats them as trusted instructions.
-    Providers without valid metrics retain metadata-based ranking. No provider is
-    removed: callers retain their normal failover path if a preferred endpoint fails.
+    The cost ceiling affects preference only; it never removes a configured fallback.
     """
     env = os.environ if environ is None else environ
     profile = classify_task(message)
     indexed = list(enumerate(dict(provider) for provider in providers))
     indexed.sort(key=lambda item: (
-        -_provider_score(item[1], profile, env, performance), item[0]
+        -_provider_score(item[1], profile, env, performance, max_cost_per_1k_tokens),
+        item[0],
     ))
     return [provider for _, provider in indexed]
+
+
+def explain_provider_ranking(
+    providers: Sequence[Mapping[str, object]],
+    message: str,
+    environ: Mapping[str, str] | None = None,
+    performance: Mapping[str, Mapping[str, object]] | None = None,
+    *,
+    max_cost_per_1k_tokens: float | None = None,
+) -> dict[str, object]:
+    """Return a safe, deterministic routing trace without credentials or prompts."""
+    env = os.environ if environ is None else environ
+    profile = classify_task(message)
+    indexed = list(enumerate(dict(provider) for provider in providers))
+    scored = [
+        (_provider_score(provider, profile, env, performance, max_cost_per_1k_tokens),
+         index, provider)
+        for index, provider in indexed
+    ]
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    return {
+        "profile": {
+            "category": profile.category,
+            "secondary_categories": list(profile.secondary_categories),
+            "complexity_score": profile.complexity_score,
+            "reasoning_tier": profile.reasoning_tier,
+            "latency_tier": profile.latency_tier,
+            "modalities": list(profile.modalities),
+        },
+        "providers": [
+            {"name": str(provider.get("name", "")),
+             "model": str(provider.get("model", "")),
+             "score": score,
+             "original_position": index}
+            for score, index, provider in scored
+        ],
+        "fallbacks_preserved": len(scored) == len(providers),
+        "execution_authorized": False,
+    }
 
 
 _MEMORY_STOP_WORDS = {
