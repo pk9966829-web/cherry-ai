@@ -2,7 +2,7 @@
 
 ## Runtime retry contract
 
-- Retries are restricted to the existing idempotent capability allow-list: `device.volume.set` and `browser.search_products`.
+- Retries are restricted to the existing idempotent capability allow-list: `device.volume.set`, `browser.search_products`, and bounded read-only `browser.research_public_web`.
 - The server classifies retryability from a narrow error-code allow-list: `network_timeout`, `device_busy`, `executor_unavailable`, and `rate_limited`. The adapter's legacy `retryable` boolean is not trusted.
 - Retryable capabilities receive at most three total attempts. Delays are bounded exponential backoff (2 seconds, then 10 seconds).
 - A failed transient attempt remains pending with a persisted UTC `retry_at`; device polling cannot claim it before that time.

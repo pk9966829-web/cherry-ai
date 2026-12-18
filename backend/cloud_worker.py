@@ -26,7 +26,10 @@ def _worker_config() -> tuple[str, str, str, set[str], int]:
     worker_id = os.getenv("VOSI_CLOUD_WORKER_ID", "primary").strip()
     platform = os.getenv("VOSI_CLOUD_WORKER_PLATFORM", "browser").strip()
     configured = {
-        item.strip() for item in os.getenv("VOSI_CLOUD_WORKER_CAPABILITIES", "browser.search_products").split(",")
+        item.strip() for item in os.getenv(
+            "VOSI_CLOUD_WORKER_CAPABILITIES",
+            "browser.search_products,browser.research_public_web",
+        ).split(",")
         if item.strip()
     }
     # A cloud worker may never opt itself into an approval-gated or irreversible action.

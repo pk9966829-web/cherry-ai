@@ -248,7 +248,7 @@ def request_agent_task(
         metadata = runtime.list_capabilities()
         details = next((item for item in metadata if item["name"] == capability), None)
         supported_targets = {
-            "browser": {"browser.search_products"},
+            "browser": {"browser.search_products", "browser.research_public_web"},
             "desktop": {
                 "device.alarm.create", "device.volume.action", "device.timer.create", "device.app.launch", "device.app.wait_foreground", "device.explorer.open_known_folder", "device.browser.open_url",
                 "device.bluetooth.settings.open", "device.wifi.settings.open",
@@ -258,9 +258,21 @@ def request_agent_task(
         }
         if capability not in supported_targets.get(target_platform, set()):
             raise HTTPException(status_code=403, detail="This phone command is not supported by an installed executor on that target device.")
-        if capability == "browser.search_products" and os.getenv("VOSI_MULTI_TENANT", "").strip().lower() not in {"1", "true", "yes"}:
+        if capability in {"browser.search_products", "browser.research_public_web"} and os.getenv("VOSI_MULTI_TENANT", "").strip().lower() not in {"1", "true", "yes"}:
             raise HTTPException(status_code=503, detail="Browser research tasks require multi-tenant account-scoped cloud-worker authentication.")
         arguments = step.get("arguments") if isinstance(step, dict) else None
+        if capability == "browser.research_public_web":
+            query = arguments.get("query") if isinstance(arguments, dict) else None
+            max_sources = arguments.get("max_sources", 4) if isinstance(arguments, dict) else None
+            if (not isinstance(arguments, dict)
+                    or set(arguments) - {"query", "max_sources"}
+                    or not isinstance(query, str) or not 1 <= len(query.strip()) <= 300
+                    or type(max_sources) is not int or not 1 <= max_sources <= 4):
+                raise HTTPException(status_code=422, detail="Public research requires a 1–300 character query and an optional source limit from 1 to 4.")
+        elif capability == "browser.search_products":
+            query = arguments.get("query") if isinstance(arguments, dict) else None
+            if not isinstance(arguments, dict) or set(arguments) != {"query"} or not isinstance(query, str) or not 1 <= len(query.strip()) <= 200:
+                raise HTTPException(status_code=422, detail="Product search requires exactly one query from 1 to 200 characters.")
         if target_platform == "desktop" and capability == "device.explorer.open_known_folder":
             if not isinstance(arguments, dict) or arguments.get("folder") not in {"desktop", "documents", "downloads", "pictures", "music", "videos"}:
                 raise HTTPException(status_code=422, detail="Explorer folder must be one of the fixed Windows user folders.")

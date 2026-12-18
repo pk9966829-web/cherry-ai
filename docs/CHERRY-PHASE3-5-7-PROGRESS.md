@@ -8,7 +8,7 @@
 - **Pending:** a paired-origin approval UI that displays the exact action, session, target and payload before approval.
 
 ## Phase 3.6 task state
-- Public product research uses the existing AgentRuntime queue and cloud-worker lease API; multi-tenant claims/results require an authenticated account session and task owner match.
+- Public product search and bounded public-web research use the existing AgentRuntime queue and cloud-worker lease API; multi-tenant claims/results require an authenticated account session and task owner match. Research evidence is limited to four sources, with no web interaction.
 - Legacy browser task APIs are disabled because they partition only by shared-token hash and are separate from AgentRuntime.
 - **Pending:** paired-device identity binding for browser execution and an authenticated browser-executor receipt, plus end-to-end restart recovery through AgentRuntime.
 

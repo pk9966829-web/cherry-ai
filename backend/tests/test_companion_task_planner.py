@@ -10,6 +10,7 @@ class FakeRuntime:
         return [
             {"name": "device.volume.set", "platforms": ["android", "desktop"]},
             {"name": "browser.search_products", "platforms": ["browser"]},
+            {"name": "browser.research_public_web", "platforms": ["browser"]},
             {"name": "device.alarm.create", "platforms": ["android", "desktop"]},
         ]
 
@@ -31,6 +32,14 @@ def test_browser_plan_rejects_non_https_or_embedded_credentials():
     assert not _validate_plan_arguments("browser.open_tab", {"url": "https://example.com"})
     assert not _validate_plan_arguments("browser.open_tab", {"url": "http://example.com"})
     assert not _validate_plan_arguments("browser.open_tab", {"url": "https://user:pass@example.com"})
+
+
+def test_public_research_plan_has_a_bounded_source_limit():
+    assert _validate_plan_arguments("browser.research_public_web", {"query": "compare hotels in Pune"})
+    assert _validate_plan_arguments("browser.research_public_web", {"query": "compare hotels in Pune", "max_sources": 4})
+    assert not _validate_plan_arguments("browser.research_public_web", {"query": "compare hotels", "max_sources": 5})
+    assert not _validate_plan_arguments("browser.research_public_web", {"query": "compare hotels", "max_sources": True})
+    assert not _validate_plan_arguments("browser.research_public_web", {"query": "compare hotels", "extra": "unsafe"})
 
 
 def test_alarm_plan_requires_valid_24_hour_time():
