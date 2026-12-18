@@ -101,3 +101,14 @@ def test_recovery_never_retries_terminal_task_states():
         assert result["strategy"] == "surface_failure"
         assert result["retry"] is False
         assert result["user_confirmation_required"] is False
+
+
+
+def test_terminal_state_overrides_stale_action_started_recovery_signal():
+    for state in ("completed", "cancelled", "failed", "skipped"):
+        result = recovery_guidance(state, "connection_lost_after_dispatch", action_started=True)
+        assert result == {
+            "strategy": "surface_failure",
+            "retry": False,
+            "user_confirmation_required": False,
+        }
