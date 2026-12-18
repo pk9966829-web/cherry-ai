@@ -611,7 +611,7 @@ class AgentRuntime:
                 raise AgentRuntimeError("verification_required must be a boolean.")
             if verification_required:
                 declared = raw.get("expected_outcome")
-                if not isinstance(declared, str) or len(declared.strip()) < 7 or len(declared.strip()) > 220:
+                if not isinstance(declared, str) or not declared.strip() or len(declared.strip()) > 220:
                     raise AgentRuntimeError("Steps requiring outcome verification must declare a supported outcome: text:<phrase>, control:<label>, or change.")
                 normalized_outcome = declared.strip()
                 prefix, separator, detail = normalized_outcome.partition(":")
