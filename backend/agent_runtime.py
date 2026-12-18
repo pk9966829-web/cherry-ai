@@ -609,8 +609,19 @@ class AgentRuntime:
             verification_required = raw.get("verification_required", False)
             if not isinstance(verification_required, bool):
                 raise AgentRuntimeError("verification_required must be a boolean.")
-            if verification_required and not isinstance(raw.get("expected_outcome"), str):
-                raise AgentRuntimeError("Steps requiring outcome verification must declare an expected_outcome.")
+            if verification_required:
+                declared = raw.get("expected_outcome")
+                if not isinstance(declared, str) or len(declared.strip()) < 7 or len(declared.strip()) > 220:
+                    raise AgentRuntimeError("Steps requiring outcome verification must declare a supported outcome: text:<phrase>, control:<label>, or change.")
+                normalized_outcome = declared.strip()
+                prefix, separator, detail = normalized_outcome.partition(":")
+                if prefix not in {"text", "control"} or not separator or not detail.strip():
+                    if normalized_outcome.casefold() != "change":
+                        raise AgentRuntimeError("Expected outcome must use text:<exact phrase>, control:<exact label>, or change.")
+                elif len(detail.strip()) > 200 or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in detail):
+                    raise AgentRuntimeError("Expected screen outcome details must be bounded plain text.")
+                if platform != "desktop":
+                    raise AgentRuntimeError("Automatic screen outcome verification is currently supported for desktop steps only.")
             checkpoint_after = raw.get("checkpoint_after", False)
             if not isinstance(checkpoint_after, bool):
                 raise AgentRuntimeError("checkpoint_after must be a boolean.")
