@@ -81,6 +81,9 @@ class VosiBackgroundTaskWorker(
                     "POST",
                     token
                 )
+                if (leaseCode == 408 || leaseCode == 429 || leaseCode in 500..599) {
+                    throw IOException("Temporary backend response during Android lease renewal (HTTP $leaseCode).")
+                }
                 if (leaseCode !in 200..299) {
                     false
                 } else {
