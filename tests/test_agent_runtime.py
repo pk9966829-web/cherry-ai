@@ -147,6 +147,56 @@ def test_stale_execution_claim_can_be_recovered_after_worker_crash(tmp_path):
     assert recovered["claimed_at"] != "2000-01-01T00:00:00+00:00"
 
 
+def test_stale_non_idempotent_claim_is_failed_without_replaying_action(tmp_path):
+    agent = runtime(tmp_path)
+    task = agent.create_task(
+        "Click the purchase button",
+        [step("device.ui.click_named_element", "desktop")],
+    )
+    claimed = agent.claim_next_step(
+        task["task_id"], "desktop-1", "desktop", {"device.ui.click_named_element"}
+    )
+    assert claimed["state"] == "running"
+
+    with sqlite3.connect(agent.database_path) as db:
+        db.execute(
+            "UPDATE agent_steps SET claimed_at = ? WHERE task_id = ? AND step_id = ?",
+            ("2000-01-01T00:00:00+00:00", task["task_id"], "search"),
+        )
+
+    # A second worker must not repeat a click whose first outcome is unknown.
+    assert agent.claim_next_step(
+        task["task_id"], "desktop-2", "desktop", {"device.ui.click_named_element"}
+    ) is None
+    failed = agent.get_task(task["task_id"])
+    assert failed["state"] == "failed"
+    assert failed["steps"][0]["state"] == "failed"
+    assert "outcome is unknown" in failed["steps"][0]["error"]
+    assert failed["steps"][0]["claimed_by"] is None
+    assert any(
+        event["event_type"] == "stale_claim_outcome_unknown"
+        for event in failed["audit_events"]
+    )
+
+
+def test_stale_retryable_claim_respects_attempt_budget(tmp_path):
+    agent = runtime(tmp_path)
+    task = agent.create_task("Set phone volume", [step("device.volume.set", "android")])
+    first = agent.claim_next_step(task["task_id"], "phone-1", "android", {"device.volume.set"})
+    assert first["attempt_count"] == 1
+    with sqlite3.connect(agent.database_path) as db:
+        db.execute(
+            "UPDATE agent_steps SET attempt_count = 2, claimed_at = ? WHERE task_id = ? AND step_id = ?",
+            ("2000-01-01T00:00:00+00:00", task["task_id"], "search"),
+        )
+    assert agent.claim_next_step(
+        task["task_id"], "phone-2", "android", {"device.volume.set"}
+    ) is None
+    failed = agent.get_task(task["task_id"])
+    assert failed["state"] == "failed"
+    assert "outcome is unknown" in failed["steps"][0]["error"]
+
+
 def test_explicit_retry_is_bounded_for_allowlisted_idempotent_actions(tmp_path, monkeypatch):
     monkeypatch.setattr(agent_runtime, "RETRY_BACKOFF_SECONDS", (0, 0))
     agent = runtime(tmp_path)
