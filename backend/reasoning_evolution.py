@@ -157,11 +157,15 @@ def refine_unexecuted_plan(
         return {"accepted": False, "issues": ["invalid_collections"], "steps": []}
     if len(existing_steps) > 1000 or len(proposed_steps) > 1000 or len(completed_step_ids) > 1000:
         return {"accepted": False, "issues": ["plan_limit_exceeded"], "steps": []}
+    if any(not isinstance(item, str) or not item.strip() for item in completed_step_ids):
+        return {"accepted": False, "issues": ["invalid_completed_step_ids"], "steps": []}
     completed = set(completed_step_ids)
     old = {}
     for step in existing_steps:
-        if not isinstance(step, Mapping) or not isinstance(step.get("step_id"), str):
+        if not isinstance(step, Mapping) or not isinstance(step.get("step_id"), str) or not step["step_id"].strip():
             return {"accepted": False, "issues": ["invalid_existing_step"], "steps": []}
+        if step["step_id"] in old:
+            return {"accepted": False, "issues": ["duplicate_existing_step_id"], "steps": []}
         old[step["step_id"]] = dict(step)
     new = {}
     for step in proposed_steps:
@@ -178,10 +182,30 @@ def refine_unexecuted_plan(
     if issues:
         return {"accepted": False, "issues": issues, "steps": []}
     ids = set(new)
+    indegree = {sid: 0 for sid in ids}
+    downstream = {sid: [] for sid in ids}
     for sid, step in new.items():
         deps = step.get("depends_on", [])
-        if not isinstance(deps, Sequence) or isinstance(deps, (str, bytes)) or any(dep not in ids or dep == sid for dep in deps):
+        if (not isinstance(deps, Sequence) or isinstance(deps, (str, bytes))
+                or any(not isinstance(dep, str) or dep not in ids or dep == sid for dep in deps)
+                or len(set(deps)) != len(deps)):
             issues.append("invalid_dependency")
+            continue
+        indegree[sid] = len(deps)
+        for dep in deps:
+            downstream[dep].append(sid)
+    if not issues:
+        ready = [sid for sid, degree in indegree.items() if degree == 0]
+        visited = 0
+        while ready:
+            sid = ready.pop()
+            visited += 1
+            for child in downstream[sid]:
+                indegree[child] -= 1
+                if indegree[child] == 0:
+                    ready.append(child)
+        if visited != len(ids):
+            issues.append("dependency_cycle")
     if issues:
         return {"accepted": False, "issues": sorted(set(issues)), "steps": []}
     return {"accepted": True, "issues": [], "steps": list(new.values()),
