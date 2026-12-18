@@ -275,3 +275,5 @@ Lease renewal is also refused after the task's originating paired device has bee
 Treat each GitHub Actions job independently. `success` means that job completed; `failure` means inspect its job log and fix the reported cause; `cancelled`, `skipped`, `queued` or `in_progress` is not a passing result. A cancelled run with no jobs has produced no test evidence and must be replaced by a fresh push or workflow dispatch before the commit is considered validated. Record the exact commit SHA for every result. Physical hardware/provider checks remain MANUAL REQUIRED even when every hosted CI job succeeds.
 
 CI concurrency note: validation runs are grouped by commit SHA, not by branch. This keeps a slow or stalled emulator run on an older commit from occupying the latest commit's validation slot. Always judge results against the exact head SHA being reviewed.
+
+Cloud browser worker result contract: every success or failure report must include the `attempt_count` returned with its claim as `claim_attempt`. A worker must not submit a result when the claim response has no positive attempt generation.
