@@ -132,8 +132,7 @@ def test_paired_worker_claim_renew_and_result_lifecycle(monkeypatch, tmp_path):
     worker_headers = {"Authorization": f"Bearer {device['device_token']}"}
     task = agent_api.runtime.create_task(
         "Search for a desk lamp",
-        origin_device_id="owner-phone",
-        owner_user_id=device["user_id"],
+        origin_device_id=device["device_id"],
         steps=[{
             "step_id": "lookup",
             "capability": "browser.search_products",
