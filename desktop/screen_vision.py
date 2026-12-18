@@ -12,10 +12,10 @@ class ScreenVisionError(RuntimeError):
 
 
 _SENSITIVE_OCR_PATTERNS = (
-    re.compile(r"(?i)\\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16})\\b"),
-    re.compile(r"(?i)\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\b"),
-    re.compile(r"(?i)\\b(?:private key|seed phrase|recovery phrase|secret key)\\b"),
-    re.compile(r"(?i)\\b(?:one[- ]time password|one[- ]time code|verification code|security code|otp)\\s*[:#-]?\\s*[0-9]{4,8}\\b"),
+    re.compile(r"(?i)\b(?:sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16})\b"),
+    re.compile(r"(?i)\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"),
+    re.compile(r"(?i)\b(?:private key|seed phrase|recovery phrase|secret key)\b"),
+    re.compile(r"(?i)\b(?:one[- ]time password|one[- ]time code|verification code|security code|otp)\s*[:#-]?\s*[0-9]{4,8}\b"),
 )
 
 
@@ -27,8 +27,8 @@ def contains_sensitive_ocr_content(value: str) -> bool:
         return True
 
     # Payment card candidates are accepted only when the Luhn checksum matches.
-    for candidate in re.findall(r"(?<!\\d)(?:\\d[ -]?){13,19}(?!\\d)", value):
-        digits = re.sub(r"\\D", "", candidate)
+    for candidate in re.findall(r"(?<!\d)(?:\d[ -]?){13,19}(?!\d)", value):
+        digits = re.sub(r"\D", "", candidate)
         if not 13 <= len(digits) <= 19:
             continue
         checksum = 0
