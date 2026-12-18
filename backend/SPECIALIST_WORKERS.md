@@ -170,3 +170,8 @@ The `POST /agent/tasks/plan` response includes a
 clients can continue to use the `task` field unchanged. This is conservative
 routing rather than a general-purpose autonomous planner; ambiguous requests
 may receive no specialist assignment.
+
+
+## Active provider lease heartbeat
+
+The provider-backed worker renews its active claim while a provider request is in flight. The heartbeat is stopped and joined when generation returns. Renewal is atomic and fenced by the work-order ID, worker ID, and attempt generation; it cannot revive an expired lease, renew a replacement worker's claim, outlive the work-order expiry, or continue after a terminal parent task is detected. If renewal fails, the provider output is not persisted as a successful result. Heartbeat interval configuration is validated before the worker claims the order.
