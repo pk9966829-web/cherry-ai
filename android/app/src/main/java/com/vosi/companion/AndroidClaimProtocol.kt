@@ -47,11 +47,11 @@ internal object AndroidClaimProtocol {
                 integer("volume", 0, 100)
             }
             "device.alarm.create" -> {
-                require(keys == setOf("hour") || keys == setOf("hour", "minute")) {
-                    "Android alarm arguments must contain hour and optional minute only."
+                require(keys == setOf("hour", "minute")) {
+                    "Android alarm arguments must contain hour and minute only."
                 }
                 integer("hour", 0, 23)
-                if ("minute" in keys) integer("minute", 0, 59)
+                integer("minute", 0, 59)
             }
             "device.android.app.launch" -> {
                 exact(setOf("app_label"))

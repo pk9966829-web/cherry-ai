@@ -32,6 +32,7 @@ def test_volume_plan_requires_bounded_integer():
     assert not _validate_plan_arguments("device.volume.set", {"volume": 101})
     assert not _validate_plan_arguments("device.volume.set", {"volume": "70"})
     assert not _validate_plan_arguments("device.volume.set", {"volume": True})
+    assert not _validate_plan_arguments("device.volume.set", {"volume": 70, "extra": "ignored"})
 
 
 def test_browser_plan_rejects_non_https_or_embedded_credentials():
@@ -59,6 +60,7 @@ def test_alarm_plan_requires_valid_24_hour_time():
     assert _validate_plan_arguments("device.alarm.create", {"hour": 17, "minute": 0})
     assert not _validate_plan_arguments("device.alarm.create", {"hour": 25, "minute": 0})
     assert not _validate_plan_arguments("device.alarm.create", {"hour": 17})
+    assert not _validate_plan_arguments("device.alarm.create", {"hour": 17, "minute": 0, "extra": 1})
 
 
 def test_plan_requires_a_registered_matching_executor():

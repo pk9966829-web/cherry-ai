@@ -451,9 +451,13 @@ def _validate_plan_arguments(capability: str, arguments: dict[str, Any]) -> bool
     }:
         return False
     if capability == "device.volume.set":
-        return integer("volume", 0, 100)
+        return set(arguments) == {"volume"} and integer("volume", 0, 100)
     if capability == "device.alarm.create":
-        return integer("hour", 0, 23) and integer("minute", 0, 59)
+        return (
+            set(arguments) == {"hour", "minute"}
+            and integer("hour", 0, 23)
+            and integer("minute", 0, 59)
+        )
     if capability == "device.volume.action":
         return set(arguments) == {"action"} and arguments.get("action") in {"up", "down"}
     if capability == "device.android.app.launch":

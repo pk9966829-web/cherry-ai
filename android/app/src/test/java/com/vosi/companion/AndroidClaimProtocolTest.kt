@@ -89,6 +89,12 @@ class AndroidClaimProtocolTest {
         AndroidClaimProtocol.validateArguments("screen.observe", org.json.JSONObject("""{}"""))
     }
 
+    @Test fun rejectsAlarmWithoutMinuteToMatchBackendPlannerContract() {
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidClaimProtocol.validateArguments("device.alarm.create", org.json.JSONObject("""{"hour":7}"""))
+        }
+    }
+
     @Test fun rejectsCoercedOrUnexpectedAndroidCapabilityArguments() {
         val fractionalVolume = org.json.JSONObject("""{"volume":75.5}""")
         assertThrows(IllegalArgumentException::class.java) {
