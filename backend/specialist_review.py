@@ -77,17 +77,6 @@ def build_specialist_review(work_orders: Sequence[Mapping[str, Any]]) -> dict[st
             "summary": summary,
         })
 
-    if counts["assigned"] or counts["claimed"]:
-        review_status = "incomplete"
-    elif counts["cancelled"]:
-        review_status = "cancelled"
-    elif counts["failed"]:
-        review_status = "contains_failures"
-    elif counts["blocked"]:
-        review_status = "blocked"
-    else:
-        review_status = "ready_for_parent_review"
-
     conflicts = []
     for name, entries in deliverables.items():
         distinct = {entry["content"] for entry in entries}
@@ -97,6 +86,21 @@ def build_specialist_review(work_orders: Sequence[Mapping[str, Any]]) -> dict[st
                 "work_orders": [entry["work_order_id"] for entry in entries],
                 "reason": "Specialists returned different content for the same deliverable.",
             })
+
+    if counts["assigned"] or counts["claimed"]:
+        review_status = "incomplete"
+    elif counts["cancelled"]:
+        review_status = "cancelled"
+    elif counts["failed"]:
+        review_status = "contains_failures"
+    elif counts["blocked"]:
+        review_status = "blocked"
+    elif conflicts:
+        # Conflicting outputs are not a ready-to-accept packet. The parent
+        # must resolve the disagreement before relying on any deliverable.
+        review_status = "conflicts_require_resolution"
+    else:
+        review_status = "ready_for_parent_review"
 
     return {
         "review_status": review_status,
