@@ -315,3 +315,10 @@ The supervisor reports recovered and exhausted leases separately from dispatcher
 - Android WorkManager rejects malformed, missing or oversized task-queue payloads and queue items instead of treating them as an empty queue or silently skipping malformed identity.
 - Regression coverage added for stale result/verification claims, revocation after initial authentication, strict request types, desktop invalid-claim fail-closed behavior and Android queue-shape validation.
 - These tests are committed but must run in CI. Source-contract tests do not replace an Android build or physical Windows/Android acceptance.
+
+
+## Windows WebView execution trust boundary
+- The WebView device panel is intentionally status/disconnect-only. It must not call the device pairing completion endpoint, claim desktop work, invoke native device actions, or submit unsigned step results.
+- Secure pairing and task execution use `py -3.12 -m desktop.executor --pair` and `py -3.12 -m desktop.executor` from the repository root.
+- Tauri reads only device ID/token metadata from the same Windows Credential Manager service/accounts as the Python executor; it never returns the private signing key to JavaScript. Disconnect clears token, device ID and signing-key entries together.
+- This is a fail-closed interim boundary, not a completed native in-app executor. The WebView must remain unable to execute tasks until it delegates to the native signed-receipt implementation.
