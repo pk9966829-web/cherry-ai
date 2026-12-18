@@ -114,6 +114,7 @@ class DeviceCapabilitiesUpdateRequest(BaseModel):
 class DeviceStepResultRequest(BaseModel):
     success: bool
     verified: bool
+    claim_attempt: int = Field(ge=1)
     receipt: dict[str, Any] = Field(default_factory=dict)
     error: str | None = Field(default=None, max_length=2000)
     # Executors may request one bounded retry only for server-allowlisted,
@@ -1028,6 +1029,7 @@ def record_agent_step_result(
         request.error,
         request.retryable,
         receipt_id=receipt_id,
+        claim_attempt=request.claim_attempt,
     )
     # Completion/failure can happen through this result path as well as
     # explicit cancellation. Invalidate queued specialist work immediately;
