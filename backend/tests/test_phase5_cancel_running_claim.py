@@ -5,6 +5,17 @@ import pytest
 from agent_runtime import AgentRuntime, AgentRuntimeError
 
 
+def _record_step_result(runtime, task_id, step_id, device_id, *args, **kwargs):
+    """Supply the active claim generation for legacy behavior-focused test calls."""
+    if "claim_attempt" not in kwargs:
+        step = next(
+            item for item in runtime.get_task(task_id)["steps"]
+            if item["step_id"] == step_id
+        )
+        kwargs["claim_attempt"] = step["attempt_count"]
+    return runtime.record_step_result(task_id, step_id, device_id, *args, **kwargs)
+
+
 def test_cancel_invalidates_running_claim_and_rejects_late_receipt(tmp_path):
     runtime = AgentRuntime(tmp_path / "agent.sqlite3")
     task = runtime.create_task(
@@ -36,7 +47,7 @@ def test_cancel_invalidates_running_claim_and_rejects_late_receipt(tmp_path):
     )
 
     with pytest.raises(AgentRuntimeError, match="Terminal tasks cannot accept execution results"):
-        runtime.record_step_result(
+        _record_step_result(runtime,
             task["task_id"], "launch", "desktop-worker",
             success=True, verified=True,
             receipt={"verification": {"verified": True, "method": "process_presence"}},
