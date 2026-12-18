@@ -776,3 +776,46 @@ def test_evidence_rejects_invalid_step_timing_and_oversized_text():
         validate_report({
             **base, "steps": [{"name": "check", "status": "PASS", "error": "x" * 2001}],
         })
+
+
+
+def test_evidence_rejects_malformed_command_and_unbounded_metadata():
+    import pytest
+    from scripts.selftest_evidence import validate_report
+
+    base = {
+        "schema_version": 2, "run_id": "r-command", "product": "CHERRY AI",
+        "profile": "backend", "status": "PASS",
+        "steps": [{"name": "check", "status": "PASS"}],
+    }
+    for command in ("pytest", [], ["pytest\\n--help"], ["x" * 501], ["pytest"] * 65):
+        with pytest.raises(ValueError, match="command"):
+            validate_report({
+                **base,
+                "steps": [{"name": "check", "status": "PASS", "command": command}],
+            })
+    with pytest.raises(ValueError, match="description"):
+        validate_report({**base, "description": "x" * 501})
+    with pytest.raises(ValueError, match="limitations"):
+        validate_report({**base, "limitations": ["x" * 501]})
+
+
+def test_evidence_writer_rejects_reports_over_one_megabyte(tmp_path):
+    import pytest
+    from scripts.selftest_evidence import MAX_REPORT_BYTES, write_report_atomic
+
+    steps = [
+        {
+            "name": f"step-{index:03d}", "status": "PASS",
+            "command": ["x" * 500] * 64,
+        }
+        for index in range(100)
+    ]
+    report = {
+        "schema_version": 2, "run_id": "r-large", "product": "CHERRY AI",
+        "profile": "backend", "status": "PASS", "steps": steps,
+    }
+    with pytest.raises(ValueError, match="byte limit"):
+        write_report_atomic(report, tmp_path / "large.json")
+    assert not (tmp_path / "large.json").exists()
+    assert MAX_REPORT_BYTES == 1_000_000
