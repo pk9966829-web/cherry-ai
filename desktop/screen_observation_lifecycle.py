@@ -140,7 +140,10 @@ class ScreenObservationSessionStore:
                         else str(status.get("status") or "")[:16]
                     ),
                     "age_seconds": status.get("age_seconds") if isinstance(status.get("age_seconds"), (int, float)) else None,
-                    "captured_at": str(status.get("captured_at") or "")[:80] or None,
+                    "captured_at": (
+                        None if (source == "ocr" and ocr_sensitive) or (source == "ui_automation" and uia_sensitive)
+                        else str(status.get("captured_at") or "")[:80] or None
+                    ),
                 }
         foreground = foreground_raw
         foreground = foreground if isinstance(foreground, dict) and not foreground_sensitive else {}
