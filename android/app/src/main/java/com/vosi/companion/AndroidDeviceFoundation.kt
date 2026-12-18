@@ -16,6 +16,10 @@ import org.json.JSONArray
  * are available. This inventory intentionally excludes identifiers and personal data.
  */
 internal object AndroidDeviceFoundation {
+    /** A device must have both identifiers before any side effect can be executed. */
+    fun hasCompleteExecutionClaim(stepId: String, claimId: String): Boolean =
+        stepId.isNotBlank() && claimId.isNotBlank()
+
     fun advertisedCapabilities(context: Context): List<String> {
         val packageManager = context.packageManager
         val capabilities = mutableSetOf<String>()
