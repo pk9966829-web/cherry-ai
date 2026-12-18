@@ -49,7 +49,7 @@ class VosiBackgroundTaskWorker(
                 baseUrl, "/agent/devices/${segment(deviceId)}/heartbeat", "POST", token
             )
             if (heartbeatCode == 401 || heartbeatCode == 403) {
-                postStatus("CHERRY AI needs you to reconnect this phone", "Open CHERRY AI and pair this phone again.")
+                postStatus("device-reconnect", "CHERRY AI needs you to reconnect this phone", "Open CHERRY AI and pair this phone again.")
                 return Result.success()
             }
             if (heartbeatCode !in 200..299) {
@@ -70,7 +70,7 @@ class VosiBackgroundTaskWorker(
         if (runAttemptCount + 1 >= MAX_BACKGROUND_ATTEMPTS) {
             try {
                 postStatus(
-                    "CHERRY AI background sync paused",
+                    "background-sync", "CHERRY AI background sync paused",
                     "Background sync stopped after repeated errors. Open CHERRY AI to reconnect or retry."
                 )
             } catch (_: Exception) {
@@ -310,24 +310,40 @@ class VosiBackgroundTaskWorker(
             val state = task.getString("state")
             if (state !in setOf("completed", "failed", "cancelled", "skipped")) continue
             val taskId = task.getString("task_id")
-            if (preferences.getString(taskId, null) == state) continue
+            val ledgerKey = "terminal_state:$taskId"
+            if (preferences.getString(ledgerKey, null) == state) continue
             val steps = task.getJSONArray("steps")
+            // Prefer explicit task/step failure details. Otherwise use the most
+            // recent non-empty receipt confirmation, then a safe state summary.
             var detail = if (state == "completed") "Task completed successfully." else "Task $state."
+            val taskError = task.optString("error").takeUnless { it == "null" }.orEmpty()
+            if (taskError.isNotBlank()) detail = taskError
+            var confirmation: String? = null
             for (stepIndex in 0 until steps.length()) {
                 val step = steps.getJSONObject(stepIndex)
-                val receipt = step.optJSONObject("receipt")
-                val confirmation = receipt?.optString("confirmation").orEmpty()
-                if (confirmation.isNotBlank()) detail = confirmation
                 val error = step.optString("error").takeUnless { it == "null" }.orEmpty()
                 if (error.isNotBlank()) detail = error
+                val receipt = step.optJSONObject("receipt")
+                val text = receipt?.optString("confirmation")?.takeUnless { it == "null" }.orEmpty()
+                if (text.isNotBlank()) confirmation = text
+            }
+            if (taskError.isBlank() && (state == "completed" || detail == "Task $state.") && confirmation != null) {
+                detail = confirmation
             }
             val title = task.getString("goal")
-            postStatus(title, detail, state == "completed")
-            preferences.edit().putString(taskId, state).apply()
+            // Android's tag+ID overload makes repeated delivery update the same
+            // task notification, even if the process dies before the ledger write.
+            postStatus(taskId, title, detail, state == "completed")
+            // Commit only after notify. If the process dies before this commit,
+            // WorkManager may retry, but the stable notification tag prevents a
+            // second visible notification for the same task.
+            if (!preferences.edit().putString(ledgerKey, state).commit()) {
+                throw IOException("Could not persist the Android task notification ledger.")
+            }
         }
     }
 
-    private fun postStatus(title: String, detail: String, completed: Boolean = false) {
+    private fun postStatus(taskId: String, title: String, detail: String, completed: Boolean = false) {
         val channelId = "vosi_background_tasks"
         val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -346,7 +362,7 @@ class VosiBackgroundTaskWorker(
             .setContentText(detail)
             .setStyle(Notification.BigTextStyle().bigText("$title\n$detail"))
             .setAutoCancel(true).build()
-        try { manager.notify(title.hashCode(), notification) } catch (_: SecurityException) {
+        try { manager.notify("cherry-task:$taskId", 0, notification) } catch (_: SecurityException) {
             // Execution remains valid when notification permission is denied.
         }
     }
