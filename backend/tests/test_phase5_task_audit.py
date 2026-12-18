@@ -3,6 +3,17 @@ from __future__ import annotations
 from agent_runtime import AgentRuntime
 
 
+def _record_step_result(runtime, task_id, step_id, device_id, *args, **kwargs):
+    """Supply the active claim generation for legacy behavior-focused test calls."""
+    if "claim_attempt" not in kwargs:
+        step = next(
+            item for item in runtime.get_task(task_id)["steps"]
+            if item["step_id"] == step_id
+        )
+        kwargs["claim_attempt"] = step["attempt_count"]
+    return runtime.record_step_result(task_id, step_id, device_id, *args, **kwargs)
+
+
 def test_task_audit_trail_records_lifecycle_without_sensitive_arguments(tmp_path):
     runtime = AgentRuntime(tmp_path / "agent.sqlite3")
     secret_phrase = "private phrase not for audit retention"
@@ -24,7 +35,7 @@ def test_task_audit_trail_records_lifecycle_without_sensitive_arguments(tmp_path
         task["task_id"], "desktop-1", "desktop", {"screen.verify_text"}
     )
     assert claimed is not None
-    runtime.record_step_result(
+    _record_step_result(runtime,
         task["task_id"], "verify", "desktop-1",
         success=True, verified=True,
         receipt={"verification": {"verified": True, "method": "exact_ocr_phrase"}},
