@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from typing import Any
 
 import pytest
@@ -481,6 +482,29 @@ def test_keyboard_native_dispatch_rejects_non_windows_without_sending(monkeypatc
     monkeypatch.setattr("desktop.executor._is_windows_platform", lambda: False)
     with pytest.raises(UnsupportedCapability, match="only on Windows"):
         executor._dispatch_approved_keyboard("shortcut", "CTRL+S")
+
+
+def test_remote_task_cancellation_is_checked_by_desktop_executor(monkeypatch):
+    executor, _, _ = make_executor()
+    calls = []
+    monkeypatch.setattr(executor, "_request", lambda method, path, **kwargs: (
+        calls.append((method, path, kwargs.get("token")))
+        or {"success": True, "state": "cancelled", "stop_requested": True}
+    ))
+    cancelled = threading.Event()
+    watcher = threading.Thread(target=executor._watch_task_cancellation, args=("task-1", cancelled))
+    watcher.start()
+    watcher.join(timeout=1.5)
+    assert not watcher.is_alive()
+    assert cancelled.is_set()
+    assert calls == [("GET", "/agent/tasks/task-1/execution-state", "device-secret")]
+
+
+def test_cancelled_remote_task_blocks_the_next_keyboard_batch():
+    executor, _, _ = make_executor()
+    executor._active_action_cancel_event = threading.Event()
+    executor._active_action_cancel_event.set()
+    assert executor._action_stop_requested() is True
 
 
 

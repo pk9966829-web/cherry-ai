@@ -220,6 +220,7 @@ class DesktopExecutor:
         self.verification_timeout = max(0.5, float(verification_timeout))
         self.stop_event = stop_event or threading.Event()
         self._active_task_id: str | None = None
+        self._active_action_cancel_event: threading.Event | None = None
         self._screen_change_baselines: dict[str, dict[str, Any]] = {}
         from desktop.screen_observation_lifecycle import ScreenObservationSessionStore
         self._screen_observation_sessions = ScreenObservationSessionStore(ttl_seconds=30, max_sessions=8)
@@ -396,6 +397,24 @@ class DesktopExecutor:
         )
         step = data.get("step")
         return step if isinstance(step, dict) else None
+
+    def _watch_task_cancellation(self, task_id: str, cancel_event: threading.Event) -> None:
+        """Poll account-scoped task liveness while a local action is in progress."""
+        token, _ = self._require_device_credentials()
+        while not cancel_event.wait(0.35) and not self.stop_event.is_set():
+            try:
+                state = self._request("GET", f"/agent/tasks/{task_id}/execution-state", token=token)
+                if state.get("stop_requested") is True:
+                    cancel_event.set()
+                    return
+            except (requests.RequestException, ApiError):
+                # A transient network failure must not fabricate a cancellation.
+                continue
+
+    def _action_stop_requested(self) -> bool:
+        return self.stop_event.is_set() or bool(
+            self._active_action_cancel_event and self._active_action_cancel_event.is_set()
+        )
 
     @staticmethod
     def _safe_url(value: Any) -> str:
@@ -1010,7 +1029,7 @@ class DesktopExecutor:
             # Polling the event and foreground window between batches also avoids
             # continuing to type after the user takes focus away from the target.
             for start in range(0, len(encoded), 64):
-                if self.stop_event.is_set():
+                if self._action_stop_requested():
                     raise UnsupportedCapability("Keyboard text entry was interrupted; some approved text may already have been entered.")
                 if user32.GetForegroundWindow() != hwnd:
                     raise UnsupportedCapability("Foreground app changed during text entry; remaining input was cancelled.")
@@ -1031,7 +1050,7 @@ class DesktopExecutor:
                         user32.SendInput(1, release_type(release), ctypes.sizeof(INPUT))
                     raise ExecutorError(f"Windows accepted only {sent} of {len(batch)} keyboard events in a text batch; text may be incomplete.")
                 if start + 64 < len(encoded):
-                    self.stop_event.wait(0.005)
+                    time.sleep(0.005)
             return {"success": True, "accepted_events": accepted_total, "target_window": title,
                     "method": "interruptible_batched_SendInput_after_native_local_approval",
                     "application_outcome_verified": False}
@@ -1320,8 +1339,8 @@ class DesktopExecutor:
 
             # Re-check at the final dispatch boundary as stop requests can
             # arrive after poll_once has claimed the task.
-            if self.stop_event.is_set():
-                message = "Executor stop was requested before the desktop action could be dispatched."
+            if self._action_stop_requested():
+                message = "A stop was requested before the desktop action could be dispatched."
                 return {
                     "success": False,
                     "verified": False,
@@ -1630,10 +1649,32 @@ class DesktopExecutor:
                 break
 
             self._active_task_id = task_id
+            action_cancel_event = threading.Event() if step.get("capability") == "device.keyboard.type_text" else None
+            cancel_watcher = None
+            if action_cancel_event is not None:
+                self._active_action_cancel_event = action_cancel_event
+                cancel_watcher = threading.Thread(
+                    target=self._watch_task_cancellation,
+                    args=(task_id, action_cancel_event),
+                    name=f"task-cancel-{task_id[:8]}",
+                    daemon=True,
+                )
+                cancel_watcher.start()
+            remote_cancelled = False
             try:
                 outcome = self.execute_step(step)
             finally:
+                remote_cancelled = bool(action_cancel_event and action_cancel_event.is_set())
+                if action_cancel_event:
+                    action_cancel_event.set()
+                if cancel_watcher:
+                    cancel_watcher.join(timeout=1.0)
+                self._active_action_cancel_event = None
                 self._active_task_id = None
+            if remote_cancelled:
+                LOGGER.info("Task %s was cancelled while its desktop action was running.", task_id)
+                processed += 1
+                continue
             response = self.submit_result(task_id, step_id, outcome, step=step)
             task_result = response.get("task") if isinstance(response, dict) else None
             if isinstance(task_result, dict) and task_result.get("state") in {"completed", "failed", "cancelled"}:

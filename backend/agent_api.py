@@ -719,6 +719,35 @@ def cancel_origin_agent_task(task_id: str, authorization: str | None = Header(de
     return {"success": True, "task": cancelled}
 
 
+@router.get("/tasks/{task_id}/execution-state")
+def get_device_execution_state(task_id: str, authorization: str | None = Header(default=None)):
+    """Expose only task liveness to its paired devices so local actions can stop promptly."""
+    device = _authorize_device(authorization)
+    task = _runtime_call(runtime.get_task, task_id)
+    if task.get("owner_user_id") != device.get("user_id") or (
+        not device.get("user_id") and task.get("origin_device_id") != device.get("device_id")
+    ):
+        raise HTTPException(status_code=404, detail="Task not found for this account or device.")
+    return {
+        "success": True,
+        "task_id": task_id,
+        "state": task.get("state"),
+        "stop_requested": task.get("state") in {"cancelled", "paused", "failed", "completed"},
+    }
+
+
+@router.post("/tasks/{task_id}/cancel/device")
+def cancel_account_agent_task(task_id: str, authorization: str | None = Header(default=None)):
+    """Let a paired device stop any task belonging to the same authenticated account."""
+    device = _authorize_device(authorization)
+    task = _runtime_call(runtime.get_task, task_id)
+    if task.get("owner_user_id") != device.get("user_id") or (
+        not device.get("user_id") and task.get("origin_device_id") != device.get("device_id")
+    ):
+        raise HTTPException(status_code=404, detail="Task not found for this account or device.")
+    return {"success": True, "task": _runtime_call(runtime.cancel_task, task_id)}
+
+
 @router.post("/devices/pairing/local")
 def create_local_phone_pairing(request: Request):
     # The desktop app talks to its own loopback backend. Do not expose this
