@@ -12,7 +12,7 @@ permissions:
 
 # Preserve validation evidence for each commit; newer pushes must not cancel active test runs.
 concurrency:
-  group: cherry-ai-full-ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: cherry-ai-full-ci-${{ github.workflow }}-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:
