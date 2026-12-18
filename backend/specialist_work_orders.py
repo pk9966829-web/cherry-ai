@@ -204,7 +204,17 @@ def validate_work_result(
 ) -> dict[str, Any]:
     """Validate a specialist's bounded output; proposed actions remain untrusted."""
     valid_order = validate_work_order(order, task=task, now=now)
-    if not isinstance(result, Mapping) or set(result) != {
+    if not isinstance(result, Mapping):
+        raise WorkOrderValidationError("Specialist result must be an object.")
+    try:
+        encoded_result = json.dumps(
+            result, ensure_ascii=False, separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8")
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise WorkOrderValidationError("Specialist result must contain finite JSON-safe values.") from exc
+    if len(encoded_result) > 48_000:
+        raise WorkOrderValidationError("Specialist result exceeds the 48 KB total size limit.")
+    if set(result) != {
         "work_order_id", "task_id", "account_id", "attempt", "status", "summary",
         "deliverables", "proposed_actions",
     }:
