@@ -215,3 +215,56 @@ def test_retryable_failure_can_finish_on_verified_second_attempt(tmp_path, monke
     assert done["state"] == "completed"
     assert done["steps"][0]["attempt_count"] == 2
     assert done["steps"][0]["error"] is None
+
+
+@pytest.mark.parametrize("terminal_state", ["completed", "failed", "cancelled"])
+@pytest.mark.parametrize("operation", ["approve", "reject"])
+def test_terminal_task_cannot_be_reopened_by_approval_operations(tmp_path, terminal_state, operation):
+    agent = runtime(tmp_path)
+    task = agent.create_task(
+        "Call my contact",
+        [step("phone.call", "android", arguments={"number": "+910000000000"})],
+    )
+    assert task["steps"][0]["state"] == "awaiting_approval"
+
+    with sqlite3.connect(agent.database_path) as db:
+        db.execute(
+            "UPDATE agent_tasks SET state = ? WHERE task_id = ?",
+            (terminal_state, task["task_id"]),
+        )
+
+    with pytest.raises(AgentRuntimeError, match="Terminal tasks"):
+        if operation == "approve":
+            agent.approve_step(task["task_id"], "search")
+        else:
+            agent.reject_step(task["task_id"], "search")
+
+    unchanged = agent.get_task(task["task_id"])
+    assert unchanged["state"] == terminal_state
+    assert unchanged["steps"][0]["state"] == "awaiting_approval"
+
+
+def test_task_expiry_invalidates_running_device_claim(tmp_path):
+    agent = runtime(tmp_path)
+    task = agent.create_task(
+        "Set phone volume",
+        [step("device.volume.set", "android")],
+    )
+    claimed = agent.claim_next_step(
+        task["task_id"], "phone-1", "android", {"device.volume.set"},
+    )
+    assert claimed["state"] == "running"
+    assert claimed["claimed_by"] == "phone-1"
+
+    with sqlite3.connect(agent.database_path) as db:
+        db.execute(
+            "UPDATE agent_tasks SET expires_at = ? WHERE task_id = ?",
+            ("2000-01-01T00:00:00+00:00", task["task_id"]),
+        )
+
+    assert agent._expire_task_if_needed(task["task_id"]) is True
+    expired = agent.get_task(task["task_id"])
+    assert expired["state"] == "failed"
+    assert expired["steps"][0]["state"] == "failed"
+    assert expired["steps"][0]["claimed_by"] is None
+    assert expired["steps"][0]["claimed_at"] is None
