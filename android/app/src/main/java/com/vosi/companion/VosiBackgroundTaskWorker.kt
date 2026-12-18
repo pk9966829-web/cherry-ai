@@ -57,14 +57,14 @@ class VosiBackgroundTaskWorker(
             executeAvailableTasks(baseUrl, token)
             publishTaskUpdates(baseUrl, token)
             Result.success()
-        } catch (error: IOException) {
-            retryOrFail(error)
-        } catch (error: Exception) {
-            retryOrFail(error)
+        } catch (_: IOException) {
+            retryOrFail()
+        } catch (_: Exception) {
+            retryOrFail()
         }
     }
 
-    private fun retryOrFail(error: Exception): Result {
+    private fun retryOrFail(): Result {
         if (runAttemptCount + 1 >= MAX_BACKGROUND_ATTEMPTS) {
             postStatus(
                 "CHERRY AI background sync paused",
