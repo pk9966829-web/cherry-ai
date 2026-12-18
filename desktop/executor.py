@@ -616,27 +616,38 @@ class DesktopExecutor:
                 "kind": "files_list", "root": root, "relative_path": relative_path,
             }
 
-        if capability == "device.mouse.click":
+        if capability in {"device.mouse.click", "device.mouse.scroll"}:
             x, y = arguments.get("x"), arguments.get("y")
-            button = arguments.get("button", "left")
-            if set(arguments) - {"x", "y", "button"}:
-                raise UnsupportedCapability("Mouse click arguments contain unsupported fields.")
-            if isinstance(x, bool) or not isinstance(x, int) or isinstance(y, bool) or not isinstance(y, int):
-                raise UnsupportedCapability("Mouse click requires integer screen coordinates.")
-            if not (0 <= x <= 32767 and 0 <= y <= 32767) or button not in {"left", "right"}:
-                raise UnsupportedCapability("Mouse click target or button is outside the supported bounds.")
-            return f"approved {button} click at ({x}, {y})", {"kind": "mouse_click", "x": x, "y": y, "button": button}
-
-        if capability == "device.mouse.scroll":
+            session_id = arguments.get("observation_session_id")
+            window_identity = arguments.get("window_identity")
+            allowed = {"x", "y", "observation_session_id", "window_identity"}
+            if capability == "device.mouse.click":
+                allowed.add("button")
+            else:
+                allowed.add("delta")
+            if set(arguments) - allowed or not {"x", "y", "observation_session_id", "window_identity"}.issubset(arguments):
+                raise UnsupportedCapability("Mouse actions require coordinates bound to a fresh task observation session and foreground window identity.")
+            if (isinstance(x, bool) or not isinstance(x, int) or isinstance(y, bool) or not isinstance(y, int)
+                    or not (0 <= x <= 32767 and 0 <= y <= 32767)
+                    or not isinstance(session_id, str) or not re.fullmatch(r"[0-9a-f]{32}", session_id)
+                    or not isinstance(window_identity, str) or not re.fullmatch(r"[0-9a-f]{24}", window_identity)):
+                raise UnsupportedCapability("Mouse target coordinates or observation identity are invalid.")
+            self._validate_mouse_observation(session_id, window_identity, x, y)
+            if capability == "device.mouse.click":
+                button = arguments.get("button", "left")
+                if button not in {"left", "right"}:
+                    raise UnsupportedCapability("Only left and right mouse clicks are supported.")
+                return f"approved grounded {button} click at ({x}, {y})", {
+                    "kind": "mouse_click", "x": x, "y": y, "button": button,
+                    "observation_session_id": session_id, "window_identity": window_identity,
+                }
             delta = arguments.get("delta")
-            x, y = arguments.get("x"), arguments.get("y")
-            if set(arguments) != {"x", "y", "delta"}:
-                raise UnsupportedCapability("Mouse scroll requires only coordinates and a delta.")
             if isinstance(delta, bool) or not isinstance(delta, int) or delta == 0 or abs(delta) > 1200 or delta % 120:
                 raise UnsupportedCapability("Scroll delta must be a non-zero multiple of 120 between -1200 and 1200.")
-            if isinstance(x, bool) or not isinstance(x, int) or isinstance(y, bool) or not isinstance(y, int) or not (0 <= x <= 32767 and 0 <= y <= 32767):
-                raise UnsupportedCapability("Mouse scroll requires bounded integer screen coordinates.")
-            return f"approved scroll {delta} at ({x}, {y})", {"kind": "mouse_scroll", "x": x, "y": y, "delta": delta}
+            return f"approved grounded scroll {delta} at ({x}, {y})", {
+                "kind": "mouse_scroll", "x": x, "y": y, "delta": delta,
+                "observation_session_id": session_id, "window_identity": window_identity,
+            }
 
         raise UnsupportedCapability(f"Unsupported desktop capability: {capability!r}.")
 
@@ -660,6 +671,7 @@ class DesktopExecutor:
         user32.MessageBoxW.argtypes = [wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.UINT]
         user32.MessageBoxW.restype = ctypes.c_int
 
+        self._validate_mouse_observation(observation_session_id, window_identity, x, y)
         hwnd = user32.GetForegroundWindow()
         if not hwnd:
             raise UnsupportedCapability("No foreground application is available.")
@@ -828,8 +840,41 @@ class DesktopExecutor:
         listing["method"] = "known_folder_listing_after_native_local_approval"
         return {"success": True, "listing": listing}
 
-    @staticmethod
-    def _dispatch_approved_mouse(kind: str, x: int, y: int, value: int | str) -> dict[str, Any]:
+    def _validate_mouse_observation(
+        self, session_id: str, expected_window_identity: str, x: int, y: int
+    ) -> dict[str, Any]:
+        task_id = self._active_task_id
+        if not task_id:
+            raise UnsupportedCapability("Grounded mouse input must be part of an active task.")
+        session = self._screen_observation_sessions.get(session_id, task_id=task_id)
+        if not isinstance(session, dict):
+            raise UnsupportedCapability("Mouse observation is missing, expired, or belongs to another task; inspect the screen again.")
+        observation = session.get("observation", {})
+        foreground = observation.get("foreground_window") if isinstance(observation, dict) else None
+        if not isinstance(foreground, dict) or foreground.get("window_identity") != expected_window_identity:
+            raise UnsupportedCapability("Mouse target does not match the foreground identity in its observation.")
+        bounds = foreground.get("bounds")
+        if (not isinstance(bounds, dict)
+                or any(isinstance(bounds.get(key), bool) or not isinstance(bounds.get(key), int) for key in ("left", "top", "right", "bottom"))
+                or not (bounds["left"] <= x < bounds["right"] and bounds["top"] <= y < bounds["bottom"])):
+            raise UnsupportedCapability("Mouse coordinates must fall inside the observed foreground window bounds.")
+        from desktop.screen_context import ScreenContextError, _read_foreground_window_metadata
+        try:
+            current = _read_foreground_window_metadata()
+        except ScreenContextError as exc:
+            raise UnsupportedCapability(f"Could not re-identify the current foreground window: {exc}") from exc
+        if current.get("window_identity") != expected_window_identity:
+            raise UnsupportedCapability("Foreground application changed after observation; inspect the new screen before acting.")
+        current_bounds = current.get("bounds", {})
+        if not (current_bounds.get("left", 1) <= x < current_bounds.get("right", 0)
+                and current_bounds.get("top", 1) <= y < current_bounds.get("bottom", 0)):
+            raise UnsupportedCapability("Foreground window moved after observation; inspect it again before acting.")
+        return session
+
+    def _dispatch_approved_mouse(
+        self, kind: str, x: int, y: int, value: int | str,
+        observation_session_id: str, window_identity: str,
+    ) -> dict[str, Any]:
         """Dispatch one bounded mouse action after target-bound Windows consent."""
         if not _is_windows_platform():
             raise UnsupportedCapability("Approved mouse input is available only on Windows.")
@@ -868,6 +913,7 @@ class DesktopExecutor:
             raise UnsupportedCapability("Local Windows user declined mouse input.")
         if user32.GetForegroundWindow() != hwnd:
             raise UnsupportedCapability("Foreground app changed after approval; no mouse input was sent.")
+        self._validate_mouse_observation(observation_session_id, window_identity, x, y)
         approved_rect = wintypes.RECT()
         if not user32.GetWindowRect(hwnd, ctypes.byref(approved_rect)) or not (
             approved_rect.left <= x < approved_rect.right
@@ -1531,9 +1577,15 @@ class DesktopExecutor:
                     specification["root"], specification["relative_path"]
                 )
             elif specification.get("kind") == "mouse_click":
-                local_result = self._dispatch_approved_mouse("click", specification["x"], specification["y"], specification["button"])
+                local_result = self._dispatch_approved_mouse(
+                    "click", specification["x"], specification["y"], specification["button"],
+                    specification["observation_session_id"], specification["window_identity"],
+                )
             elif specification.get("kind") == "mouse_scroll":
-                local_result = self._dispatch_approved_mouse("scroll", specification["x"], specification["y"], specification["delta"])
+                local_result = self._dispatch_approved_mouse(
+                    "scroll", specification["x"], specification["y"], specification["delta"],
+                    specification["observation_session_id"], specification["window_identity"],
+                )
             else:
                 local_result = route_local_command(command)
             if not isinstance(local_result, dict):
