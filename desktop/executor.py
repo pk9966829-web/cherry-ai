@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 import getpass
+import ipaddress
 import logging
 import os
 import re
@@ -52,6 +53,7 @@ def _is_windows_platform() -> bool:
 # Power actions, alarms, and demo-only timers remain intentionally unadvertised.
 SUPPORTED_CAPABILITIES = (
     "device.app.launch",
+    "device.app.wait_foreground",
     "device.browser.open_url",
     "device.volume.set",
     "device.volume.action",
@@ -234,6 +236,8 @@ class DesktopExecutor:
         parsed = urlsplit(value)
         if parsed.scheme not in {"http", "https"} or not parsed.hostname:
             raise ExecutorError("CHERRY_BACKEND_URL must be a valid HTTP or HTTPS URL.")
+        if parsed.username or parsed.password or parsed.query or parsed.fragment:
+            raise ExecutorError("CHERRY_BACKEND_URL must not contain credentials, a query, or a fragment.")
         if parsed.scheme == "http" and parsed.hostname not in {
             "127.0.0.1", "::1", "localhost"
         }:
@@ -399,18 +403,43 @@ class DesktopExecutor:
 
     @staticmethod
     def _safe_url(value: Any) -> str:
-        if not isinstance(value, str) or len(value) > 2048:
-            raise UnsupportedCapability("A valid HTTPS URL is required.")
-        value = value.strip()
-        parsed = urlsplit(value)
-        if (
-            parsed.scheme.lower() != "https"
-            or not parsed.hostname
-            or parsed.username
-            or parsed.password
-            or any(ord(char) < 32 for char in value)
-        ):
-            raise UnsupportedCapability("Only valid HTTPS URLs without embedded credentials are allowed.")
+        """Validate public HTTPS destinations again at the local OS dispatch boundary."""
+        if not isinstance(value, str) or not 1 <= len(value) <= 2048 or value != value.strip():
+            raise UnsupportedCapability("A valid public HTTPS URL is required.")
+        if any(ord(char) < 33 or ord(char) == 127 for char in value):
+            raise UnsupportedCapability("Browser URLs cannot contain whitespace or control characters.")
+        try:
+            parsed = urlsplit(value)
+            host = parsed.hostname
+            if (parsed.scheme.lower() != "https" or not host
+                    or parsed.username is not None or parsed.password is not None):
+                raise UnsupportedCapability("Only public HTTPS URLs without embedded credentials are allowed.")
+            port = parsed.port
+            if port is not None and not 1 <= port <= 65535:
+                raise UnsupportedCapability("Browser URL port is invalid.")
+            normalized = host.rstrip(".").lower()
+            if (not normalized or normalized == "localhost"
+                    or normalized.endswith((".localhost", ".local", ".internal", ".test"))):
+                raise UnsupportedCapability("Local and internal browser destinations are blocked.")
+            try:
+                address = ipaddress.ip_address(normalized)
+            except ValueError:
+                try:
+                    ascii_host = normalized.encode("idna").decode("ascii")
+                except UnicodeError as exc:
+                    raise UnsupportedCapability("Browser URL hostname is invalid.") from exc
+                labels = ascii_host.split(".")
+                if len(ascii_host) > 253 or len(labels) < 2:
+                    raise UnsupportedCapability("Browser URL must use a public fully qualified hostname.")
+                if re.fullmatch(r"(?:[0-9]+|0x[0-9a-f]+)", labels[-1]):
+                    raise UnsupportedCapability("Ambiguous numeric browser hostnames are blocked.")
+                if any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in labels):
+                    raise UnsupportedCapability("Browser URL hostname is invalid.")
+            else:
+                if not address.is_global:
+                    raise UnsupportedCapability("Private and non-global browser IP addresses are blocked.")
+        except ValueError as exc:
+            raise UnsupportedCapability("Browser URL is malformed.") from exc
         return value
 
     @staticmethod
@@ -444,6 +473,23 @@ class DesktopExecutor:
                 "kind": "process",
                 "process_name": process_name,
                 "app": app,
+            }
+
+        if capability == "device.app.wait_foreground":
+            if set(arguments) != {"app", "timeout_seconds"}:
+                raise UnsupportedCapability("Foreground wait requires only an allow-listed app and timeout_seconds.")
+            app = arguments.get("app")
+            timeout_seconds = arguments.get("timeout_seconds")
+            if (not isinstance(app, str) or app.strip().lower() not in SAFE_APP_ALIASES
+                    or app.strip().lower() not in APP_ALIASES
+                    or isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, int)
+                    or not 1 <= timeout_seconds <= 15):
+                raise UnsupportedCapability("Foreground wait requires an allow-listed app and a timeout from 1 to 15 seconds.")
+            app = app.strip().lower()
+            _, process_name = APP_ALIASES[app]
+            return f"wait up to {timeout_seconds}s for {app}", {
+                "kind": "process_wait", "process_name": process_name,
+                "app": app, "timeout_seconds": timeout_seconds,
             }
 
         if capability == "device.browser.open_url":
@@ -1048,6 +1094,27 @@ class DesktopExecutor:
             return None
 
     @staticmethod
+    def _foreground_process_matches(process_name: str | None) -> bool:
+        """Return true only when the current foreground window belongs to this process."""
+        if not process_name or os.name != "nt":
+            return False
+        try:
+            user32 = ctypes.WinDLL("user32", use_last_error=True)
+            user32.GetForegroundWindow.restype = ctypes.c_void_p
+            hwnd = user32.GetForegroundWindow()
+            if not hwnd:
+                return False
+            process_id = ctypes.c_ulong()
+            user32.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong)]
+            user32.GetWindowThreadProcessId.restype = ctypes.c_ulong
+            if not user32.GetWindowThreadProcessId(hwnd, ctypes.byref(process_id)) or not process_id.value:
+                return False
+            observed_name = psutil.Process(process_id.value).name().lower()
+            return observed_name == process_name.lower()
+        except (OSError, psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, AttributeError):
+            return False
+
+    @staticmethod
     def _process_exists(process_name: str | None, url: str | None = None) -> bool:
         if not process_name:
             return False
@@ -1062,8 +1129,18 @@ class DesktopExecutor:
                     continue
                 if url:
                     command_line = " ".join(info.get("cmdline") or [])
-                    host = urlsplit(url).hostname or ""
-                    if url not in command_line and host not in command_line:
+                    # Process presence is only supporting evidence when the exact
+                    # destination appears as a complete command-line argument.
+                    # Host-substring matching can falsely verify example.com.evil.
+                    exact_argument = re.search(
+                        r'(?<!\S)(?:"' + re.escape(url) + r'"|' + re.escape(url) + r')(?!\S)',
+                        command_line,
+                    )
+                    app_argument = re.search(
+                        r'(?<!\S)--app=(?:"' + re.escape(url) + r'"|' + re.escape(url) + r')(?!\S)',
+                        command_line,
+                    )
+                    if not exact_argument and not app_argument:
                         continue
                 return True
             except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError):
@@ -1073,6 +1150,15 @@ class DesktopExecutor:
     def _verify(self, specification: dict[str, Any], before_volume: float | None = None, local_result: dict[str, Any] | None = None) -> dict[str, Any]:
         kind = specification.get("kind")
         deadline = time.monotonic() + self.verification_timeout
+        if kind == "process_wait":
+            observed = bool(isinstance(local_result, dict) and local_result.get("foreground_process_observed"))
+            return {
+                "verified": observed,
+                "method": "bounded_process_presence_wait",
+                "process_name": specification.get("process_name"),
+                "detail": "The requested application process was detected." if observed else "The requested application process was not detected before the bounded timeout.",
+            }
+
         if kind == "process":
             process_name = specification.get("process_name")
             if not process_name:
@@ -1309,7 +1395,21 @@ class DesktopExecutor:
                     "retryable": False,
                 }
 
-            if specification.get("kind") == "keyboard_shortcut":
+            if specification.get("kind") == "process_wait":
+                deadline = time.monotonic() + specification["timeout_seconds"]
+                observed = False
+                while time.monotonic() < deadline and not self.stop_event.is_set():
+                    if self._foreground_process_matches(specification["process_name"]):
+                        observed = True
+                        break
+                    self.stop_event.wait(0.2)
+                local_result = {
+                    "success": observed,
+                    "foreground_process_observed": observed,
+                    "process_name": specification["process_name"],
+                    "app": specification["app"],
+                }
+            elif specification.get("kind") == "keyboard_shortcut":
                 local_result = self._dispatch_approved_keyboard("shortcut", specification["shortcut"])
             elif specification.get("kind") == "keyboard_text":
                 local_result = self._dispatch_approved_keyboard("text", specification["text"])
@@ -1543,6 +1643,7 @@ class DesktopExecutor:
                 "version": 1, "receipt_id": str(uuid.uuid4()),
                 "account_id": str(context.get("account_id") or ""),
                 "device_id": device_id, "task_id": task_id, "step_id": step_id,
+                "claim_attempt": int(step.get("attempt_count") or 0),
                 "capability": str(step.get("capability") or ""),
                 "args_sha256": arguments_sha256(step.get("arguments") or {}),
                 "success": True, "verified": verified,
@@ -1550,9 +1651,13 @@ class DesktopExecutor:
                 "evidence": evidence,
             }
             receipt = sign_receipt(receipt_payload, self.signing_private_key_pem)
+        claim_attempt = step.get("attempt_count") if isinstance(step, dict) else None
+        if isinstance(claim_attempt, bool) or not isinstance(claim_attempt, int) or claim_attempt < 1:
+            raise ExecutorError("The claimed step is missing its execution attempt generation.")
         payload = {
             "success": success,
             "verified": verified,
+            "claim_attempt": claim_attempt,
             "receipt": receipt if success else evidence,
             "error": outcome.get("error"),
             "retryable": bool(outcome.get("retryable")),
@@ -1582,19 +1687,20 @@ class DesktopExecutor:
                 LOGGER.error("Claim response for task %s did not contain a step ID.", task_id)
                 continue
 
-            # The available-task list is only a snapshot. Another worker or an
-            # approval/cancellation transition may change the eligible step
-            # before this device claims it. Never execute a different step from
-            # the one this poll cycle advertised.
+            # The available-task list is only a snapshot. The server's successful
+            # claim response is the authoritative, capability-checked assignment.
+            # If another worker or state transition changed the next eligible
+            # step between listing and claiming, execute the step actually
+            # claimed rather than abandoning a live claim until its lease expires.
             advertised_step_id = advertised.get("step_id")
             if advertised_step_id and advertised_step_id != step_id:
-                LOGGER.warning(
-                    "Skipping stale task advertisement: task=%s advertised_step=%s claimed_step=%s",
+                LOGGER.info(
+                    "Task snapshot changed before claim; processing authoritative claim: "
+                    "task=%s advertised_step=%s claimed_step=%s",
                     task_id,
                     advertised_step_id,
                     step_id,
                 )
-                continue
 
             # A stop request may arrive while the network claim is in flight.
             # Do not begin a new OS action after shutdown has been requested;
@@ -1611,7 +1717,7 @@ class DesktopExecutor:
                 self._active_task_id = None
             response = self.submit_result(task_id, step_id, outcome, step=step)
             task_result = response.get("task") if isinstance(response, dict) else None
-            if isinstance(task_result, dict) and task_result.get("state") in {"completed", "failed", "cancelled"}:
+            if isinstance(task_result, dict) and task_result.get("state") in {"completed", "failed", "cancelled", "skipped"}:
                 self._screen_change_baselines.pop(task_id, None)
                 self._screen_observation_sessions.clear_task(task_id)
             processed += 1

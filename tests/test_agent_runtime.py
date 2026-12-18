@@ -75,6 +75,7 @@ def test_successful_executor_action_completes_even_when_outcome_unverified(tmp_p
         task["task_id"], "search", "desktop-1",
         success=True, verified=False,
         receipt={"confirmation": "Windows accepted the volume command", "verification_scope": "Adapter acceptance only"},
+        claim_attempt=1,
     )
     assert result["state"] == "completed"
     assert result["steps"][0]["state"] == "completed"
@@ -91,7 +92,7 @@ def test_only_claiming_device_can_submit_execution_receipt(tmp_path):
     with pytest.raises(AgentRuntimeError, match="active execution claim"):
         agent.record_step_result(
             task["task_id"], "search", "android-1",
-            success=True, verified=True, receipt={"status": "done"},
+            success=True, verified=True, receipt={"status": "done"}, claim_attempt=1,
         )
 
 
@@ -120,6 +121,7 @@ def test_verified_receipt_completes_task(tmp_path):
         task["task_id"], "search", "chrome-1",
         success=True, verified=True,
         receipt={"status": "completed", "observed_result_count": 8},
+        claim_attempt=1,
     )
     assert result["state"] == "completed"
     assert result["steps"][0]["receipt"]["status"] == "completed"
@@ -158,7 +160,7 @@ def test_explicit_retry_is_bounded_for_allowlisted_idempotent_actions(tmp_path, 
     retry = agent.record_step_result(
         task["task_id"], "search", "phone-1",
         success=False, verified=False, error="Temporary device service error.",
-        receipt={"error_code": "device_busy"}, retryable=True,
+        receipt={"error_code": "device_busy"}, retryable=True, claim_attempt=1,
     )
     assert retry["state"] == "ready"
     assert retry["steps"][0]["state"] == "pending"
@@ -169,7 +171,7 @@ def test_explicit_retry_is_bounded_for_allowlisted_idempotent_actions(tmp_path, 
     final_failure = agent.record_step_result(
         task["task_id"], "search", "phone-1",
         success=False, verified=False, error="All bounded attempts failed.",
-        receipt={"error_code": "device_busy"}, retryable=True,
+        receipt={"error_code": "device_busy"}, retryable=True, claim_attempt=2,
     )
     assert final_failure["state"] == "failed"
     assert final_failure["steps"][0]["state"] == "failed"
@@ -190,7 +192,7 @@ def test_retry_signal_cannot_repeat_non_idempotent_alarm_creation(tmp_path):
     result = agent.record_step_result(
         task["task_id"], "alarm", "phone-1",
         success=False, verified=False, error="Uncertain whether alarm was created.",
-        retryable=True,
+        retryable=True, claim_attempt=1,
     )
     assert result["state"] == "failed"
     assert result["steps"][0]["attempt_count"] == 1
@@ -204,14 +206,153 @@ def test_retryable_failure_can_finish_on_verified_second_attempt(tmp_path, monke
     pending = agent.record_step_result(
         task["task_id"], "search", "chrome-1",
         success=False, verified=False, error="Temporary network error.",
-        receipt={"error_code": "network_timeout"}, retryable=True,
+        receipt={"error_code": "network_timeout"}, retryable=True, claim_attempt=1,
     )
     assert pending["state"] == "ready"
     agent.claim_next_step(task["task_id"], "chrome-1", "browser", {"browser.search_products"})
     done = agent.record_step_result(
         task["task_id"], "search", "chrome-1",
-        success=True, verified=True, receipt={"status": "completed", "result_count": 5},
+        success=True, verified=True, receipt={"status": "completed", "result_count": 5}, claim_attempt=2,
     )
     assert done["state"] == "completed"
     assert done["steps"][0]["attempt_count"] == 2
     assert done["steps"][0]["error"] is None
+
+
+@pytest.mark.parametrize("terminal_state", ["completed", "failed", "cancelled", "skipped"])
+@pytest.mark.parametrize("operation", ["approve", "reject"])
+def test_terminal_task_cannot_be_reopened_by_approval_operations(tmp_path, terminal_state, operation):
+    agent = runtime(tmp_path)
+    task = agent.create_task(
+        "Call my contact",
+        [step("phone.call", "android", arguments={"number": "+910000000000"})],
+    )
+    assert task["steps"][0]["state"] == "awaiting_approval"
+
+    with sqlite3.connect(agent.database_path) as db:
+        db.execute(
+            "UPDATE agent_tasks SET state = ? WHERE task_id = ?",
+            (terminal_state, task["task_id"]),
+        )
+
+    with pytest.raises(AgentRuntimeError, match="Terminal tasks"):
+        if operation == "approve":
+            agent.approve_step(task["task_id"], "search")
+        else:
+            agent.reject_step(task["task_id"], "search")
+
+    unchanged = agent.get_task(task["task_id"])
+    assert unchanged["state"] == terminal_state
+    assert unchanged["steps"][0]["state"] == "awaiting_approval"
+
+
+def test_task_expiry_invalidates_running_device_claim(tmp_path):
+    agent = runtime(tmp_path)
+    task = agent.create_task(
+        "Set phone volume",
+        [step("device.volume.set", "android")],
+    )
+    claimed = agent.claim_next_step(
+        task["task_id"], "phone-1", "android", {"device.volume.set"},
+    )
+    assert claimed["state"] == "running"
+    assert claimed["claimed_by"] == "phone-1"
+
+    with sqlite3.connect(agent.database_path) as db:
+        db.execute(
+            "UPDATE agent_tasks SET expires_at = ? WHERE task_id = ?",
+            ("2000-01-01T00:00:00+00:00", task["task_id"]),
+        )
+
+    assert agent._expire_task_if_needed(task["task_id"]) is True
+    expired = agent.get_task(task["task_id"])
+    assert expired["state"] == "failed"
+    assert expired["steps"][0]["state"] == "failed"
+    assert expired["steps"][0]["claimed_by"] is None
+    assert expired["steps"][0]["claimed_at"] is None
+
+
+def test_recovered_claim_rejects_late_result_from_same_device_attempt(tmp_path):
+    agent = runtime(tmp_path)
+    task = agent.create_task("Set phone volume", [step("device.volume.set", "android")])
+    first = agent.claim_next_step(task["task_id"], "phone-1", "android", {"device.volume.set"})
+    assert first["attempt_count"] == 1
+
+    with sqlite3.connect(agent.database_path) as db:
+        db.execute(
+            "UPDATE agent_steps SET claimed_at = ? WHERE task_id = ? AND step_id = ?",
+            ("2000-01-01T00:00:00+00:00", task["task_id"], "search"),
+        )
+
+    recovered = agent.claim_next_step(task["task_id"], "phone-1", "android", {"device.volume.set"})
+    assert recovered["attempt_count"] == 2
+    with pytest.raises(AgentRuntimeError, match="claim was replaced"):
+        agent.record_step_result(
+            task["task_id"], "search", "phone-1",
+            success=True, verified=True,
+            receipt={"confirmation": "old worker result"},
+            claim_attempt=first["attempt_count"],
+        )
+
+    completed = agent.record_step_result(
+        task["task_id"], "search", "phone-1",
+        success=True, verified=True,
+        receipt={"confirmation": "current worker result"},
+        claim_attempt=recovered["attempt_count"],
+    )
+    assert completed["state"] == "completed"
+    assert completed["steps"][0]["receipt"]["confirmation"] == "current worker result"
+
+
+def test_skipped_parent_task_cannot_be_claimed_or_accept_late_results(tmp_path):
+    agent = runtime(tmp_path)
+    task = agent.create_task("Set phone volume", [step("device.volume.set", "android")])
+    claimed = agent.claim_next_step(task["task_id"], "phone-1", "android", {"device.volume.set"})
+    with sqlite3.connect(agent.database_path) as db:
+        db.execute(
+            "UPDATE agent_tasks SET state = 'skipped' WHERE task_id = ?",
+            (task["task_id"],),
+        )
+
+    assert agent.claim_next_step(task["task_id"], "phone-2", "android", {"device.volume.set"}) is None
+    with pytest.raises(AgentRuntimeError, match="Terminal tasks"):
+        agent.record_step_result(
+            task["task_id"], "search", "phone-1",
+            success=True, verified=True,
+            receipt={"confirmation": "late result"},
+            claim_attempt=claimed["attempt_count"],
+        )
+
+ 
+def test_cancelled_step_is_not_reported_as_remaining_work(tmp_path):
+    agent = runtime(tmp_path)
+    task = agent.create_task("Cancel this work", [step()])
+    with sqlite3.connect(agent.database_path) as db:
+        db.execute("UPDATE agent_steps SET state = 'cancelled' WHERE task_id = ?", (task["task_id"],))
+    snapshot = agent.get_task(task["task_id"])
+    assert snapshot["steps"][0]["state"] == "cancelled"
+    assert snapshot["progress"]["remaining"] == 0
+    assert snapshot["summary"]["remaining"] == 0
+
+ 
+def test_cancelled_step_is_never_selected_when_later_step_is_runnable(tmp_path):
+    agent = runtime(tmp_path)
+    first = step()
+    second = step()
+    second["step_id"] = "second"
+    second["title"] = "Run the next search"
+    task = agent.create_task("Run two independent steps", [first, second])
+    with sqlite3.connect(agent.database_path) as db:
+        db.execute(
+            "UPDATE agent_steps SET state = 'cancelled' WHERE task_id = ? AND step_id = ?",
+            (task["task_id"], "search"),
+        )
+        db.execute(
+            "UPDATE agent_steps SET state = 'ready' WHERE task_id = ? AND step_id = ?",
+            (task["task_id"], "second"),
+        )
+    claimed = agent.claim_next_step(
+        task["task_id"], "chrome-1", "browser", {"browser.search_products"},
+    )
+    assert claimed["step_id"] == "second"
+    assert claimed["attempt_count"] == 1

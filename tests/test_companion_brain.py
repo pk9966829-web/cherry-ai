@@ -7,9 +7,9 @@ sys.path.insert(0, str(BACKEND_DIR))
 import companion_brain as brain
 
 
-def test_absolute_volume_is_not_advertised_for_unimplemented_desktop_executor():
+def test_volume_capabilities_match_the_desktop_and_android_executors():
     assert "device.volume.set" in brain.IMPLEMENTED_EXECUTORS["android"]
-    assert "device.volume.set" not in brain.IMPLEMENTED_EXECUTORS["desktop"]
+    assert "device.volume.set" in brain.IMPLEMENTED_EXECUTORS["desktop"]
     assert "device.volume.action" in brain.IMPLEMENTED_EXECUTORS["desktop"]
 
 
@@ -70,12 +70,9 @@ def test_desktop_mouse_tasks_are_bounded():
     assert not brain._validate_plan_arguments("device.mouse.scroll", {"direction": "down", "notches": 3})
 
 
-def test_explorer_known_folder_plan_is_allowlisted():
-    assert "device.explorer.open_known_folder" in brain.IMPLEMENTED_EXECUTORS["desktop"]
-    assert brain._validate_plan_arguments("device.explorer.open_known_folder", {"folder": "downloads"})
-    assert brain._validate_plan_arguments("device.explorer.open_known_folder", {"folder": "documents"})
-    assert not brain._validate_plan_arguments("device.explorer.open_known_folder", {"folder": "C:\\Users\\Public"})
-    assert not brain._validate_plan_arguments("device.explorer.open_known_folder", {"folder": "network"})
+def test_unimplemented_explorer_known_folder_is_not_advertised_or_planned():
+    assert "device.explorer.open_known_folder" not in brain.IMPLEMENTED_EXECUTORS["desktop"]
+    assert not brain._validate_plan_arguments("device.explorer.open_known_folder", {"folder": "downloads"})
 
 
 def test_notepad_workflow_plan_is_ordered_and_supported(tmp_path):
@@ -87,30 +84,32 @@ def test_notepad_workflow_plan_is_ordered_and_supported(tmp_path):
         "steps": [
             {"step_id": "launch", "capability": "device.app.launch", "target_platform": "desktop",
              "title": "Open Notepad", "arguments": {"app": "notepad"}},
-            {"step_id": "focus", "capability": "device.app.wait_foreground", "target_platform": "desktop",
-             "title": "Confirm Notepad is in front", "arguments": {"app": "notepad", "timeout_seconds": 10}},
             {"step_id": "type", "capability": "device.keyboard.type_text", "target_platform": "desktop",
              "title": "Type the requested note", "arguments": {"text": "Hello from CHERRY AI"}},
         ],
     }
     device = {"platform": "desktop", "capabilities": [
-        "device.app.launch", "device.app.wait_foreground", "device.keyboard.type_text",
+        "device.app.launch", "device.keyboard.type_text",
     ], "status": "online"}
     task = brain._safe_task_plan(plan, "Open Notepad and type Hello from CHERRY AI", runtime, [device])
     assert task is not None
     assert [step["capability"] for step in task["steps"]] == [
-        "device.app.launch", "device.app.wait_foreground", "device.keyboard.type_text",
+        "device.app.launch", "device.keyboard.type_text",
     ]
-    assert task["steps"][2]["approval_required"] is True
+    assert task["steps"][1]["approval_required"] is True
 
 
-def test_desktop_foreground_wait_plan_is_bounded():
+def test_foreground_wait_is_advertised_and_bounded():
     assert "device.app.wait_foreground" in brain.IMPLEMENTED_EXECUTORS["desktop"]
     assert brain._validate_plan_arguments("device.app.wait_foreground", {"app": "notepad", "timeout_seconds": 10})
-    assert brain._validate_plan_arguments("device.app.wait_foreground", {"app": "calculator", "timeout_seconds": 1})
-    assert not brain._validate_plan_arguments("device.app.wait_foreground", {"app": "chrome", "timeout_seconds": 5})
     assert not brain._validate_plan_arguments("device.app.wait_foreground", {"app": "notepad", "timeout_seconds": 16})
-    assert not brain._validate_plan_arguments("device.app.wait_foreground", {"app": "file-explorer", "timeout_seconds": True})
+    assert not brain._validate_plan_arguments("device.app.wait_foreground", {"app": "powershell", "timeout_seconds": 5})
+    assert not brain._validate_plan_arguments("device.app.wait_foreground", {"app": "notepad", "timeout_seconds": True})
+
+
+def test_unknown_or_unvalidated_capabilities_fail_closed():
+    assert not brain._validate_plan_arguments("device.capability.without_validator", {})
+    assert not brain._validate_plan_arguments("device.app.wait_foreground", {"app": "notepad", "timeout_seconds": 10, "unexpected": True})
 
 
 def test_memory_store_is_persistent_and_user_deletable(tmp_path, monkeypatch):
@@ -287,7 +286,7 @@ def test_provider_failover_uses_one_bounded_attempt_and_never_leaks_keys(monkeyp
     assert "backup-secret-value" not in serialized
 
 
-def test_provider_candidates_deduplicate_same_endpoint_and_model(monkeypatch):
+def test_provider_candidates_keep_distinct_credentials_for_same_endpoint_and_model(monkeypatch):
     monkeypatch.setenv("VOSI_PROVIDER_CHAIN", "groq,openrouter")
     for prefix in ("VOSI_GROQ", "VOSI_OPENROUTER"):
         monkeypatch.setenv(prefix + "_API_KEY", prefix + "-key")
@@ -298,5 +297,7 @@ def test_provider_candidates_deduplicate_same_endpoint_and_model(monkeypatch):
     monkeypatch.setenv("VOSI_MODEL", "shared-model")
 
     providers = brain._provider_candidates()
-    assert len(providers) == 1
-    assert providers[0]["name"] == "groq"
+    assert [provider["name"] for provider in providers] == ["groq", "openrouter", "default"]
+    assert [provider["api_key"] for provider in providers] == [
+        "VOSI_GROQ-key", "VOSI_OPENROUTER-key", "default-key",
+    ]

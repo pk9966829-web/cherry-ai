@@ -34,11 +34,21 @@ internal object AndroidDeviceFoundation {
         // The paired phone can originate low-risk cross-device requests.
         capabilities += "agent.task.request"
 
+        // Android exposes app launching through the system launcher API; the worker
+        // resolves one exact installed launcher label before starting it.
+        capabilities += "device.android.app.launch"
+
         if (context.getSystemService(Context.ALARM_SERVICE) is AlarmManager) {
             capabilities += "device.alarm.create"
         }
         if (context.getSystemService(Context.AUDIO_SERVICE) is AudioManager) {
             capabilities += "device.volume.set"
+        }
+        // Screen observation is available only after the user explicitly enables
+        // CHERRY AI's Accessibility service in Android Settings.
+        if (CherryScreenUnderstandingService.isEnabled(context)) {
+            capabilities += "screen.observe"
+            capabilities += "device.ui.click_named_element"
         }
         return capabilities.sorted()
     }
@@ -82,8 +92,8 @@ internal object DeviceBackendEndpoint {
         require((scheme == "http" || scheme == "https") && !host.isNullOrBlank()) {
             "Enter a valid backend URL beginning with http:// or https://."
         }
-        require(uri.userInfo.isNullOrBlank() && uri.fragment.isNullOrBlank()) {
-            "Backend URL must not contain credentials or a fragment."
+        require(uri.userInfo.isNullOrBlank() && uri.fragment.isNullOrBlank() && uri.query.isNullOrBlank()) {
+            "Backend URL must not contain credentials, query strings, or fragments."
         }
         if (scheme == "http") {
             require(isLocalOrPrivateHost(host!!)) {
@@ -95,13 +105,17 @@ internal object DeviceBackendEndpoint {
 
     private fun isLocalOrPrivateHost(host: String): Boolean {
         if (host == "localhost" || host == "::1" || host == "0:0:0:0:0:0:0:1") return true
-        if (host.startsWith("127.")) return true
-
         val octets = host.split('.')
         if (octets.size != 4) return false
-        val values = octets.map { it.toIntOrNull() ?: return false }
+        // Do not trust a textual prefix such as "127.": hosts like
+        // 127.attacker.example are DNS names, not loopback addresses.
+        if (octets.any { it.isEmpty() || it.length > 3 || (it.length > 1 && it.startsWith('0')) }) return false
+        val values = octets.map { part ->
+            if (part.any { !it.isDigit() }) return false
+            part.toIntOrNull() ?: return false
+        }
         if (values.any { it !in 0..255 }) return false
-        return values[0] == 10 ||
+        return values[0] == 127 || values[0] == 10 ||
             (values[0] == 192 && values[1] == 168) ||
             (values[0] == 172 && values[1] in 16..31)
     }

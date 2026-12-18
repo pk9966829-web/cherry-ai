@@ -615,6 +615,9 @@
                         <a href="#" data-tab="tasks" class="nav-item flex items-center space-x-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-400 hover:text-slate-200 hover:bg-white/5 transition-all">
                             <i data-lucide="check-square" class="w-4 h-4"></i><span>Tasks</span>
                         </a>
+                        <a href="./selftest.html" class="nav-item flex items-center space-x-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-400 hover:text-slate-200 hover:bg-white/5 transition-all">
+                            <i data-lucide="flask-conical" class="w-4 h-4"></i><span>SelfTest</span>
+                        </a>
                         <a href="#" data-tab="settings" class="nav-item flex items-center space-x-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-400 hover:text-slate-200 hover:bg-white/5 transition-all">
                             <i data-lucide="settings" class="w-4 h-4"></i><span>Settings</span>
                         </a>
@@ -1887,7 +1890,7 @@
                 if (status) status.textContent = 'Saved on this device.';
             });
             document.getElementById('setting-voice-replies')?.addEventListener('change', event => {
-                if (!event.currentTarget.checked) window.speechSynthesis?.cancel();
+                if (!event.currentTarget.checked) stopCherryAISpeech();
             });
 
             function updateAwarenessPageState() {
@@ -2138,15 +2141,28 @@
             let recognitionMode = null;
             let isListening = false;
             let wakePendingUntil = 0;
+            let recognitionGeneration = 0;
+            let handsFreeRetryTimer = null;
+            let handsFreeRetryDelay = 500;
+            let handsFreeRetryAttempts = 0;
+            const maxHandsFreeRetryAttempts = 8;
             let voiceAnswerResolver = null;
             let lastInputWasVoice = false;
+            let activeSpeechUtterance = null;
+            let speechGeneration = 0;
+            function stopCherryAISpeech() {
+                speechGeneration += 1;
+                activeSpeechUtterance = null;
+                if (window.speechSynthesis) window.speechSynthesis.cancel();
+            }
             function setVoiceStatus(text) {
                 if (voiceSettingStatus) voiceSettingStatus.textContent = text;
-                const listening = !!recognitionMode || /listening|speaking/i.test(text);
+                const speaking = !!window.speechSynthesis?.speaking || /speaking/i.test(text);
+                const listening = !!recognitionMode || /listening/i.test(text);
                 const dot = document.getElementById('voice-status-dot'); const label = document.getElementById('voice-status-label');
                 const pauseButton = document.getElementById('voice-pause-button');
-                dot?.classList.toggle('is-listening', listening);
-                if (label) label.textContent = listening ? 'Microphone listening' : (text.toLowerCase().includes('off') ? 'Voice is off' : 'Voice is ready');
+                dot?.classList.toggle('is-listening', listening || speaking);
+                if (label) label.textContent = speaking ? 'CHERRY AI speaking' : (listening ? 'Microphone listening' : (text.toLowerCase().includes('off') ? 'Voice is off' : 'Voice is ready'));
                 if (pauseButton) {
                     pauseButton.textContent = recognitionMode === 'handsfree' ? 'Pause wake listening' : (document.getElementById('setting-hands-free')?.checked ? 'Resume wake listening' : 'Enable wake listening');
                     pauseButton.disabled = !document.getElementById('setting-voice-input')?.checked;
@@ -2157,19 +2173,54 @@
                 return language === 'Hindi' ? 'hi-IN' : language === 'Kannada' ? 'kn-IN' : language === 'English' ? 'en-US' : (navigator.language || 'en-US');
             }
             function stopVoiceRecognition() {
+                recognitionGeneration += 1;
+                if (handsFreeRetryTimer !== null) {
+                    window.clearTimeout(handsFreeRetryTimer);
+                    handsFreeRetryTimer = null;
+                }
                 const current = voiceRecognition;
                 voiceRecognition = null;
                 recognitionMode = null;
                 isListening = false;
                 if (micBtn) { micBtn.classList.remove('text-rose-400', 'animate-pulse'); micBtn.setAttribute('aria-pressed', 'false'); }
                 if (userInput) userInput.placeholder = 'Ask CHERRY AI anything...';
-                if (current) { current.onend = null; try { current.abort(); } catch (_) {} }
+                if (current) {
+                    current.onend = null;
+                    current.onerror = null;
+                    current.onresult = null;
+                    try { current.abort(); } catch (_) {}
+                }
+            }
+            function scheduleHandsFreeRetry(sessionGeneration) {
+                if (handsFreeRetryTimer !== null) return;
+                if (handsFreeRetryAttempts >= maxHandsFreeRetryAttempts) {
+                    setVoiceStatus('Wake listening paused after repeated connection failures. Check your internet connection, then press Resume wake listening.');
+                    return;
+                }
+                handsFreeRetryAttempts += 1;
+                const delay = handsFreeRetryDelay;
+                handsFreeRetryDelay = Math.min(handsFreeRetryDelay * 2, 8000);
+                handsFreeRetryTimer = window.setTimeout(() => {
+                    handsFreeRetryTimer = null;
+                    if (sessionGeneration !== recognitionGeneration ||
+                        !document.getElementById('setting-hands-free')?.checked ||
+                        !vosiSettings.voiceInput) return;
+                    startVoiceRecognition('handsfree');
+                }, delay);
             }
             function startVoiceRecognition(mode) {
                 if (!vosiSettings.voiceInput) { setVoiceStatus('Turn on Voice input in the sidebar first.'); return false; }
                 if (!SpeechRecognitionAPI) { setVoiceStatus('Voice recognition needs Chrome or Edge.'); return false; }
+                if (window.speechSynthesis?.speaking || activeSpeechUtterance) stopCherryAISpeech();
                 stopVoiceRecognition();
-                const recognition = new SpeechRecognitionAPI();
+                const sessionGeneration = recognitionGeneration;
+                let recognition;
+                try {
+                    recognition = new SpeechRecognitionAPI();
+                } catch (_) {
+                    setVoiceStatus('Browser could not initialize speech recognition. Check Chrome or Edge microphone permissions and available input devices.');
+                    return false;
+                }
                 voiceRecognition = recognition;
                 recognitionMode = mode;
                 recognition.lang = recognitionLanguage();
@@ -2186,6 +2237,10 @@
                     }
                     transcript = transcript.trim();
                     if (!transcript) return;
+                    if (sessionGeneration === recognitionGeneration) {
+                        handsFreeRetryDelay = 500;
+                        handsFreeRetryAttempts = 0;
+                    }
                     if (mode === 'push') {
                         if (voiceAnswerResolver) {
                             const resolveVoiceAnswer = voiceAnswerResolver;
@@ -2229,30 +2284,68 @@
                     document.getElementById('ai-prompt-form')?.requestSubmit();
                 };
                 recognition.onerror = event => {
+                    if (voiceRecognition !== recognition || sessionGeneration !== recognitionGeneration) return;
                     if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
-                        if (mode === 'handsfree') { const control = document.getElementById('setting-hands-free'); if (control) control.checked = false; saveCherryAISettings(); }
+                        if (mode === 'handsfree') {
+                            const control = document.getElementById('setting-hands-free');
+                            if (control) control.checked = false;
+                            saveCherryAISettings();
+                        }
                         stopVoiceRecognition();
-                        setVoiceStatus('Microphone permission is blocked. Allow it in Windows or the app settings.');
-                    } else if (event.error !== 'no-speech' && event.error !== 'aborted') {
-                        setVoiceStatus('Voice input stopped: ' + event.error + '.');
+                        setVoiceStatus('Microphone access is blocked. Allow it in Windows Privacy settings and your browser site permissions.');
+                    } else if (event.error === 'audio-capture') {
+                        if (mode === 'handsfree') {
+                            const control = document.getElementById('setting-hands-free');
+                            if (control) control.checked = false;
+                            saveCherryAISettings();
+                        }
+                        stopVoiceRecognition();
+                        setVoiceStatus('No microphone is available or the device was disconnected. Reconnect it and try again.');
+                    } else if (event.error === 'network') {
+                        setVoiceStatus(mode === 'handsfree'
+                            ? 'Speech service connection lost. CHERRY AI will retry with a short backoff.'
+                            : 'Speech service connection lost. Check your internet connection and try again.');
+                    } else if (event.error === 'no-speech') {
+                        if (mode === 'push') setVoiceStatus('No speech was detected. Check your microphone and try again.');
+                    } else if (event.error === 'aborted') {
+                        // Explicit cancellation is recoverable; onend owns cleanup.
+                    } else {
+                        setVoiceStatus('Voice input stopped unexpectedly. Check your microphone and try again.');
                     }
                 };
                 recognition.onend = () => {
-                    if (voiceRecognition === recognition) { voiceRecognition = null; recognitionMode = null; }
+                    if (sessionGeneration !== recognitionGeneration) return;
+                    if (voiceRecognition === recognition) {
+                        voiceRecognition = null;
+                        recognitionMode = null;
+                    }
                     if (mode === 'handsfree' && document.getElementById('setting-hands-free')?.checked && vosiSettings.voiceInput) {
-                        window.setTimeout(() => startVoiceRecognition('handsfree'), 500);
+                        scheduleHandsFreeRetry(sessionGeneration);
                     } else if (mode === 'push') {
                         isListening = false;
                         if (micBtn) { micBtn.classList.remove('text-rose-400', 'animate-pulse'); micBtn.setAttribute('aria-pressed', 'false'); }
                         if (userInput) userInput.placeholder = 'Ask CHERRY AI anything...';
-                        if (document.getElementById('setting-hands-free')?.checked && vosiSettings.voiceInput) window.setTimeout(() => startVoiceRecognition('handsfree'), 500);
+                        if (document.getElementById('setting-hands-free')?.checked && vosiSettings.voiceInput) {
+                            scheduleHandsFreeRetry(sessionGeneration);
+                        }
                     }
                 };
                 try {
                     recognition.start(); isListening = true;
                     return true;
                 }
-                catch (error) { voiceRecognition = null; recognitionMode = null; setVoiceStatus('Could not start voice input. Try again.'); return false; }
+                catch (_) {
+                    if (voiceRecognition === recognition) {
+                        voiceRecognition = null;
+                        recognitionMode = null;
+                    }
+                    isListening = false;
+                    if (micBtn) { micBtn.classList.remove('text-rose-400', 'animate-pulse'); micBtn.setAttribute('aria-pressed', 'false'); }
+                    if (userInput) userInput.placeholder = 'Ask CHERRY AI anything...';
+                    setVoiceStatus('Could not start voice input. Check browser microphone permissions and reconnect your microphone.');
+                    if (mode === 'handsfree' && document.getElementById('setting-hands-free')?.checked && vosiSettings.voiceInput) scheduleHandsFreeRetry(sessionGeneration);
+                    return false;
+                }
             }
             function speechPersona() { return document.getElementById('setting-voice-persona')?.value || vosiSettings.voicePersona || 'female'; }
             function chooseSpeechVoice() {
@@ -2301,20 +2394,33 @@
                 text = addSirToQuestion(text);
                 if (!vosiSettings.voiceReplies || !text || !window.speechSynthesis) return;
                 if (recognitionMode === 'handsfree') stopVoiceRecognition();
-                window.speechSynthesis.cancel();
+                stopCherryAISpeech();
+                const generation = speechGeneration;
                 const utterance = new SpeechSynthesisUtterance(spokenText(text));
+                activeSpeechUtterance = utterance;
                 const selectedVoice = chooseSpeechVoice();
                 utterance.lang = selectedVoice?.lang || recognitionLanguage();
                 if (selectedVoice) utterance.voice = selectedVoice;
                 utterance.rate = 0.94;
                 utterance.pitch = speechPersona() === 'female' ? 1.04 : 0.97;
                 utterance.volume = 1;
-                utterance.onstart = () => setVoiceStatus('Speaking with the ' + (speechPersona() === 'female' ? 'warm female' : 'warm male') + ' voice.');
+                utterance.onstart = () => {
+                    if (generation !== speechGeneration || activeSpeechUtterance !== utterance) return;
+                    setVoiceStatus('Speaking with the ' + (speechPersona() === 'female' ? 'warm female' : 'warm male') + ' voice.');
+                };
                 utterance.onend = () => {
-                    if (document.getElementById('setting-hands-free')?.checked) startVoiceRecognition('handsfree');
+                    if (generation !== speechGeneration || activeSpeechUtterance !== utterance) return;
+                    activeSpeechUtterance = null;
+                    if (document.getElementById('setting-hands-free')?.checked && vosiSettings.voiceInput) startVoiceRecognition('handsfree');
                     else refreshSpokenVoiceStatus();
                 };
-                utterance.onerror = () => refreshSpokenVoiceStatus();
+                utterance.onerror = () => {
+                    if (generation !== speechGeneration || activeSpeechUtterance !== utterance) return;
+                    activeSpeechUtterance = null;
+                    if (document.getElementById('setting-hands-free')?.checked && vosiSettings.voiceInput) {
+                        startVoiceRecognition('handsfree');
+                    } else refreshSpokenVoiceStatus();
+                };
                 window.speechSynthesis.speak(utterance);
             }
             window.speechSynthesis?.addEventListener?.('voiceschanged', refreshSpokenVoiceStatus);
@@ -2325,6 +2431,7 @@
             micBtn?.setAttribute('aria-pressed', 'false');
             micBtn?.addEventListener('click', () => {
                 if (!vosiSettings.voiceInput) { setVoiceStatus('Turn on Voice input in the sidebar first.'); return; }
+                if (window.speechSynthesis?.speaking || activeSpeechUtterance) stopCherryAISpeech();
                 if (isListening && recognitionMode === 'push') stopVoiceRecognition();
                 else startVoiceRecognition('push');
             });
@@ -2339,6 +2446,8 @@
             });
             document.getElementById('setting-hands-free')?.addEventListener('change', event => {
                 if (event.currentTarget.checked) {
+                    handsFreeRetryAttempts = 0;
+                    handsFreeRetryDelay = 500;
                     if (!startVoiceRecognition('handsfree')) { event.currentTarget.checked = false; saveCherryAISettings(); }
                 }
                 else { stopVoiceRecognition(); setVoiceStatus('Hands-free listening is off.'); }
@@ -2368,7 +2477,7 @@
                     setVoiceStatus('Hands-free is enabled. Allow microphone access to start wake listening.');
                 }
             }, 0);
-            window.addEventListener('vosi-settings-reset', () => { stopVoiceRecognition(); window.speechSynthesis?.cancel(); setVoiceStatus('Settings restored to defaults.'); });
+            window.addEventListener('vosi-settings-reset', () => { stopVoiceRecognition(); stopCherryAISpeech(); setVoiceStatus('Settings restored to defaults.'); });
             window.addEventListener('vosi-settings-reset', () => { if (window.notifyCompanionObserving) void window.notifyCompanionObserving(!!screenStream); });
 
             const responseBox = document.getElementById('response-box');

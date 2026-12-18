@@ -128,6 +128,7 @@ def test_available_claim_and_result_use_actual_backend_routes(monkeypatch):
             "capability": "device.app.launch",
             "arguments": {"app": "notepad"},
             "target_platform": "desktop",
+            "attempt_count": 1,
             "receipt_context": {"account_id": "account-1"},
         }}),
         FakeResponse(200, {"success": True, "task": {"state": "completed"}}),
@@ -152,7 +153,9 @@ def test_available_claim_and_result_use_actual_backend_routes(monkeypatch):
     result_payload = session.calls[2]["json"]
     assert result_payload["success"] is True
     assert result_payload["verified"] is True
+    assert result_payload["claim_attempt"] == 1
     assert result_payload["receipt"]["version"] == 1
+    assert result_payload["receipt"]["claim_attempt"] == 1
     assert result_payload["receipt"]["account_id"] == "account-1"
     assert result_payload["receipt"]["device_id"] == "device-123"
     assert result_payload["receipt"]["signature"]
@@ -832,3 +835,189 @@ def test_capability_sync_rejects_backend_mismatch():
     ])
     with pytest.raises(ApiError, match="did not confirm"):
         executor.sync_capabilities_once()
+
+
+def test_foreground_wait_is_bounded_and_observes_allowlisted_process(monkeypatch):
+    executor, _, _ = make_executor()
+    command, specification = executor._build_command({
+        "capability": "device.app.wait_foreground",
+        "arguments": {"app": "notepad", "timeout_seconds": 2},
+    })
+    assert command == "wait up to 2s for notepad"
+    assert specification == {
+        "kind": "process_wait", "process_name": "notepad.exe",
+        "app": "notepad", "timeout_seconds": 2,
+    }
+    monkeypatch.setattr(executor, "_foreground_process_matches", lambda name: name == "notepad.exe")
+    result = executor.execute_step({
+        "capability": "device.app.wait_foreground",
+        "arguments": {"app": "notepad", "timeout_seconds": 2},
+    })
+    assert result["success"] is True
+    assert result["verified"] is True
+    assert result["receipt"]["verification"]["method"] == "bounded_process_presence_wait"
+
+
+def test_foreground_wait_rejects_unbounded_or_unapproved_apps():
+    executor, _, _ = make_executor()
+    for arguments in (
+        {"app": "powershell", "timeout_seconds": 5},
+        {"app": "notepad", "timeout_seconds": 0},
+        {"app": "notepad", "timeout_seconds": 16},
+        {"app": "notepad", "timeout_seconds": True},
+        {"app": "notepad", "timeout_seconds": 5, "extra": True},
+    ):
+        with pytest.raises(UnsupportedCapability):
+            executor._build_command({
+                "capability": "device.app.wait_foreground",
+                "arguments": arguments,
+            })
+
+
+@pytest.mark.parametrize("url", [
+    "https://user:password@example.com",
+    "https://api.example.com?token=secret",
+    "https://api.example.com#fragment",
+])
+def test_backend_url_rejects_credentials_query_and_fragment(url):
+    with pytest.raises(ExecutorError, match="credentials, a query, or a fragment"):
+        DesktopExecutor(
+            base_url=url,
+            session=FakeSession([]),
+            credential_store=MemoryCredentials(),
+        )
+
+
+def test_poll_clears_screen_observation_state_for_skipped_parent_task(monkeypatch):
+    executor, _, _ = make_executor([
+        FakeResponse(200, {"success": True, "tasks": [{
+            "task_id": "task-skipped", "step_id": "step-1",
+            "capability": "device.app.launch",
+        }]}),
+        FakeResponse(200, {"success": True, "step": {
+            "step_id": "step-1", "capability": "device.app.launch",
+            "arguments": {"app": "notepad"}, "target_platform": "desktop",
+            "receipt_context": {"account_id": "account-1"},
+        }}),
+        FakeResponse(200, {"success": True, "task": {"state": "skipped"}}),
+    ])
+    cleared = []
+    executor._screen_change_baselines["task-skipped"] = {"baseline": "test"}
+    monkeypatch.setattr(executor, "execute_step", lambda step: {
+        "success": False, "verified": False, "receipt": {"version": 1},
+    })
+    monkeypatch.setattr(executor, "submit_result", lambda *args, **kwargs: {
+        "task": {"state": "skipped"},
+    })
+    monkeypatch.setattr(executor._screen_observation_sessions, "clear_task", cleared.append)
+
+    assert executor.poll_once() == 1
+    assert "task-skipped" not in executor._screen_change_baselines
+    assert cleared == ["task-skipped"]
+
+ 
+def test_poll_executes_authoritative_claim_when_available_snapshot_changes(monkeypatch):
+    executor, session, _ = make_executor([
+        FakeResponse(200, {"success": True, "tasks": [{
+            "task_id": "task-1", "step_id": "stale-advertised-step",
+            "capability": "device.app.launch",
+        }]}),
+        FakeResponse(200, {"success": True, "step": {
+            "step_id": "actual-claimed-step",
+            "capability": "device.app.launch",
+            "arguments": {"app": "notepad"},
+            "target_platform": "desktop",
+            "attempt_count": 1,
+            "receipt_context": {"account_id": "account-1"},
+        }}),
+        FakeResponse(200, {"success": True, "task": {"state": "completed"}}),
+    ])
+    monkeypatch.setattr(
+        "desktop.executor.route_local_command",
+        lambda command: {"success": True, "understanding": "Opened Notepad."},
+    )
+    monkeypatch.setattr(
+        executor, "_verify",
+        lambda specification, before_volume=None, local_result=None: {
+            "verified": True, "method": "test-process-check",
+        },
+    )
+    assert executor.poll_once() == 1
+    assert session.calls[-1]["url"].endswith(
+        "/agent/tasks/task-1/steps/actual-claimed-step/result"
+    )
+
+ 
+def test_browser_executor_blocks_private_and_ambiguous_hosts():
+    executor, _, _ = make_executor()
+    accepted = executor._build_command({
+        "capability": "device.browser.open_url",
+        "arguments": {"url": "https://example.com/path"},
+    })
+    assert accepted[0] == "open https://example.com/path"
+    blocked = (
+        "https://localhost/admin",
+        "https://printer.local/",
+        "https://service.internal/",
+        "https://127.0.0.1/",
+        "https://10.0.0.1/",
+        "https://192.168.1.10/",
+        "https://169.254.1.2/",
+        "https://0177.0.0.1/",
+        "https://0x7f.0.0.1/",
+        "https://example.123/",
+        "https://user:pass@example.com/",
+        "https://example.com\\n@attacker.test/",
+    )
+    for url in blocked:
+        with pytest.raises(UnsupportedCapability):
+            executor._build_command({
+                "capability": "device.browser.open_url",
+                "arguments": {"url": url},
+            })
+
+
+
+def test_browser_process_evidence_requires_exact_destination_argument(monkeypatch):
+    class FakeProcess:
+        def __init__(self, command_line):
+            self.info = {
+                "name": "chrome.exe",
+                "exe": r"C:\\Program Files\\Chrome\\chrome.exe",
+                "cmdline": ["chrome.exe", command_line],
+            }
+
+    monkeypatch.setattr(
+        "desktop.executor.psutil.process_iter",
+        lambda attrs: [FakeProcess("https://example.com.evil.test/")],
+    )
+    assert DesktopExecutor._process_exists("chrome.exe", "https://example.com/") is False
+
+    monkeypatch.setattr(
+        "desktop.executor.psutil.process_iter",
+        lambda attrs: [FakeProcess("https://example.com/")],
+    )
+    assert DesktopExecutor._process_exists("chrome.exe", "https://example.com/") is True
+
+
+
+def test_browser_process_evidence_requires_exact_destination_argument(monkeypatch):
+    class FakeProcess:
+        def __init__(self, command_line):
+            self.info = {
+                "name": "chrome.exe",
+                "exe": r"C:\\Program Files\\Chrome\\chrome.exe",
+                "cmdline": ["chrome.exe", command_line],
+            }
+
+    monkeypatch.setattr(
+        "desktop.executor.psutil.process_iter",
+        lambda attrs: [FakeProcess("https://example.com.evil.test/")],
+    )
+    assert DesktopExecutor._process_exists("chrome.exe", "https://example.com/") is False
+
+    monkeypatch.setattr(
+        "desktop.executor.psutil.process_iter",
+        lambda attrs: [FakeProcess("https://example.com/")],
+    )
+    assert DesktopExecutor._process_exists("chrome.exe", "https://example.com/") is True

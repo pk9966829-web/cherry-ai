@@ -1,4 +1,5 @@
 import sqlite3
+import pytest
 import sys
 import time
 import uuid
@@ -13,7 +14,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1] / "backend"
 sys.path.insert(0, str(BACKEND_DIR))
 
 import agent_api  # noqa: E402
-from agent_runtime import AgentRuntime  # noqa: E402
+from agent_runtime import AgentRuntime, AgentRuntimeError  # noqa: E402
 from device_registry import DeviceRegistry  # noqa: E402
 from receipt_security import arguments_sha256, sign_receipt  # noqa: E402
 
@@ -314,18 +315,31 @@ def test_phone_can_request_supported_android_tasks_and_read_its_task_updates(mon
         "account_id": claimed_step["receipt_context"]["account_id"],
         "device_id": phone["device_id"], "task_id": task_id,
         "step_id": claimed_step["step_id"], "capability": claimed_step["capability"],
+        "claim_attempt": claimed_step["attempt_count"],
         "args_sha256": arguments_sha256(claimed_step["arguments"]),
         "success": True, "verified": True,
         "issued_at": issued_at, "expires_at": issued_at + 120,
         "evidence": {"confirmation": "Phone volume set to 70%."},
     }
     signed_receipt = sign_receipt(receipt_payload, private_key_pem)
+    stale_replay = client.post(
+        f"/agent/tasks/{task_id}/steps/phone-volume/result",
+        headers=headers,
+        json={
+            "success": True,
+            "verified": True,
+            "claim_attempt": claimed_step["attempt_count"] + 1,
+            "receipt": signed_receipt,
+        },
+    )
+    assert stale_replay.status_code == 422
     result = client.post(
         f"/agent/tasks/{task_id}/steps/phone-volume/result",
         headers=headers,
         json={
             "success": True,
             "verified": True,
+            "claim_attempt": claimed_step["attempt_count"],
             "receipt": signed_receipt,
         },
     )
@@ -440,16 +454,17 @@ def test_phone_windows_shutdown_requires_desktop_confirmation(monkeypatch, tmp_p
     assert response.status_code == 200
     task = response.json()["task"]
     assert task["state"] == "awaiting_approval"
-    assert client.get("/agent/tasks/approvals", headers=desktop_headers).json()["approvals"][0]["task_id"] == task["task_id"]
+    # Pairing alone is not account linking. An unlinked desktop must not
+    # receive or approve another device's Windows power request.
+    approvals = client.get("/agent/tasks/approvals", headers=desktop_headers)
+    assert approvals.status_code == 403
+    assert "account-linked" in approvals.json()["detail"]
     assert client.post(f"/agent/tasks/{task['task_id']}/steps/shutdown/approve-device", headers=phone_headers).status_code == 403
-    approved = client.post(f"/agent/tasks/{task['task_id']}/steps/shutdown/approve-device", headers=desktop_headers)
-    assert approved.status_code == 200
-    assert approved.json()["task"]["state"] == "ready"
-    claim = client.post(f"/agent/tasks/{task['task_id']}/claim", headers=desktop_headers)
-    assert claim.status_code == 200 and claim.json()["step"]["capability"] == "device.pc.shutdown"
+    unlinked_approval = client.post(f"/agent/tasks/{task['task_id']}/steps/shutdown/approve-device", headers=desktop_headers)
+    assert unlinked_approval.status_code == 403
 
 
-def test_desktop_can_reject_windows_power_request(monkeypatch, tmp_path):
+def test_unlinked_desktop_cannot_reject_windows_power_request(monkeypatch, tmp_path):
     monkeypatch.setenv("VOSI_AGENT_TOKEN", "admin-secret")
     db_path = tmp_path / "windows-power-reject.sqlite3"
     agent_api.devices = DeviceRegistry(db_path)
@@ -465,7 +480,9 @@ def test_desktop_can_reject_windows_power_request(monkeypatch, tmp_path):
     }]})
     task_id = response.json()["task"]["task_id"]
     rejected = client.post(f"/agent/tasks/{task_id}/steps/shutdown/reject-device", headers={"Authorization": f"Bearer {desktop['device_token']}"})
-    assert rejected.status_code == 200 and rejected.json()["task"]["state"] == "cancelled"
+    # Unlinked devices cannot approve or reject cross-device actions.
+    assert rejected.status_code == 403
+    assert agent_api.runtime.get_task(task_id)["state"] == "awaiting_approval"
 
 
 def test_phone_cannot_request_other_high_risk_capabilities(monkeypatch, tmp_path):
@@ -650,7 +667,7 @@ def test_device_result_api_accepts_bounded_retry_hint(monkeypatch, tmp_path):
     response = client.post(
         f"/agent/tasks/{task['task_id']}/steps/volume/result",
         headers=device_headers,
-        json={"success": False, "verified": False, "receipt": {"error_code": "device_busy"}, "error": "Temporary service error.", "retryable": True},
+        json={"success": False, "verified": False, "claim_attempt": 1, "receipt": {"error_code": "device_busy"}, "error": "Temporary service error.", "retryable": True},
     )
     assert response.status_code == 200
     assert response.json()["task"]["state"] == "ready"
@@ -899,3 +916,339 @@ def test_desktop_mouse_tasks_are_bounded_and_approval_gated(monkeypatch, tmp_pat
     })
     assert invalid_scroll.status_code == 422
 
+def test_phone_can_request_approval_gated_windows_semantic_ui_click(monkeypatch, tmp_path):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "admin-secret")
+    db_path = tmp_path / "windows-semantic-click.sqlite3"
+    agent_api.devices = DeviceRegistry(db_path)
+    agent_api.runtime = AgentRuntime(db_path)
+    client = make_client()
+    admin = {"Authorization": "Bearer admin-secret"}
+
+    def pair(platform, label, capabilities):
+        pairing = client.post(
+            "/agent/devices/pairing",
+            headers=admin,
+            json={"platform": platform, "label": label},
+        ).json()["pairing"]
+        return client.post(
+            "/agent/devices/pair",
+            json={"pairing_code": pairing["pairing_code"], "capabilities": capabilities},
+        ).json()["device"]
+
+    phone = pair("android", "CHERRY phone", ["agent.task.request"])
+    desktop = pair("desktop", "CHERRY PC", ["device.ui.click_named_element"])
+    desktop_headers = {"Authorization": f"Bearer {desktop['device_token']}"}
+    # Unlinked devices must not receive cross-device approval requests.
+    assert client.get("/agent/tasks/approvals", headers=desktop_headers).status_code == 403
+
+    phone_token = phone["device_token"]
+    desktop_token = desktop["device_token"]
+    def account_authorize(authorization):
+        token = (authorization or "").removeprefix("Bearer ").strip()
+        if token == phone_token:
+            return {**phone, "user_id": "shared-account"}
+        if token == desktop_token:
+            return {**desktop, "user_id": "shared-account"}
+        raise AssertionError("Unexpected device token in test")
+    monkeypatch.setattr(agent_api, "_authorize_device", account_authorize)
+
+    response = client.post(
+        "/agent/tasks/request",
+        headers={"Authorization": f"Bearer {phone['device_token']}"},
+        json={
+            "goal": "Click the Save button on my PC",
+            "steps": [{
+                "step_id": "click-save",
+                "capability": "device.ui.click_named_element",
+                "target_platform": "desktop",
+                "title": "Click the exact Save button",
+                "arguments": {"name": "Save", "control_type": "Button"},
+            }],
+        },
+    )
+    assert response.status_code == 200
+    task = response.json()["task"]
+    assert task["state"] == "awaiting_approval"
+    approvals = client.get(
+        "/agent/tasks/approvals",
+        headers={"Authorization": f"Bearer {desktop['device_token']}"},
+    )
+    assert approvals.status_code == 200
+    assert approvals.json()["approvals"][0]["task_id"] == task["task_id"]
+    assert approvals.json()["approvals"][0]["capability"] == "device.ui.click_named_element"
+    approved = client.post(
+        f"/agent/tasks/{task['task_id']}/steps/click-save/approve-device",
+        headers={"Authorization": f"Bearer {desktop['device_token']}"},
+    )
+    assert approved.status_code == 200
+    assert approved.json()["task"]["state"] == "ready"
+
+
+def test_windows_semantic_click_rejects_unsupported_control_type(monkeypatch, tmp_path):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "admin-secret")
+    db_path = tmp_path / "windows-semantic-click-invalid.sqlite3"
+    agent_api.devices = DeviceRegistry(db_path)
+    agent_api.runtime = AgentRuntime(db_path)
+    client = make_client()
+    admin = {"Authorization": "Bearer admin-secret"}
+    pairing = client.post(
+        "/agent/devices/pairing",
+        headers=admin,
+        json={"platform": "android", "label": "CHERRY phone"},
+    ).json()["pairing"]
+    phone = client.post(
+        "/agent/devices/pair",
+        json={"pairing_code": pairing["pairing_code"], "capabilities": ["agent.task.request"]},
+    ).json()["device"]
+    response = client.post(
+        "/agent/tasks/request",
+        headers={"Authorization": f"Bearer {phone['device_token']}"},
+        json={
+            "goal": "Click a control on my PC",
+            "steps": [{
+                "step_id": "click-edit",
+                "capability": "device.ui.click_named_element",
+                "target_platform": "desktop",
+                "title": "Attempt unsupported edit click",
+                "arguments": {"name": "Password", "control_type": "Edit"},
+            }],
+        },
+    )
+    assert response.status_code == 422
+
+def test_paired_device_can_list_and_fetch_instruction_only_skills(monkeypatch, tmp_path):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "admin-secret")
+    db_path = tmp_path / "skills-api.sqlite3"
+    agent_api.devices = DeviceRegistry(db_path)
+    agent_api.runtime = AgentRuntime(db_path)
+    client = make_client()
+    admin = {"Authorization": "Bearer admin-secret"}
+    pairing = client.post(
+        "/agent/devices/pairing",
+        headers=admin,
+        json={"platform": "android", "label": "CHERRY phone"},
+    ).json()["pairing"]
+    device = client.post(
+        "/agent/devices/pair",
+        json={"pairing_code": pairing["pairing_code"], "capabilities": []},
+    ).json()["device"]
+    headers = {"Authorization": f"Bearer {device['device_token']}"}
+
+    listed = client.get("/agent/skills", headers=headers)
+    assert listed.status_code == 200
+    assert any(item["name"] == "safe-task-breakdown" for item in listed.json()["skills"])
+
+    detail = client.get("/agent/skills/safe-task-breakdown", headers=headers)
+    assert detail.status_code == 200
+    assert detail.json()["execution"] == "instruction_only"
+    assert "approval gates" in detail.json()["skill"]["instructions"]
+
+    missing = client.get("/agent/skills/does-not-exist", headers=headers)
+    assert missing.status_code == 404
+
+
+def test_skills_catalog_requires_paired_device_authentication(monkeypatch):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "admin-secret")
+    response = make_client().get("/agent/skills")
+    assert response.status_code == 401
+
+
+def test_terminal_step_result_invalidates_pending_specialist_work(monkeypatch):
+    class RuntimeStub:
+        def get_task(self, task_id):
+            return {"task_id": task_id, "owner_user_id": "account-a", "steps": []}
+
+        def record_step_result(self, *args, **kwargs):
+            return {
+                "task_id": "task-a", "owner_user_id": "account-a",
+                "state": "failed", "steps": [],
+            }
+
+    monkeypatch.setattr(agent_api, "runtime", RuntimeStub())
+    monkeypatch.setattr(agent_api, "_authorize_device", lambda _auth: {
+        "device_id": "desktop-a", "user_id": "account-a",
+        "platform": "desktop", "capabilities": [],
+    })
+    invalidated = []
+    monkeypatch.setattr(
+        agent_api, "_invalidate_specialist_work",
+        lambda task: invalidated.append((task["task_id"], task["state"])),
+    )
+
+    response = agent_api.record_agent_step_result(
+        "task-a", "step-a",
+        agent_api.DeviceStepResultRequest(success=False, verified=False, claim_attempt=1),
+        "Bearer paired-device-token",
+    )
+
+    assert response["task"]["state"] == "failed"
+    assert invalidated == [("task-a", "failed")]
+
+
+def test_final_step_verification_invalidates_pending_specialist_work(monkeypatch):
+    from datetime import datetime, timezone
+
+    class RuntimeStub:
+        def get_task(self, task_id):
+            return {"task_id": task_id, "owner_user_id": "account-a", "steps": []}
+
+        def record_step_verification(self, *args):
+            return {
+                "task_id": "task-a", "owner_user_id": "account-a",
+                "state": "completed", "steps": [],
+            }
+
+    monkeypatch.setattr(agent_api, "runtime", RuntimeStub())
+    monkeypatch.setattr(agent_api, "_authorize_device", lambda _auth: {
+        "device_id": "desktop-a", "user_id": "account-a",
+        "platform": "desktop", "capabilities": ["screen.verify_text"],
+    })
+    invalidated = []
+    monkeypatch.setattr(
+        agent_api, "_invalidate_specialist_work",
+        lambda task: invalidated.append((task["task_id"], task["state"])),
+    )
+
+    response = agent_api.verify_agent_step_outcome(
+        "task-a", "step-a",
+        agent_api.StepOutcomeVerificationRequest(
+            method="screen.verify_text",
+            evidence="The expected confirmation text is visible.",
+            observed_at=datetime.now(timezone.utc).isoformat(),
+        ),
+        "Bearer paired-device-token",
+    )
+
+    assert response["task"]["state"] == "completed"
+    assert invalidated == [("task-a", "completed")]
+
+
+def test_skipped_parent_task_invalidates_pending_specialist_work(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        agent_api.specialist_work_orders,
+        "cancel_pending_for_task",
+        lambda task_id, *, account_id: calls.append((task_id, account_id)) or 2,
+    )
+
+    cancelled = agent_api._invalidate_specialist_work({
+        "task_id": "task-skipped",
+        "owner_user_id": "account-a",
+        "state": "skipped",
+    })
+
+    assert cancelled == 2
+    assert calls == [("task-skipped", "account-a")]
+
+
+def test_nonterminal_parent_task_does_not_invalidate_specialist_work(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        agent_api.specialist_work_orders,
+        "cancel_pending_for_task",
+        lambda *args, **kwargs: calls.append((args, kwargs)) or 0,
+    )
+
+    cancelled = agent_api._invalidate_specialist_work({
+        "task_id": "task-running",
+        "owner_user_id": "account-a",
+        "state": "running",
+    })
+
+    assert cancelled == 0
+    assert calls == []
+
+
+def test_specialist_dispatch_rejects_skipped_parent_before_provider_setup(monkeypatch):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "admin-secret")
+
+    class RuntimeStub:
+        def get_task(self, task_id):
+            return {
+                "task_id": task_id,
+                "owner_user_id": "account-a",
+                "state": "skipped",
+                "steps": [],
+            }
+
+    monkeypatch.setattr(agent_api, "runtime", RuntimeStub())
+
+    def provider_must_not_be_resolved(**kwargs):
+        raise AssertionError("provider setup must not run for terminal parent tasks")
+
+    monkeypatch.setattr(agent_api, "configured_specialist_runner", provider_must_not_be_resolved)
+    response = make_client().post(
+        "/agent/tasks/task-skipped/specialist-dispatch",
+        headers={"Authorization": "Bearer admin-secret"},
+        json={"max_concurrency": 1},
+    )
+
+    assert response.status_code == 409
+    assert "Terminal tasks" in response.json()["detail"]
+
+
+def test_device_heartbeat_rechecks_revocation_inside_atomic_update(tmp_path, monkeypatch):
+    registry = DeviceRegistry(tmp_path / "device-heartbeat-race.sqlite3")
+    pairing = registry.create_pairing("android", "CHERRY phone")
+    paired = registry.complete_pairing(pairing["pairing_code"], ["device.volume.set"])
+
+    # Simulate a token authenticated just before a concurrent revoke wins.
+    monkeypatch.setattr(registry, "authenticate", lambda token: {
+        "device_id": paired["device_id"], "platform": "android",
+    })
+    registry.revoke_device(paired["device_id"])
+
+    with pytest.raises(AgentRuntimeError, match="not found or revoked"):
+        registry.heartbeat(paired["device_id"], paired["device_token"])
+
+
+def test_capability_refresh_cannot_resurrect_a_concurrently_revoked_device(tmp_path, monkeypatch):
+    registry = DeviceRegistry(tmp_path / "device-capability-race.sqlite3")
+    pairing = registry.create_pairing("android", "CHERRY phone")
+    paired = registry.complete_pairing(pairing["pairing_code"], ["device.volume.set"])
+
+    # Authentication can finish immediately before another request revokes the device.
+    monkeypatch.setattr(registry, "authenticate", lambda token: {
+        "device_id": paired["device_id"], "platform": "android",
+    })
+    registry.revoke_device(paired["device_id"])
+
+    with pytest.raises(Exception, match="not found or revoked"):
+        registry.update_capabilities(
+            paired["device_id"], paired["device_token"], ["device.volume.set"]
+        )
+
+
+def test_skipped_task_with_revoked_origin_is_not_cancelled_again_on_device_claim(monkeypatch, tmp_path):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "admin-secret")
+    db_path = tmp_path / "skipped-origin-revoked.sqlite3"
+    agent_api.devices = DeviceRegistry(db_path)
+    agent_api.runtime = AgentRuntime(db_path)
+    task = agent_api.runtime.create_task(
+        goal="Set phone volume",
+        steps=[{
+            "step_id": "volume", "capability": "device.volume.set",
+            "target_platform": "android", "title": "Set volume",
+            "arguments": {"volume": 40},
+        }],
+        origin_device_id="origin-phone",
+        owner_user_id="account-a",
+    )
+    with sqlite3.connect(db_path) as db:
+        db.execute("UPDATE agent_tasks SET state = 'skipped' WHERE task_id = ?", (task["task_id"],))
+
+    monkeypatch.setattr(agent_api, "_authorize_device", lambda authorization: {
+        "device_id": "worker-phone", "platform": "android",
+        "capabilities": ["device.volume.set"], "user_id": "account-a",
+    })
+    monkeypatch.setattr(agent_api.devices, "list_devices", lambda user_id=None: [{
+        "device_id": "origin-phone", "status": "revoked", "user_id": "account-a",
+    }])
+
+    response = make_client().post(
+        f"/agent/tasks/{task['task_id']}/claim",
+        headers={"Authorization": "Bearer worker-token"},
+    )
+    assert response.status_code == 200
+    assert response.json()["step"] is None
+    assert agent_api.runtime.get_task(task["task_id"])["state"] == "skipped"

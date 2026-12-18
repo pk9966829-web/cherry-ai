@@ -15,10 +15,13 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Build
 import android.media.AudioManager
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.provider.ContactsContract
 import android.provider.Settings
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.text.InputType
 import android.view.Gravity
 import android.view.ViewGroup
@@ -34,6 +37,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
+import java.util.UUID
 import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
@@ -58,10 +62,22 @@ class MainActivity : Activity() {
     @Volatile private var activityResumed = false
     @Volatile private var textToSpeechReady = false
     private var textToSpeech: TextToSpeech? = null
+    private var speechAudioFocusRequest: AudioFocusRequest? = null
+    private var activeSpeechUtteranceId: String? = null
+    private val speechAudioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        if (focusChange == AudioManager.AUDIOFOCUS_LOSS ||
+            focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
+        ) {
+            runOnUiThread { stopCompanionSpeech() }
+        }
+    }
     private val contactsPermission = 100
     private val callPermission = 101
     private val voicePermission = 103
     private val voiceRequest = 104
+    @Volatile private var voiceRecognitionPending = false
+    @Volatile private var voiceTurnInProgress = false
+    @Volatile private var voiceSessionGeneration = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -361,9 +377,26 @@ class MainActivity : Activity() {
         setContentView(scroll)
         textToSpeech = TextToSpeech(this) { result ->
             if (result == TextToSpeech.SUCCESS) {
+                val speechAttributes = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+                textToSpeech?.setAudioAttributes(speechAttributes)
                 val languageResult = textToSpeech?.setLanguage(Locale.getDefault())
                 textToSpeechReady = languageResult != TextToSpeech.LANG_MISSING_DATA &&
                     languageResult != TextToSpeech.LANG_NOT_SUPPORTED
+                textToSpeech?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) = Unit
+                    override fun onDone(utteranceId: String?) {
+                        runOnUiThread { finishCompanionSpeech(utteranceId) }
+                    }
+                    override fun onError(utteranceId: String?) {
+                        runOnUiThread { finishCompanionSpeech(utteranceId) }
+                    }
+                    override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                        runOnUiThread { finishCompanionSpeech(utteranceId) }
+                    }
+                })
             }
         }
         refreshPairedDeviceStatus()
@@ -397,7 +430,7 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         activityResumed = false
-        textToSpeech?.stop()
+        stopCompanionSpeech()
         devicePollHandler.removeCallbacks(devicePollRunnable)
         super.onPause()
     }
@@ -616,39 +649,61 @@ class MainActivity : Activity() {
     }
 
     private fun startVoiceConversation() {
+        stopCompanionSpeech()
+        if (voiceRecognitionPending || voiceTurnInProgress) {
+            deviceStatus.text = "A CHERRY AI voice session is already in progress."
+            return
+        }
         if (DeviceCredentialStore.load(this) == null) {
             deviceStatus.text = "Pair this phone with CHERRY AI before starting a voice conversation."
             return
         }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), voicePermission)
+            voiceConversationButton.isEnabled = false
+            try {
+                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), voicePermission)
+            } catch (_: Exception) {
+                voiceConversationButton.isEnabled = true
+                deviceStatus.text = "Android could not request microphone permission. Check app permissions in Settings."
+            }
+            return
+        }
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to CHERRY AI")
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        }
+        if (intent.resolveActivity(packageManager) == null) {
+            deviceStatus.text = "No speech recognition service is installed or available on this phone."
             return
         }
         try {
-            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
-                putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to CHERRY AI")
-                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-            }
+            voiceRecognitionPending = true
+            voiceConversationButton.isEnabled = false
+            deviceStatus.text = "Listening…"
             startActivityForResult(intent, voiceRequest)
-        } catch (error: Exception) {
-            deviceStatus.text = "No Android speech recognition service is available: ${error.message ?: "unknown error"}"
+        } catch (_: Exception) {
+            voiceRecognitionPending = false
+            voiceConversationButton.isEnabled = true
+            deviceStatus.text = "Could not start Android speech recognition. Check microphone permission and try again."
         }
     }
 
-    @Deprecated("Uses Android's system speech-recognition activity for broad device compatibility")
+    @Deprecated("Android system speech-recognition activity")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != voiceRequest) return
+        voiceRecognitionPending = false
+        if (!isFinishing) voiceConversationButton.isEnabled = true
         if (resultCode != RESULT_OK) {
-            deviceStatus.text = "Voice input was cancelled. Tap Talk to CHERRY AI when you're ready."
+            deviceStatus.text = "Voice input was cancelled or unavailable. Tap Talk to CHERRY AI to try again."
             return
         }
         val transcript = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
             ?.firstOrNull()?.trim().orEmpty()
         if (transcript.isBlank()) {
-            deviceStatus.text = "I didn't catch that. Please try speaking again."
+            deviceStatus.text = "I did not catch that. Please try speaking again."
             return
         }
         deviceCommandInput.setText(transcript)
@@ -661,12 +716,31 @@ class MainActivity : Activity() {
             deviceStatus.text = "Your phone is no longer paired with CHERRY AI."
             return
         }
+        if (voiceTurnInProgress) return
         val accountToken = AccountSessionStore.load()
+        voiceTurnInProgress = true
         voiceConversationButton.isEnabled = false
+        val sessionGeneration = voiceSessionGeneration
         deviceStatus.text = "CHERRY AI is thinking…"
         thread {
             try {
-                val payload = JSONObject().put("transcript", transcript)
+                val voicePreferences = getSharedPreferences("vosi_companion_settings", MODE_PRIVATE)
+                val savedTranscript = voicePreferences.getString("pending_voice_transcript", null)
+                val savedRequestId = voicePreferences.getString("pending_voice_request_id", null)
+                val requestId = if (savedTranscript == transcript && !savedRequestId.isNullOrBlank()) {
+                    savedRequestId
+                } else {
+                    UUID.randomUUID().toString().also { newId ->
+                        val saved = voicePreferences.edit()
+                            .putString("pending_voice_transcript", transcript)
+                            .putString("pending_voice_request_id", newId)
+                            .commit()
+                        if (!saved) throw IllegalStateException("Could not safely save the voice retry ID.")
+                    }
+                }
+                val payload = JSONObject()
+                    .put("transcript", transcript)
+                    .put("request_id", requestId)
                 val (code, body) = requestDeviceApi(
                     credential.getString("backend_url"),
                     "/companion/voice",
@@ -681,18 +755,23 @@ class MainActivity : Activity() {
                     throw IllegalStateException(response.optString("detail",
                         response.optString("response", "CHERRY AI could not answer this voice turn.")))
                 }
-                val answer = response.optString("response", "I'm here.")
+                val answer = response.optString("response", "I am here.")
+                voicePreferences.edit()
+                    .remove("pending_voice_transcript")
+                    .remove("pending_voice_request_id")
+                    .commit()
                 runOnUiThread {
+                    if (sessionGeneration != voiceSessionGeneration || isFinishing) return@runOnUiThread
+                    voiceTurnInProgress = false
                     deviceStatus.text = "You: $transcript\nCHERRY AI: $answer"
                     voiceConversationButton.isEnabled = true
-                    if (activityResumed && textToSpeechReady) {
-                        textToSpeech?.speak(answer, TextToSpeech.QUEUE_FLUSH, null,
-                            "vosi-voice-${System.currentTimeMillis()}")
-                    }
+                    speakCompanionSpeech(answer, "vosi-voice-${System.currentTimeMillis()}")
                 }
-            } catch (error: Exception) {
+            } catch (_: Exception) {
                 runOnUiThread {
-                    deviceStatus.text = "Voice conversation failed: ${error.message ?: "backend unavailable"}"
+                    if (sessionGeneration != voiceSessionGeneration || isFinishing) return@runOnUiThread
+                    voiceTurnInProgress = false
+                    deviceStatus.text = "Voice conversation failed. Check your connection and pairing, then try again."
                     voiceConversationButton.isEnabled = true
                 }
             }
@@ -1271,13 +1350,16 @@ class MainActivity : Activity() {
                     .put("account_id", step.optJSONObject("receipt_context")?.optString("account_id", "") ?: "")
                     .put("device_id", storedCredential.optString("device_id"))
                     .put("task_id", taskId).put("step_id", stepId)
+                    .put("claim_attempt", step.optInt("attempt_count", 0))
                     .put("capability", step.optString("capability"))
                     .put("args_sha256", DeviceCredentialStore.argumentsSha256(args))
                     .put("success", true).put("verified", true)
                     .put("issued_at", issuedAt).put("expires_at", issuedAt + 120L)
                     .put("evidence", JSONObject().put("confirmation", confirmation))
                 receipt.put("signature", DeviceCredentialStore.signReceipt(receipt))
-                val result = JSONObject().put("success", true).put("verified", true).put("receipt", receipt)
+                val result = JSONObject().put("success", true).put("verified", true)
+                    .put("claim_attempt", step.optInt("attempt_count", 0))
+                    .put("receipt", receipt)
                 val (resultCode, _) = requestDeviceApi(
                     baseUrl,
                     "/agent/tasks/${Uri.encode(taskId)}/steps/${Uri.encode(stepId)}/result",
@@ -1290,6 +1372,7 @@ class MainActivity : Activity() {
                 val failed = JSONObject()
                     .put("success", false)
                     .put("verified", false)
+                    .put("claim_attempt", step.optInt("attempt_count", 0))
                     .put("receipt", JSONObject())
                     .put("error", (error.message ?: "Android task failed").take(1500))
                 requestDeviceApi(
@@ -1344,12 +1427,58 @@ class MainActivity : Activity() {
             lines.joinToString(". ", postfix = ".")
     }
 
+    private fun speakCompanionSpeech(text: String, utteranceId: String) {
+        if (!activityResumed || !textToSpeechReady || text.isBlank()) return
+        stopCompanionSpeech()
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            .setOnAudioFocusChangeListener(speechAudioFocusListener)
+            .setWillPauseWhenDucked(false)
+            .build()
+        if (audioManager.requestAudioFocus(request) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+            return
+        }
+        speechAudioFocusRequest = request
+        activeSpeechUtteranceId = utteranceId
+        val result = textToSpeech?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+            ?: TextToSpeech.ERROR
+        if (result == TextToSpeech.ERROR) {
+            activeSpeechUtteranceId = null
+            releaseSpeechAudioFocus()
+        }
+    }
+
+    private fun finishCompanionSpeech(utteranceId: String?) {
+        if (utteranceId.isNullOrBlank() || activeSpeechUtteranceId != utteranceId) return
+        activeSpeechUtteranceId = null
+        releaseSpeechAudioFocus()
+    }
+
+    private fun releaseSpeechAudioFocus() {
+        val request = speechAudioFocusRequest ?: return
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        audioManager.abandonAudioFocusRequest(request)
+        speechAudioFocusRequest = null
+    }
+
+    private fun stopCompanionSpeech() {
+        activeSpeechUtteranceId = null
+        textToSpeech?.stop()
+        releaseSpeechAudioFocus()
+    }
+
     private fun speakBrowserRecommendation(message: String) {
         if (!activityResumed || !textToSpeechReady ||
             !getSharedPreferences("vosi_companion_settings", MODE_PRIVATE)
                 .getBoolean("spoken_browser_results", false)
         ) return
-        textToSpeech?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "vosi-browser-${System.currentTimeMillis()}")
+        speakCompanionSpeech(message, "vosi-browser-${System.currentTimeMillis()}")
     }
 
     private fun refreshOriginTaskUpdates(baseUrl: String, token: String) {
@@ -1454,7 +1583,10 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
-        textToSpeech?.stop()
+        voiceSessionGeneration += 1
+        voiceRecognitionPending = false
+        voiceTurnInProgress = false
+        stopCompanionSpeech()
         textToSpeech?.shutdown()
         textToSpeech = null
         textToSpeechReady = false
@@ -1535,7 +1667,7 @@ class MainActivity : Activity() {
                             .setMessage("Click the visible element labeled “$chosen” in ${snapshot.optString("package_name", "the active app")}? This performs one local click only.")
                             .setNegativeButton("Cancel", null)
                             .setPositiveButton("Click") { _, _ ->
-                                val succeeded = CherryScreenUnderstandingService.clickLabel(this, chosen)
+                                val succeeded = CherryScreenUnderstandingService.clickLabel(this, chosen, snapshot.optString("package_name"))
                                 deviceStatus.text = if (succeeded) "Local click action performed on: $chosen"
                                 else "Click not performed. The label may be ambiguous, no longer visible, disabled, or blocked by a sensitive screen."
                             }.show()
@@ -1806,8 +1938,14 @@ class MainActivity : Activity() {
             callPermission -> status.text =
                 if (granted) "Call permission granted. Tap Call this number again to confirm."
                 else "Call permission denied. Calling is disabled until you grant it."
-            voicePermission -> if (granted) startVoiceConversation() else deviceStatus.text =
-                "Microphone permission denied. Tap Talk to CHERRY AI after allowing microphone access."
+            voicePermission -> {
+                voiceConversationButton.isEnabled = true
+                if (granted) {
+                    startVoiceConversation()
+                } else {
+                    deviceStatus.text = "Microphone permission was not granted. You can enable it in Android Settings whenever you want to use voice."
+                }
+            }
             102 -> deviceStatus.text =
                 if (granted) "CHERRY AI task and alarm notifications enabled."
                 else "Notifications are disabled. CHERRY AI can still execute tasks, but Android may hide completion alerts."

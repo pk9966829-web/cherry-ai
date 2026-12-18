@@ -85,7 +85,7 @@ jobs:
           PY
       - name: Test final CHERRY AI Android and voice receptionist integration
         working-directory: backend
-        run: python -m pytest ../tests/test_agent_runtime.py ../tests/test_agent_api.py ../tests/test_device_registry.py ../tests/test_browser_bridge_auth.py ../tests/test_companion.py ../tests/test_companion_brain.py ../tests/test_companion_voice.py ../tests/test_call_receptionist.py ../tests/test_call_followups_api.py ../tests/test_task_orchestrator.py ../tests/test_cloud_worker.py ../tests/test_cloud_browser_worker.py ../tests/test_identity_api.py tests/test_companion_core_api.py tests/test_companion_task_planner.py tests/test_account_companion_isolation.py tests/test_account_task_isolation.py ../tests/test_account_legacy_storage.py tests/test_backup_vosi.py -q
+        run: python -m pytest ../tests/test_agent_runtime.py ../tests/test_agent_api.py ../tests/test_device_registry.py ../tests/test_browser_bridge_auth.py ../tests/test_companion.py ../tests/test_companion_brain.py ../tests/test_companion_voice.py ../tests/test_call_receptionist.py ../tests/test_call_followups_api.py ../tests/test_task_orchestrator.py ../tests/test_cloud_worker.py ../tests/test_cloud_browser_worker.py ../tests/test_identity_api.py tests/test_companion_core_api.py tests/test_companion_task_planner.py tests/test_account_companion_isolation.py tests/test_account_task_isolation.py ../tests/test_account_legacy_storage.py tests/test_backup_vosi.py tests/test_agent_skills.py -q
 
   android-build:
     runs-on: ubuntu-latest

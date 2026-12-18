@@ -39,6 +39,7 @@ def valid_receipt(private_pem, now=None):
         "device_id": "device-a",
         "task_id": "task-a",
         "step_id": "step-a",
+        "claim_attempt": 1,
         "capability": "device.app.launch",
         "args_sha256": arguments_sha256(arguments),
         "success": True,
@@ -56,6 +57,7 @@ def test_valid_device_receipt_is_accepted():
     verify_receipt(receipt, public, {
         "account_id": "account-a", "device_id": "device-a",
         "task_id": "task-a", "step_id": "step-a",
+        "claim_attempt": 1,
         "capability": "device.app.launch",
         "args_sha256": arguments_sha256({"app": "notepad"}),
     }, now=1050)
@@ -75,6 +77,7 @@ def test_wrong_device_or_account_is_rejected():
     expected = {
         "account_id": "account-b", "device_id": "device-a",
         "task_id": "task-a", "step_id": "step-a",
+        "claim_attempt": 1,
         "capability": "device.app.launch",
         "args_sha256": arguments_sha256({"app": "notepad"}),
     }
@@ -123,6 +126,7 @@ def test_receipt_rejects_wrong_device_task_step_capability_and_arguments():
         ("device_id", "device-b"),
         ("task_id", "task-b"),
         ("step_id", "step-b"),
+        ("claim_attempt", 2),
         ("capability", "device.browser.open_url"),
         ("args_sha256", arguments_sha256({"app": "calculator"})),
     ):

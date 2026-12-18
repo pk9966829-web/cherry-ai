@@ -1,0 +1,252 @@
+name: CHERRY AI full-system SelfTest
+
+on:
+  pull_request:
+    branches:
+      - main
+      - integration/open-source-agent-upgrades
+  push:
+    branches:
+      - integration/open-source-agent-upgrades
+      - feature/cherry-ai-selftest
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Keep each commit's evidence run intact. Cancelling a test run on every new push
+# can leave the dashboard with incomplete or misleading results.
+concurrency:
+  group: cherry-ai-selftest-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  backend-and-desktop-python:
+    name: Backend, API, voice contracts and desktop Python tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements-test-lock.txt
+            desktop/requirements-test.txt
+      - name: Install locked backend and desktop test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r backend/requirements-test-lock.txt -r desktop/requirements-test.txt
+      - name: Compile Python source
+        run: python -m compileall -q backend desktop
+      - name: Run complete Python test suites
+        env:
+          PYTHONPATH: backend:desktop
+        run: |
+          python -m pytest --import-mode=importlib -q tests backend/tests desktop/tests
+      - name: Run cross-component SelfTest integration profile
+        env:
+          PYTHONPATH: backend:desktop
+        run: |
+          python scripts/selftest.py --profile integration --report artifacts/selftest/integration.json
+      - name: Run Android companion security and recovery contract profile
+        env:
+          PYTHONPATH: backend:desktop
+        run: |
+          python scripts/selftest.py --profile android-companion --report artifacts/selftest/android-companion.json
+      - name: Upload Android companion contract evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cherry-ai-android-companion-contract-evidence
+          path: artifacts/selftest/android-companion.json
+          if-no-files-found: ignore
+      - name: Run voice interruption and recovery SelfTest profile
+        env:
+          PYTHONPATH: backend:desktop
+        run: |
+          python scripts/selftest.py --profile voice --report artifacts/selftest/voice.json
+      - name: Upload voice contract evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cherry-ai-voice-interruption-evidence
+          path: artifacts/selftest/voice.json
+          if-no-files-found: ignore
+      - name: Run telephony and call follow-up SelfTest profile
+        env:
+          PYTHONPATH: backend:desktop
+        run: |
+          python scripts/selftest.py --profile calls --report artifacts/selftest/calls.json
+      - name: Run desktop safety regression SelfTest profile
+        env:
+          PYTHONPATH: backend:desktop
+        run: |
+          python scripts/selftest.py --profile desktop-safety --report artifacts/selftest/desktop-safety.json
+      - name: Upload desktop safety evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cherry-ai-selftest-desktop-safety-evidence
+          path: artifacts/selftest/desktop-safety.json
+          if-no-files-found: ignore
+      - name: Upload telephony evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cherry-ai-selftest-telephony-evidence
+          path: artifacts/selftest/calls.json
+          if-no-files-found: ignore
+      - name: Upload integration evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cherry-ai-selftest-integration-evidence
+          path: artifacts/selftest/integration.json
+          if-no-files-found: ignore
+
+  frontend-build:
+    name: Frontend typecheck and production build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: screen ai/package-lock.json
+      - name: Install frontend dependencies
+        working-directory: screen ai
+        run: npm ci
+      - name: Build frontend
+        working-directory: screen ai
+        run: npm run build
+
+  android-build-and-unit-tests:
+    name: Android compile, unit tests and APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Install Android SDK packages
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+      - name: Run Android unit tests and build debug APK
+        run: |
+          gradle -p android --no-daemon :app:testDebugUnitTest :app:assembleDebug
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: cherry-ai-android-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+  android-instrumentation:
+    name: Android emulator instrumentation tests
+    # The emulator action currently has more reliable KVM/boot support on the Ubuntu 22.04 image.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Install Android SDK packages
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+      - name: Run instrumentation tests on an emulator
+        env:
+          ANDROID_I_WANT_MY_TCG: "yes"
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: gradle -p android --no-daemon :app:connectedDebugAndroidTest
+
+  windows-desktop:
+    name: Windows desktop executor tests and Tauri compile check
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install desktop test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r desktop/requirements-test.txt -r backend/requirements-test-lock.txt
+      - name: Run Windows desktop tests
+        env:
+          PYTHONPATH: backend;desktop
+        run: python -m pytest -q desktop/tests
+      - name: Install frontend dependencies
+        working-directory: screen ai
+        run: npm ci
+      - name: Build frontend
+        working-directory: screen ai
+        run: npm run build
+      - name: Check Tauri Rust application
+        run: cargo check --manifest-path "screen ai/src-tauri/Cargo.toml"
+
+  repository-hygiene:
+    name: Repository hygiene and workflow validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate JSON manifests and inline browser scripts
+        run: |
+          python - <<'PY'
+          import json
+          import re
+          import subprocess
+          import tempfile
+          from pathlib import Path
+
+          for manifest in (
+              Path("screen ai/package.json"),
+              Path("screen ai/src-tauri/tauri.conf.json"),
+              Path("screen ai/chrome-extension/manifest.json"),
+          ):
+              json.loads(manifest.read_text(encoding="utf-8"))
+
+          html = Path("screen ai/index.html").read_text(encoding="utf-8")
+          scripts = re.findall(r"<script\b[^>]*>([\s\S]*?)</script>", html, re.IGNORECASE)
+          with tempfile.TemporaryDirectory() as temp:
+              for index, script in enumerate(scripts):
+                  if not script.strip():
+                      continue
+                  target = Path(temp) / f"inline-{index}.js"
+                  target.write_text(script, encoding="utf-8")
+                  subprocess.run(["node", "--check", str(target)], check=True)
+          print(f"Validated manifests and {len(scripts)} inline script blocks.")
+          PY
+      - name: Check whitespace errors
+        run: git diff --check
+

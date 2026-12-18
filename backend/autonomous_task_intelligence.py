@@ -10,7 +10,12 @@ from task_decomposition import DecomposedPlan
 
 
 def assess_plan(plan: DecomposedPlan, capability_policy: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
-    """Fail closed on unknown capabilities; mark consequential steps approval-gated."""
+    """Fail closed on unknown or malformed capability policies.
+
+    A model proposal can never weaken registry risk metadata: high-risk and
+    irreversible actions must remain approval-gated, and all policy fields
+    used by the gate must have explicit, correctly typed values.
+    """
     blocked: list[dict[str, str]] = []
     approval_steps: list[str] = []
     low_risk_steps: list[str] = []
@@ -26,7 +31,19 @@ def assess_plan(plan: DecomposedPlan, capability_policy: Mapping[str, Mapping[st
         if policy.get("requires_permission") is not True:
             blocked.append({"step_id": step.step_id, "reason": "permission_policy_missing"})
             continue
-        if policy.get("requires_approval") is True:
+        risk = policy.get("risk")
+        requires_approval = policy.get("requires_approval")
+        reversible = policy.get("reversible")
+        if not isinstance(risk, str) or risk not in {"low", "medium", "high"}:
+            blocked.append({"step_id": step.step_id, "reason": "invalid_risk_policy"})
+            continue
+        if not isinstance(requires_approval, bool) or not isinstance(reversible, bool):
+            blocked.append({"step_id": step.step_id, "reason": "invalid_execution_policy"})
+            continue
+        if (risk == "high" or not reversible) and not requires_approval:
+            blocked.append({"step_id": step.step_id, "reason": "approval_policy_too_permissive"})
+            continue
+        if requires_approval:
             approval_steps.append(step.step_id)
         else:
             low_risk_steps.append(step.step_id)
@@ -45,8 +62,10 @@ def recovery_guidance(state: str, error_code: str | None, *, action_started: boo
     normalized = (error_code or "").strip().lower()
     if action_started or normalized in {"outcome_unknown", "connection_lost_after_dispatch"}:
         return {"strategy": "stop_and_verify", "retry": False, "user_confirmation_required": True}
+    if state in {"completed", "cancelled", "failed", "skipped"}:
+        return {"strategy": "surface_failure", "retry": False, "user_confirmation_required": False}
     if normalized in {"network_timeout", "device_busy", "executor_unavailable", "rate_limited"}:
-        return {"strategy": "bounded_backoff", "retry": state not in {"completed", "cancelled", "failed"}, "user_confirmation_required": False}
+        return {"strategy": "bounded_backoff", "retry": state not in {"completed", "cancelled", "failed", "skipped"}, "user_confirmation_required": False}
     if state in {"awaiting_approval", "awaiting_verification", "paused"}:
         return {"strategy": "wait_for_user_or_evidence", "retry": False, "user_confirmation_required": True}
     return {"strategy": "surface_failure", "retry": False, "user_confirmation_required": False}

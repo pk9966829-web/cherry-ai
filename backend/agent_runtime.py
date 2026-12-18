@@ -17,12 +17,12 @@ from typing import Any
 
 CAPABILITIES: dict[str, dict[str, Any]] = {
     "screen.observe": {
-        "platforms": ["desktop"],
+        "platforms": ["desktop", "android"],
         "risk": "medium",
         "requires_permission": True,
         "requires_approval": True,
         "reversible": True,
-        "description": "Read bounded accessible UI text from the foreground window after explicit approval; editable text fields are excluded.",
+        "description": "Read bounded non-editable UI labels from the foreground Windows window or explicitly enabled Android Accessibility service after task approval.",
     },
     "screen.capture_ocr": {
         "platforms": ["desktop"],
@@ -73,12 +73,12 @@ CAPABILITIES: dict[str, dict[str, Any]] = {
         "description": "Compare a fresh separately consented OCR/UI Automation observation with a prior screen.inspect_context baseline from the same task; use conservative hashed token/control change scores and fail closed when a reliable baseline is unavailable.",
     },
     "device.ui.click_named_element": {
-        "platforms": ["desktop"],
+        "platforms": ["desktop", "android"],
         "risk": "high",
         "requires_permission": True,
         "requires_approval": True,
         "reversible": False,
-        "description": "Click one exact, unique, visible, enabled accessible UI control by its user-specified label after paired-device approval, native Windows confirmation and live re-identification.",
+        "description": "Click one exact, unique, visible, enabled accessible UI control by its user-specified label after paired-device approval and live re-identification; Android requires the explicitly enabled CHERRY AI Accessibility service.",
     },
     "device.ui.click_element": {
         "platforms": ["desktop"],
@@ -156,6 +156,11 @@ CAPABILITIES: dict[str, dict[str, Any]] = {
         "platforms": ["desktop"], "risk": "low", "requires_permission": True,
         "requires_approval": False, "reversible": True,
         "description": "Launch one application from the Windows desktop executor allow-list.",
+    },
+    "device.android.app.launch": {
+        "platforms": ["android"], "risk": "low", "requires_permission": True,
+        "requires_approval": False, "reversible": True,
+        "description": "Launch one uniquely matched installed Android app by its exact visible launcher label; no arbitrary intents or shell commands.",
     },
     "device.app.wait_foreground": {
         "platforms": ["desktop"], "risk": "low", "requires_permission": True,
@@ -728,6 +733,8 @@ class AgentRuntime:
             task = db.execute("SELECT state, scheduled_at FROM agent_tasks WHERE task_id = ?", (task_id,)).fetchone()
             if not task:
                 raise AgentRuntimeError("Task not found.")
+            if task["state"] in {"completed", "failed", "cancelled", "skipped"}:
+                raise AgentRuntimeError("Terminal tasks cannot accept approval changes.")
             if task["state"] == "paused":
                 raise AgentRuntimeError("Task is paused at a checkpoint. Resume it before approving further steps.")
             if self._task_expired(task_id, db):
@@ -803,6 +810,8 @@ class AgentRuntime:
             task = db.execute("SELECT state FROM agent_tasks WHERE task_id = ?", (task_id,)).fetchone()
             if not task:
                 raise AgentRuntimeError("Task not found.")
+            if task["state"] in {"completed", "failed", "cancelled", "skipped"}:
+                raise AgentRuntimeError("Terminal tasks cannot accept approval changes.")
             if self._task_expired(task_id, db):
                 now = _now()
                 db.execute("UPDATE agent_tasks SET state = 'failed', error = 'Task expired', updated_at = ? WHERE task_id = ?", (now, task_id))
@@ -851,7 +860,7 @@ class AgentRuntime:
             task = db.execute("SELECT state, expires_at, scheduled_at FROM agent_tasks WHERE task_id = ?", (task_id,)).fetchone()
             if not task:
                 raise AgentRuntimeError("Task not found.")
-            if task["state"] in {"completed", "failed", "cancelled", "paused"}:
+            if task["state"] in {"completed", "failed", "cancelled", "skipped", "paused"}:
                 db.commit()
                 return None
             if task["scheduled_at"] and task["scheduled_at"] > _now():
@@ -901,7 +910,7 @@ class AgentRuntime:
                 return None
             candidates = db.execute(
                 """SELECT * FROM agent_steps
-                   WHERE task_id = ? AND state NOT IN ('completed', 'failed', 'skipped')
+                   WHERE task_id = ? AND state NOT IN ('completed', 'failed', 'cancelled', 'skipped')
                    ORDER BY position""",
                 (task_id,),
             ).fetchall()
@@ -954,12 +963,15 @@ class AgentRuntime:
             if not row:
                 db.commit()
                 return None
-            db.execute(
+            claim_cursor = db.execute(
                 """UPDATE agent_steps SET state = 'running', claimed_by = ?, claimed_at = ?, attempt_count = attempt_count + 1
                    WHERE task_id = ? AND step_id = ?
                      AND (state IN ('pending', 'ready') OR (state = 'running' AND claimed_at = ?))""",
                 (device_id, _now(), task_id, row["step_id"], row["claimed_at"]),
             )
+            if claim_cursor.rowcount != 1:
+                db.rollback()
+                return None
             db.execute("UPDATE agent_tasks SET state = 'running', updated_at = ? WHERE task_id = ?", (_now(), task_id))
             self._record_task_state_change(
                 db, task_id, task["state"], "running", actor_device_id=device_id,
@@ -984,7 +996,10 @@ class AgentRuntime:
         error: str | None = None,
         retryable: bool = False,
         receipt_id: str | None = None,
+        claim_attempt: int | None = None,
     ) -> dict[str, Any]:
+        if isinstance(claim_attempt, bool) or not isinstance(claim_attempt, int) or claim_attempt < 1:
+            raise AgentRuntimeError("A valid execution claim attempt is required.")
         if not isinstance(receipt or {}, dict) or len(json.dumps(receipt or {}, ensure_ascii=False)) > 10000:
             raise AgentRuntimeError("Execution receipt must be an object under 10 KB.")
         self._expire_task_if_needed(task_id)
@@ -993,7 +1008,7 @@ class AgentRuntime:
             task_row = db.execute("SELECT state FROM agent_tasks WHERE task_id = ?", (task_id,)).fetchone()
             if not task_row:
                 raise AgentRuntimeError("Task not found.")
-            if task_row["state"] in {"cancelled", "failed", "completed"}:
+            if task_row["state"] in {"cancelled", "failed", "completed", "skipped"}:
                 raise AgentRuntimeError("Terminal tasks cannot accept execution results.")
             step = db.execute(
                 "SELECT state, claimed_by, capability, attempt_count, max_attempts, verification_required FROM agent_steps WHERE task_id = ? AND step_id = ?",
@@ -1003,6 +1018,8 @@ class AgentRuntime:
                 raise AgentRuntimeError("Step not found.")
             if step["state"] != "running" or step["claimed_by"] != device_id:
                 raise AgentRuntimeError("Only the device holding the active execution claim can submit a result.")
+            if step["attempt_count"] != claim_attempt:
+                raise AgentRuntimeError("Execution claim was replaced; stale worker results are rejected.")
             # Executor success and outcome verification are separate facts. Native
             # Windows adapters can confirm that an input/action was accepted without
             # proving the app/system's final state; those successful steps must not
@@ -1200,7 +1217,7 @@ class AgentRuntime:
             step = db.execute("SELECT state, claimed_by, receipt_json, verification_required, checkpoint_after FROM agent_steps WHERE task_id = ? AND step_id = ?", (task_id, step_id)).fetchone()
             if not task or not step:
                 raise AgentRuntimeError("Task or step not found.")
-            if task["state"] in {"failed", "cancelled", "completed"}:
+            if task["state"] in {"failed", "cancelled", "completed", "skipped"}:
                 raise AgentRuntimeError("Terminal tasks cannot accept verification evidence.")
             if step["state"] != "awaiting_verification" or not step["verification_required"]:
                 raise AgentRuntimeError("This step is not awaiting independent outcome verification.")
@@ -1438,7 +1455,7 @@ class AgentRuntime:
             if not task:
                 db.commit()
                 return False
-            if task["state"] in {"completed", "failed", "cancelled"} or not task["expires_at"] or task["expires_at"] > now:
+            if task["state"] in {"completed", "failed", "cancelled", "skipped"} or not task["expires_at"] or task["expires_at"] > now:
                 db.commit()
                 return False
             db.execute(
@@ -1454,7 +1471,8 @@ class AgentRuntime:
             )
             db.execute(
                 """UPDATE agent_steps SET state = 'failed', finished_at = ?,
-                   error = 'Task expired while execution was in progress; the late result will be discarded.'
+                   error = 'Task expired while execution was in progress; the late result will be discarded.',
+                   claimed_by = NULL, claimed_at = NULL
                    WHERE task_id = ? AND state = 'running'""",
                 (now, task_id),
             )
@@ -1580,7 +1598,7 @@ class AgentRuntime:
             ]
             item["blocked_by"] = blocked_by
             item["dependencies_satisfied"] = not blocked_by
-        terminal = {"completed", "failed", "skipped"}
+        terminal = {"completed", "failed", "cancelled", "skipped"}
         completed_count = sum(1 for item in step_items if item["state"] == "completed")
         remaining = [item for item in step_items if item["state"] not in terminal]
         active = next((item for item in remaining if item["state"] == "running"), None)
@@ -1589,7 +1607,7 @@ class AgentRuntime:
             if item["dependencies_satisfied"]
             and item["state"] in {"pending", "ready"}
         ]
-        terminal_task = task["state"] in {"completed", "failed", "cancelled"}
+        terminal_task = task["state"] in {"completed", "failed", "cancelled", "skipped"}
         next_item = None if terminal_task else (active or (runnable[0] if runnable else (remaining[0] if remaining else None)))
         task_error = task["error"] or next((
             item["error"] for item in step_items
@@ -1733,3 +1751,4 @@ class AgentRuntime:
             "checkpoint_released": bool(row["checkpoint_released"]),
             "verification_required": bool(row["verification_required"]),
         }
+

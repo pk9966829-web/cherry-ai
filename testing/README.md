@@ -1,0 +1,241 @@
+# Running CHERRY AI SelfTest locally
+
+Run these commands from the repository root after installing the project's normal development dependencies.
+
+```powershell
+py -3.12 scripts/selftest.py --profile backend --report artifacts/selftest/backend.json
+py -3.12 scripts/selftest.py --profile desktop --report artifacts/selftest/desktop.json
+py -3.12 scripts/selftest.py --profile desktop-safety --report artifacts/selftest/desktop-safety.json
+py -3.12 scripts/selftest.py --profile voice --report artifacts/selftest/voice.json
+py -3.12 scripts/selftest.py --profile calls --report artifacts/selftest/calls.json
+py -3.12 scripts/selftest.py --profile frontend --report artifacts/selftest/frontend.json
+py -3.12 scripts/selftest.py --profile android --report artifacts/selftest/android.json
+py -3.12 scripts/selftest.py --profile android-companion --report artifacts/selftest/android-companion.json
+py -3.12 scripts/selftest.py --profile full --report artifacts/selftest/full.json
+```
+
+For a connected Android emulator/device, run `--profile android-instrumentation`.
+
+The runner only exposes named, hard-coded profiles. It does not accept shell commands, scripts, file paths to execute or arbitrary test arguments. A missing tool or timed-out environment is **BLOCKED**, not PASS.
+
+## What is not automatically proven
+
+- Physical microphone capture and speech-to-text quality.
+- Acoustic barge-in latency, real-world echo cancellation and output-device switching.
+- Speaker playback, voice naturalness and acoustic latency.
+- Real Android OEM background behavior and permissions.
+- Actual QR pairing with a physical phone and a reachable backend.
+- Windows-to-Android LAN connectivity.
+- External provider availability, billing, quotas and real credentials.
+- Full user-perceived correctness of every possible AI response.
+
+These require dedicated hardware/provider tests and should be recorded as **MANUAL REQUIRED** or **BLOCKED** until executed. Never infer their success from unit tests or a successful build.
+
+## CI
+
+The GitHub Actions workflow `.github/workflows/cherry-ai-selftest.yml` runs the main automated suites on pull requests and pushes. Review each job independently; a green build is not a substitute for physical-device verification.
+
+## Focused test profiles
+
+Use one profile to isolate a subsystem:
+
+| Profile | Coverage |
+|---|---|
+| `backend` | Root application and backend API test suites |
+| `agents` | Planner, runtime, specialist workers, delegation and skills |
+| `browser` | Browser agent, approvals, authentication and cloud browser |
+| `memory` | Personal memory APIs, consent and lifecycle |
+| `connectors` | Gmail, Calendar, Drive, OAuth, MCP and connector dispatch |
+| `models` | Provider routing, fallback and planner model selection |
+| `voice` | Voice API and account-scoped transcript pipeline contracts |
+| `calls` | Telephony receptionist consent flow, call summaries and follow-up API contracts (no real calls) |
+| `pairing` | QR pairing, device authentication and capability registration |
+| `security` | Account isolation, approvals, secrets, audit, privacy and receipt security |
+| `desktop` | Complete desktop execution and screen/UI verification suite |
+| `desktop-safety` | Focused desktop action allowlists, file access, screen privacy and execution verification regression suite |
+| `frontend` | Frontend typecheck and production build |
+| `android` | Android unit tests and debug APK |
+| `android-companion` | Android manifest, permission gates, screen privacy, credential storage, URL policy and background recovery source-contract regression checks |
+| `android-instrumentation` | Connected emulator/device instrumentation tests |
+| `android-device` | Non-invasive ADB preflight; passes only for exactly one authorized target |
+| `e2e` | Durable agent-runtime acceptance using inert synthetic executors |
+| `integration` | Local FastAPI, paired-device, browser-worker and desktop contract integration |
+| `full` | Backend, desktop, call contracts, agent end-to-end acceptance, frontend and Android unit/build suites |
+
+Example:
+
+```powershell
+py -3.12 scripts/selftest.py --profile agents
+py -3.12 scripts/selftest.py --profile browser
+py -3.12 scripts/selftest.py --profile desktop-safety
+py -3.12 scripts/selftest.py --profile calls
+py -3.12 scripts/selftest.py --profile memory
+py -3.12 scripts/selftest.py --profile connectors
+py -3.12 scripts/selftest.py --profile models
+py -3.12 scripts/selftest.py --profile security
+py -3.12 scripts/selftest.py --profile pairing
+py -3.12 scripts/selftest.py --profile android-companion
+```
+
+Each profile is an allowlisted fixed command. The profile list is also validated by `tests/test_selftest_runner.py` so renamed or missing test files are caught by CI.
+
+## Capability inventory
+
+The machine-readable inventory lives at `screen ai/public/capability-inventory.json`. It maps each SelfTest profile to a CHERRY AI capability, states what evidence is required, and lists hardware/provider checks that cannot be proven by hosted CI. The test suite validates that every named profile is represented and that all hardware checks remain explicitly `MANUAL REQUIRED` until real evidence is recorded.
+
+Do not mark a capability complete from a successful build alone. Record the exact build/commit, environment, test steps, result status and relevant sanitized evidence. Never attach API keys, OAuth tokens, personal recordings or production user data.
+
+
+## Structured local evidence (schema v2)
+
+Every run receives a unique run ID, UTC start/finish timestamps, profile, overall status, per-step status/exit code/duration, platform and Python runtime metadata. When Git is available, the current commit SHA is recorded. JSON reports are validated and written with an atomic replace so interrupted writes do not leave a partially written final report.
+
+Example:
+
+```powershell
+py -3.12 scripts/selftest.py --profile backend --report artifacts/selftest/backend.json
+```
+
+Evidence deliberately excludes the process environment, credentials, raw stdout/stderr, recordings and user data. A failed command points to the live console or CI logs rather than copying potentially sensitive output into a report. Keep `artifacts/selftest/` local and do not commit raw run artifacts.
+
+The SelfTest dashboard now includes a local evidence viewer. Open `screen ai/selftest.html` from the running frontend, run a profile using its displayed `--report artifacts/selftest/<profile>.json` command, then choose that JSON file in **Inspect a SelfTest evidence report**. The viewer checks the schema, product, overall/step statuses and duplicate step names before displaying the result table. It reads the selected file in the browser only; it does not upload it or persist a pass/fail claim. Imported JSON is not cryptographically authenticated, so compare the recorded commit SHA and corresponding GitHub Actions run before using it as release evidence.
+
+
+## Opt-in voice hardware smoke tests
+
+Install the optional audio backend:
+
+```powershell
+py -3.12 -m pip install sounddevice numpy
+py -3.12 scripts/voice_hardware_selftest.py --list-devices
+```
+
+Microphone capture is never automatic. Ask the device owner to grant OS microphone permission, then run:
+
+```powershell
+py -3.12 scripts/voice_hardware_selftest.py --allow-microphone --seconds 2 --report artifacts/selftest/microphone.json
+```
+
+The sample is held in memory only; the script stores no recording and prints only an RMS level. A quiet/zero sample fails and may indicate muted input, wrong device or missing permission. Hardware runs write a schema-v2 evidence report to `artifacts/selftest/voice-hardware.json` by default; use `--report` to choose a different local path. The report contains only status, a microphone RMS metric, timestamps and non-secret runtime metadata—never audio bytes, device names, credentials or raw logs. Failure codes distinguish missing audio dependencies, unavailable/denied devices, low input level and required human confirmation. Speaker test:
+
+```powershell
+py -3.12 scripts/voice_hardware_selftest.py --allow-speaker --seconds 2 --report artifacts/selftest/speaker.json
+```
+
+This plays a low-amplitude synthetic 440 Hz tone. The result remains `MANUAL REQUIRED` until a person confirms audibility. Run on a safe volume setting. The utility does not initiate calls, upload audio, or change system audio settings.
+
+
+## Failure diagnosis codes
+
+Each SelfTest command step now includes a stable `failure_code` when it does not pass:
+
+| Code | Meaning | First safe diagnostic |
+|---|---|---|
+| `MISSING_EXECUTABLE` | Required program is not installed or not on PATH | Install the documented project tool and reopen the terminal |
+| `TIMEOUT` | The configured test deadline was reached | Inspect live test output and environment load; do not blindly increase timeouts |
+| `NONZERO_EXIT` | The test process ran but failed | Review the corresponding local console or GitHub Actions log |
+| `PROCESS_START_ERROR` | The operating system could not start the process | Check permissions, working directory and executable availability |
+| `AUDIO_BACKEND_MISSING` | Optional audio dependencies are unavailable | Install the documented optional audio packages |
+| `MICROPHONE_PERMISSION_OR_DEVICE` | Audio device access failed | Check OS permission, device selection and whether another app owns it |
+| `LOW_INPUT_LEVEL` | Captured microphone signal was effectively silent | Check mute, input gain and selected microphone |
+| `MANUAL_CONFIRMATION_REQUIRED` | Software cannot prove physical speaker audibility | Confirm the synthetic tone was heard in person |
+
+Evidence validation rejects unrecognized failure codes. Codes are diagnostic labels, not repair instructions; SelfTest never runs commands suggested by a failure code.
+
+
+## End-to-end agent acceptance
+
+Run the deterministic acceptance profile:
+
+```powershell
+py -3.12 scripts/selftest.py --profile e2e --report artifacts/selftest/e2e.json
+```
+
+The acceptance tests exercise CHERRY AI's real persisted agent runtime: task planning, capability grants, platform-bound claims, independent verification, dependency-gated owner approval, execution receipts, restart persistence and audit-chain integrity. External action adapters are inert synthetic fixtures. In particular, the email scenario verifies the approval and receipt contract but never sends a message. This profile is not evidence that a real model provider, browser session, email account, Windows UI, Android device, microphone or speaker works. Those remain separate provider/hardware/manual checks.
+
+The `full` profile also runs this acceptance suite as a dedicated step.
+
+
+## Cross-component local integration
+
+Run the focused integration suite:
+
+```powershell
+py -3.12 scripts/selftest.py --profile integration --report artifacts/selftest/integration.json
+```
+
+This profile joins the FastAPI agent API, durable agent runtime, paired-device authorization, browser-worker queue, companion API, browser approval policy and device registry. The dedicated end-to-end scenario creates a task through the authenticated phone API, claims it as a same-account browser worker, records a synthetic execution receipt, submits independent verification, checks origin-device updates and trust-summary integrity, and proves a second account cannot see or claim the task. Browser execution is an inert fixture: no browser is launched and no external network request is made. A second scenario exercises role-token-protected specialist work orders, bounded claims and untrusted proposed actions; duplicate/conflicting results cannot overwrite an accepted result, expired leases are reclaimed only within the attempt budget, and cancellation of a parent task invalidates outstanding specialist work and rejects late results. Provider failures and invalid model output release only the active claim generation for a bounded retry, persist sanitized error codes, and become terminal after the attempt budget is exhausted. Long-running provider calls renew their claim through a daemon heartbeat; renewal is atomic, bounded by work-order expiry, and fenced by worker ID plus attempt generation. Expired/replaced workers and terminal parent tasks cannot renew a lease. A restart-recovery test creates a fresh store and supervisor over the same SQLite database, reclaims an expired lease, and completes the order without relying on prior process memory. Provider-backed workers also reload the parent task from the shared runtime database before claiming and immediately before persisting a result, so a stale supervisor snapshot cannot authorize work after a terminal transition. The parent review remains non-executable and no specialist action is run on a real device.
+
+Android app installation, physical LAN reconnect, OEM background behavior and actual desktop UI automation remain separate connected-device/manual checks. The integration profile is not a substitute for those tests.
+
+
+## Non-invasive Android ADB connectivity probe
+
+Before running connected instrumentation tests, verify that ADB sees exactly one authorized Android target:
+
+```powershell
+py -3.12 scripts/android_adb_probe.py --report artifacts/selftest/android-adb.json
+```
+
+The probe runs only `adb devices -l`. It does not install or launch the app, read personal files, capture screenshots, or change device settings. It reports **PASS** only when exactly one authorized target is visible; missing ADB, no device, unauthorized/offline devices, and multiple targets are reported as **BLOCKED** with distinct failure codes. Device serials and raw ADB output are never stored.
+
+A passing probe proves ADB connectivity only—not CHERRY AI installation, pairing, microphone, LAN, background execution or OEM behavior. Continue with `android-instrumentation` and the physical-device checklist separately.
+
+
+## Non-invasive Android device connection probe
+
+Check that ADB can see exactly one authorized Android target without installing, launching, inspecting or changing anything on the phone:
+
+```powershell
+py -3.12 scripts/selftest.py --profile android-device
+```
+
+The profile writes sanitized evidence to `artifacts/selftest/android-adb.json`. `PASS` means only that one authorized ADB target is visible; no claim is made about CHERRY AI installation, pairing, permissions, network access or background behavior. Missing, unauthorized, offline or ambiguous devices are reported as `BLOCKED`.
+
+
+## December 18 reliability regression additions
+- Agent recovery guidance treats `completed`, `failed`, `cancelled`, and `skipped` as terminal and returns a non-retry outcome even when the reported transient error is a network timeout.
+- Android private-network HTTP endpoint validation parses four numeric IPv4 octets before accepting loopback/private ranges. A hostname that merely begins with `127.` is not treated as loopback.
+- The Windows executor rejects backend URLs containing embedded credentials, query strings, or fragments, and clears task-bound screen-observation state for skipped tasks as well as other terminal states.
+- These are automated source/unit regression checks. Android OEM networking and Windows runtime behavior still require device/host acceptance.
+
+
+## Execution claim fencing and Android lifecycle hardening
+- Every device execution result now carries the attempt generation returned by the claim endpoint. The API requires it, the runtime checks it inside the same SQLite write transaction as the result, and successful device receipts cryptographically bind the same generation. A delayed result from an earlier claim is rejected even when the same device ID later reclaims the step.
+- Desktop, Android foreground, and Android WorkManager clients include the generation in both signed receipts and result requests.
+- Skipped parent tasks are terminal for claim/result handling. Android background notifications now surface skipped terminal outcomes.
+- Android backend URL configuration rejects query strings in addition to credentials/fragments, and private HTTP host validation uses numeric IPv4 parsing.
+- Regression tests cover stale same-device result rejection, signed claim-generation binding, desktop request propagation, Android source contracts, and skipped-task terminal behavior. Physical Android/Windows execution remains a separate acceptance requirement.
+
+
+## Device, browser, and Android recovery hardening
+- Device heartbeat and capability refresh now perform a conditional write under `BEGIN IMMEDIATE`, matching the device ID, token hash, and non-revoked state. A concurrent revoke therefore wins cleanly; a request that authenticated just before revocation cannot report a stale online state or refresh capabilities afterward.
+- Device-origin revocation and claim checks treat `skipped` as terminal, avoiding a second cancellation attempt against a task that has already reached its final state.
+- Android WorkManager background sync has a five-attempt retry budget. Repeated failures surface a reconnect/retry notification and stop that work request rather than retrying indefinitely.
+- Browser navigation planning accepts only exact `url` arguments and public HTTPS destinations. It rejects credentials, malformed hosts, local/internal hostnames, and non-global IP literals; product-search plans accept only a bounded, control-character-free `query`.
+- Regression coverage includes concurrent-revocation simulation, skipped-origin task claims, Android retry-budget source contracts, and public-host browser URL policy. DNS resolution and real browser navigation remain runtime/device acceptance tests; static policy checks do not prove DNS rebinding resistance.
+
+
+## Multi-device execution and task-state consistency follow-up
+- Task progress accounting treats cancelled step rows as terminal, so they are not counted as unfinished work in progress and summary totals.
+- The Windows executor now treats the server's successful claim response as authoritative when the earlier available-task snapshot becomes stale. This avoids abandoning a valid, already-acquired claim solely because another worker or state transition changed the next eligible step between listing and claiming.
+- Android background task notifications, reconnect prompts, alarm labels and notification channel names use the CHERRY AI product identity consistently.
+- Regression coverage was added for cancelled-step progress, desktop stale-snapshot/authoritative-claim handling, and Android notification branding.
+- These are source-level regression tests. They do not establish a physical Windows/Android acceptance pass; GitHub Actions for the resulting commit must complete before this batch is considered CI-validated.
+
+
+## Browser, Android claim, and task queue hardening follow-up
+- The Windows desktop executor now independently validates browser destinations at the final local dispatch boundary, blocking private/non-global IPs, local/internal names, ambiguous numeric host forms, embedded credentials, control characters and malformed hosts. This is defense in depth; it does not solve DNS rebinding after validation.
+- Android WorkManager now validates the actual server claim response (step ID, attempt generation, Android platform and background-supported capability) before dispatching a side effect. A foreground-only claim is not incorrectly executed or reported as a completed background action; it is surfaced for foreground continuation and allowed to expire for the appropriate client.
+- AgentRuntime candidate selection explicitly excludes cancelled rows, preventing cancelled work from entering the candidate scan.
+- Added regression coverage for private/link-local/shared IPv4, IPv6 local ranges, legacy numeric hosts, Android claim validation, and cancelled-step selection.
+- These tests require GitHub Actions confirmation; Android/Windows runtime and DNS-level behavior still require physical/runtime acceptance.
+
+
+## Multi-area lifecycle and resource-boundary follow-up
+- Specialist failure handling and expired-work recovery now re-check the parent task's account and terminal state inside the same SQLite write transaction. A completed, failed, cancelled, skipped, missing, or mismatched parent causes queued/claimed specialist work to be cancelled rather than requeued.
+- Device pairing labels reject control characters and device bearer-token inputs are length-bounded before hashing.
+- AgentRuntime now checks the conditional claim update's affected-row count before changing task state or writing claim audit events.
+- Windows browser process evidence now requires the exact requested URL as a complete command-line argument; a hostname substring such as `example.com.evil.test` cannot produce a false verification.
+- Android background HTTP response bodies are capped at 1 MiB before JSON parsing to avoid unbounded response allocation.
+- Added regression coverage for terminal-parent specialist recovery, exact browser destination evidence, and Android response-size bounds. CI must complete on the resulting commit; these source tests do not establish physical Windows/Android acceptance.

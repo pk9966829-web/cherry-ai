@@ -92,6 +92,7 @@ def test_disabling_memory_preserves_saved_items_but_stops_recall_and_capture(tmp
     )
 
     assert result["memories_updated"] == 0
+    assert result["memory_count"] == 0
     assert len(brain.get_companion_memories(user_id="account-a")) == 1
     payload = json.loads(captured["messages"][1]["content"])
     assert payload["stored_memories"] == []
