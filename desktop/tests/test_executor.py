@@ -155,6 +155,7 @@ def test_available_claim_and_result_use_actual_backend_routes(monkeypatch):
     assert result_payload["verified"] is True
     assert result_payload["claim_attempt"] == 1
     assert result_payload["receipt"]["version"] == 1
+    assert result_payload["receipt"]["claim_attempt"] == 1
     assert result_payload["receipt"]["account_id"] == "account-1"
     assert result_payload["receipt"]["device_id"] == "device-123"
     assert result_payload["receipt"]["signature"]
