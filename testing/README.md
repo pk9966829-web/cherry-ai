@@ -304,3 +304,14 @@ The supervisor reports recovered and exhausted leases separately from dispatcher
 - A paired desktop cannot silently overwrite its existing credential set; revoke/disconnect first, then start a fresh pairing flow.
 - Startup rejects incomplete token/device/key triples and malformed or non-P-256 private keys. Successful result submission requires a non-empty account-bound receipt context, exact claimed step ID, valid attempt generation, capability and argument mapping before signing.
 - Regression tests cover key-store preflight, failure cleanup, re-pair refusal and malformed claim context. They require CI confirmation and do not prove Windows Credential Manager behavior on a physical PC.
+
+
+### Claim expiry, device revocation and malformed-client recovery
+- Backend execution-result submission now rechecks the active claim lease timestamp inside the same SQLite write transaction. A worker whose lease expired cannot submit a late result merely because no replacement worker has claimed the step yet.
+- Independent outcome verification is bound to the same live claim lease and rejects evidence submitted after lease expiry.
+- Result, verification and renewal writes recheck paired-device registration/revocation inside the write transaction, closing the authenticate-then-revoke race for these state transitions.
+- Device result and claim-renewal API models use strict JSON booleans/integers; values such as string booleans or boolean-as-integer claim generations are rejected instead of coerced.
+- Windows desktop execution fails closed if task ID, step ID or claim generation is malformed. It no longer falls back to executing the action without claim heartbeat protection.
+- Android WorkManager rejects malformed, missing or oversized task-queue payloads and queue items instead of treating them as an empty queue or silently skipping malformed identity.
+- Regression coverage added for stale result/verification claims, revocation after initial authentication, strict request types, desktop invalid-claim fail-closed behavior and Android queue-shape validation.
+- These tests are committed but must run in CI. Source-contract tests do not replace an Android build or physical Windows/Android acceptance.
