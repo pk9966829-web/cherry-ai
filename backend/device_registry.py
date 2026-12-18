@@ -20,6 +20,9 @@ from agent_runtime import CAPABILITIES, AgentRuntimeError
 from receipt_security import validate_public_key_pem
 
 PLATFORMS = {"android", "desktop", "browser"}
+MAX_PENDING_PAIRINGS = 1000
+MAX_CAPABILITIES = 50
+MAX_CAPABILITY_LENGTH = 100
 
 
 def _now() -> datetime:
@@ -79,13 +82,15 @@ class DeviceRegistry:
 
     @staticmethod
     def _validate_platform(platform: str) -> str:
-        if platform not in PLATFORMS:
+        if not isinstance(platform, str) or platform not in PLATFORMS:
             raise AgentRuntimeError("Platform must be android, desktop, or browser.")
         return platform
 
     def create_pairing(self, platform: str, label: str) -> dict[str, Any]:
         platform = self._validate_platform(platform)
-        label = str(label or "").strip()
+        if not isinstance(label, str):
+            raise AgentRuntimeError("Device label must be text.")
+        label = label.strip()
         if not label or len(label) > 80:
             raise AgentRuntimeError("Device label must contain 1 to 80 characters.")
         code = secrets.token_urlsafe(24)
@@ -93,6 +98,17 @@ class DeviceRegistry:
         expires = now + timedelta(minutes=5)
         pairing_id = uuid.uuid4().hex
         with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            # Bound pending one-time codes so repeated requests cannot grow the table indefinitely.
+            db.execute("DELETE FROM device_pairings WHERE expires_at <= ? OR consumed_at IS NOT NULL", (_iso(now),))
+            pending = db.execute(
+                "SELECT pairing_id FROM device_pairings WHERE consumed_at IS NULL ORDER BY created_at ASC"
+            ).fetchall()
+            if len(pending) >= MAX_PENDING_PAIRINGS:
+                db.executemany(
+                    "DELETE FROM device_pairings WHERE pairing_id = ?",
+                    [(row["pairing_id"],) for row in pending[:len(pending) - MAX_PENDING_PAIRINGS + 1]],
+                )
             db.execute(
                 """INSERT INTO device_pairings
                    (pairing_id, code_hash, platform, label, created_at, expires_at)
@@ -111,10 +127,10 @@ class DeviceRegistry:
     def complete_pairing(self, pairing_code: str, capabilities: list[str], public_key_pem: str | None = None) -> dict[str, Any]:
         if not isinstance(pairing_code, str) or not 20 <= len(pairing_code) <= 128:
             raise AgentRuntimeError("Invalid or expired pairing code.")
-        if not isinstance(capabilities, list) or len(capabilities) > 50:
-            raise AgentRuntimeError("Capabilities must be a list containing at most 50 entries.")
-        if any(not isinstance(item, str) for item in capabilities):
-            raise AgentRuntimeError("Capabilities must be strings.")
+        if not isinstance(capabilities, list) or len(capabilities) > MAX_CAPABILITIES:
+            raise AgentRuntimeError(f"Capabilities must be a list containing at most {MAX_CAPABILITIES} entries.")
+        if any(not isinstance(item, str) or not item or len(item) > MAX_CAPABILITY_LENGTH for item in capabilities):
+            raise AgentRuntimeError(f"Capabilities must be non-empty strings of at most {MAX_CAPABILITY_LENGTH} characters.")
         if len(set(capabilities)) != len(capabilities):
             raise AgentRuntimeError("Capabilities must be unique strings.")
 
@@ -205,9 +221,11 @@ class DeviceRegistry:
         device = self.authenticate(token)
         if not hmac.compare_digest(device["device_id"], device_id):
             raise AgentRuntimeError("Device token does not belong to this device ID.")
-        if not isinstance(capabilities, list) or len(capabilities) > 50:
-            raise AgentRuntimeError("Capabilities must be a list containing at most 50 entries.")
-        if any(not isinstance(item, str) for item in capabilities) or len(set(capabilities)) != len(capabilities):
+        if not isinstance(capabilities, list) or len(capabilities) > MAX_CAPABILITIES:
+            raise AgentRuntimeError(f"Capabilities must be a list containing at most {MAX_CAPABILITIES} entries.")
+        if any(not isinstance(item, str) or not item or len(item) > MAX_CAPABILITY_LENGTH for item in capabilities):
+            raise AgentRuntimeError(f"Capabilities must be non-empty strings of at most {MAX_CAPABILITY_LENGTH} characters.")
+        if len(set(capabilities)) != len(capabilities):
             raise AgentRuntimeError("Capabilities must be unique strings.")
         for capability in capabilities:
             metadata = CAPABILITIES.get(capability)
