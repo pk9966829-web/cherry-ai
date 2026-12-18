@@ -5,17 +5,16 @@ on:
     branches:
       - main
       - integration/open-source-agent-upgrades
+  # Feature branches are validated by pull_request; avoid duplicate push runs.
   push:
     branches:
       - integration/open-source-agent-upgrades
-      - feature/cherry-ai-selftest
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# Keep each commit's evidence run intact. Cancelling a test run on every new push
-# can leave the dashboard with incomplete or misleading results.
+# Latest-run-wins per branch/PR: avoid stale runs exhausting Actions capacity.
 concurrency:
   group: cherry-ai-selftest-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true

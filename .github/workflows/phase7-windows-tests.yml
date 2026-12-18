@@ -2,15 +2,17 @@ name: CHERRY AI Full Repository Validation
 
 on:
   pull_request:
+  # PR branches use pull_request; direct push validation is reserved for shared branches.
   push:
     branches:
-      - "**"
+      - main
+      - integration/open-source-agent-upgrades
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# Preserve validation evidence for each commit; newer pushes must not cancel active test runs.
+# Latest-run-wins per branch/PR; stale runs must not exhaust Actions capacity.
 concurrency:
   group: cherry-ai-full-ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
