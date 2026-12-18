@@ -83,11 +83,21 @@ class VosiBackgroundTaskWorker(
     private fun executeAvailableTasks(baseUrl: String, token: String) {
         val (code, body) = request(baseUrl, "/agent/tasks/available", "GET", token)
         if (code !in 200..299) throw IOException("Task queue unavailable (HTTP $code).")
-        val tasks = JSONObject(body).optJSONArray("tasks") ?: JSONArray()
+        val queue = JSONObject(body)
+        val tasks = queue.optJSONArray("tasks")
+            ?: throw IOException("CHERRY AI returned an invalid task-queue response.")
+        if (tasks.length() > 100) {
+            throw IOException("CHERRY AI task queue exceeded the supported item limit.")
+        }
         for (index in 0 until minOf(tasks.length(), 3)) {
-            val task = tasks.optJSONObject(index) ?: continue
-            if (task.optString("capability") !in setOf("device.alarm.create", "device.volume.set", "device.android.app.launch", "screen.observe", "device.ui.click_named_element")) continue
+            val task = tasks.optJSONObject(index)
+                ?: throw IOException("CHERRY AI returned a malformed task-queue item.")
             val taskId = task.optString("task_id")
+            val queuedCapability = task.optString("capability")
+            if (taskId.isBlank() || queuedCapability.isBlank()) {
+                throw IOException("CHERRY AI returned a task without its required identity or capability.")
+            }
+            if (queuedCapability !in setOf("device.alarm.create", "device.volume.set", "device.android.app.launch", "screen.observe", "device.ui.click_named_element")) continue
             val (claimCode, claimBody) = request(baseUrl, "/agent/tasks/${segment(taskId)}/claim", "POST", token)
             // A stale queue snapshot is an expected race, not a worker failure.
             // Transient server/rate-limit/auth failures must reach WorkManager's
