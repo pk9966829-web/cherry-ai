@@ -387,6 +387,13 @@ def _validate_step_config(step: dict[str, Any]) -> tuple[list[str], Path, int]:
 
 def _terminate_process_tree(process: subprocess.Popen[Any]) -> None:
     """Stop the complete process group/tree after a profile timeout."""
+    def kill_root_if_needed() -> None:
+        try:
+            process.kill()
+        except OSError:
+            # The process may have exited between timeout detection and cleanup.
+            pass
+
     if os.name == "nt":
         try:
             stopped = subprocess.run(
@@ -395,20 +402,20 @@ def _terminate_process_tree(process: subprocess.Popen[Any]) -> None:
                 timeout=10, shell=False,
             )
             if stopped.returncode != 0:
-                process.kill()
+                kill_root_if_needed()
         except (OSError, subprocess.SubprocessError):
-            process.kill()
+            kill_root_if_needed()
     else:
         try:
             os.killpg(process.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
         except OSError:
-            process.kill()
+            kill_root_if_needed()
     try:
         process.wait(timeout=10)
     except subprocess.TimeoutExpired:
-        process.kill()
+        kill_root_if_needed()
         process.wait()
 
 
