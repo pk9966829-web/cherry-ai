@@ -526,3 +526,84 @@ def test_specialist_delegation_is_authenticated_bounded_and_never_executes_propo
     assert cancelled_review.json()["review"]["counts"]["cancelled"] == 1
     assert agent_api.runtime.get_task(cancelled_parent["task_id"])["steps"][0]["state"] != "completed"
     assert agent_api.runtime.verify_audit_chain(cancelled_parent["task_id"])["valid"] is True
+
+def test_specialist_expired_lease_recovery_rejects_stale_worker_generation(tmp_path):
+    """Reclaim a timed-out proposal once, reject its old worker, then accept the new generation."""
+    from datetime import timedelta
+
+    from specialist_work_orders import (
+        SpecialistWorkOrderStore, WorkOrderValidationError, create_work_order,
+    )
+
+    runtime = _runtime(tmp_path)
+    task = runtime.create_task(
+        "Recover a synthetic specialist proposal after worker timeout",
+        [{
+            "step_id": "volume",
+            "capability": "device.volume.set",
+            "target_platform": "desktop",
+            "title": "Synthetic volume task",
+            "arguments": {"volume": 20},
+        }],
+        origin_device_id="lease-recovery-owner",
+        owner_user_id="lease-recovery-account",
+    )
+    store = SpecialistWorkOrderStore(str(tmp_path / "acceptance-agent.sqlite3"))
+    now = datetime.now(timezone.utc)
+    order = create_work_order(
+        task,
+        specialist="software_engineer",
+        requested_capabilities=["device.volume.set"],
+        deliverables=["recovery report"],
+        expires_at=(now + timedelta(minutes=10)).isoformat(),
+        max_attempts=2,
+        now=now,
+    )
+    store.assign(order, task=task, now=now)
+    first_claim = store.claim(
+        order["work_order_id"], specialist="software_engineer",
+        worker_id="lease-worker-one", task=task, lease_seconds=30, now=now,
+    )
+    assert first_claim["attempts"] == 1
+
+    recovered = store.recover_expired_claims(
+        task["task_id"], account_id="lease-recovery-account",
+        now=now + timedelta(seconds=31),
+    )
+    assert recovered == {"requeued": 1, "exhausted": 0}
+
+    second_claim = store.claim(
+        order["work_order_id"], specialist="software_engineer",
+        worker_id="lease-worker-two", task=task, lease_seconds=30,
+        now=now + timedelta(seconds=32),
+    )
+    assert second_claim["attempts"] == 2
+    stale_result = {
+        "work_order_id": order["work_order_id"],
+        "task_id": task["task_id"],
+        "account_id": "lease-recovery-account",
+        "attempt": 1,
+        "status": "completed",
+        "summary": "Stale first-generation proposal.",
+        "deliverables": {"recovery report": "Stale output."},
+        "proposed_actions": [],
+    }
+    with pytest.raises(WorkOrderValidationError, match="active worker"):
+        store.submit_result(
+            order["work_order_id"], worker_id="lease-worker-one",
+            result=stale_result, task=task, now=now + timedelta(seconds=33),
+        )
+
+    accepted_result = {
+        **stale_result,
+        "attempt": 2,
+        "summary": "Second-generation proposal accepted for parent review.",
+        "deliverables": {"recovery report": "Recovered after one expired lease."},
+    }
+    submitted = store.submit_result(
+        order["work_order_id"], worker_id="lease-worker-two",
+        result=accepted_result, task=task, now=now + timedelta(seconds=34),
+    )
+    assert submitted["status"] == "completed"
+    assert submitted["result"]["execution_authority"] == "none"
+    assert store.list_for_task(task["task_id"], account_id="lease-recovery-account")[0]["attempts"] == 2
