@@ -73,7 +73,7 @@ def recovery_guidance(
     except (TypeError, ValueError, OverflowError):
         n, limit, base, ceiling = 1, 1, 1.0, 0.0
     if (isinstance(attempt, bool) or isinstance(max_attempts, bool)
-            or n < 1 or limit < 1 or n > limit
+            or n < 1 or limit < 1 or n >= limit
             or not math.isfinite(base) or not math.isfinite(ceiling)
             or base < 0 or ceiling < 0):
         return {"strategy": "surface_failure", "retry": False,
