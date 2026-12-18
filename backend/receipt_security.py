@@ -88,13 +88,16 @@ def verify_receipt(
         raise ReceiptVerificationError("Execution receipt must be an object under 10 KB.")
     required = {
         "version", "receipt_id", "account_id", "device_id", "task_id", "step_id",
-        "capability", "args_sha256", "success", "verified", "issued_at",
+        "claim_attempt", "capability", "args_sha256", "success", "verified", "issued_at",
         "expires_at", "evidence", "signature",
     }
     if not required.issubset(receipt):
         raise ReceiptVerificationError("Execution receipt is missing required fields.")
     if receipt.get("version") != 1:
         raise ReceiptVerificationError("Unsupported execution receipt version.")
+    claim_attempt = receipt.get("claim_attempt")
+    if isinstance(claim_attempt, bool) or not isinstance(claim_attempt, int) or claim_attempt < 1:
+        raise ReceiptVerificationError("Execution receipt claim attempt is invalid.")
     receipt_id = receipt.get("receipt_id")
     if not isinstance(receipt_id, str) or not 16 <= len(receipt_id) <= 128:
         raise ReceiptVerificationError("Execution receipt ID is invalid.")
