@@ -673,3 +673,14 @@ def test_task_state_projection_counts_json_escaping_within_budget():
     safe = sanitize_task_state({"summary": 'quotes " and newline\n'}, max_chars=80)
     assert len(json.dumps(safe, ensure_ascii=False, separators=(",", ":"))) <= 80
 
+def test_research_context_rejects_private_and_loopback_ip_literals():
+    from intelligence_policy import sanitize_research_context
+    result = sanitize_research_context({"sources": [
+        {"url": "https://127.0.0.1/private"},
+        {"url": "https://10.0.0.8/internal"},
+        {"url": "https://192.168.1.10/router"},
+        {"url": "https://8.8.8.8/dns"},
+    ]})
+    assert result is not None
+    assert [item["url"] for item in result["sources"]] == ["https://8.8.8.8/dns"]
+
