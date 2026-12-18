@@ -79,3 +79,21 @@ manual-memory protection remain in force.
 
 Other parts should call the public policy functions rather than create competing
 model routers. Any future routing metadata must be documented and tested here.
+
+
+## Mission plan and result evaluation
+
+The companion task-intelligence policy also exposes two explainable evaluators:
+
+- `evaluate_plan_quality(plan, user_goal)` reports heuristic goal-term coverage,
+  structural completeness, duplicate step titles and weak expected outcomes.
+  It returns a review recommendation and always reports
+  `execution_authorized: false`.
+- `evaluate_execution_evidence(step_results)` distinguishes verified completion,
+  failures, pending/unverified outcomes and missing evidence. A success claim is
+  allowed only when every supplied step is explicitly completed and verified.
+
+These evaluators are quality signals, not semantic proof or execution permissions.
+The runtime's existing capability checks, live grants, approvals and receipts
+remain authoritative. The heuristic score must not be treated as a calibrated
+probability of mission success.
