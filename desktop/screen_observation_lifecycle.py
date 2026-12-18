@@ -49,20 +49,35 @@ class ScreenObservationSessionStore:
         raw_elements_all = observation.get("interactive_elements")
         source_observations = observation.get("source_observations")
         source_observations = source_observations if isinstance(source_observations, dict) else {}
+        source_status_raw = observation.get("source_status")
+        source_status_raw = source_status_raw if isinstance(source_status_raw, dict) else {}
+        captured_at_raw = observation.get("source_captured_at")
+        captured_at_raw = captured_at_raw if isinstance(captured_at_raw, dict) else {}
+        freshness_raw = observation.get("freshness")
+        freshness_raw = freshness_raw if isinstance(freshness_raw, dict) else {}
+        freshness_sources_raw = freshness_raw.get("sources")
+        freshness_sources_raw = freshness_sources_raw if isinstance(freshness_sources_raw, dict) else {}
         foreground_raw = observation.get("foreground_window")
         ocr_sensitive = (
             contains_sensitive(observation.get("text"))
             or contains_sensitive(raw_regions_all)
             or contains_sensitive(source_observations.get("ocr"))
+            or contains_sensitive(source_status_raw.get("ocr"))
+            or contains_sensitive(captured_at_raw.get("ocr"))
+            or contains_sensitive(freshness_sources_raw.get("ocr"))
         )
         uia_sensitive = (
             contains_sensitive(raw_elements_all)
             or contains_sensitive(source_observations.get("ui_automation"))
+            or contains_sensitive(source_status_raw.get("ui_automation"))
+            or contains_sensitive(captured_at_raw.get("ui_automation"))
+            or contains_sensitive(freshness_sources_raw.get("ui_automation"))
         )
         foreground_sensitive = (
             contains_sensitive(observation.get("window_title"))
             or contains_sensitive(observation.get("application_name"))
             or contains_sensitive(foreground_raw)
+            or contains_sensitive(freshness_raw.get("evaluated_at"))
         )
         if foreground_sensitive:
             ocr_sensitive = True
@@ -157,7 +172,13 @@ class ScreenObservationSessionStore:
                 "ocr": "withheld_sensitive" if ocr_sensitive else str(source_status.get("ocr") or "")[:16],
                 "ui_automation": "withheld_sensitive" if uia_sensitive else str(source_status.get("ui_automation") or "")[:16],
             },
-            "source_captured_at": {source: str(captured_at.get(source) or "")[:80] or None for source in ("ocr", "ui_automation")},
+            "source_captured_at": {
+                source: (
+                    None if (source == "ocr" and ocr_sensitive) or (source == "ui_automation" and uia_sensitive)
+                    else str(captured_at.get(source) or "")[:80] or None
+                )
+                for source in ("ocr", "ui_automation")
+            },
             "freshness": {
                 "evaluated_at": str(freshness.get("evaluated_at") or "")[:80] or None,
                 "max_age_seconds": freshness.get("max_age_seconds") if isinstance(freshness.get("max_age_seconds"), int) else None,
