@@ -145,7 +145,7 @@ def test_worker_lease_renewal_is_account_device_and_capability_scoped(monkeypatc
 
     authenticated["device_id"] = "different-worker"
     denied = client.post(path, headers=headers)
-    assert denied.status_code == 409, denied.text
+    assert denied.status_code == 422, denied.text
 
     authenticated.update({
         "device_id": "browser-worker",
