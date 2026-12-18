@@ -963,12 +963,15 @@ class AgentRuntime:
             if not row:
                 db.commit()
                 return None
-            db.execute(
+            claim_cursor = db.execute(
                 """UPDATE agent_steps SET state = 'running', claimed_by = ?, claimed_at = ?, attempt_count = attempt_count + 1
                    WHERE task_id = ? AND step_id = ?
                      AND (state IN ('pending', 'ready') OR (state = 'running' AND claimed_at = ?))""",
                 (device_id, _now(), task_id, row["step_id"], row["claimed_at"]),
             )
+            if claim_cursor.rowcount != 1:
+                db.rollback()
+                return None
             db.execute("UPDATE agent_tasks SET state = 'running', updated_at = ? WHERE task_id = ?", (_now(), task_id))
             self._record_task_state_change(
                 db, task_id, task["state"], "running", actor_device_id=device_id,
