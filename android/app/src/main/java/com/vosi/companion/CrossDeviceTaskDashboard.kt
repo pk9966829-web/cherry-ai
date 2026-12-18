@@ -301,18 +301,37 @@ internal object CrossDeviceTaskDashboard {
     }
 
     /** Shows a bounded recent event page; event metadata and raw execution payloads stay hidden. */
-    private fun showTaskEvents(activity: Activity, credential: JSONObject, taskId: String) {
+    private fun showTaskEvents(
+        activity: Activity,
+        credential: JSONObject,
+        taskId: String,
+        beforeEventId: Long? = null,
+        newerLabels: List<String> = emptyList(),
+    ) {
         thread {
             try {
-                val response = fetchDeviceJson(credential, "/agent/tasks/" + taskId + "/events?limit=20")
-                val labels = TaskStatusPresentation.eventLabels(response.optJSONArray("events") ?: JSONArray())
-                val message = if (labels.isEmpty()) "No task history is available." else
-                    labels.joinToString("\n\n").take(6000)
+                val cursor = beforeEventId?.takeIf { it > 0L }?.let { "&before_event_id=$it" }.orEmpty()
+                val response = fetchDeviceJson(
+                    credential, "/agent/tasks/" + taskId + "/events?limit=20" + cursor,
+                )
+                val pageLabels = TaskStatusPresentation.eventLabels(response.optJSONArray("events") ?: JSONArray())
+                // Pages arrive oldest-to-newest within each page; prepend older entries.
+                val combined = (pageLabels + newerLabels).take(100)
+                val hasMore = response.optBoolean("has_more", false)
+                val nextBeforeId = response.optLong("next_before_event_id", -1L)
+                val canLoadOlder = hasMore && nextBeforeId > 0L && combined.size < 100
+                val message = if (combined.isEmpty()) "No task history is available." else
+                    combined.joinToString("\n\n").take(6000)
                 activity.runOnUiThread {
                     if (activity.isFinishing) return@runOnUiThread
                     AlertDialog.Builder(activity).setTitle("Recent task activity")
                         .setMessage(message)
-                        .setPositiveButton("Close", null).show()
+                        .setPositiveButton(if (canLoadOlder) "Load older" else "Close") { _, _ ->
+                            if (canLoadOlder) {
+                                showTaskEvents(activity, credential, taskId, nextBeforeId, combined)
+                            }
+                        }
+                        .setNegativeButton("Close", null).show()
                 }
             } catch (error: Exception) {
                 showMessage(activity, "Task history unavailable",
