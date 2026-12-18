@@ -484,24 +484,29 @@ def test_keyboard_native_dispatch_rejects_non_windows_without_sending(monkeypatc
 
 
 
-def test_mouse_capabilities_are_bounded_and_require_explicit_targets():
+def test_mouse_capabilities_require_fresh_task_observation_binding(monkeypatch):
     executor, _, _ = make_executor()
+    executor._active_task_id = "task-1"
+    monkeypatch.setattr(executor, "_validate_mouse_observation", lambda *args: {"session_id": args[0]})
+    session_id = "a" * 32
+    window_identity = "b" * 24
     assert "device.mouse.click" in SUPPORTED_CAPABILITIES
     assert "device.mouse.scroll" in SUPPORTED_CAPABILITIES
     _, click = executor._build_command({
         "capability": "device.mouse.click",
-        "arguments": {"x": 640, "y": 480, "button": "left"},
+        "arguments": {"x": 640, "y": 480, "button": "left", "observation_session_id": session_id, "window_identity": window_identity},
     })
-    assert click == {"kind": "mouse_click", "x": 640, "y": 480, "button": "left"}
+    assert click == {"kind": "mouse_click", "x": 640, "y": 480, "button": "left", "observation_session_id": session_id, "window_identity": window_identity}
     _, scroll = executor._build_command({
         "capability": "device.mouse.scroll",
-        "arguments": {"x": 640, "y": 480, "delta": -240},
+        "arguments": {"x": 640, "y": 480, "delta": -240, "observation_session_id": session_id, "window_identity": window_identity},
     })
-    assert scroll == {"kind": "mouse_scroll", "x": 640, "y": 480, "delta": -240}
+    assert scroll == {"kind": "mouse_scroll", "x": 640, "y": 480, "delta": -240, "observation_session_id": session_id, "window_identity": window_identity}
     for arguments in (
-        {"x": -1, "y": 2, "button": "left"},
-        {"x": 2, "y": 2, "button": "middle"},
-        {"x": 2, "y": 2, "button": "left", "double": True},
+        {"x": 640, "y": 480, "button": "left"},
+        {"x": -1, "y": 2, "button": "left", "observation_session_id": session_id, "window_identity": window_identity},
+        {"x": 2, "y": 2, "button": "middle", "observation_session_id": session_id, "window_identity": window_identity},
+        {"x": 2, "y": 2, "button": "left", "double": True, "observation_session_id": session_id, "window_identity": window_identity},
     ):
         with pytest.raises(UnsupportedCapability):
             executor._build_command({"capability": "device.mouse.click", "arguments": arguments})
@@ -509,12 +514,12 @@ def test_mouse_capabilities_are_bounded_and_require_explicit_targets():
         with pytest.raises(UnsupportedCapability):
             executor._build_command({
                 "capability": "device.mouse.scroll",
-                "arguments": {"x": 2, "y": 2, "delta": delta},
+                "arguments": {"x": 2, "y": 2, "delta": delta, "observation_session_id": session_id, "window_identity": window_identity},
             })
     with pytest.raises(UnsupportedCapability):
         executor._build_command({
             "capability": "device.mouse.scroll",
-            "arguments": {"x": 2, "y": 2, "delta": 120, "repeat": 2},
+            "arguments": {"x": 2, "y": 2, "delta": 120, "repeat": 2, "observation_session_id": session_id, "window_identity": window_identity},
         })
 
 
@@ -522,7 +527,7 @@ def test_mouse_dispatch_rejects_non_windows_without_sending(monkeypatch):
     executor, _, _ = make_executor()
     monkeypatch.setattr("desktop.executor._is_windows_platform", lambda: False)
     with pytest.raises(UnsupportedCapability, match="only on Windows"):
-        executor._dispatch_approved_mouse("click", 10, 10, "left")
+        executor._dispatch_approved_mouse("click", 10, 10, "left", "a" * 32, "b" * 24)
 
 
 def test_screen_observation_is_advertised_and_has_no_arguments():
