@@ -268,3 +268,39 @@ def test_malformed_receipt_status_or_verification_flag_is_not_success():
     )
     assert result["state"] == "needs_attention"
     assert result["success_claim_allowed"] is False
+
+def test_plan_quality_handles_non_string_or_missing_step_fields():
+    malformed = SimpleNamespace(
+        step_id="bad", title=None, expected_outcome=None,
+        capability=None, target_platform=None,
+    )
+    result = evaluate_plan_quality(_plan(malformed), "Research a topic")
+    codes = {issue["code"] for issue in result["issues"]}
+    assert "invalid_step_title" in codes
+    assert "weak_outcome" in codes
+    assert "missing_execution_contract" in codes
+    assert result["execution_authorized"] is False
+
+
+def test_dependency_cycle_detection_handles_deep_plans_without_recursion():
+    ids = [f"step-{index}" for index in range(1500)]
+    receipts = [
+        {"step_id": step_id, "status": "completed", "verified": True}
+        for step_id in ids
+    ]
+    dependencies = {
+        ids[index]: [ids[index - 1]]
+        for index in range(1, len(ids))
+    }
+    result = evaluate_execution_evidence(
+        receipts, expected_step_ids=ids, expected_dependencies=dependencies,
+    )
+    assert result["state"] == "verified_complete"
+    assert result["verified_steps"] == len(ids)
+
+
+def test_retry_guidance_rejects_fractional_or_string_attempt_budgets():
+    fractional = recovery_guidance("running", "network_timeout", attempt=1.5)
+    textual = recovery_guidance("running", "network_timeout", max_attempts="4")
+    assert fractional["retry"] is False
+    assert textual["retry"] is False
