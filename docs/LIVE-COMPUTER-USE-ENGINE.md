@@ -127,6 +127,8 @@ The voice companion now presents a per-step progress list, including step state 
 
 ### Android task trust and audit history
 
+- Audit event pagination accepts only page sizes from 1 through 100 and positive event cursors; malformed or unbounded requests are rejected at the HTTP boundary before reaching SQLite.
+- The runtime returns stable, non-overlapping chronological cursor pages and verifies the complete hash chain independently of the visible page. Tampering with stored event metadata is detected and identifies the first invalid event.
 - The Android task detail view now opens an account-scoped trust summary that reports hash-chain integrity, event count, execution receipts, verified outcomes and approval decisions as separate facts.
 - Owners can open a bounded recent event timeline. The client displays only event type, step identifier and timestamp; it does not render raw audit metadata or execution payloads.
 - Backend pagination and trust-summary access are covered by account-isolation and unowned-origin-device tests. Android presentation tests ensure an invalid ledger is never described as verified and that event metadata is not surfaced.
