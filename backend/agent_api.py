@@ -421,8 +421,11 @@ def request_agent_task(
             if (set(arguments) - allowed or not required.issubset(arguments)
                     or isinstance(x, bool) or not isinstance(x, int) or isinstance(y, bool) or not isinstance(y, int)
                     or not (0 <= x <= 32767 and 0 <= y <= 32767)
-                    or not isinstance(session_id, str) or not re.fullmatch(r"[0-9a-f]{32}", session_id)
-                    or not isinstance(window_identity, str) or not re.fullmatch(r"[0-9a-f]{24}", window_identity)):
+                    or not isinstance(session_id, str) or not isinstance(window_identity, str)
+                    or not (
+                        (session_id == "latest" and window_identity == "latest")
+                        or (re.fullmatch(r"[0-9a-f]{32}", session_id) and re.fullmatch(r"[0-9a-f]{24}", window_identity))
+                    )):
                 raise HTTPException(status_code=422, detail="Mouse actions require bounded coordinates and a valid fresh observation session/window identity.")
             if capability == "device.mouse.click" and arguments.get("button", "left") not in {"left", "right"}:
                 raise HTTPException(status_code=422, detail="Only left and right mouse clicks are supported.")
