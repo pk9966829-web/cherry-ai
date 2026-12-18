@@ -92,6 +92,18 @@
       ]
     },
     {
+      "id": "telephony",
+      "name": "Voice receptionist, call handling and follow-up",
+      "profiles": [
+        "calls"
+      ],
+      "evidence": "telephony-consent-summary-and-follow-up-contract-tests",
+      "manual_required": [
+        "Use a dedicated test number and consenting participant to verify inbound call routing, consent gating, voice conversation, call summary and follow-up notification.",
+        "Verify denied consent, hang-up, provider failure and emergency/escalation paths; never test with unsolicited calls or production customer data."
+      ]
+    },
+    {
       "id": "device-pairing",
       "name": "Android companion pairing and registration",
       "profiles": [
