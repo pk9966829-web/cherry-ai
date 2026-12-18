@@ -21,4 +21,18 @@ internal object TaskStatusPresentation {
             else -> "Status unavailable"
         }
     }
+    /** Returns a step ID only when the authenticated device may manually confirm a pending result. */
+    fun ownerConfirmationStepId(task: org.json.JSONObject): String? {
+        if (!task.optBoolean("can_owner_confirm", false) ||
+            !task.optBoolean("waiting_for_verification", false)
+        ) return null
+        val steps = task.optJSONArray("steps") ?: return null
+        for (index in 0 until steps.length()) {
+            val step = steps.optJSONObject(index) ?: continue
+            if (step.optString("state").equals("awaiting_verification", ignoreCase = true)) {
+                return step.optString("step_id").takeIf { it.isNotBlank() }
+            }
+        }
+        return null
+    }
 }
