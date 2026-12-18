@@ -211,12 +211,16 @@ class DeviceRegistry:
                     f"Capability {capability!r} is not supported by the {device['platform']} platform."
                 )
         with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
             cursor = db.execute(
-                "UPDATE paired_devices SET capabilities_json = ? WHERE device_id = ? AND revoked_at IS NULL",
-                (json.dumps(sorted(capabilities)), device_id),
+                """UPDATE paired_devices SET capabilities_json = ?
+                   WHERE device_id = ? AND token_hash = ? AND revoked_at IS NULL""",
+                (json.dumps(sorted(capabilities)), device_id, _hash(token)),
             )
             if cursor.rowcount != 1:
+                db.rollback()
                 raise AgentRuntimeError("Device not found or revoked.")
+            db.commit()
         return {
             "device_id": device_id,
             "platform": device["platform"],
@@ -230,10 +234,16 @@ class DeviceRegistry:
             raise AgentRuntimeError("Device token does not belong to this device ID.")
         now = _iso(_now())
         with self._connect() as db:
-            db.execute(
-                "UPDATE paired_devices SET last_seen_at = ? WHERE device_id = ? AND revoked_at IS NULL",
-                (now, device_id),
+            db.execute("BEGIN IMMEDIATE")
+            cursor = db.execute(
+                """UPDATE paired_devices SET last_seen_at = ?
+                   WHERE device_id = ? AND token_hash = ? AND revoked_at IS NULL""",
+                (now, device_id, _hash(token)),
             )
+            if cursor.rowcount != 1:
+                db.rollback()
+                raise AgentRuntimeError("Device not found or revoked.")
+            db.commit()
         return {"device_id": device_id, "last_seen_at": now, "status": "online"}
 
     def list_devices(self, user_id: str | None = None) -> list[dict[str, Any]]:
