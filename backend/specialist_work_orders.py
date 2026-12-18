@@ -354,6 +354,59 @@ class SpecialistWorkOrderStore:
             db.commit()
         return {'work_order_id':work_order_id, 'status':status, 'result':validated}
 
+    def fail_claim(
+        self, work_order_id: str, *, worker_id: str, attempt: int,
+        error_code: str = "WORKER_EXECUTION_FAILED", now: datetime | None = None,
+    ) -> dict[str, Any]:
+        """Release a failed claim for a bounded retry, or persist a safe terminal receipt.
+
+        The active worker and attempt generation must still own the claim. Provider
+        exception text is deliberately never stored or returned.
+        """
+        import sqlite3
+        current = _now(now)
+        if error_code not in {"WORKER_EXECUTION_FAILED", "INVALID_WORKER_OUTPUT"}:
+            error_code = "WORKER_EXECUTION_FAILED"
+        with sqlite3.connect(self.database_path, timeout=10) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT * FROM specialist_work_orders WHERE work_order_id=?", (work_order_id,)
+            ).fetchone()
+            if (row is None or row["status"] != "claimed" or row["claimed_by"] != worker_id
+                    or row["attempts"] != attempt):
+                raise WorkOrderValidationError("Only the active claim generation may record a worker failure.")
+            if not row["lease_until"] or _timestamp(row["lease_until"], "lease_until") <= current:
+                raise WorkOrderValidationError("Specialist work-order claim lease has expired.")
+            order = json.loads(row["order_json"])
+            retryable = attempt < int(order["max_attempts"])
+            if retryable:
+                db.execute(
+                    "UPDATE specialist_work_orders SET status='assigned', result_json=NULL, "
+                    "claimed_by=NULL, claimed_at=NULL, lease_until=NULL, updated_at=? "
+                    "WHERE work_order_id=? AND status='claimed' AND claimed_by=? AND attempts=?",
+                    (current.isoformat(), work_order_id, worker_id, attempt),
+                )
+                db.commit()
+                return {"work_order_id": work_order_id, "status": "retrying", "error_code": error_code}
+            failure = {
+                "work_order_id": row["work_order_id"], "task_id": row["task_id"],
+                "account_id": row["account_id"], "attempt": attempt, "status": "failed",
+                "summary": "Specialist execution failed after the allowed attempts were used.",
+                "deliverables": {}, "proposed_actions": [],
+                "proposed_actions_untrusted": True, "execution_authority": "none",
+                "requires_parent_runtime_revalidation": True,
+            }
+            db.execute(
+                "UPDATE specialist_work_orders SET status='failed', result_json=?, claimed_by=NULL, "
+                "claimed_at=NULL, lease_until=NULL, updated_at=? "
+                "WHERE work_order_id=? AND status='claimed' AND claimed_by=? AND attempts=?",
+                (json.dumps(failure, ensure_ascii=False, sort_keys=True), current.isoformat(),
+                 work_order_id, worker_id, attempt),
+            )
+            db.commit()
+        return {"work_order_id": work_order_id, "status": "failed", "error_code": error_code, "result": failure}
+
     def recover_expired_claims(
         self, task_id: str, *, account_id: str, now: datetime | None = None,
     ) -> dict[str, int]:
