@@ -91,6 +91,7 @@ def test_end_to_end_plan_approval_execution_verification_and_audit(tmp_path):
     waiting = runtime.record_step_result(
         task["task_id"], "search", "browser-worker",
         success=True, verified=False, receipt=search_receipt,
+        claim_attempt=claimed["attempt_count"],
     )
     assert waiting["steps"][0]["state"] == "awaiting_verification"
     assert waiting["state"] == "awaiting_verification"
@@ -120,6 +121,7 @@ def test_end_to_end_plan_approval_execution_verification_and_audit(tmp_path):
     completed = runtime.record_step_result(
         task["task_id"], "prepare-email", "desktop-worker",
         success=True, verified=True, receipt=email_receipt,
+        claim_attempt=email_claim["attempt_count"],
     )
 
     assert completed["state"] == "completed"
@@ -277,6 +279,7 @@ def test_agent_http_api_to_paired_browser_worker_and_account_scoped_trust_summar
         f"/agent/tasks/{task_id}/steps/catalogue-search/result",
         headers=browser,
         json={
+            "claim_attempt": step["attempt_count"],
             "success": True,
             "verified": False,
             "receipt": {
