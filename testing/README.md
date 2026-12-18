@@ -18,6 +18,8 @@ For a connected Android emulator/device, run `--profile android-instrumentation`
 
 The runner only exposes named, hard-coded profiles. It does not accept shell commands, scripts, file paths to execute or arbitrary test arguments. Optional `--report` output is restricted to JSON files under the ignored `artifacts/selftest/` directory; paths that escape it (including symlinks) are rejected. A missing tool or timed-out environment is **BLOCKED**, not PASS.
 
+Before running the complete suite, you can validate the SelfTest runner and its report-path safeguards with `py -3.12 -m pytest tests/test_selftest_runner.py -q` from the repository root.
+
 ## What is not automatically proven
 
 - Physical microphone capture and speech-to-text quality.
