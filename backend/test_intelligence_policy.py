@@ -323,3 +323,35 @@ def test_memory_confidence_adjustment_is_bounded_and_optional():
     ]
     selected = select_relevant_memories(memories, "Python backend", now=now)
     assert selected[0] == memories[1]
+
+def test_secondary_task_category_can_select_specialist_provider():
+    providers = [
+        {"name": "coding", "model": "code-model"},
+        {"name": "research", "model": "research-model"},
+    ]
+    ordered = order_provider_candidates(
+        providers,
+        "Research sources and implement the feature",
+        environ={"VOSI_RESEARCH_TASKS": "research", "VOSI_CODING_TASKS": "coding"},
+    )
+    assert ordered[0]["name"] == "coding"
+
+
+def test_malformed_provider_entry_does_not_crash_routing_or_drop_fallback_slot():
+    providers = [{"name": "valid", "model": "model-a"}, None, "invalid"]
+    ordered = order_provider_candidates(providers, "Hi")
+    assert len(ordered) == len(providers)
+    assert ordered[0]["name"] == "valid"
+    assert ordered[1:] == [{}, {}]
+
+
+def test_task_classification_bounds_oversized_message_processing():
+    profile = classify_task(("debug " * 20000) + "research")
+    assert profile.category == "coding"
+    assert profile.complexity_score <= 7
+
+
+def test_memory_retrieval_bounds_oversized_query_and_memory_content():
+    memories = [{"category": "project", "content": ("python " * 50000) + "backend"}]
+    selected = select_relevant_memories(memories, "python " * 50000)
+    assert selected == memories
