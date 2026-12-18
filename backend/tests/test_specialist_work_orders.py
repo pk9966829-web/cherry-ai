@@ -747,3 +747,35 @@ def test_renewal_never_extends_beyond_work_order_expiry(parent_task, tmp_path):
             order["work_order_id"], worker_id="worker-one",
             attempt=claim["attempts"], lease_seconds=60, now=expiry,
         )
+
+
+def test_terminal_parent_cannot_renew_active_specialist_claim(parent_task, tmp_path):
+    import sqlite3
+    from specialist_work_orders import SpecialistWorkOrderStore
+
+    database = str(tmp_path / "renew-terminal-parent.sqlite3")
+    store = SpecialistWorkOrderStore(database)
+    with sqlite3.connect(database) as db:
+        db.execute(
+            "CREATE TABLE agent_tasks (task_id TEXT PRIMARY KEY, owner_user_id TEXT, state TEXT)"
+        )
+        db.execute(
+            "INSERT INTO agent_tasks (task_id, owner_user_id, state) VALUES (?, ?, ?)",
+            (parent_task["task_id"], parent_task["owner_user_id"], "running"),
+        )
+    order = make_order(parent_task, max_attempts=2)
+    store.assign(order, task=parent_task, now=NOW)
+    claim = store.claim(
+        order["work_order_id"], specialist="software_engineer",
+        worker_id="worker-one", task=parent_task, lease_seconds=60, now=NOW,
+    )
+    with sqlite3.connect(database) as db:
+        db.execute("UPDATE agent_tasks SET state='completed' WHERE task_id=?", (parent_task["task_id"],))
+    with pytest.raises(WorkOrderValidationError, match="terminal"):
+        store.renew_claim(
+            order["work_order_id"], worker_id="worker-one",
+            attempt=claim["attempts"], lease_seconds=60, now=NOW + timedelta(seconds=1),
+        )
+    saved = store.list_for_task(parent_task["task_id"], account_id=parent_task["owner_user_id"])[0]
+    assert saved["status"] == "claimed"
+    assert saved["claimed_by"] == "worker-one"
