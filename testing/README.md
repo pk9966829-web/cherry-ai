@@ -230,3 +230,12 @@ The profile writes sanitized evidence to `artifacts/selftest/android-adb.json`. 
 - AgentRuntime candidate selection explicitly excludes cancelled rows, preventing cancelled work from entering the candidate scan.
 - Added regression coverage for private/link-local/shared IPv4, IPv6 local ranges, legacy numeric hosts, Android claim validation, and cancelled-step selection.
 - These tests require GitHub Actions confirmation; Android/Windows runtime and DNS-level behavior still require physical/runtime acceptance.
+
+
+## Multi-area lifecycle and resource-boundary follow-up
+- Specialist failure handling and expired-work recovery now re-check the parent task's account and terminal state inside the same SQLite write transaction. A completed, failed, cancelled, skipped, missing, or mismatched parent causes queued/claimed specialist work to be cancelled rather than requeued.
+- Device pairing labels reject control characters and device bearer-token inputs are length-bounded before hashing.
+- AgentRuntime now checks the conditional claim update's affected-row count before changing task state or writing claim audit events.
+- Windows browser process evidence now requires the exact requested URL as a complete command-line argument; a hostname substring such as `example.com.evil.test` cannot produce a false verification.
+- Android background HTTP response bodies are capped at 1 MiB before JSON parsing to avoid unbounded response allocation.
+- Added regression coverage for terminal-parent specialist recovery, exact browser destination evidence, and Android response-size bounds. CI must complete on the resulting commit; these source tests do not establish physical Windows/Android acceptance.
