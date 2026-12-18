@@ -47,33 +47,50 @@ def _intent_fingerprint(goal: object) -> str:
     return hashlib.sha256(" ".join(tokens[:80]).encode("utf-8")).hexdigest()
 
 
-def classify_task_outcome(task: Mapping[str, Any], ledger_integrity: Mapping[str, Any],\n                          audit_events: object = None) -> dict[str, Any]:
-    """Classify only from server-loaded task state, receipts and ledger integrity."""
+def classify_task_outcome(task: Mapping[str, Any], ledger_integrity: Mapping[str, Any],
+                          audit_events: object = None) -> dict[str, Any]:
+    """Classify outcomes only when durable state and append-only audit evidence agree."""
     if not isinstance(task, Mapping) or not isinstance(ledger_integrity, Mapping):
         return {"state": "unverified", "reason": "invalid_task_or_integrity"}
-    state = task.get("state")
-    steps = task.get("steps")
     if ledger_integrity.get("valid") is not True:
         return {"state": "unverified", "reason": "audit_chain_invalid"}
+    steps = task.get("steps")
     if not isinstance(steps, list) or not steps or len(steps) > MAX_STEPS:
         return {"state": "unverified", "reason": "invalid_or_oversized_step_list"}
-    ids: set[str] = set()
-    fingerprints: list[str] = []
     step_by_id: dict[str, Mapping[str, Any]] = {}
     for step in steps:
         if not isinstance(step, Mapping):
             return {"state": "unverified", "reason": "malformed_step"}
         step_id = _safe_identity(step.get("step_id"), 100)
-        if not step_id or step_id in ids:
+        if not step_id or step_id in step_by_id:
             return {"state": "unverified", "reason": "missing_or_duplicate_step_id"}
-        ids.add(step_id)
         step_by_id[step_id] = step
+    if not isinstance(audit_events, list):
+        return {"state": "unverified", "reason": "audit_event_evidence_missing"}
+
+    state = task.get("state")
+    recent_events = audit_events[-100:]
+    if state in {"failed", "rejected"}:
+        failed_event = any(
+            isinstance(event, Mapping)
+            and event.get("event_type") == "step_result_recorded"
+            and event.get("step_id") in step_by_id
+            and isinstance(event.get("metadata"), Mapping)
+            and event["metadata"].get("state") == "failed"
+            for event in recent_events
+        )
+        return ({"state": "failed", "reason": "audited_step_failure"}
+                if failed_event else {"state": "unverified", "reason": "audited_failure_evidence_missing"})
+    if state != "completed":
+        return {"state": "unverified", "reason": "task_not_completed"}
+
+    fingerprints: list[str] = []
+    for step_id, step in step_by_id.items():
         receipt = step.get("receipt")
         if not isinstance(receipt, Mapping):
             return {"state": "unverified", "reason": "missing_receipt"}
         if receipt.get("execution_success") is not True:
-            return {"state": "failed" if receipt.get("execution_success") is False else "unverified",
-                    "reason": "execution_not_successful"}
+            return {"state": "unverified", "reason": "execution_not_successful"}
         if receipt.get("outcome_verified") is not True:
             return {"state": "unverified", "reason": "outcome_not_verified"}
         verification = receipt.get("verification")
@@ -81,38 +98,22 @@ def classify_task_outcome(task: Mapping[str, Any], ledger_integrity: Mapping[str
         if isinstance(verification, Mapping):
             method = _safe_identity(verification.get("method"), 64)
             observed_at = _iso(verification.get("observed_at"))
-            if not method or observed_at is None or observed_at > _now() + timedelta(minutes=5):
+            if (verification.get("verified") is not True
+                    or method not in {"screen.verify_text", "screen.verify_control", "screen.verify_change"}
+                    or observed_at is None or observed_at > _now() + timedelta(minutes=5)):
                 return {"state": "unverified", "reason": "verification_provenance_invalid"}
             provenance = f"{method}:{observed_at.isoformat()}"
         elif receipt_id:
-            # For steps that do not require a separate observation, the runtime's
-            # outcome_verified flag is backed by the consumed signed receipt ID.
+            # The runtime accepts a receipt ID only after verifying its device signature.
             provenance = f"signed_receipt:{receipt_id}"
         else:
             return {"state": "unverified", "reason": "verification_provenance_missing"}
-        # A digest supports later audit correlation without retaining receipt data.
         fingerprints.append(hashlib.sha256(
             f"{step_id}:{provenance}".encode("utf-8")
         ).hexdigest())
 
-    if not isinstance(audit_events, list):
-        return {"state": "unverified", "reason": "audit_event_evidence_missing"}
-    if state in {"failed", "rejected"}:
-        failed_event = any(
-            isinstance(event, Mapping)
-            and event.get("event_type") == "step_result_recorded"
-            and event.get("step_id") in ids
-            and isinstance(event.get("metadata"), Mapping)
-            and event["metadata"].get("state") == "failed"
-            for event in audit_events[-100:]
-        )
-        return ({"state": "failed", "reason": "audited_step_failure"}
-                if failed_event else {"state": "unverified", "reason": "audited_failure_evidence_missing"})
-    if state != "completed":
-        return {"state": "unverified", "reason": "task_not_completed"}
-
     completion_event = next((
-        event for event in reversed(audit_events[-100:])
+        event for event in reversed(recent_events)
         if isinstance(event, Mapping) and event.get("event_type") == "task_completed"
         and isinstance(event.get("metadata"), Mapping)
     ), None)
@@ -142,7 +143,7 @@ def classify_task_outcome(task: Mapping[str, Any], ledger_integrity: Mapping[str
             return {"state": "unverified", "reason": "receipt_does_not_match_completion_audit"}
     return {
         "state": "verified_success",
-        "reason": "all_steps_have_verified_receipts_and_valid_ledger",
+        "reason": "all_steps_match_verified_completion_audit",
         "step_count": len(steps),
         "receipt_fingerprints": fingerprints,
         "ledger_event_count": max(0, min(int(ledger_integrity.get("event_count", 0)), 10000))
