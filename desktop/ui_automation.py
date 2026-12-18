@@ -56,6 +56,11 @@ def _control_snapshot(wrapper: Any, hwnd: int) -> dict[str, Any] | None:
                 or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in name)
                 or not is_safe_click_label(name)):
             return None
+        # UI Automation is an independent text channel from OCR. Apply the same
+        # local secret detector before an accessible label can leave the PC.
+        from desktop.screen_vision import contains_sensitive_ocr_content
+        if contains_sensitive_ocr_content(name):
+            return None
         rectangle = wrapper.rectangle()
         bounds = {
             "left": int(rectangle.left), "top": int(rectangle.top),
