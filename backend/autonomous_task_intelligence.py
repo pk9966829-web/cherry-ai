@@ -421,9 +421,11 @@ def evaluate_mission_outcome(plan: DecomposedPlan, user_goal: str,
         expected_dependencies=dependencies,
     )
     structural_issues = {
-        "empty_plan", "missing_step_id", "duplicate_step_id", "invalid_dependencies",
-        "invalid_dependency_id", "duplicate_dependencies", "self_dependency",
-        "unknown_or_forward_dependency", "missing_execution_contract",
+        "empty_plan", "empty_goal_terms", "invalid_step_title", "duplicate_steps",
+        "step_count_exceeds_evaluation_limit", "missing_step_id", "duplicate_step_id",
+        "invalid_dependencies", "invalid_dependency_id", "duplicate_dependencies",
+        "self_dependency", "unknown_or_forward_dependency", "missing_execution_contract",
+        "weak_outcome",
     }
     blocking_plan_issues = [
         issue for issue in plan_quality["issues"]
