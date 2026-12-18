@@ -6,6 +6,7 @@ Run these commands from the repository root after installing the project's norma
 py -3.12 scripts/selftest.py --profile backend --report artifacts/selftest/backend.json
 py -3.12 scripts/selftest.py --profile desktop --report artifacts/selftest/desktop.json
 py -3.12 scripts/selftest.py --profile voice --report artifacts/selftest/voice.json
+py -3.12 scripts/selftest.py --profile calls --report artifacts/selftest/calls.json
 py -3.12 scripts/selftest.py --profile frontend --report artifacts/selftest/frontend.json
 py -3.12 scripts/selftest.py --profile android --report artifacts/selftest/android.json
 py -3.12 scripts/selftest.py --profile full --report artifacts/selftest/full.json
@@ -44,6 +45,7 @@ Use one profile to isolate a subsystem:
 | `connectors` | Gmail, Calendar, Drive, OAuth, MCP and connector dispatch |
 | `models` | Provider routing, fallback and planner model selection |
 | `voice` | Voice API and account-scoped transcript pipeline contracts |
+| `calls` | Telephony receptionist consent flow, call summaries and follow-up API contracts (no real calls) |
 | `pairing` | QR pairing, device authentication and capability registration |
 | `security` | Account isolation, approvals, secrets, audit, privacy and receipt security |
 | `desktop` | Desktop execution and screen/UI verification |
@@ -57,6 +59,7 @@ Example:
 ```powershell
 py -3.12 scripts/selftest.py --profile agents
 py -3.12 scripts/selftest.py --profile browser
+py -3.12 scripts/selftest.py --profile calls
 py -3.12 scripts/selftest.py --profile memory
 py -3.12 scripts/selftest.py --profile connectors
 py -3.12 scripts/selftest.py --profile models
