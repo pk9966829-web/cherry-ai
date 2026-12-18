@@ -50,7 +50,8 @@ def classify_task(message: str) -> TaskProfile:
     This is a routing hint, not a safety decision or an execution authorization.
     """
     text = message if isinstance(message, str) else ""
-    normalized = text.strip()
+    # Bound regex work for unusually large prompts; routing is only a hint.
+    normalized = text[:12000].strip()
     matched_categories = tuple(
         candidate for candidate, pattern in _CATEGORY_PATTERNS
         if pattern.search(normalized)
@@ -189,8 +190,10 @@ def _provider_score(provider: Mapping[str, object], profile: TaskProfile,
     score = 0
     supported_tasks = _csv_setting(environ, prefix + "_TASKS")
     if supported_tasks:
-        if profile.category in supported_tasks or "all" in supported_tasks:
-            score += 100
+        requested_categories = {profile.category, *profile.secondary_categories}
+        if "all" in supported_tasks or requested_categories.intersection(supported_tasks):
+            # Mixed-intent requests can match a specialist for any detected intent.
+            score += 100 if profile.category in supported_tasks or "all" in supported_tasks else 70
         elif "general" in supported_tasks and profile.category == "conversation":
             score += 50
         else:
@@ -242,7 +245,9 @@ def order_provider_candidates(
             or float(max_cost_per_1k_tokens) < 0):
         max_cost_per_1k_tokens = None
     profile = classify_task(message)
-    indexed = list(enumerate(dict(provider) for provider in providers))
+    # Malformed entries become inert fallback placeholders instead of crashing.
+    indexed = list(enumerate(dict(provider) if isinstance(provider, Mapping) else {}
+                             for provider in providers))
     indexed.sort(key=lambda item: (
         -_provider_score(item[1], profile, env, performance, max_cost_per_1k_tokens),
         item[0],
@@ -394,7 +399,8 @@ def select_relevant_memories(
     bounded = [item for item in list(memories)[:50] if isinstance(item, Mapping)]
     if not bounded:
         return []
-    query_tokens = _memory_tokens(query)
+    # Keep lexical retrieval bounded even for oversized prompts.
+    query_tokens = _memory_tokens(query[:4096] if isinstance(query, str) else query)
     query_terms = set(query_tokens)
     # If the query has no searchable terms, do not fall back to recency-only
     # injection: that can place unrelated personal context in the model prompt.
@@ -406,8 +412,8 @@ def select_relevant_memories(
     for item in bounded:
         content = item.get("content", "")
         category = item.get("category", "")
-        content_text = content if isinstance(content, str) else ""
-        category_text = category if isinstance(category, str) else ""
+        content_text = content[:20000] if isinstance(content, str) else ""
+        category_text = category[:256] if isinstance(category, str) else ""
         contents.append(content_text.casefold())
         content_counts = Counter(_memory_tokens(content_text))
         category_counts = Counter(_memory_tokens(category_text))
