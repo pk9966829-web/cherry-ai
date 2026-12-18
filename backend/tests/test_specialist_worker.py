@@ -166,3 +166,18 @@ def test_worker_rejects_invalid_primary_model_before_claiming(tmp_path):
     saved = store.list_for_task(task["task_id"], account_id=task["owner_user_id"])[0]
     assert saved["status"] == "assigned"
     assert saved["attempts"] == 0
+
+
+def test_worker_rejects_missing_primary_client_before_claiming(tmp_path):
+    task = parent_task()
+    order = make_order(task, max_attempts=2)
+    store = SpecialistWorkOrderStore(str(tmp_path / "agent.sqlite3"))
+    store.assign(order, task=task, now=NOW)
+    with pytest.raises(WorkOrderValidationError, match="provider client is required"):
+        run_specialist_work_order(
+            store=store, task=task, work_order=order, worker_id="worker-one",
+            client=None, model="primary", now=NOW,
+        )
+    saved = store.list_for_task(task["task_id"], account_id=task["owner_user_id"])[0]
+    assert saved["status"] == "assigned"
+    assert saved["attempts"] == 0
