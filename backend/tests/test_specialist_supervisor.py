@@ -85,3 +85,109 @@ def test_supervisor_run_once_does_not_overlap():
         }
     finally:
         supervisor._run_lock.release()
+
+
+def test_new_supervisor_instance_recovers_expired_claim_and_finishes_durable_order(tmp_path):
+    """A process restart must resume durable work without reusing old in-memory state."""
+    from datetime import datetime, timedelta, timezone
+    from specialist_work_orders import SpecialistWorkOrderStore, create_work_order
+
+    now = datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc)
+    database = str(tmp_path / "agent.sqlite3")
+    task = {
+        "task_id": "restart-task", "owner_user_id": "restart-account",
+        "state": "running", "goal": "Prepare a safe implementation proposal",
+        "steps": [{"capability": "device.volume.set", "target_platform": "desktop"}],
+    }
+    order = create_work_order(
+        task, specialist="software_engineer",
+        requested_capabilities=["device.volume.set"],
+        deliverables=["test report"],
+        expires_at=(now + timedelta(minutes=10)).isoformat(),
+        max_attempts=2, now=now,
+    )
+    first_process_store = SpecialistWorkOrderStore(database)
+    first_process_store.assign(order, task=task, now=now)
+    first_process_store.claim(
+        order["work_order_id"], specialist="software_engineer",
+        worker_id="worker-before-restart", task=task, lease_seconds=30, now=now,
+    )
+
+    # Simulate a new process: create a fresh store and supervisor over the same DB.
+    restarted_store = SpecialistWorkOrderStore(database)
+    runtime = type("Runtime", (), {"get_task": lambda self, _task_id: task})()
+    calls = []
+
+    def runner_factory(*, store, task):
+        def runner(*, task, work_order, worker_id):
+            claim = store.claim(
+                work_order["work_order_id"], specialist=work_order["specialist"],
+                worker_id=worker_id, task=task, lease_seconds=60,
+                now=now + timedelta(seconds=31),
+            )
+            calls.append((worker_id, claim["attempts"]))
+            result = {
+                "work_order_id": work_order["work_order_id"],
+                "task_id": task["task_id"], "account_id": task["owner_user_id"],
+                "attempt": claim["attempts"], "status": "completed",
+                "summary": "Recovered and completed after restart.",
+                "deliverables": {"test report": "Synthetic restart recovery passed."},
+                "proposed_actions": [],
+            }
+            return store.submit_result(
+                work_order["work_order_id"], worker_id=worker_id,
+                result=result, task=task, now=now + timedelta(seconds=32),
+            )
+        return runner, {"provider": "fake"}
+
+    restarted_supervisor = SpecialistSupervisor(
+        store=restarted_store, runtime=runtime, runner_factory=runner_factory,
+        interval_seconds=5, scope_limit=10, max_concurrency=1,
+    )
+    outcome = restarted_supervisor.run_once()
+    saved = restarted_store.list_for_task(
+        task["task_id"], account_id=task["owner_user_id"],
+    )[0]
+    assert outcome["dispatched"] == 1
+    assert outcome["errors"] == 0
+    assert outcome["skipped"] == 0
+    assert calls and calls[0][1] == 2
+    assert saved["status"] == "completed"
+    assert saved["attempts"] == 2
+    assert saved["result"]["execution_authority"] == "none"
+
+
+def test_supervisor_cancels_persisted_orders_when_parent_is_terminal(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    from specialist_work_orders import SpecialistWorkOrderStore, create_work_order
+
+    now = datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc)
+    database = str(tmp_path / "agent.sqlite3")
+    task = {
+        "task_id": "terminal-task", "owner_user_id": "terminal-account",
+        "state": "running", "steps": [
+            {"capability": "device.volume.set", "target_platform": "desktop"},
+        ],
+    }
+    order = create_work_order(
+        task, specialist="researcher", requested_capabilities=[],
+        deliverables=["test report"],
+        expires_at=(now + timedelta(minutes=10)).isoformat(), now=now,
+    )
+    store = SpecialistWorkOrderStore(database)
+    store.assign(order, task=task, now=now)
+    terminal_runtime = type("Runtime", (), {
+        "get_task": lambda self, _task_id: {**task, "state": "cancelled"},
+    })()
+    factory_calls = []
+    supervisor = SpecialistSupervisor(
+        store=store, runtime=terminal_runtime,
+        runner_factory=lambda **kwargs: (factory_calls.append(True), None),
+        interval_seconds=5, scope_limit=10, max_concurrency=1,
+    )
+    result = supervisor.run_once()
+    saved = store.list_for_task(task["task_id"], account_id=task["owner_user_id"])[0]
+    assert result["skipped"] == 1
+    assert result["dispatched"] == 0
+    assert factory_calls == []
+    assert saved["status"] == "cancelled"
