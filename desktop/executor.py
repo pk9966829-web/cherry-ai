@@ -1207,6 +1207,19 @@ class DesktopExecutor:
         except (ScreenContextError, UIAutomationError, ValueError) as exc:
             return {"verified": False, "method": "fresh_screen_outcome_verification", "detail": f"Fresh outcome verification was unavailable: {str(exc)[:300]}", "observed_at": datetime.now(timezone.utc).isoformat()}
 
+    def _verify_declared_outcome_with_retry(self, step: dict[str, Any]) -> dict[str, Any]:
+        """Retry observation once, never repeat the native action, when evidence is transient."""
+        for attempt in range(1, 3):
+            result = self._verify_declared_outcome(step)
+            result["verification_attempts"] = attempt
+            if result.get("verified") is True or attempt == 2:
+                return result
+            # A stop request interrupts the recovery observation before it starts.
+            if self.stop_event.wait(0.45):
+                result["detail"] = str(result.get("detail") or "")[:700] + " Verification retry was interrupted by the stop request."
+                return result
+        return {"verified": False, "method": "fresh_screen_outcome_verification", "detail": "Outcome verification did not complete."}
+
     def _verify(self, specification: dict[str, Any], before_volume: float | None = None, local_result: dict[str, Any] | None = None) -> dict[str, Any]:
         kind = specification.get("kind")
         deadline = time.monotonic() + self.verification_timeout
@@ -1625,7 +1638,7 @@ class DesktopExecutor:
             if specification.get("kind") == "volume_action":
                 self.stop_event.wait(0.3)
             verification = (
-                self._verify_declared_outcome(step)
+                self._verify_declared_outcome_with_retry(step)
                 if step.get("verification_required")
                 else self._verify(specification, before_volume, local_result)
             )
