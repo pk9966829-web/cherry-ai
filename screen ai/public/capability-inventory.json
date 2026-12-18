@@ -190,7 +190,7 @@
       "profiles": [
         "e2e"
       ],
-      "evidence": "real-agent-runtime-with-inert-synthetic-executor",
+      "evidence": "inert-synthetic-agent-runtime-and-authenticated-specialist-delegation-with-untrusted-proposal-review",
       "manual_required": [
         "Repeat a representative task using disposable real accounts and separately approved devices; confirm the real executor outcome and user-visible result."
       ]
