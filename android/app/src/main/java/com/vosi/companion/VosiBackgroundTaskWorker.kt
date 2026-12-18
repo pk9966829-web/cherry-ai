@@ -372,7 +372,7 @@ class VosiBackgroundTaskWorker(
                     )
                     val claim = JSONObject(response).optJSONObject("claim")
                     if (code !in 200..299 || !JSONObject(response).optBoolean("success") ||
-                        claim?.optInt("claim_attempt", -1) != claimAttempt ||
+                        claim == null || claim.optInt("claim_attempt", -1) != claimAttempt ||
                         claim.optString("step_id") != stepId
                     ) {
                         throw IOException("CHERRY AI execution lease renewal was not confirmed.")
@@ -390,7 +390,8 @@ class VosiBackgroundTaskWorker(
             stopped.set(true)
             heartbeat.interrupt()
             try {
-                heartbeat.join()
+                heartbeat.join(35_000L)
+                if (heartbeat.isAlive) leaseLost.set(true)
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
                 leaseLost.set(true)
