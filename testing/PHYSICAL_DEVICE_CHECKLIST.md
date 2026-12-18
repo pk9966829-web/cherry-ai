@@ -28,6 +28,10 @@ This checklist is deliberately separate from hosted CI. Mark a check complete on
 - [ ] Confirm the evidence contains only the RMS metric and no audio recording or device name.
 - [ ] Run the quiet synthetic speaker test at a safe volume: `py -3.12 scripts/voice_hardware_selftest.py --allow-speaker --seconds 2`.
 - [ ] Confirm audibility in person; retain status as MANUAL REQUIRED until a human confirms it.
+- [ ] Run the voice contract profile: `py -3.12 scripts/selftest.py --profile voice`.
+- [ ] While CHERRY AI is speaking, tap the microphone and verify playback stops immediately and listening begins (barge-in).
+- [ ] Cancel speech, turn voice replies off, reset settings and verify stale speech callbacks do not restart hands-free listening.
+- [ ] Verify hands-free resumes only after normal speech completion and stops after microphone permission denial.
 - [ ] Test transcription, naturalness, interruption and latency with non-sensitive phrases; do not upload private conversations as evidence.
 
 ## Telephony receptionist
