@@ -83,6 +83,7 @@ function startListening(){
 }
 async function observeScreenOnce(){
  if(!invoke){if(screenStatus)screenStatus.textContent="Screen observation requires the Windows CHERRY AI desktop app.";return}
+ if(!window.confirm("CHERRY AI will capture one image of your entire primary display. Close or hide password managers, payment pages, private messages and other sensitive content first. Continue?"))return;
  if(observeButton)observeButton.disabled=true;
  if(screenStatus)screenStatus.textContent="Capturing the primary display once...";
  try{
