@@ -1008,6 +1008,7 @@ def record_agent_step_result(
                 "device_id": device["device_id"],
                 "task_id": task_id,
                 "step_id": step_id,
+                "claim_attempt": request.claim_attempt,
                 "capability": claimed_step.get("capability"),
                 "args_sha256": arguments_sha256(claimed_step.get("arguments") or {}),
                 "verified": request.verified,
