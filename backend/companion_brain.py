@@ -18,7 +18,7 @@ from typing import Any
 
 from openai import OpenAI
 from task_decomposition import DecompositionValidationError, decompose_goal_plan
-from intelligence_policy import order_provider_candidates
+from intelligence_policy import order_provider_candidates, select_relevant_memories
 
 BACKEND_DIR = Path(__file__).resolve().parent
 MEMORY_DB = Path(os.getenv("VOSI_COMPANION_DB_PATH", str(BACKEND_DIR / "vosi_companion.sqlite3")))
@@ -695,7 +695,7 @@ def answer_companion(
     """Generate a conversational answer, update safe memories, and optionally queue a validated plan."""
     initialize_companion_memory()
     memory_enabled = bool(user_id and get_memory_settings(user_id).get("enabled"))
-    memories = get_companion_memories(user_id=user_id) if memory_enabled else []
+    memories = select_relevant_memories(get_companion_memories(user_id=user_id), message) if memory_enabled else []
     providers = order_provider_candidates(_provider_candidates(), message)
     if not providers:
         return {
@@ -798,7 +798,7 @@ Do not put markdown fences around JSON."""
                 "action": "planned" if planned_task else "answer",
                 "confidence": 0.9,
                 "provider": provider["name"],
-                "memory_count": len(get_companion_memories(user_id=user_id)),
+                "memory_count": len(get_companion_memories(user_id=user_id)) if memory_enabled else 0,
                 "memories_updated": memory_saved,
                 "task_plan": planned_task,
                 "workflow_update": {},
