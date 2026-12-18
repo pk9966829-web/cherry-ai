@@ -16,22 +16,22 @@ Deliver a native Windows computer-use loop that can observe the desktop, reason 
 
 ## Critical gaps before calling this end-to-end computer use
 
-1. **Live observation transport:** no reviewed native command currently returns a bounded desktop screenshot to the agent loop. The existing `screenshot` target launches the Windows snipping experience; it is not a machine-readable observation API.
-2. **Visual grounding:** coordinates need to be tied to a timestamped screenshot, display geometry, DPI scale, and target window. Stale coordinates must be rejected.
-3. **Observe-act-verify orchestration:** actions need to be executed one at a time, followed by a fresh observation and a specific success check. An accepted Windows input event is not proof that an app completed the task.
-4. **Interruptibility:** voice stop/cancel must invalidate queued actions and stop the next action before it is dispatched.
-5. **Consent and privacy:** capture must be user-initiated or visibly active, show a clear observing indicator, provide pause/stop controls, and avoid silently capturing password managers, payment pages, or other sensitive content.
-6. **Recovery:** transient UI changes should trigger a fresh observation and bounded retry, never blind repeated clicks.
+1. **Observation paths:** a native one-shot Windows screenshot command now exists and uploads to the existing local screen pipeline. The agent executor separately has consent-gated foreground OCR and UI Automation. These are not yet one unified observation stream.
+2. **Grounding:** OCR/UI Automation observations carry foreground identity, timestamps, bounds and coordinate provenance. Named UIA clicks re-identify the exact live control. Raw mouse coordinates are still not cryptographically or structurally bound to a specific observation and must not be generated from guessed screen positions.
+3. **Observe-act-verify:** the durable task runner claims and executes one step at a time. Explicit OCR, control and screen-change verification capabilities exist. However, a mouse/keyboard delivery receipt only proves Windows accepted the input; the planner does not yet force a fresh state verification after every state-changing action.
+4. **Interruptibility:** task cancellation and executor stop signaling exist between steps. A unified visible stop control and guaranteed interruption of every in-progress native operation still need end-to-end validation.
+5. **Consent and privacy:** OCR/UIA paths have per-operation local Windows consent and sensitive-foreground checks. The new screenshot is user-initiated, but whole-display capture still needs a stronger sensitive-content warning and a user-visible way to clear retained recent frames. The local screen pipeline keeps a bounded recent-frame window for context.
+6. **Recovery:** task checkpoints and bounded recovery foundations exist. Screen-specific recovery must always re-observe and verify before retrying; no blind coordinate retry is acceptable.
 
 ## Required architecture
 
-- **Desktop observation adapter (Tauri/Windows):** explicit start/stop capture; bounded image dimensions and payload size; capture timestamp; virtual-screen geometry; monitor/DPI metadata; no background recording by default.
-- **Perception layer:** OCR plus visual element detection; return structured elements with bounding boxes, confidence, and observation ID. Never expose raw screenshot content in ordinary logs.
+- **Desktop observation adapter (Tauri/Windows):** explicit one-shot capture; bounded image dimensions and payload size; capture timestamp; monitor geometry; no background recording by default.
+- **Perception layer:** consent-gated local OCR and UI Automation; structured elements with exact labels, bounding boxes, confidence, foreground identity and source timestamps. Never expose raw screenshot content in ordinary logs.
 - **Planner:** convert user intent into a short sequence of typed actions and expected outcomes. Reject unsupported or ambiguous actions rather than inventing coordinates.
-- **Policy gate:** classify read-only, reversible, and consequential actions. Require explicit confirmation for sending, purchasing, deleting, publishing, installing, account/security changes, and other consequential actions.
-- **Executor:** allow-listed native actions only; bind every coordinate action to the latest observation ID and foreground window; enforce timeouts and cancellation.
-- **Verifier:** capture a new observation and check the expected state. Record whether verification succeeded, failed, or was unavailable.
-- **Audit:** retain minimal task metadata and signed receipts; never store screenshots or typed secrets in receipts.
+- **Policy gate:** classify read-only, reversible and consequential actions. Require paired-device approval and native Windows confirmation for UI mutations; block consequential labels and sensitive text entry.
+- **Executor:** allow-listed native actions only; re-identify the foreground window and UI element immediately before dispatch; enforce timeouts and cancellation.
+- **Verifier:** run explicit fresh OCR/UIA checks and report the evidence level honestly. Input delivery is not task success.
+- **Audit:** retain minimal task metadata and signed receipts; never store screenshot bytes, passwords or typed secrets in receipts.
 
 ## Delivery sequence
 
@@ -44,18 +44,24 @@ Deliver a native Windows computer-use loop that can observe the desktop, reason 
 - [ ] Add continuous-capture pause/stop controls before enabling repeated native capture.
 
 ### C2 — Grounded actions
-- Extend mouse actions to accept observation IDs and target-window identity.
-- Reject stale observations, changed foreground windows, out-of-bounds coordinates, and ambiguous targets.
-- Keep local approval prompts for actions that change app state.
+- [x] Reuse the existing foreground OCR and Windows UI Automation observation adapters.
+- [x] Reuse short-lived observation sessions and task-bound screen-change baselines.
+- [x] Expose unified screen inspection, exact text/control verification and safe named UI clicks through the paired-device task API.
+- [x] Keep exact UIA target re-identification and native Windows consent before UI mutations.
+- [ ] Bind raw mouse coordinates to an observation/session ID and reject stale or changed-window coordinates.
 
 ### C3 — Closed-loop task runner
-- Execute a single action, capture again, verify the expected outcome, then continue.
-- Support cancellation between every action and on focus changes.
-- Add bounded retries only after a fresh observation.
+- [x] Reuse the durable task ledger, sequential device claims, per-step approval and signed execution receipts.
+- [x] Expose independent OCR, exact-control and screen-change verification steps to the task API.
+- [x] Clear task-bound observation sessions and screen-change baselines when tasks terminate.
+- [ ] Automatically require a fresh verification step after every state-changing UI action where a meaningful criterion is available.
+- [ ] Add screen-aware, bounded recovery that always re-observes before retrying.
 
 ### C4 — Voice and UI integration
-- Connect the voice companion to start/pause/stop and task status.
-- Show the current observation state, target application, pending approval, and verification result.
+- [x] Reuse the paired-device voice route and existing companion planner.
+- [x] Authenticate one-shot screen upload with the paired desktop credential and resolve the owning account server-side.
+- [ ] Show live task progress, target application, pending approvals, verification evidence and a reliable stop control inside the existing companion UI.
+- [ ] Validate the complete flow on a real Windows desktop with multiple apps and display configurations.
 - Preserve the existing CHERRY AI product name, visual design, and Android pairing behavior.
 
 ## Acceptance tests
