@@ -108,7 +108,9 @@ def test_backend_url_policy_requires_https_outside_private_networks():
     assert 'if (scheme == "http")' in endpoint
     assert "isLocalOrPrivateHost(host!!)" in endpoint
     assert 'host == "localhost"' in endpoint
-    assert 'host.startsWith("127.")' in endpoint
+    assert 'host.startsWith("127.")' not in endpoint
+    assert "values[0] == 127" in endpoint
+    assert "uri.query.isNullOrBlank()" in endpoint
     assert "values[0] == 10" in endpoint
     assert "values[0] == 192 && values[1] == 168" in endpoint
     assert "values[0] == 172 && values[1] in 16..31" in endpoint
