@@ -712,7 +712,7 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     if (sessionGeneration != voiceSessionGeneration || isFinishing) return@runOnUiThread
                     voiceTurnInProgress = false
-                    deviceStatus.text = "You: $transcript\\nCHERRY AI: $answer"
+                    deviceStatus.text = "You: $transcript\nCHERRY AI: $answer"
                     voiceConversationButton.isEnabled = true
                     if (activityResumed && textToSpeechReady) {
                         textToSpeech?.speak(answer, TextToSpeech.QUEUE_FLUSH, null,
