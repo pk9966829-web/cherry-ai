@@ -272,3 +272,34 @@ review operations under `/agent/skill-proposals`.
 ## Unified mission status projection
 
 `GET /agent/tasks/{task_id}/mission-status` combines the durable task step ledger and account-scoped specialist queue into one read-only progress packet. It reports step counts, successful execution receipts, blockers (approval, verification, failed steps, and dependencies), specialist queue counts, and one deterministic next-action hint. It does not approve, resume, dispatch, retry, or execute anything. The underlying AgentRuntime state and verified receipts remain authoritative; a completed task is marked as having a verified completion claim only when every step has a successful execution receipt. The endpoint returns HTTP 409 if stored mission data cannot be safely interpreted.
+
+
+## Background specialist supervisor and parallel scheduling
+
+The durable specialist supervisor is opt-in and remains disabled unless
+`VOSI_SPECIALIST_SUPERVISOR_ENABLED=true` is explicitly configured. It scans a
+bounded number of pending account/task scopes on each poll. Scopes are processed
+concurrently, while a process-wide semaphore caps simultaneous specialist
+provider calls across all parent tasks (maximum three by default). This avoids
+multiplying the concurrency setting by the number of tasks being polled.
+
+A provider/setup failure is isolated to its account/task scope and receives an
+in-memory exponential cooldown (five seconds up to five minutes by default).
+A successful pass clears that scope's cooldown. The cooldown map is bounded;
+a process restart resets cooldown state, while work-order leases, attempts, and
+results remain durable in SQLite. Invalid or mismatched account/task metadata
+is skipped or rejected; no scope can dispatch work for a different task owner.
+
+The supervisor starts and stops with the API process. Shutdown waits for the
+configured join timeout (bounded to 30 seconds); provider work may outlive that
+wait as a daemon worker thread, but durable claim leases and stale-claim checks
+remain authoritative. Specialist outputs are still proposals only. The supervisor
+never approves or executes device/browser actions, and parent AgentRuntime
+approval, capability validation, and signed execution receipts remain required.
+
+Optional settings are documented in `.env.example`:
+`VOSI_SPECIALIST_SUPERVISOR_INTERVAL_SECONDS`,
+`VOSI_SPECIALIST_SUPERVISOR_SCOPE_LIMIT`,
+`VOSI_SPECIALIST_SUPERVISOR_CONCURRENCY`,
+`VOSI_SPECIALIST_SUPERVISOR_BACKOFF_BASE_SECONDS`, and
+`VOSI_SPECIALIST_SUPERVISOR_BACKOFF_MAX_SECONDS`.
