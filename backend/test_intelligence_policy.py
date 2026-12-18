@@ -445,3 +445,47 @@ def test_task_resource_budget_scales_with_reasoning_tier_and_is_bounded():
     assert simple["context_chars"] < complex["context_chars"]
     assert complex["max_plan_steps"] == 10
     assert complex["provider_timeout_seconds"] <= 45
+
+def test_provider_metadata_with_wrong_value_types_is_ignored_safely():
+    providers = [
+        {"name": "first", "model": "a"},
+        {"name": "second", "model": "b"},
+    ]
+    ordered = order_provider_candidates(
+        providers,
+        "Debug this issue",
+        environ={
+            "VOSI_FIRST_TASKS": None,
+            "VOSI_FIRST_REASONING_TIER": 7,
+            "VOSI_FIRST_PRIORITY": "not-a-number",
+            "VOSI_SECOND_TASKS": ["coding"],
+        },
+    )
+    assert ordered == providers
+
+
+def test_provider_priority_accepts_integer_text_and_clamps_it():
+    providers = [
+        {"name": "first", "model": "a"},
+        {"name": "second", "model": "b"},
+    ]
+    ordered = order_provider_candidates(
+        providers,
+        "Hello",
+        environ={"VOSI_SECOND_PRIORITY": "20"},
+    )
+    assert ordered[0]["name"] == "second"
+
+
+def test_memory_selection_rejects_invalid_limits_and_non_sequence_inputs():
+    memory = [{"content": "CHERRY AI backend intelligence", "category": "project"}]
+    assert select_relevant_memories(memory, "backend intelligence", limit=True) == []
+    assert select_relevant_memories(memory, "backend intelligence", limit=1.5) == []
+    assert select_relevant_memories(None, "backend intelligence") == []
+
+
+def test_memory_recency_adjustment_ignores_invalid_reference_clock():
+    memory = [{"content": "backend intelligence", "category": "project",
+               "updated_at": "2026-12-18T00:00:00Z"}]
+    assert select_relevant_memories(memory, "backend intelligence", now=object()) == memory
+
