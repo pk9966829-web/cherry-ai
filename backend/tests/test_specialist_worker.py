@@ -220,3 +220,29 @@ def test_worker_failure_after_final_attempt_is_terminal_and_sanitized(tmp_path):
     stored = store.list_for_task(task["task_id"], account_id=task["owner_user_id"])[0]
     assert stored["status"] == "failed"
     assert stored["result"]["execution_authority"] == "none"
+
+
+@pytest.mark.parametrize("terminal_state", ["completed", "failed", "cancelled", "skipped"])
+def test_worker_never_claims_or_calls_provider_for_any_terminal_parent(tmp_path, terminal_state):
+    import pytest
+    from specialist_work_orders import WorkOrderValidationError
+
+    task = {**parent_task(), "goal": "Set desktop volume", "state": "ready"}
+    order = make_order(task, max_attempts=2)
+    store = SpecialistWorkOrderStore(str(tmp_path / f"{terminal_state}.sqlite3"))
+    store.assign(order, task=task, now=NOW)
+
+    class NeverCalledClient:
+        chat = SimpleNamespace(completions=SimpleNamespace(
+            create=lambda **kwargs: (_ for _ in ()).throw(AssertionError("provider must not be called"))
+        ))
+
+    with pytest.raises(WorkOrderValidationError, match="became terminal"):
+        run_specialist_work_order(
+            store=store, task=task, work_order=order, worker_id="worker-one",
+            client=NeverCalledClient(), model="test-model", now=NOW,
+            task_loader=lambda: {**task, "state": terminal_state},
+        )
+    stored = store.list_for_task(task["task_id"], account_id=task["owner_user_id"])[0]
+    assert stored["status"] == "cancelled"
+    assert stored["attempts"] == 0
