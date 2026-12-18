@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import specialist_provider
 
 
-def test_configured_runner_uses_server_provider_and_returns_worker_adapter(monkeypatch):
+def test_configured_runner_uses_server_provider_and_returns_worker_adapter(monkeypatch, tmp_path):
     monkeypatch.setattr(specialist_provider, "_provider_candidates", lambda: [{
         "name": "groq", "api_key": "server-secret", "base_url": "https://api.example/v1",
         "model": "test-model",
@@ -34,7 +34,7 @@ def test_configured_runner_uses_server_provider_and_returns_worker_adapter(monke
     assert "api_key" not in metadata
 
 
-def test_configured_runner_fails_when_no_provider(monkeypatch):
+def test_configured_runner_fails_when_no_provider(monkeypatch, tmp_path):
     monkeypatch.setattr(specialist_provider, "_provider_candidates", lambda: [])
     try:
         specialist_provider.configured_specialist_runner(store=SimpleNamespace(database_path=":memory:"), task={"goal": "x"})
