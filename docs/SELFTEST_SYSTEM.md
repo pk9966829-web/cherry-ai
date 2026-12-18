@@ -76,3 +76,10 @@ Android emulator tests do not prove pairing and behavior on the owner's actual p
 The `android-companion` profile runs source-contract regression tests for Android manifest permissions and exported service bindings, optional capability gates, password/editable-field screen privacy, bounded accessibility collection, exact unique enabled-target click safeguards, Android Keystore credential encryption/clearing, HTTPS/private-LAN backend URL policy, and bounded WorkManager task/retry behavior.
 
 These checks are static integration contracts, not runtime proof. The Android Gradle unit/build and emulator instrumentation jobs remain separate, and physical phone permission prompts, pairing, HyperOS background behavior, LAN reconnect and real screen interaction remain manual/device-lab acceptance items.
+
+
+## Voice interruption and recovery contracts
+
+The `voice` profile includes browser-side source regression checks for explicit speech cancellation, stale utterance callback invalidation, microphone-button barge-in, recognition startup cancelling playback, hands-free restart only after the active utterance completes, and accurate speaking/listening status. Backend paired-device transcript tests remain part of the same profile.
+
+These checks validate control-flow contracts, not actual acoustic performance. Microphone quality, speech recognition accuracy, echo, barge-in latency, speakers, Bluetooth/output routing and noisy-room behavior remain physical-device checks.
