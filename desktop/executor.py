@@ -354,8 +354,8 @@ class DesktopExecutor:
         ).decode("ascii")
 
         # Stage and verify the private key before consuming the one-time pairing code.
-        self.credentials.save_signing_key(private_key_pem)
         try:
+            self.credentials.save_signing_key(private_key_pem)
             if self.credentials.load_signing_key() != private_key_pem:
                 raise ExecutorError("Credential store did not verify the staged device signing key.")
             completed = self._request(
