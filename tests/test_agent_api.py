@@ -1684,3 +1684,51 @@ def test_specialist_claim_is_atomic_under_competing_workers(tmp_path):
     queued = store.list_for_task(task["task_id"], account_id=task["owner_user_id"])
     assert queued[0]["status"] == "claimed"
     assert queued[0]["attempts"] == 1
+
+
+
+def test_browser_device_cannot_complete_task_with_unsigned_client_receipt(monkeypatch, tmp_path):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "admin-secret")
+    db_path = tmp_path / "browser-unsigned-result.sqlite3"
+    agent_api.devices = DeviceRegistry(db_path)
+    agent_api.runtime = AgentRuntime(db_path)
+    client = make_client()
+    browser = {
+        "device_id": "browser-device-a",
+        "user_id": "account-a",
+        "platform": "browser",
+        "capabilities": ["browser.search_products"],
+        "public_key_pem": None,
+    }
+    monkeypatch.setattr(agent_api, "_authorize_device", lambda _authorization: dict(browser))
+    task = agent_api.runtime.create_task(
+        goal="Search public product listings",
+        owner_user_id="account-a",
+        origin_device_id=browser["device_id"],
+        steps=[{
+            "step_id": "search-products",
+            "capability": "browser.search_products",
+            "target_platform": "browser",
+            "title": "Search product listings",
+            "arguments": {"query": "wireless headphones"},
+        }],
+    )
+    claimed = agent_api.runtime.claim_next_step(
+        task["task_id"], browser["device_id"], "browser", {"browser.search_products"},
+    )
+    assert claimed["step_id"] == "search-products"
+
+    response = client.post(
+        f"/agent/tasks/{task['task_id']}/steps/search-products/result",
+        headers={"Authorization": "Bearer browser-device"},
+        json={
+            "success": True,
+            "verified": True,
+            "receipt": {"execution_success": True, "outcome_verified": True},
+        },
+    )
+    assert response.status_code == 409
+    assert "registered signing key" in response.json()["detail"]
+    saved = agent_api.runtime.get_task(task["task_id"])
+    assert saved["steps"][0]["state"] == "running"
+    assert saved["steps"][0]["receipt"] is None
