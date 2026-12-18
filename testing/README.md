@@ -191,3 +191,10 @@ py -3.12 scripts/selftest.py --profile android-device
 ```
 
 The profile writes sanitized evidence to `artifacts/selftest/android-adb.json`. `PASS` means only that one authorized ADB target is visible; no claim is made about CHERRY AI installation, pairing, permissions, network access or background behavior. Missing, unauthorized, offline or ambiguous devices are reported as `BLOCKED`.
+
+
+## December 18 reliability regression additions
+- Agent recovery guidance treats `completed`, `failed`, `cancelled`, and `skipped` as terminal and returns a non-retry outcome even when the reported transient error is a network timeout.
+- Android private-network HTTP endpoint validation parses four numeric IPv4 octets before accepting loopback/private ranges. A hostname that merely begins with `127.` is not treated as loopback.
+- The Windows executor rejects backend URLs containing embedded credentials, query strings, or fragments, and clears task-bound screen-observation state for skipped tasks as well as other terminal states.
+- These are automated source/unit regression checks. Android OEM networking and Windows runtime behavior still require device/host acceptance.
