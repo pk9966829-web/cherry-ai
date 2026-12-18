@@ -277,7 +277,7 @@ def test_android_task_receipts_include_claim_generation_and_terminal_skips_notif
     activity = source("java/com/vosi/companion/MainActivity.kt")
     worker = source("java/com/vosi/companion/VosiBackgroundTaskWorker.kt")
     assert activity.count('"claim_attempt", step.optInt("attempt_count", 0)') >= 2
-    assert worker.count('"claim_attempt", step.optInt("attempt_count", 0)') >= 2
+    assert worker.count('"claim_attempt", claimAttempt') >= 2
     assert '"completed", "failed", "cancelled", "skipped"' in worker
 
 
