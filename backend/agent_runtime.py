@@ -250,7 +250,7 @@ CAPABILITIES: dict[str, dict[str, Any]] = {
     },
 }
 
-TASK_STATES = {"scheduled", "planned", "awaiting_approval", "awaiting_verification", "ready", "running", "paused", "completed", "failed", "cancelled"}
+TASK_STATES = {"scheduled", "planned", "awaiting_approval", "awaiting_verification", "ready", "running", "paused", "completed", "failed", "cancelled", "skipped"}
 STEP_STATES = {"pending", "awaiting_approval", "awaiting_verification", "ready", "running", "completed", "failed", "skipped"}
 _ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,99}$")
 
@@ -1366,7 +1366,7 @@ class AgentRuntime:
             if not task_row:
                 raise AgentRuntimeError("Task not found.")
             cursor = db.execute(
-                "UPDATE agent_tasks SET state = 'cancelled', updated_at = ?, error = 'Cancelled by the task owner.' WHERE task_id = ? AND state NOT IN ('completed', 'failed', 'cancelled')",
+                "UPDATE agent_tasks SET state = 'cancelled', updated_at = ?, error = 'Cancelled by the task owner.' WHERE task_id = ? AND state NOT IN ('completed', 'failed', 'cancelled', 'skipped')",
                 (_now(), task_id),
             )
             if cursor.rowcount > 0:
@@ -1460,7 +1460,7 @@ class AgentRuntime:
                 return False
             db.execute(
                 """UPDATE agent_tasks SET state = 'failed', error = 'Task expired',
-                   updated_at = ? WHERE task_id = ? AND state NOT IN ('completed','failed','cancelled')""",
+                   updated_at = ? WHERE task_id = ? AND state NOT IN ('completed','failed','cancelled','skipped')""",
                 (now, task_id),
             )
             db.execute(
@@ -1637,6 +1637,8 @@ class AgentRuntime:
             outcome = "failed"
         elif task["state"] == "cancelled":
             outcome = "cancelled"
+        elif task["state"] == "skipped":
+            outcome = "skipped"
         elif verification_items:
             outcome = "awaiting_verification"
         elif approval_items:
