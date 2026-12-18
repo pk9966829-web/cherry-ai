@@ -84,3 +84,20 @@ class AndroidBackgroundRetryPolicyTest {
         assertEquals(false, shouldRetryBackgroundExecution(-1))
     }
 }
+
+
+class AndroidCredentialEnvelopeGuardTest {
+    @Test
+    fun acceptsOnlyCompleteEncryptedCredentialEnvelope() {
+        assertEquals(true, hasCompleteCredentialEnvelope("base64-iv", "base64-ciphertext"))
+    }
+
+    @Test
+    fun rejectsMissingOrBlankEncryptedCredentialParts() {
+        assertEquals(false, hasCompleteCredentialEnvelope(null, null))
+        assertEquals(false, hasCompleteCredentialEnvelope("iv", null))
+        assertEquals(false, hasCompleteCredentialEnvelope(null, "ciphertext"))
+        assertEquals(false, hasCompleteCredentialEnvelope("", "ciphertext"))
+        assertEquals(false, hasCompleteCredentialEnvelope("iv", "  "))
+    }
+}
