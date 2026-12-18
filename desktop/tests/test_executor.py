@@ -1018,3 +1018,54 @@ def test_browser_process_evidence_requires_exact_destination_argument(monkeypatc
     assert DesktopExecutor._process_exists("chrome.exe", "https://example.com/") is True
 
 
+
+
+def test_desktop_claim_renewal_uses_authenticated_attempt_fenced_route():
+    executor, session, _ = make_executor([
+        FakeResponse(200, {"success": True, "claim": {
+            "task_id": "task-1", "step_id": "step-1",
+            "claim_attempt": 3, "lease_seconds": 300,
+        }}),
+    ])
+    result = executor._renew_claim_once("task-1", "step-1", 3)
+    assert result["success"] is True
+    call = session.calls[0]
+    assert call["method"] == "POST"
+    assert call["url"].endswith("/agent/tasks/task-1/steps/step-1/renew")
+    assert call["json"] == {"claim_attempt": 3}
+    assert call["headers"]["Authorization"] == "Bearer device-secret"
+    assert call["allow_redirects"] is False
+
+
+def test_desktop_execution_claim_heartbeat_fails_closed_if_renewal_is_lost(monkeypatch):
+    executor, _, _ = make_executor()
+    calls = {"renew": 0}
+
+    def lose_renewal(*_args):
+        calls["renew"] += 1
+        raise ApiError("claim was replaced")
+
+    executor._renew_claim_once = lose_renewal
+    monkeypatch.setattr(DesktopExecutor, "execute_step", lambda self, _step: {
+        "success": True, "verified": True, "receipt": {"confirmation": "local action"},
+    })
+    import desktop.executor as desktop_module
+
+    class ImmediateThread:
+        def __init__(self, target, **_kwargs):
+            self.target = target
+        def start(self):
+            self.target()
+        def join(self, timeout=None):
+            return None
+
+    monkeypatch.setattr(desktop_module.threading, "Thread", ImmediateThread)
+    monkeypatch.setattr(desktop_module.threading.Event, "wait", lambda self, _timeout: False)
+    outcome = executor._execute_with_claim_heartbeat(
+        "task-1", {"step_id": "step-1", "attempt_count": 1},
+    )
+    assert calls["renew"] == 1
+    assert outcome["success"] is False
+    assert outcome["verified"] is False
+    assert outcome["retryable"] is False
+    assert outcome["receipt"]["claim_renewal_lost"] is True
