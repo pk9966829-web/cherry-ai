@@ -287,6 +287,29 @@ class SpecialistWorkOrderStore:
             if row is None:
                 raise WorkOrderValidationError("Work order not found.")
             order = json.loads(row['order_json'])
+            # The dispatcher supplies a task snapshot, but it may become terminal
+            # between dispatch and this claim transaction. Re-read the authoritative
+            # parent row under the same write lock before allowing provider work.
+            parent_table = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_tasks'"
+            ).fetchone()
+            if parent_table:
+                parent = db.execute(
+                    "SELECT state, owner_user_id FROM agent_tasks WHERE task_id=?",
+                    (row["task_id"],),
+                ).fetchone()
+                if (parent is None or parent["owner_user_id"] != row["account_id"]
+                        or parent["state"] in {"completed", "failed", "cancelled", "skipped"}):
+                    db.execute(
+                        "UPDATE specialist_work_orders SET status='cancelled', claimed_by=NULL, "
+                        "claimed_at=NULL, lease_until=NULL, updated_at=? "
+                        "WHERE work_order_id=? AND status IN ('assigned','claimed')",
+                        (current.isoformat(), work_order_id),
+                    )
+                    db.commit()
+                    raise WorkOrderValidationError(
+                        "Specialist work cannot be claimed because its live parent task is missing, mismatched, or terminal."
+                    )
             status = row['status']
             if status == 'claimed' and row['lease_until'] and _timestamp(row['lease_until'], 'lease_until') <= current:
                 status = 'assigned'
