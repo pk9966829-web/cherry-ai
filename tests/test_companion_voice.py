@@ -267,3 +267,32 @@ def test_voice_request_id_also_deduplicates_agent_task_creation(tmp_path):
     assert first is not None and second is not None
     assert first["task_id"] == second["task_id"]
     assert len(runtime.list_tasks(100)) == 1
+
+
+
+def test_voice_endpoint_scopes_agent_request_id_to_the_paired_device(monkeypatch, tmp_path):
+    import account_companion_store
+
+    monkeypatch.setattr(account_companion_store, "DB_PATH", tmp_path / "voice-api-device-scope.sqlite3")
+    monkeypatch.setattr(voice_api.agent_api, "devices", FakeDevices())
+    captured = {}
+    def fake_answer(message, **kwargs):
+        captured.update(kwargs)
+        return {
+            "success": True, "understanding": "Ready.", "task_plan": None,
+            "provider": "test-provider", "memory_count": 0,
+        }
+
+    monkeypatch.setattr(voice_api, "answer_companion", fake_answer)
+    monkeypatch.setattr(voice_api, "get_recent_interactions", lambda limit: [])
+    monkeypatch.setattr(voice_api, "get_active_task", lambda: {})
+    monkeypatch.setattr(voice_api, "save_interaction", lambda *args, **kwargs: None)
+    request_id = "3f3b14d4-29f3-4e0b-a20e-c8aaf9f84d53"
+    response = make_client().post(
+        "/companion/voice",
+        headers={"Authorization": "Bearer phone-token"},
+        json={"transcript": "Queue my task", "request_id": request_id},
+    )
+
+    assert response.status_code == 200
+    assert captured["request_id"] == f"phone-1:{request_id}"
