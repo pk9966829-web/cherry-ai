@@ -57,7 +57,7 @@ try {
       $parameters = New-Object System.Drawing.Imaging.EncoderParameters(1)
       $parameters.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]65)
       $output.Save($stream, $encoder, $parameters)
-      [Console]::Out.WriteLine(\"$width|$height|$($bounds.Left)|$($bounds.Top)|$([Convert]::ToBase64String($stream.ToArray()))\")
+      [Console]::Out.WriteLine("$width|$height|$($bounds.Width)|$($bounds.Height)|$($bounds.Left)|$($bounds.Top)|$([Convert]::ToBase64String($stream.ToArray()))")
     } finally { $stream.Dispose() }
   } finally { $outGraphics.Dispose(); $output.Dispose() }
 } finally { $graphics.Dispose(); $source.Dispose() }
@@ -79,11 +79,15 @@ try {
         }
         let output_text = String::from_utf8(output.stdout)
             .map_err(|_| "Windows screen capture returned invalid output.".to_string())?;
-        let mut fields = output_text.trim().splitn(5, '|');
+        let mut fields = output_text.trim().splitn(7, '|');
         let width: u32 = fields.next().and_then(|v| v.parse().ok())
             .ok_or("Windows screen capture returned invalid image width.")?;
         let height: u32 = fields.next().and_then(|v| v.parse().ok())
             .ok_or("Windows screen capture returned invalid image height.")?;
+        let display_width: u32 = fields.next().and_then(|v| v.parse().ok())
+            .ok_or("Windows screen capture returned invalid display width.")?;
+        let display_height: u32 = fields.next().and_then(|v| v.parse().ok())
+            .ok_or("Windows screen capture returned invalid display height.")?;
         let monitor_left: i32 = fields.next().and_then(|v| v.parse().ok())
             .ok_or("Windows screen capture returned invalid monitor origin.")?;
         let monitor_top: i32 = fields.next().and_then(|v| v.parse().ok())
@@ -108,8 +112,8 @@ try {
             height,
             monitor_left,
             monitor_top,
-            display_width: width,
-            display_height: height,
+            display_width,
+            display_height,
             format: "jpeg",
         })
     }
