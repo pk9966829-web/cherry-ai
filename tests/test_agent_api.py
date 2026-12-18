@@ -1143,3 +1143,31 @@ def test_nonterminal_parent_task_does_not_invalidate_specialist_work(monkeypatch
 
     assert cancelled == 0
     assert calls == []
+
+
+def test_specialist_dispatch_rejects_skipped_parent_before_provider_setup(monkeypatch):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "admin-secret")
+
+    class RuntimeStub:
+        def get_task(self, task_id):
+            return {
+                "task_id": task_id,
+                "owner_user_id": "account-a",
+                "state": "skipped",
+                "steps": [],
+            }
+
+    monkeypatch.setattr(agent_api, "runtime", RuntimeStub())
+
+    def provider_must_not_be_resolved(**kwargs):
+        raise AssertionError("provider setup must not run for terminal parent tasks")
+
+    monkeypatch.setattr(agent_api, "configured_specialist_runner", provider_must_not_be_resolved)
+    response = make_client().post(
+        "/agent/tasks/task-skipped/specialist-dispatch",
+        headers={"Authorization": "Bearer admin-secret"},
+        json={"max_concurrency": 1},
+    )
+
+    assert response.status_code == 409
+    assert "Terminal tasks" in response.json()["detail"]
