@@ -4,6 +4,8 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"backend"))
 
 import browser_agent_task_store as store
 import browser_agent_policy as policy
+import browser_agent_actions as actions
+import time
 
 def test_task_store_create_update_and_idempotent_step(monkeypatch,tmp_path):
     monkeypatch.setattr(store,"DB_PATH",tmp_path/"tasks.sqlite")
@@ -138,3 +140,19 @@ def test_task_store_serializes_updates_and_rejects_stale_version(monkeypatch,tmp
     saved=store.get_task("owner",task["task_id"])
     assert saved["version"]==1
     assert saved["steps"]==[]
+
+
+def test_browser_session_limit_is_checked_before_engine_start(monkeypatch):
+    monkeypatch.setenv("CHERRY_BROWSER_ACTION_APPROVAL_TOKEN","test-approval")
+    monkeypatch.setattr(actions,"validate_public_https_url",lambda url:url)
+    actions._SESSIONS.clear()
+    for index in range(actions.MAX_SESSIONS):
+        actions._SESSIONS[f"session-{index}"]={"created":time.monotonic()}
+    try:
+        actions.start_session("https://example.com","test-approval")
+    except Exception as exc:
+        assert "session limit" in str(exc).lower()
+    else:
+        raise AssertionError("Browser session limit was exceeded")
+    finally:
+        actions._SESSIONS.clear()
