@@ -45,3 +45,17 @@ def test_background_result_is_bound_to_claim_generation():
     assert "claim_attempt" in source
     assert "claimAttempt < 1" in source
     assert "attempt_count" in source
+
+
+def test_background_worker_retries_transient_task_claim_failures():
+    source = _source()
+    assert "if (claimCode == 404 || claimCode == 409) continue" in source
+    assert "if (claimCode !in 200..299)" in source
+    assert "throw IOException(\"CHERRY AI could not claim the queued task" in source
+    assert "if (claimCode !in 200..299) continue" not in source
+
+
+def test_background_worker_rejects_malformed_successful_claim_payloads():
+    source = _source()
+    assert "optJSONObject(\"step\")" in source
+    assert "CHERRY AI returned an invalid task-claim response" in source
