@@ -118,7 +118,7 @@ def test_invalid_signature_is_rejected():
     receipt = valid_receipt(private, 1000)
     receipt["signature"] = "bm90LWEtdmFsaWQtc2lnbmF0dXJl"
     with pytest.raises(ReceiptVerificationError):
-        verify_receipt(receipt, public, {}, now=1050)
+        verify_receipt(receipt, public, expected_context(), now=1050)
 
 
 
