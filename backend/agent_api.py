@@ -121,6 +121,7 @@ class DeviceTaskRequest(BaseModel):
 
 
 class StepOutcomeVerificationRequest(BaseModel):
+    claim_id: str = Field(min_length=32, max_length=64)
     method: str = Field(min_length=1, max_length=64)
     evidence: str = Field(min_length=1, max_length=1000)
     observed_at: str = Field(min_length=20, max_length=64)
@@ -1135,7 +1136,7 @@ def verify_agent_step_outcome(
     if capability not in device.get("capabilities", []):
         raise HTTPException(status_code=403, detail="This paired device has not been granted the requested verification capability.")
     evidence = {"method": capability, "evidence": request.evidence, "observed_at": request.observed_at}
-    verified = _runtime_call(runtime.record_step_verification, task_id, step_id, device["device_id"], evidence)
+    verified = _runtime_call(runtime.record_step_verification, task_id, step_id, device["device_id"], request.claim_id, evidence)
     return {"success": True, "task": verified}
 
 
