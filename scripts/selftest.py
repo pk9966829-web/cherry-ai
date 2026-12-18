@@ -366,7 +366,7 @@ def run_profile(name: str) -> dict[str, Any]:
         "description": profile["description"],
         "status": status,
         "environment": environment_metadata(ROOT),
-        "started_at": steps[0]["started_at"] if steps else datetime.now(timezone.utc).isoformat(),
+        "started_at": steps[0].get("started_at", datetime.now(timezone.utc).isoformat()) if steps else datetime.now(timezone.utc).isoformat(),
         "finished_at": datetime.now(timezone.utc).isoformat(),
         "steps": steps,
         "limitations": [
