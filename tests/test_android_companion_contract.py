@@ -271,3 +271,11 @@ def test_android_loopback_http_policy_parses_numeric_ipv4_instead_of_prefix_matc
     assert "values[0] == 10" in endpoint
     assert "values[0] == 192 && values[1] == 168" in endpoint
     assert "values[0] == 172 && values[1] in 16..31" in endpoint
+
+
+def test_android_task_receipts_include_claim_generation_and_terminal_skips_notify():
+    activity = source("java/com/vosi/companion/MainActivity.kt")
+    worker = source("java/com/vosi/companion/VosiBackgroundTaskWorker.kt")
+    assert activity.count('"claim_attempt", step.optInt("attempt_count", 0)') >= 2
+    assert worker.count('"claim_attempt", step.optInt("attempt_count", 0)') >= 2
+    assert '"completed", "failed", "cancelled", "skipped"' in worker
