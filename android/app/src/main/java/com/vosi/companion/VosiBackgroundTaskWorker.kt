@@ -106,8 +106,10 @@ class VosiBackgroundTaskWorker(
             val capability = claimed.capability
             val claimAttempt = claimed.claimAttempt
             val args = claimed.arguments
-            AndroidClaimProtocol.validateArguments(capability, args)
             val result = try {
+                // Reject malformed arguments before any Android-side effect and
+                // report the failure against this exact claim generation.
+                AndroidClaimProtocol.validateArguments(capability, args)
                 val (confirmation, screenObservation) = withClaimHeartbeat(
                     baseUrl, token, taskId, stepId, claimAttempt
                 ) {

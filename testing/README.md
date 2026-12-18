@@ -355,3 +355,9 @@ The supervisor reports recovered and exhausted leases separately from dispatcher
 - Immediate sync requests use unique-work `KEEP` rather than `REPLACE`, so a new trigger cannot cancel an already-running worker in the middle of a local device action.
 - Six source-contract tests cover stable notification identity, task-scoped dedupe, ledger ordering, permission-denial recovery, error-detail precedence and non-replacement of active work.
 - These source tests do not prove process-death recovery, OEM scheduling, or notification permission behavior on a physical Android device. Run Android JVM/Gradle tests and the physical-device checklist before treating this lifecycle batch as verified.
+
+
+### Android capability argument contracts
+- Before an Android task can perform a device-side action, the worker validates an exact per-capability argument schema: volume is an integer percentage, alarms accept an integer hour and optional integer minute, app launch accepts one exact app label, UI click accepts one exact element name, and screen observation accepts no arguments.
+- Fractional/coerced values and unexpected fields are rejected and reported against the active claim rather than being silently truncated by Android JSON accessors.
+- Screen-observation evidence is bounded to 7 KB before inclusion in a signed receipt so the signed payload remains within its reserved signing budget.
