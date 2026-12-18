@@ -6,6 +6,7 @@ an executor task, and expires quickly or is explicitly cleared on task terminal.
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import math
 import uuid
 from typing import Any
 
@@ -94,7 +95,9 @@ class ScreenObservationSessionStore:
             region = {"text": str(item.get("text") or "")[:128]}
             confidence = item.get("confidence")
             if isinstance(confidence, (int, float)) and not isinstance(confidence, bool):
-                region["confidence"] = max(0.0, min(100.0, float(confidence)))
+                numeric_confidence = float(confidence)
+                if math.isfinite(numeric_confidence):
+                    region["confidence"] = max(0.0, min(100.0, numeric_confidence))
             bounds = item.get("bounds")
             if isinstance(bounds, dict):
                 safe_bounds = {}
@@ -139,7 +142,14 @@ class ScreenObservationSessionStore:
                         if (source == "ocr" and ocr_sensitive) or (source == "ui_automation" and uia_sensitive)
                         else str(status.get("status") or "")[:16]
                     ),
-                    "age_seconds": status.get("age_seconds") if isinstance(status.get("age_seconds"), (int, float)) else None,
+                    "age_seconds": (
+                        float(status["age_seconds"])
+                        if isinstance(status.get("age_seconds"), (int, float))
+                        and not isinstance(status.get("age_seconds"), bool)
+                        and math.isfinite(float(status["age_seconds"]))
+                        and 0 <= float(status["age_seconds"]) <= 86400
+                        else None
+                    ),
                     "captured_at": (
                         None if (source == "ocr" and ocr_sensitive) or (source == "ui_automation" and uia_sensitive)
                         else str(status.get("captured_at") or "")[:80] or None
@@ -187,7 +197,13 @@ class ScreenObservationSessionStore:
                     None if foreground_sensitive
                     else str(freshness.get("evaluated_at") or "")[:80] or None
                 ),
-                "max_age_seconds": freshness.get("max_age_seconds") if isinstance(freshness.get("max_age_seconds"), int) else None,
+                "max_age_seconds": (
+                    freshness.get("max_age_seconds")
+                    if isinstance(freshness.get("max_age_seconds"), int)
+                    and not isinstance(freshness.get("max_age_seconds"), bool)
+                    and 0 <= freshness.get("max_age_seconds") <= 86400
+                    else None
+                ),
                 "context_usable": freshness.get("context_usable") is True,
                 "sources": safe_freshness_sources,
             },
