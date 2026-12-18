@@ -1,0 +1,144 @@
+"""Static integration contracts for the Android companion.
+
+These tests do not replace Gradle or physical-device tests. They guard critical
+manifest, permission, privacy, credential, endpoint and background-worker
+contracts against accidental source regressions.
+"""
+from pathlib import Path
+import json
+import xml.etree.ElementTree as ET
+
+ROOT = Path(__file__).resolve().parents[1]
+ANDROID = ROOT / "android" / "app"
+ANDROID_NS = "{http://schemas.android.com/apk/res/android}"
+
+
+def source(path: str) -> str:
+    return (ANDROID / "src" / "main" / path).read_text(encoding="utf-8")
+
+
+def test_android_identity_and_manifest_permissions_are_preserved():
+    gradle = (ANDROID / "build.gradle.kts").read_text(encoding="utf-8")
+    manifest = ET.parse(ANDROID / "src/main/AndroidManifest.xml").getroot()
+    app = manifest.find("application")
+    assert 'applicationId = "com.vosi.companion"' in gradle
+    assert 'minSdk = 26' in gradle
+    assert app is not None
+    assert app.get(ANDROID_NS + "label") == "CHERRY AI"
+    assert app.get(ANDROID_NS + "allowBackup") == "false"
+    declared = {node.get(ANDROID_NS + "name") for node in manifest.findall("uses-permission")}
+    assert {
+        "android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.CAMERA", "android.permission.RECORD_AUDIO",
+        "android.permission.READ_CONTACTS", "android.permission.CALL_PHONE",
+        "android.permission.POST_NOTIFICATIONS",
+    } <= declared
+
+
+def test_accessibility_and_notification_services_are_permission_bound():
+    manifest = ET.parse(ANDROID / "src/main/AndroidManifest.xml").getroot()
+    services = {node.get(ANDROID_NS + "name"): node for node in manifest.findall("./application/service")}
+    screen = services[".CherryScreenUnderstandingService"]
+    assert screen.get(ANDROID_NS + "permission") == "android.permission.BIND_ACCESSIBILITY_SERVICE"
+    assert screen.get(ANDROID_NS + "exported") == "true"
+    assert screen.find("meta-data") is not None
+    notification = services[".WhatsAppNotificationListener"]
+    assert notification.get(ANDROID_NS + "permission") == "android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
+    assert notification.get(ANDROID_NS + "exported") == "false"
+    config = ET.parse(ANDROID / "src/main/res/xml/cherry_screen_understanding_service.xml").getroot()
+    assert config.get(ANDROID_NS + "canRetrieveWindowContent") == "true"
+    assert config.get(ANDROID_NS + "canPerformGestures") == "false"
+    assert config.get(ANDROID_NS + "canRequestFilterKeyEvents") == "false"
+
+
+def test_sensitive_android_capabilities_are_permission_and_setting_gated():
+    foundation = source("java/com/vosi/companion/AndroidDeviceFoundation.kt")
+    assert "hasPermission(context, Manifest.permission.READ_CONTACTS)" in foundation
+    assert "hasPermission(context, Manifest.permission.CALL_PHONE)" in foundation
+    assert "packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)" in foundation
+    assert "WhatsAppNotificationListener.isNotificationAccessEnabled(context)" in foundation
+    assert "if (CherryScreenUnderstandingService.isEnabled(context))" in foundation
+    gated = foundation.split("if (CherryScreenUnderstandingService.isEnabled(context))", 1)[1]
+    assert '"screen.observe"' in gated
+    assert '"device.ui.click_named_element"' in gated
+
+
+def test_screen_observation_excludes_sensitive_inputs_and_bounds_collection():
+    service = source("java/com/vosi/companion/CherryScreenUnderstandingService.kt")
+    assert "containsPasswordField(root, 0)" in service
+    assert "clearLatestObservation(this)" in service
+    assert "node.isEditable" in service
+    for token in ('viewId.contains("password")', 'viewId.contains("pin")',
+                  'viewId.contains("otp")', 'viewId.contains("secret")'):
+        assert token in service
+    assert "MAX_NODES = 100" in service
+    assert "MAX_DEPTH = 24" in service
+    assert "MAX_LABEL_CHARS = 300" in service
+    assert "override fun onInterrupt()" in service
+    assert "override fun onDestroy()" in service
+
+
+def test_semantic_click_revalidates_exact_unique_enabled_target():
+    service = source("java/com/vosi/companion/CherryScreenUnderstandingService.kt")
+    worker = source("java/com/vosi/companion/VosiBackgroundTaskWorker.kt")
+    assert "root.packageName?.toString() != expectedPackageName" in service
+    assert "matches.size != 1" in service
+    assert "node.isEnabled && node.isClickable" in service
+    assert "node.isEditable" in service
+    assert 'args.keys().asSequence().toSet() == setOf("name")' in worker
+    assert "age in 0L..20_000L" in worker
+    assert "CherryScreenUnderstandingService.clickLabel(applicationContext, name, packageName)" in worker
+
+
+def test_device_credentials_are_keystore_encrypted_and_cleared_on_disconnect():
+    store = source("java/com/vosi/companion/DeviceCredentialStore.kt")
+    assert 'Cipher.getInstance("AES/GCM/NoPadding")' in store
+    assert '"AndroidKeyStore"' in store
+    assert "KeyGenParameterSpec.Builder" in store
+    clear = store.split("fun clear(context: Context)", 1)[1].split("fun signingPublicKeyPem", 1)[0]
+    assert "edit().clear().apply()" in clear
+    assert "keyStore.deleteEntry(SIGNING_ALIAS)" in clear
+    assert "keyStore.deleteEntry(KEY_ALIAS)" in clear
+
+
+def test_backend_url_policy_requires_https_outside_private_networks():
+    foundation = source("java/com/vosi/companion/AndroidDeviceFoundation.kt")
+    endpoint = foundation.split("internal object DeviceBackendEndpoint", 1)[1]
+    assert 'scheme == "http" || scheme == "https"' in endpoint
+    assert 'if (scheme == "http")' in endpoint
+    assert "isLocalOrPrivateHost(host!!)" in endpoint
+    assert 'host == "localhost"' in endpoint
+    assert 'host.startsWith("127.")' in endpoint
+    assert "values[0] == 10" in endpoint
+    assert "values[0] == 192 && values[1] == 168" in endpoint
+    assert "values[0] == 172 && values[1] in 16..31" in endpoint
+    assert "uri.userInfo.isNullOrBlank()" in endpoint
+
+
+def test_background_worker_is_bounded_and_fails_safely_on_auth_loss():
+    worker = source("java/com/vosi/companion/VosiBackgroundTaskWorker.kt")
+    assert "DeviceCredentialStore.load(applicationContext) ?: return Result.success()" in worker
+    assert "heartbeatCode == 401 || heartbeatCode == 403" in worker
+    assert "return Result.retry()" in worker
+    assert "minOf(tasks.length(), 3)" in worker
+    for capability in ('"device.alarm.create"', '"device.volume.set"',
+                       '"device.android.app.launch"', '"screen.observe"',
+                       '"device.ui.click_named_element"'):
+        assert capability in worker
+
+
+def test_android_app_startup_schedules_persistent_work_and_pairing_stores_securely():
+    app = source("java/com/vosi/companion/VosiApplication.kt")
+    store = source("java/com/vosi/companion/DeviceCredentialStore.kt")
+    worker = source("java/com/vosi/companion/VosiBackgroundTaskWorker.kt")
+    assert "VosiBackgroundTaskScheduler.ensureScheduled(this)" in app
+    assert "VosiBackgroundTaskScheduler.ensureScheduled(context)" in store
+    assert "DeviceCredentialStore.load(applicationContext)" in worker
+
+
+def test_android_companion_profile_is_in_machine_inventory():
+    inventory = json.loads((ROOT / "screen ai/public/capability-inventory.json").read_text(encoding="utf-8"))
+    profiles = {profile for capability in inventory["capabilities"] for profile in capability["profiles"]}
+    assert "android-companion" in profiles
+    capability = next(item for item in inventory["capabilities"] if "android-companion" in item["profiles"])
+    assert capability["manual_required"]
