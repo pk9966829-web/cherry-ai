@@ -5,6 +5,7 @@ records only; it never writes, deletes, or changes consent.
 """
 from __future__ import annotations
 
+import math
 import re
 from typing import Any
 
@@ -82,7 +83,11 @@ def select_relevant_memories(
         # outrank a substantially better lexical match. Old/missing metadata
         # remains compatible with legacy rows.
         confidence = item.get("confidence", 0.7)
-        if isinstance(confidence, bool) or not isinstance(confidence, (int, float)):
+        if (
+            isinstance(confidence, bool)
+            or not isinstance(confidence, (int, float))
+            or not math.isfinite(float(confidence))
+        ):
             confidence = 0.7
         confidence = max(0.0, min(float(confidence), 1.0))
         score *= 0.9 + (0.2 * confidence)
