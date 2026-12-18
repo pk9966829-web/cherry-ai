@@ -69,15 +69,29 @@ def create_voice_turn(
         task_state = get_active_task() or {}
         paired_devices = agent_api.devices.list_devices()
 
-    result = answer_companion(
-        transcript,
-        recent_interactions=recent,
-        task_state=task_state,
-        runtime=agent_api.runtime,
-        paired_devices=paired_devices,
-        origin_device_id=device.get("device_id"),
-        user_id=user_id,
-    )
+    try:
+        result = answer_companion(
+            transcript,
+            recent_interactions=recent,
+            task_state=task_state,
+            runtime=agent_api.runtime,
+            paired_devices=paired_devices,
+            origin_device_id=device.get("device_id"),
+            user_id=user_id,
+        )
+    except Exception as exc:
+        # Keep provider/database implementation details out of the companion API.
+        # A failed generation must never be recorded as a successful voice turn.
+        raise HTTPException(
+            status_code=503,
+            detail="Voice service is temporarily unavailable. Please try again.",
+        ) from exc
+
+    if not isinstance(result, dict):
+        raise HTTPException(
+            status_code=503,
+            detail="Voice service returned an invalid response. Please try again.",
+        )
     response_text = str(result.get("understanding") or "I couldn't prepare a response. Please try again.")
     if result.get("success"):
         if user_id:
