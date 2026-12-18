@@ -71,6 +71,8 @@ def test_failed_or_ambiguous_missions_never_become_successes():
     failed = _task(state="failed")
     cancelled = _task(state="cancelled")
     assert classify_task_outcome(failed, _ledger(), _events(failed))["state"] == "failed"
+    rejected = _task(state="rejected")
+    assert classify_task_outcome(rejected, _ledger(), _events(rejected))["state"] == "unverified"
     assert classify_task_outcome(failed, _ledger(False), _events(failed))["state"] == "unverified"
     assert classify_task_outcome(_task(), _ledger(False), _events(_task()))["state"] == "unverified"
     assert classify_task_outcome(_task(receipt_overrides={"outcome_verified": False}),

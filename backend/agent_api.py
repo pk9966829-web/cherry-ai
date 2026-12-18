@@ -2,6 +2,7 @@
 import hashlib
 import hmac
 import json
+import logging
 import os
 from datetime import datetime, timezone
 from pathlib import Path
@@ -23,6 +24,7 @@ _database_path = Path(os.getenv("VOSI_AGENT_DB_PATH", str(Path(__file__).with_na
 runtime = AgentRuntime(_database_path)
 devices = DeviceRegistry(_database_path)
 mission_learning = MissionLearningStore(_database_path)
+_logger = logging.getLogger(__name__)
 
 
 def _bearer(authorization: str | None) -> str | None:
@@ -61,11 +63,16 @@ def _record_learning_if_terminal(task: Mapping[str, Any]) -> None:
     task_id = task.get("task_id") if isinstance(task, Mapping) else None
     if not isinstance(user_id, str) or not user_id or not isinstance(task_id, str):
         return
-    if task.get("state") not in {"completed", "failed"}:
+    if task.get("state") not in {"completed", "failed", "cancelled", "rejected", "expired"}:
         return
-    integrity = _runtime_call(runtime.verify_audit_chain, task_id)
-    events = _runtime_call(runtime.list_audit_events, task_id, 100, None, user_id=user_id)
-    mission_learning.record_task(user_id, task, integrity, events.get("events", []))
+    try:
+        integrity = _runtime_call(runtime.verify_audit_chain, task_id)
+        events = _runtime_call(runtime.list_audit_events, task_id, 100, None, user_id=user_id)
+        mission_learning.record_task(user_id, task, integrity, events.get("events", []))
+    except Exception:
+        # Learning is advisory; a learning-store outage must never turn a
+        # committed device execution result into an apparent execution failure.
+        _logger.exception("Mission learning capture failed for task %s", task_id)
 
 
 class AgentTaskCreateRequest(BaseModel):

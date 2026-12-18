@@ -70,7 +70,7 @@ def classify_task_outcome(task: Mapping[str, Any], ledger_integrity: Mapping[str
 
     state = task.get("state")
     recent_events = audit_events[-100:]
-    if state in {"failed", "rejected"}:
+    if state == "failed":
         failed_event = any(
             isinstance(event, Mapping)
             and event.get("event_type") == "step_result_recorded"
