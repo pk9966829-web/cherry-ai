@@ -200,6 +200,7 @@ class DesktopExecutor:
         credential_store: Any | None = None,
         poll_interval: float | None = None,
         heartbeat_interval: float | None = None,
+        lease_heartbeat_interval: float | None = None,
         request_timeout: float = 15.0,
         verification_timeout: float = 4.0,
         stop_event: threading.Event | None = None,
@@ -216,6 +217,10 @@ class DesktopExecutor:
         self.heartbeat_interval = max(
             10.0, float(heartbeat_interval or os.getenv("CHERRY_HEARTBEAT_INTERVAL", "60"))
         )
+        self.lease_heartbeat_interval = max(
+            1.0, float(lease_heartbeat_interval or min(self.heartbeat_interval, 60.0))
+        )
+        self._request_lock = threading.RLock()
         self.request_timeout = max(2.0, float(request_timeout))
         self.verification_timeout = max(0.5, float(verification_timeout))
         self.stop_event = stop_event or threading.Event()
@@ -253,13 +258,14 @@ class DesktopExecutor:
         if bearer:
             headers["Authorization"] = f"Bearer {bearer}"
         try:
-            response = self.session.request(
-                method,
-                f"{self.base_url}{path}",
-                headers=headers,
-                json=payload,
-                timeout=self.request_timeout,
-            )
+            with self._request_lock:
+                response = self.session.request(
+                    method,
+                    f"{self.base_url}{path}",
+                    headers=headers,
+                    json=payload,
+                    timeout=self.request_timeout,
+                )
         except requests.RequestException:
             raise
         status = int(getattr(response, "status_code", 0))
@@ -396,6 +402,57 @@ class DesktopExecutor:
         )
         step = data.get("step")
         return step if isinstance(step, dict) else None
+
+    def renew_step_lease(self, task_id: str, step_id: str) -> dict[str, Any]:
+        token, _ = self._require_device_credentials()
+        data = self._request(
+            "POST",
+            f"/agent/tasks/{task_id}/steps/{step_id}/lease",
+            token=token,
+        )
+        lease = data.get("lease")
+        if not isinstance(lease, dict) or lease.get("claimed_by") != self.device_id:
+            raise ApiError("Backend did not confirm renewal for this desktop's execution claim.")
+        return lease
+
+    def _execute_with_lease_heartbeat(
+        self, task_id: str, step: dict[str, Any]
+    ) -> tuple[dict[str, Any], bool]:
+        """Keep a live claim renewed while an OS action runs; never replay on lease loss."""
+        step_id = step.get("step_id")
+        if not isinstance(step_id, str) or not step_id:
+            raise ApiError("Cannot heartbeat a task step without a valid step ID.")
+        stop_heartbeat = threading.Event()
+        lease_lost = threading.Event()
+
+        def renew_loop() -> None:
+            while not stop_heartbeat.wait(self.lease_heartbeat_interval):
+                try:
+                    self.renew_step_lease(task_id, step_id)
+                except AuthenticationError:
+                    LOGGER.exception("Desktop task lease authentication failed; execution claim is no longer trusted.")
+                    lease_lost.set()
+                    return
+                except ApiError as exc:
+                    LOGGER.error("Desktop task lease renewal was rejected; refusing to report this action as verified: %s", exc)
+                    lease_lost.set()
+                    return
+                except requests.RequestException as exc:
+                    # A transient network failure is not proof that the lease
+                    # expired; retry on the next interval. The backend remains
+                    # authoritative and rejects late results if ownership changed.
+                    LOGGER.warning("Task lease renewal network error; retrying without replay: %s", type(exc).__name__)
+
+        heartbeat = threading.Thread(
+            target=renew_loop, name="cherry-task-lease-heartbeat", daemon=True,
+        )
+        heartbeat.start()
+        try:
+            outcome = self.execute_step(step)
+        finally:
+            stop_heartbeat.set()
+            heartbeat.join(timeout=min(self.request_timeout + 1.0, 5.0))
+        return outcome, lease_lost.is_set()
 
     @staticmethod
     def _safe_url(value: Any) -> str:
@@ -1809,9 +1866,19 @@ class DesktopExecutor:
 
             self._active_task_id = task_id
             try:
-                outcome = self.execute_step(step)
+                outcome, lease_lost = self._execute_with_lease_heartbeat(task_id, step)
             finally:
                 self._active_task_id = None
+            if lease_lost:
+                # The external action may already have happened. Do not submit
+                # a success receipt from a worker whose lease was rejected and
+                # do not attempt the action again; owner review is required.
+                LOGGER.error(
+                    "Task action outcome is unknown after lease loss: task=%s step=%s; no automatic replay or success receipt.",
+                    task_id, step_id,
+                )
+                processed += 1
+                continue
             response = self.submit_result(task_id, step_id, outcome, step=step)
             if step.get("verification_required") and outcome.get("success") and outcome.get("verified"):
                 receipt_evidence = outcome.get("receipt") if isinstance(outcome.get("receipt"), dict) else {}
