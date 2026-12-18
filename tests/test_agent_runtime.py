@@ -335,12 +335,13 @@ def test_origin_device_can_manually_confirm_a_persistently_unverified_step(tmp_p
 
     with pytest.raises(AgentRuntimeError, match="paired device holding"):
         agent.record_step_verification(
-            task["task_id"], "click-menu", "phone-origin",
+            task["task_id"], "click-menu", "unrelated-device",
             {
                 "method": "owner.manual_confirmation",
                 "evidence": "The user confirmed the result.",
                 "observed_at": datetime.now(timezone.utc).isoformat(),
             },
+            owner_confirmation=True,
         )
 
     completed = agent.record_step_verification(
