@@ -1,3 +1,4 @@
+import pytest
 from scripts.selftest import PROFILES, build_environment, run_profile
 
 
@@ -112,7 +113,7 @@ def test_run_profile_emits_unique_versioned_evidence(monkeypatch):
 
     monkeypatch.setattr(selftest, "run_step", lambda step, env: {
         "name": step["name"], "status": "PASS", "exit_code": 0,
-        "duration_seconds": 0.01,
+        "started_at": "2026-12-18T00:00:00+00:00", "duration_seconds": 0.01,
     })
     first = selftest.run_profile("backend")
     second = selftest.run_profile("backend")
@@ -264,7 +265,7 @@ def test_evidence_rejects_unknown_failure_code():
 
     report = {
         "schema_version": 2, "run_id": "r2", "product": "CHERRY AI",
-        "status": "FAIL",
+        "profile": "backend", "status": "FAIL",
         "steps": [{"name": "check", "status": "FAIL", "failure_code": "EXECUTE_ANYTHING"}],
     }
     with pytest.raises(ValueError, match="failure_code"):
@@ -412,7 +413,7 @@ def test_evidence_rejects_unhashable_status_and_failure_code():
     from scripts.selftest_evidence import validate_report
 
     base = {
-        "schema_version": 2, "run_id": "r-invalid", "product": "CHERRY AI",
+        "schema_version": 2, "run_id": "r-invalid", "product": "CHERRY AI", "profile": "backend",
         "status": "PASS", "steps": [{"name": "check", "status": "PASS"}],
     }
     with pytest.raises(ValueError, match="status"):
@@ -432,7 +433,7 @@ def test_evidence_rejects_non_object_report_and_step():
         validate_report([])
     with pytest.raises(ValueError, match="object"):
         validate_report({
-            "schema_version": 2, "run_id": "r-step", "product": "CHERRY AI",
+            "schema_version": 2, "run_id": "r-step", "product": "CHERRY AI", "profile": "backend",
             "status": "PASS", "steps": [[]],
         })
 
