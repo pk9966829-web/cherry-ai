@@ -48,7 +48,7 @@ class VosiBackgroundTaskWorker(
                 baseUrl, "/agent/devices/${segment(deviceId)}/heartbeat", "POST", token
             )
             if (heartbeatCode == 401 || heartbeatCode == 403) {
-                postStatus("VOSI needs you to reconnect this phone", "Open VOSI and pair this phone again.")
+                postStatus("CHERRY AI needs you to reconnect this phone", "Open VOSI and pair this phone again.")
                 return Result.success()
             }
             if (heartbeatCode !in 200..299 || !JSONObject(heartbeatBody).optBoolean("success")) {
@@ -270,7 +270,7 @@ class VosiBackgroundTaskWorker(
             set(Calendar.MILLISECOND, 0)
             if (timeInMillis <= System.currentTimeMillis()) add(Calendar.DAY_OF_YEAR, 1)
         }
-        val intent = Intent(applicationContext, VosiAlarmReceiver::class.java).putExtra("title", "VOSI alarm")
+        val intent = Intent(applicationContext, VosiAlarmReceiver::class.java).putExtra("title", "CHERRY AI alarm")
         val pending = PendingIntent.getBroadcast(
             applicationContext, taskId.hashCode(), intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -309,7 +309,7 @@ class VosiBackgroundTaskWorker(
         val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager.createNotificationChannel(NotificationChannel(
-                channelId, "VOSI background tasks", NotificationManager.IMPORTANCE_DEFAULT
+                channelId, "CHERRY AI background tasks", NotificationManager.IMPORTANCE_DEFAULT
             ))
         }
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -319,7 +319,7 @@ class VosiBackgroundTaskWorker(
             Notification.Builder(applicationContext)
         }
         val notification = builder.setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle(if (completed) "VOSI task completed" else title)
+            .setContentTitle(if (completed) "CHERRY AI task completed" else title)
             .setContentText(detail)
             .setStyle(Notification.BigTextStyle().bigText("$title\n$detail"))
             .setAutoCancel(true).build()
