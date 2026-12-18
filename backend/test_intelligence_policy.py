@@ -100,3 +100,25 @@ def test_memory_retrieval_is_bounded_and_preserves_recent_tie_order():
     selected = select_relevant_memories(memories, "Python backend", limit=50)
     assert len(selected) <= 20
     assert selected[0] == memories[0]
+
+
+
+def test_memory_retrieval_does_not_fall_back_to_recent_items_for_empty_query():
+    memories = [
+        {"category": "project", "content": "CHERRY AI backend architecture"},
+        {"category": "preference", "content": "Prefers concise writing"},
+    ]
+    assert select_relevant_memories(memories, "the and or") == []
+    assert select_relevant_memories(memories, "!!!") == []
+
+
+def test_memory_retrieval_handles_invalid_limit_and_zero_limit():
+    memories = [{"category": "project", "content": "Python backend"}]
+    assert select_relevant_memories(memories, "Python backend", limit="bad") == memories
+    assert select_relevant_memories(memories, "Python backend", limit=0) == []
+
+
+def test_memory_retrieval_ignores_malformed_records():
+    memories = [None, "not a memory", {"category": "project", "content": "Python backend"}]
+    selected = select_relevant_memories(memories, "Python backend")
+    assert selected == [{"category": "project", "content": "Python backend"}]
