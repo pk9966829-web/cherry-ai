@@ -78,3 +78,14 @@ def test_sensitive_ocr_detector_blocks_account_email_addresses():
     assert contains_sensitive_ocr_content("Signed in as cherry.user@example.com")
     assert contains_sensitive_ocr_content("Contact: cherry.user+work@example.co.in")
     assert not contains_sensitive_ocr_content("Open Settings and choose Display")
+
+
+def test_sensitive_ocr_detector_blocks_password_and_credential_assignments():
+    from desktop.screen_vision import contains_sensitive_ocr_content
+
+    assert contains_sensitive_ocr_content("Password: " + "x" * 12)
+    assert contains_sensitive_ocr_content("passcode=" + "8" * 6)
+    assert contains_sensitive_ocr_content("API key: " + "k" * 20)
+    assert contains_sensitive_ocr_content("client_secret=" + "s" * 20)
+    assert not contains_sensitive_ocr_content("Change your password in Settings")
+    assert not contains_sensitive_ocr_content("API key settings are available")
