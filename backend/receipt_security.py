@@ -84,6 +84,16 @@ def verify_receipt(
     expected should include account_id, device_id, task_id, step_id, capability,
     and args_sha256. Raises ReceiptVerificationError on any failure.
     """
+    if not isinstance(expected, Mapping):
+        raise ReceiptVerificationError("Expected execution context must be an object.")
+    expected_required = {
+        "account_id", "device_id", "task_id", "step_id", "claim_id",
+        "capability", "args_sha256",
+    }
+    if not expected_required.issubset(expected):
+        raise ReceiptVerificationError("Expected execution context is missing required claim bindings.")
+    if not isinstance(expected.get("claim_id"), str) or not expected["claim_id"]:
+        raise ReceiptVerificationError("Expected execution context has no active claim ID.")
     if not isinstance(receipt, Mapping) or len(canonical_json(receipt)) > 10_000:
         raise ReceiptVerificationError("Execution receipt must be an object under 10 KB.")
     required = {
