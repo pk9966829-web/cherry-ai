@@ -68,4 +68,4 @@ Android emulator tests do not prove pairing and behavior on the owner's actual p
 8. **Implemented:** local cross-component integration profile joins authenticated FastAPI task requests, durable task storage, paired-device platform/capability authorization, browser worker claims, synthetic execution receipts, independent verification, origin-device updates, trust summaries and cross-account denial. The integration suite is fixture-only; live browser, desktop, Android network and OEM behavior remain separately required.
 
 
-7. **Implemented:** dedicated `android-device` profile invokes the non-invasive ADB probe and records sanitized evidence. It proves exactly one authorized ADB target is visible; app installation, pairing, LAN and OEM behavior remain manual.
+9. **Implemented:** dedicated `android-device` profile invokes the non-invasive ADB probe and records sanitized evidence. It proves exactly one authorized ADB target is visible; app installation, pairing, LAN and OEM behavior remain manual.
