@@ -110,12 +110,14 @@ def test_real_agent_api_pair_claim_and_result_contract(tmp_path, monkeypatch):
             claimed_step = claim_response.json()["step"]
             assert claimed_step["step_id"] == "step-notepad"
             assert claimed_step["arguments"] == {"app": "notepad"}
-            assert claimed_step["receipt_context"] == {"account_id": ""}
+            assert claimed_step["receipt_context"]["account_id"] == ""
+            assert len(claimed_step["receipt_context"]["claim_id"]) == 32
 
             issued_at = int(time.time())
             receipt_payload = {
                 "version": 1, "receipt_id": uuid.uuid4().hex,
                 "account_id": claimed_step["receipt_context"]["account_id"],
+                "claim_id": claimed_step["receipt_context"]["claim_id"],
                 "device_id": device["device_id"], "task_id": task_id,
                 "step_id": claimed_step["step_id"], "capability": claimed_step["capability"],
                 "args_sha256": arguments_sha256(claimed_step["arguments"]),
@@ -129,6 +131,7 @@ def test_real_agent_api_pair_claim_and_result_contract(tmp_path, monkeypatch):
                 f"/agent/tasks/{task_id}/steps/step-notepad/result",
                 headers=device_headers,
                 json={
+                    "claim_id": claimed_step["receipt_context"]["claim_id"],
                     "success": True,
                     "verified": True,
                     "receipt": signed_receipt,
