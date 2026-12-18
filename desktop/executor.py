@@ -541,7 +541,7 @@ class DesktopExecutor:
             if (set(arguments) - {"expected_name", "control_type", "expected_application_name"}
                     or not isinstance(expected, str) or not 1 <= len(expected.strip()) <= 160
                     or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in expected)
-                    or (control_type is not None and control_type not in {"Button", "Hyperlink", "MenuItem", "TabItem", "CheckBox", "RadioButton"})
+                    or (control_type is not None and (not isinstance(control_type, str) or control_type not in {"Button", "Hyperlink", "MenuItem", "TabItem", "CheckBox", "RadioButton"}))
                     or (app_name is not None and (not isinstance(app_name, str) or not 1 <= len(app_name.strip()) <= 128
                         or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in app_name)))):
                 raise UnsupportedCapability("UI control verification requires an exact bounded label, an optional supported control type, and an optional executable name.")
@@ -646,7 +646,7 @@ class DesktopExecutor:
             self._validate_mouse_observation(session_id, window_identity, x, y)
             if capability == "device.mouse.click":
                 button = arguments.get("button", "left")
-                if button not in {"left", "right"}:
+                if not isinstance(button, str) or button not in {"left", "right"}:
                     raise UnsupportedCapability("Only left and right mouse clicks are supported.")
                 return f"approved grounded {button} click at ({x}, {y})", {
                     "kind": "mouse_click", "x": x, "y": y, "button": button,
