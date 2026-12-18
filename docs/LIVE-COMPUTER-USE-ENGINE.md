@@ -56,7 +56,8 @@ Deliver a native Windows computer-use loop that can observe the desktop, reason 
 - [x] Clear task-bound observation sessions and screen-change baselines when tasks terminate.
 - [x] Support explicit per-step fresh post-action verification contracts (`text:<phrase>`, `control:<label>`, `change`) and only advance the task after evidence is accepted by the server task ledger.
 - [x] Add one bounded fresh-observation retry after inconclusive post-action evidence; never repeat the action and interrupt the retry on stop.
-- [ ] Add owner-guided recovery from the `awaiting_verification` state; after the bounded re-observation still fails, the task remains paused and blocks downstream actions.
+- [x] Add an explicit origin-owner manual confirmation path for a persistently `awaiting_verification` step. The companion shows the expected outcome and requires a separate user confirmation; the ledger records `owner.manual_confirmation` rather than mislabeling it as machine verification.
+- [ ] Add richer diagnostic guidance for persistent verification failures and real-world validation of the manual recovery path.
 
 ### C4 — Voice and UI integration
 - [x] Reuse the paired-device voice route and existing companion planner.
