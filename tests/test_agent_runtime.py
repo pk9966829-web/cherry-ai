@@ -541,3 +541,23 @@ def test_unverified_step_is_terminalized_and_audited_on_cancel_or_expiry(tmp_pat
                 "observed_at": datetime.now(timezone.utc).isoformat(),
             },
         )
+
+
+def test_failed_execution_cannot_claim_a_verified_outcome(tmp_path):
+    agent = runtime(tmp_path)
+    task = agent.create_task("Search", [step()])
+    claim = agent.claim_next_step(
+        task["task_id"], "chrome-1", "browser", {"browser.search_products"},
+    )
+
+    result = agent.record_step_result(
+        task["task_id"], "search", "chrome-1",
+        success=False, verified=True,
+        receipt={"error": "The browser action failed."},
+        error="The browser action failed.",
+        claim_attempt=claim["attempt_count"],
+    )
+
+    assert result["state"] == "failed"
+    assert result["steps"][0]["receipt"]["execution_success"] is False
+    assert result["steps"][0]["receipt"]["outcome_verified"] is False
