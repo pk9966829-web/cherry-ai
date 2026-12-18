@@ -11,6 +11,7 @@ _TICKETS: dict[str, dict[str, Any]] = {}
 _LOCK = threading.Lock()
 TTL_SECONDS = 90
 MAX_PENDING_TICKETS = 1000
+APPROVABLE_ACTIONS = frozenset({"navigate", "click_text", "fill_field"})
 
 
 def _digest(value: str) -> str:
@@ -27,7 +28,7 @@ def _cleanup() -> None:
 def approve(action: str, session_id: str, target: str | None, text: str | None) -> str:
     """Mint a single-use approval ticket for a fully bound browser action."""
     if (
-        not isinstance(action, str) or not action or len(action) > 30
+        not isinstance(action, str) or action not in APPROVABLE_ACTIONS
         or not isinstance(session_id, str) or not session_id or len(session_id) > 100
         or (target is not None and (not isinstance(target, str) or len(target) > 2048))
         or (text is not None and (not isinstance(text, str) or len(text) > 500))
@@ -53,7 +54,13 @@ def approve(action: str, session_id: str, target: str | None, text: str | None) 
 
 
 def consume(token: str, action: str, session_id: str, target: str | None, text: str | None) -> bool:
-    if not token:
+    if (
+        not isinstance(token, str) or not token or len(token) > 256
+        or not isinstance(action, str) or action not in APPROVABLE_ACTIONS
+        or not isinstance(session_id, str) or not session_id or len(session_id) > 100
+        or (target is not None and not isinstance(target, str))
+        or (text is not None and not isinstance(text, str))
+    ):
         return False
     with _LOCK:
         _cleanup()
