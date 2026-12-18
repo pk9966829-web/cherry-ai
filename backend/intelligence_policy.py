@@ -123,7 +123,7 @@ def _provider_score(provider: Mapping[str, object], profile: TaskProfile,
 
     reasoning = environ.get(prefix + "_REASONING_TIER", "").strip().lower()
     if reasoning:
-        score += 12 * (_tier(reasoning) - _tier(profile.reasoning_tier))
+        score -= 12 * abs(_tier(reasoning) - _tier(profile.reasoning_tier))
 
     latency = environ.get(prefix + "_LATENCY_TIER", "").strip().lower()
     if latency and profile.latency_tier == "fast":
