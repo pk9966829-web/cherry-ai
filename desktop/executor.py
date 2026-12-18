@@ -1070,6 +1070,82 @@ class DesktopExecutor:
                 continue
         return False
 
+    def _capture_declared_outcome_baseline(self, step: dict[str, Any]) -> None:
+        """Capture same-window evidence before an action whose contract expects a change."""
+        if not step.get("verification_required") or str(step.get("expected_outcome") or "").strip().casefold() != "change":
+            return
+        task_id = self._active_task_id
+        if not task_id:
+            raise UnsupportedCapability("A change-verification step must belong to an active task.")
+        from desktop.screen_context import ScreenContextError, capture_screen_context
+        from desktop.screen_verification import build_screen_change_baseline
+        try:
+            context = capture_screen_context()
+            observation = context.get("observation", {})
+            baseline = build_screen_change_baseline(observation)
+            if baseline is None:
+                raise UnsupportedCapability("A stable foreground OCR/UI Automation baseline is required before this action.")
+            self._screen_change_baselines[task_id] = {
+                "baseline": baseline,
+                "captured_monotonic": time.monotonic(),
+                "window_identity": (observation.get("foreground_window") or {}).get("window_identity"),
+            }
+        except ScreenContextError as exc:
+            raise UnsupportedCapability(f"Could not capture a safe pre-action screen baseline: {exc}") from exc
+
+    def _verify_declared_outcome(self, step: dict[str, Any]) -> dict[str, Any]:
+        """Verify a declared text, control, or same-window change outcome after dispatch."""
+        contract = str(step.get("expected_outcome") or "").strip()
+        task_id = self._active_task_id
+        from desktop.screen_context import ScreenContextError, capture_screen_context
+        from desktop.screen_verification import (
+            verify_expected_screen_text, verify_expected_control,
+            verify_screen_context_change,
+        )
+        try:
+            if contract.casefold() == "change":
+                stored = self._screen_change_baselines.get(task_id or "")
+                baseline = stored.get("baseline") if isinstance(stored, dict) else None
+                if not isinstance(baseline, dict) or not stored or time.monotonic() - float(stored.get("captured_monotonic", 0)) > 120:
+                    return {"verified": False, "method": "same_foreground_ocr_uia_fingerprint_change", "detail": "The pre-action baseline is missing or older than 120 seconds; action outcome remains unverified."}
+                context = capture_screen_context()
+                observation = context.get("observation", {})
+                result = verify_screen_context_change(baseline, observation, minimum_change_score=10)
+                result["observed_at"] = (
+                    (observation.get("source_captured_at") or {}).get("ocr")
+                    or (observation.get("source_captured_at") or {}).get("ui_automation")
+                    or datetime.now(timezone.utc).isoformat()
+                )
+                return result
+
+            prefix, separator, expected = contract.partition(":")
+            if not separator or prefix not in {"text", "control"} or not expected.strip():
+                raise UnsupportedCapability("Expected outcome must be text:<phrase>, control:<label>, or change.")
+            if prefix == "text":
+                context = capture_screen_context()
+                observation = context.get("observation", {})
+                result = verify_expected_screen_text(observation, expected.strip(), minimum_confidence=70)
+                result["observed_at"] = (
+                    (observation.get("source_captured_at") or {}).get("ocr")
+                    or datetime.now(timezone.utc).isoformat()
+                )
+                return result
+
+            from desktop.screen_context import _read_foreground_window_metadata
+            from desktop.ui_automation import UIAutomationError, inspect_foreground_elements
+            before = _read_foreground_window_metadata()
+            observed = inspect_foreground_elements(before)
+            after = _read_foreground_window_metadata()
+            if before.get("window_identity") != after.get("window_identity"):
+                return {"verified": False, "method": "windows_uia_exact_unique_visible_enabled_control", "detail": "Foreground application changed during post-action verification; result discarded."}
+            observation = observed.get("observation", {})
+            observation["application_name"] = after.get("application_name")
+            result = verify_expected_control(observation, expected.strip())
+            result["observed_at"] = datetime.now(timezone.utc).isoformat()
+            return result
+        except (ScreenContextError, UIAutomationError, ValueError) as exc:
+            return {"verified": False, "method": "fresh_screen_outcome_verification", "detail": f"Fresh outcome verification was unavailable: {str(exc)[:300]}", "observed_at": datetime.now(timezone.utc).isoformat()}
+
     def _verify(self, specification: dict[str, Any], before_volume: float | None = None, local_result: dict[str, Any] | None = None) -> dict[str, Any]:
         kind = specification.get("kind")
         deadline = time.monotonic() + self.verification_timeout
@@ -1292,6 +1368,7 @@ class DesktopExecutor:
             command, specification = self._build_command(step)
             if specification.get("kind") == "volume_action":
                 before_volume = self._read_windows_volume_percent()
+            self._capture_declared_outcome_baseline(step)
 
             # Re-check at the final dispatch boundary as stop requests can
             # arrive after poll_once has claimed the task.
@@ -1480,7 +1557,11 @@ class DesktopExecutor:
 
             if specification.get("kind") == "volume_action":
                 self.stop_event.wait(0.3)
-            verification = self._verify(specification, before_volume, local_result)
+            verification = (
+                self._verify_declared_outcome(step)
+                if step.get("verification_required")
+                else self._verify(specification, before_volume, local_result)
+            )
             verified = bool(verification.get("verified"))
             error = None if verified else str(
                 verification.get("detail") or "The action ran, but its resulting state was not independently verified."
