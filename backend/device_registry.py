@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from agent_runtime import CAPABILITIES, AgentRuntimeError
-from receipt_security import validate_public_key_pem
+from receipt_security import ReceiptVerificationError, validate_public_key_pem
 
 PLATFORMS = {"android", "desktop", "browser"}
 MAX_PENDING_PAIRINGS = 1000
@@ -134,7 +134,10 @@ class DeviceRegistry:
         if len(set(capabilities)) != len(capabilities):
             raise AgentRuntimeError("Capabilities must be unique strings.")
 
-        normalized_public_key = validate_public_key_pem(public_key_pem) if public_key_pem else None
+        try:
+            normalized_public_key = validate_public_key_pem(public_key_pem) if public_key_pem else None
+        except ReceiptVerificationError as exc:
+            raise AgentRuntimeError(str(exc)) from exc
         now = _now()
         token = secrets.token_urlsafe(32)
         device_id = uuid.uuid4().hex
