@@ -59,6 +59,13 @@ def enforce_screen_context_freshness(
     freshness: dict[str, dict[str, Any]] = {}
     source_observations = observation.get("source_observations")
     source_observations = dict(source_observations) if isinstance(source_observations, dict) else {}
+    sensitive_sources = {
+        source for source in ("ocr", "ui_automation")
+        if _contains_sensitive_metadata(source_observations.get(source))
+    }
+    foreground = observation.get("foreground_window")
+    if isinstance(foreground, dict) and _contains_sensitive_metadata(foreground.get("window_title")):
+        observation["foreground_window"] = {**foreground, "window_title": None}
     for source in ("ocr", "ui_automation"):
         timestamp = captured.get(source)
         fresh = False
@@ -71,16 +78,16 @@ def enforce_screen_context_freshness(
                     fresh = 0 <= age_seconds <= max_age_seconds
             except (ValueError, OverflowError):
                 pass
-        source_available = statuses.get(source) == "available"
+        source_available = statuses.get(source) == "available" and source not in sensitive_sources
         fresh = bool(fresh and source_available)
-        state = "fresh" if fresh else ("unavailable" if not source_available else "stale")
+        state = "fresh" if fresh else ("withheld_sensitive" if source in sensitive_sources else ("unavailable" if not source_available else "stale"))
         freshness[source] = {
             "status": state,
             "age_seconds": round(age_seconds, 3) if age_seconds is not None else None,
             "captured_at": timestamp if isinstance(timestamp, str) else None,
         }
         if not fresh:
-            source_observations[source] = {"withheld": True, "reason": state}
+            source_observations[source] = {"withheld": True, "reason": "sensitive_content" if source in sensitive_sources else state}
     ocr_fresh = freshness["ocr"]["status"] == "fresh"
     ui_fresh = freshness["ui_automation"]["status"] == "fresh"
     if not ocr_fresh:
