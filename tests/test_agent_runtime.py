@@ -341,6 +341,7 @@ def test_cancelled_step_is_never_selected_when_later_step_is_runnable(tmp_path):
     second = step()
     second["step_id"] = "second"
     second["title"] = "Run the next search"
+    second["depends_on"] = []  # Explicitly independent of the cancelled first step.
     task = agent.create_task("Run two independent steps", [first, second])
     with sqlite3.connect(agent.database_path) as db:
         db.execute(
