@@ -1227,3 +1227,82 @@ def test_unowned_task_manual_confirmation_is_limited_to_origin_device(monkeypatc
     assert accepted.status_code == 200, accepted.text
     assert accepted.json()["task"]["state"] == "completed"
 
+def test_origin_cancel_route_is_scoped_to_account_and_origin_device(monkeypatch, tmp_path):
+    runtime = AgentRuntime(tmp_path / "origin-cancel-scope.sqlite3")
+    agent_api.runtime = runtime
+    task = runtime.create_task(
+        "Run a multi-step desktop workflow",
+        origin_device_id="owner-phone",
+        owner_user_id="owner-account",
+        steps=[{
+            "step_id": "open-settings",
+            "capability": "device.ui.click_named_element",
+            "target_platform": "desktop",
+            "title": "Open settings",
+            "arguments": {"name": "Settings", "control_type": "Button"},
+        }],
+    )
+    authenticated = {
+        "device_id": "other-account-phone",
+        "user_id": "other-account",
+        "capabilities": [],
+    }
+    monkeypatch.setattr(agent_api, "_authorize_device", lambda _authorization: authenticated)
+    client = make_client()
+
+    denied_account = client.post(
+        f"/agent/tasks/{task['task_id']}/cancel/origin",
+        headers={"Authorization": "Bearer other-account-token"},
+    )
+    assert denied_account.status_code == 403
+
+    authenticated.update({"device_id": "same-account-secondary", "user_id": "owner-account"})
+    denied_device = client.post(
+        f"/agent/tasks/{task['task_id']}/cancel/origin",
+        headers={"Authorization": "Bearer secondary-device-token"},
+    )
+    assert denied_device.status_code == 403
+    assert runtime.get_task(task["task_id"])["state"] != "cancelled"
+
+    authenticated.update({"device_id": "owner-phone", "user_id": "owner-account"})
+    accepted = client.post(
+        f"/agent/tasks/{task['task_id']}/cancel/origin",
+        headers={"Authorization": "Bearer owner-phone-token"},
+    )
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["task"]["state"] == "cancelled"
+
+
+def test_origin_cancel_updates_only_expose_eligible_nonterminal_task(monkeypatch, tmp_path):
+    runtime = AgentRuntime(tmp_path / "origin-cancel-updates.sqlite3")
+    agent_api.runtime = runtime
+    task = runtime.create_task(
+        "Check desktop status",
+        origin_device_id="owner-phone",
+        owner_user_id="owner-account",
+        steps=[{
+            "step_id": "check-status",
+            "capability": "screen.inspect_context",
+            "target_platform": "desktop",
+            "title": "Inspect status",
+            "arguments": {},
+        }],
+    )
+    authenticated = {"device_id": "owner-phone", "user_id": "owner-account", "capabilities": []}
+    monkeypatch.setattr(agent_api, "_authorize_device", lambda _authorization: authenticated)
+    client = make_client()
+    response = client.get(
+        "/agent/tasks/updates",
+        headers={"Authorization": "Bearer owner-phone-token"},
+    )
+    visible = next(item for item in response.json()["updates"] if item["task_id"] == task["task_id"])
+    assert visible["can_cancel_origin"] is True
+
+    runtime.cancel_task(task["task_id"])
+    refreshed = client.get(
+        "/agent/tasks/updates",
+        headers={"Authorization": "Bearer owner-phone-token"},
+    )
+    cancelled = next(item for item in refreshed.json()["updates"] if item["task_id"] == task["task_id"])
+    assert cancelled["can_cancel_origin"] is False
+
