@@ -18,6 +18,7 @@ from typing import Any
 
 from openai import OpenAI
 from task_decomposition import DecompositionValidationError, decompose_goal_plan
+from intelligence_policy import order_provider_candidates
 
 BACKEND_DIR = Path(__file__).resolve().parent
 MEMORY_DB = Path(os.getenv("VOSI_COMPANION_DB_PATH", str(BACKEND_DIR / "vosi_companion.sqlite3")))
@@ -695,7 +696,7 @@ def answer_companion(
     initialize_companion_memory()
     memory_enabled = bool(user_id and get_memory_settings(user_id).get("enabled"))
     memories = get_companion_memories(user_id=user_id) if memory_enabled else []
-    providers = _provider_candidates()
+    providers = order_provider_candidates(_provider_candidates(), message)
     if not providers:
         return {
             "success": False,
