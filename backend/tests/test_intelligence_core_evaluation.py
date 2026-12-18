@@ -148,3 +148,33 @@ def test_expected_execution_evidence_flags_missing_ids_and_failed_steps():
     assert result["failed_steps"] == 1
     assert result["missing_step_ids"] == ["b"]
     assert result["success_claim_allowed"] is False
+
+
+
+def test_plan_quality_flags_duplicate_step_ids_and_forward_dependencies():
+    first = _step("same", "Research topic", "A sourced summary exists")
+    second = SimpleNamespace(
+        step_id="same", title="Verify result",
+        expected_outcome="A verified result exists",
+        capability="browser.research_public_web",
+        target_platform="browser", depends_on=("later",),
+    )
+    result = evaluate_plan_quality(_plan(first, second), "Research and verify topic")
+    codes = {issue["code"] for issue in result["issues"]}
+    assert "duplicate_step_id" in codes
+    assert "unknown_or_forward_dependency" in codes
+    assert result["recommendation"] == "review"
+    assert result["execution_authorized"] is False
+
+
+def test_plan_quality_flags_self_and_duplicate_dependencies():
+    step = SimpleNamespace(
+        step_id="a", title="Research topic",
+        expected_outcome="A sourced research summary exists",
+        capability="browser.research_public_web",
+        target_platform="browser", depends_on=("a", "a"),
+    )
+    result = evaluate_plan_quality(_plan(step), "Research topic")
+    codes = {issue["code"] for issue in result["issues"]}
+    assert "self_dependency" in codes
+    assert "duplicate_dependencies" in codes
