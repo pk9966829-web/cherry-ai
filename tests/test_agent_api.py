@@ -979,3 +979,48 @@ def test_phone_can_request_full_grounded_desktop_screen_workflow(monkeypatch, tm
             },
         )
         assert response.status_code == expected_status, (capability, response.text)
+
+def test_unowned_phone_origin_task_can_be_verified_by_desktop_holding_claim(monkeypatch, tmp_path):
+    runtime = AgentRuntime(tmp_path / "cross-device-verification.sqlite3")
+    agent_api.runtime = runtime
+    task = runtime.create_task(
+        "Open a menu and verify the resulting screen",
+        origin_device_id="phone-origin",
+        steps=[{
+            "step_id": "click-menu",
+            "capability": "device.ui.click_named_element",
+            "target_platform": "desktop",
+            "title": "Open menu",
+            "arguments": {"name": "Open menu", "control_type": "Button"},
+            "verification_required": True,
+            "expected_outcome": "text:Settings",
+        }],
+    )
+    runtime.approve_step(task["task_id"], "click-menu")
+    runtime.claim_next_step(
+        task["task_id"], "desktop-worker", "desktop",
+        {"device.ui.click_named_element", "screen.verify_text"},
+    )
+    runtime.record_step_result(
+        task["task_id"], "click-menu", "desktop-worker",
+        True, True, {"execution": "Native click was delivered."},
+    )
+    monkeypatch.setattr(
+        agent_api, "_authorize_device",
+        lambda authorization: {
+            "device_id": "desktop-worker", "user_id": None,
+            "capabilities": ["screen.verify_text"],
+        },
+    )
+
+    response = make_client().post(
+        f"/agent/tasks/{task['task_id']}/steps/click-menu/verify",
+        headers={"Authorization": "Bearer paired-desktop-token"},
+        json={
+            "method": "screen.verify_text",
+            "evidence": "Fresh OCR confirmed the expected phrase.",
+            "observed_at": "2026-12-18T12:00:00+00:00",
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["task"]["state"] == "completed"
