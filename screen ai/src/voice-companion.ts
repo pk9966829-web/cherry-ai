@@ -9,7 +9,7 @@ const statusElement=document.getElementById("status"),transcriptBox=document.get
 const talkButton=document.getElementById("talk") as HTMLButtonElement|null,stopButton=document.getElementById("stop-speaking") as HTMLButtonElement|null,closeButton=document.getElementById("close") as HTMLButtonElement|null,observeButton=document.getElementById("observe-once") as HTMLButtonElement|null,clearScreenButton=document.getElementById("clear-screen-cache") as HTMLButtonElement|null;
 const screenStatus=document.getElementById("screen-status"),screenPreview=document.getElementById("screen-preview") as HTMLImageElement|null;
 const textForm=document.getElementById("text-form") as HTMLFormElement|null,textInput=document.getElementById("text-input") as HTMLInputElement|null,voiceOrb=document.getElementById("voice-orb");
-const taskPanel=document.getElementById("task-panel"),taskStatus=document.getElementById("task-status"),cancelTaskButton=document.getElementById("cancel-task") as HTMLButtonElement|null,confirmTaskButton=document.getElementById("confirm-result") as HTMLButtonElement|null;
+const taskPanel=document.getElementById("task-panel"),taskStatus=document.getElementById("task-status"),taskSteps=document.getElementById("task-steps"),cancelTaskButton=document.getElementById("cancel-task") as HTMLButtonElement|null,confirmTaskButton=document.getElementById("confirm-result") as HTMLButtonElement|null;
 type AgentTaskUpdate={task_id:string;origin_device_id?:string;goal?:string;state:string;progress?:{completed?:number;total?:number;percent?:number};current_step?:{step_id?:string;title?:string;capability?:string;state?:string}|null;steps?:Array<{step_id:string;state:string;expected_outcome?:string|null;verification_required?:boolean;receipt?:{verification?:{verified?:boolean;detail?:string;observed_application_name?:string;method?:string;diagnostic_code?:string|null;recommended_action?:string|null;retry_safety?:string}};error?:string|null}>;waiting_for_approval?:boolean;waiting_for_verification?:boolean;can_owner_confirm?:boolean;error?:string|null;updated_at?:string};
 let recognition:RecognitionInstance|null=null,busy=false,pairedCredential:VoiceCredential|null=null,activeTaskId:string|null=null,taskPollHandle:number|null=null;
 function setStatus(message:string){if(statusElement)statusElement.textContent=message}
@@ -36,6 +36,22 @@ function renderTask(task:AgentTaskUpdate){
  if(task.waiting_for_verification&&currentStep?.expected_outcome)message+=" · expected: "+currentStep.expected_outcome;
  if(task.error)message+=" · "+task.error;if(state==="cancelled")message+=" · any native action already in progress may finish; later steps are stopped";
  if(taskStatus)taskStatus.textContent=message;
+ if(taskSteps){
+  taskSteps.replaceChildren();
+  for(const [index,item] of (task.steps||[]).entries()){
+   const row=document.createElement("li");
+   const title=document.createElement("span");
+   title.textContent=(item.title||item.step_id||("Step "+(index+1)))+" — ";
+   const status=document.createElement("span");
+   status.className="step-state";
+   status.textContent=String(item.state||"pending").replace(/_/g," ");
+   row.append(title,status);
+   const verification=item.receipt?.verification;
+   const detail=verification?.recommended_action||verification?.detail||item.error||item.expected_outcome;
+   if(detail){const note=document.createElement("span");note.className="step-outcome";note.textContent=String(detail);row.append(note)}
+   taskSteps.append(row);
+  }
+ }
  const terminal=taskIsTerminal(state);if(cancelTaskButton){cancelTaskButton.hidden=terminal;cancelTaskButton.disabled=false}
  if(confirmTaskButton){confirmTaskButton.hidden=terminal||!task.waiting_for_verification||!task.can_owner_confirm;confirmTaskButton.disabled=false}
  if(terminal)stopTaskPolling();
