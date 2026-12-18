@@ -29,7 +29,7 @@ function renderTask(task:AgentTaskUpdate){
  if(task.waiting_for_approval)message+=" · waiting for approval on your authorized device";
  if(task.error)message+=" · "+task.error;if(state==="cancelled")message+=" · any native action already in progress may finish; later steps are stopped";
  if(taskStatus)taskStatus.textContent=message;
- const terminal=taskIsTerminal(state);if(cancelTaskButton){cancelTaskButton.hidden=terminal;button.disabled=false}
+ const terminal=taskIsTerminal(state);if(cancelTaskButton){cancelTaskButton.hidden=terminal;cancelTaskButton.disabled=false}
  if(terminal)stopTaskPolling();
 }
 function scheduleTaskRefresh(taskId:string){
