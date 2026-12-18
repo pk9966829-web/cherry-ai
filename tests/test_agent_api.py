@@ -856,7 +856,7 @@ def test_desktop_mouse_tasks_are_bounded_and_approval_gated(monkeypatch, tmp_pat
             "capability": "device.mouse.click",
             "target_platform": "desktop",
             "title": "Click the requested screen point",
-            "arguments": {"x": 640, "y": 360, "observation_session_id": "latest", "window_identity": "latest"},
+            "arguments": {"x": 640, "y": 360, "observation_session_id": "latest", "window_identity": "latest", "coordinate_space": "absolute_screen_pixels"},
         }],
     })
     assert click.status_code == 200
