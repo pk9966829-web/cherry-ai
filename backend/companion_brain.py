@@ -409,6 +409,11 @@ def _safe_external_https_url(raw: Any) -> bool:
             if len(ascii_host) > 253 or "." not in ascii_host:
                 return False
             labels = ascii_host.split(".")
+            # Browsers normalize legacy numeric IPv4 forms (octal/hex and
+            # shortened dotted forms) that Python's strict ip parser rejects.
+            # A numeric final label can therefore still name a local address.
+            if re.fullmatch(r"(?:[0-9]+|0x[0-9a-f]+)", labels[-1]):
+                return False
             if any(
                 not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
                 for label in labels
