@@ -129,7 +129,6 @@ def test_real_agent_api_pair_claim_and_result_contract(tmp_path, monkeypatch):
                 f"/agent/tasks/{task_id}/steps/step-notepad/result",
                 headers=device_headers,
                 json={
-                    "claim_id": claimed_step["receipt_context"]["claim_id"],
                     "success": True,
                     "verified": True,
                     "claim_attempt": claimed_step["attempt_count"],
