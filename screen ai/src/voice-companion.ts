@@ -99,6 +99,11 @@ observeButton?.addEventListener("click",()=>void observeScreenOnce());
 talkButton?.addEventListener("click",startListening);
 stopButton?.addEventListener("click",()=>window.speechSynthesis?.cancel());
 textForm?.addEventListener("submit",(event)=>{event.preventDefault();const message=textInput?.value||"";if(textInput)textInput.value="";void sendToCHERRYAI(message)});
-closeButton?.addEventListener("click",async()=>{recognition?.stop();window.speechSynthesis?.cancel();if(invoke){try{await invoke("hide_voice_companion")}catch(error){setStatus("Could not close voice panel: "+String(error))}}});
+cancelTaskButton?.addEventListener("click",async()=>{
+ const taskId=activeTaskId;if(!taskId)return;cancelTaskButton.disabled=true;if(taskStatus)taskStatus.textContent="Sending stop request...";
+ try{const credential=pairedCredential||await readDesktopCredential();const response=await fetch(API+"/agent/tasks/"+encodeURIComponent(taskId)+"/cancel/origin",{method:"POST",headers:{"Authorization":"Bearer "+credential.device_token}});const payload=await response.json().catch(()=>({}));if(!response.ok)throw new Error(String(payload.detail||"CHERRY AI could not stop this task."));if(payload.task)renderTask(payload.task as AgentTaskUpdate);else if(taskStatus)taskStatus.textContent="Stop request accepted.";stopTaskPolling()}
+ catch(error){if(taskStatus)taskStatus.textContent="Could not stop task: "+(error instanceof Error?error.message:String(error));cancelTaskButton.disabled=false}
+});
+closeButton?.addEventListener("click",async()=>{recognition?.stop();window.speechSynthesis?.cancel();stopTaskPolling();if(invoke){try{await invoke("hide_voice_companion")}catch(error){setStatus("Could not close voice panel: "+String(error))}}});
 if(!invoke)setStatus("Open CHERRY AI in the Windows desktop app to connect your paired PC.");
-else void readDesktopCredential().then(()=>setStatus("PC paired. Ready when you are.")).catch(error=>setStatus(error instanceof Error?error.message:String(error)));
+else void readDesktopCredential().then(credential=>{pairedCredential=credential;setStatus("PC paired. Ready when you are.");void restoreActiveTask(credential)}).catch(error=>setStatus(error instanceof Error?error.message:String(error)));
