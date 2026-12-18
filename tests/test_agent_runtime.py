@@ -221,14 +221,14 @@ def test_verification_required_desktop_step_uses_supported_screen_contract(tmp_p
 
     agent = runtime(tmp_path)
     action = step(
-        "device.app.launch", "desktop",
-        arguments={"app": "notepad"},
+        "device.ui.click_named_element", "desktop",
+        arguments={"name": "Open menu", "control_type": "Button"},
         verification_required=True,
         expected_outcome="text:Untitled",
     )
-    task = agent.create_task("Open Notepad and confirm it is ready", [action])
+    task = agent.create_task("Open the menu and confirm the expected screen text", [action])
     agent.approve_step(task["task_id"], "search")
-    claimed = agent.claim_next_step(task["task_id"], "desktop-1", "desktop", {"device.app.launch"})
+    claimed = agent.claim_next_step(task["task_id"], "desktop-1", "desktop", {"device.ui.click_named_element"})
     assert claimed["state"] == "running"
     assert claimed["verification_required"] is True
     assert claimed["expected_outcome"] == "text:Untitled"
@@ -263,7 +263,7 @@ def test_verification_required_rejects_ambiguous_or_unbounded_contracts(tmp_path
         expected_outcome=expected_outcome,
     )
     with pytest.raises(AgentRuntimeError, match="Expected"):
-        agent.create_task("Open Notepad", [action])
+        agent.create_task("Open the menu", [action])
 
 
 def test_verification_required_is_not_available_for_non_desktop_steps(tmp_path):
