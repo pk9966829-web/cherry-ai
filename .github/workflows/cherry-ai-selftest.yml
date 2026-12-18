@@ -55,6 +55,18 @@ jobs:
           PYTHONPATH: backend:desktop
         run: |
           python scripts/selftest.py --profile calls --report artifacts/selftest/calls.json
+      - name: Run desktop safety regression SelfTest profile
+        env:
+          PYTHONPATH: backend:desktop
+        run: |
+          python scripts/selftest.py --profile desktop-safety --report artifacts/selftest/desktop-safety.json
+      - name: Upload desktop safety evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cherry-ai-selftest-desktop-safety-evidence
+          path: artifacts/selftest/desktop-safety.json
+          if-no-files-found: ignore
       - name: Upload telephony evidence
         if: always()
         uses: actions/upload-artifact@v4
