@@ -100,3 +100,34 @@ def test_worker_rejects_undeclared_proposal_and_records_failure(tmp_path):
     )
     assert result["status"] == "failed"
     assert result["deliverables"] == {}
+
+
+def test_worker_fails_over_on_transport_error_without_second_claim(tmp_path):
+    import json
+    task = {**parent_task(), "goal": "Set desktop volume to 25"}
+    order = make_order(task, max_attempts=2)
+    store = SpecialistWorkOrderStore(str(tmp_path / "agent.sqlite3"))
+    store.assign(order, task=task, now=NOW)
+
+    class FailingClient:
+        def __init__(self):
+            self.chat = SimpleNamespace(completions=SimpleNamespace(
+                create=lambda **kwargs: (_ for _ in ()).throw(TimeoutError("primary secret"))
+            ))
+
+    payload = {
+        "status": "completed",
+        "summary": "Fallback provider prepared a proposal.",
+        "deliverables": {"implementation notes": "Use the existing adapter.", "test report": "Not run."},
+        "proposed_actions": [{"capability": "device.volume.set", "target_platform": "desktop", "arguments": {"volume": 25}}],
+    }
+    result = run_specialist_work_order(
+        store=store, task=task, work_order=order, worker_id="worker-one",
+        client=FailingClient(), model="primary",
+        fallback_clients=[(FakeClient(json.dumps(payload)), "fallback")], now=NOW,
+    )
+    assert result["status"] == "completed"
+    assert result["attempt"] == 1
+    saved = store.list_for_task(task["task_id"], account_id=task["owner_user_id"])[0]
+    assert saved["attempts"] == 1
+    assert saved["status"] == "completed"
