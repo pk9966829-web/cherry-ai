@@ -222,3 +222,11 @@ The profile writes sanitized evidence to `artifacts/selftest/android-adb.json`. 
 - Android background task notifications, reconnect prompts, alarm labels and notification channel names use the CHERRY AI product identity consistently.
 - Regression coverage was added for cancelled-step progress, desktop stale-snapshot/authoritative-claim handling, and Android notification branding.
 - These are source-level regression tests. They do not establish a physical Windows/Android acceptance pass; GitHub Actions for the resulting commit must complete before this batch is considered CI-validated.
+
+
+## Browser, Android claim, and task queue hardening follow-up
+- The Windows desktop executor now independently validates browser destinations at the final local dispatch boundary, blocking private/non-global IPs, local/internal names, ambiguous numeric host forms, embedded credentials, control characters and malformed hosts. This is defense in depth; it does not solve DNS rebinding after validation.
+- Android WorkManager now validates the actual server claim response (step ID, attempt generation, Android platform and background-supported capability) before dispatching a side effect. A foreground-only claim is not incorrectly executed or reported as a completed background action; it is surfaced for foreground continuation and allowed to expire for the appropriate client.
+- AgentRuntime candidate selection explicitly excludes cancelled rows, preventing cancelled work from entering the candidate scan.
+- Added regression coverage for private/link-local/shared IPv4, IPv6 local ranges, legacy numeric hosts, Android claim validation, and cancelled-step selection.
+- These tests require GitHub Actions confirmation; Android/Windows runtime and DNS-level behavior still require physical/runtime acceptance.
