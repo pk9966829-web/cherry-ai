@@ -2417,7 +2417,9 @@
                 utterance.onerror = () => {
                     if (generation !== speechGeneration || activeSpeechUtterance !== utterance) return;
                     activeSpeechUtterance = null;
-                    refreshSpokenVoiceStatus();
+                    if (document.getElementById('setting-hands-free')?.checked && vosiSettings.voiceInput) {
+                        startVoiceRecognition('handsfree');
+                    } else refreshSpokenVoiceStatus();
                 };
                 window.speechSynthesis.speak(utterance);
             }
