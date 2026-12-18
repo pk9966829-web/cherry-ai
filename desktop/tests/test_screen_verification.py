@@ -247,3 +247,34 @@ def test_screen_change_fails_closed_for_stale_identity_or_truncated_evidence():
     truncated = _change_observation()
     truncated["source_observations"]["ui_automation"]["truncated"] = True
     assert build_screen_change_baseline(truncated) is None
+
+def test_failed_verification_includes_safe_diagnostic_and_recommended_action():
+    from desktop.screen_verification import add_verification_guidance
+
+    result = add_verification_guidance({
+        "verified": False,
+        "method": "foreground_app_and_ocr_exact_token_phrase",
+        "detail": "The expected text phrase was not found as a contiguous OCR token sequence.",
+    })
+    assert result["diagnostic_code"] == "expected_result_not_visible"
+    assert "Re-inspect" in result["recommended_action"]
+    assert result["retry_safety"] == "observation_only_native_action_not_replayed"
+
+
+def test_focus_change_diagnostic_never_recommends_repeating_the_action():
+    from desktop.screen_verification import add_verification_guidance
+
+    result = add_verification_guidance({
+        "verified": False,
+        "detail": "Foreground application changed during post-action verification; result discarded.",
+    })
+    assert result["diagnostic_code"] == "foreground_changed"
+    assert "Do not repeat" in result["recommended_action"]
+
+
+def test_successful_verification_does_not_receive_failure_guidance():
+    from desktop.screen_verification import add_verification_guidance
+
+    result = add_verification_guidance({"verified": True, "detail": "Exact result observed."})
+    assert result["diagnostic_code"] is None
+    assert result["recommended_action"] is None
