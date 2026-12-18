@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from agent_runtime import AgentRuntime, AgentRuntimeError
@@ -657,8 +657,8 @@ def reject_desktop_task_step(task_id: str, step_id: str, authorization: str | No
 @router.get("/tasks/{task_id}/events")
 def list_agent_task_events(
     task_id: str,
-    limit: int = 50,
-    before_event_id: int | None = None,
+    limit: int = Query(default=50, ge=1, le=100),
+    before_event_id: int | None = Query(default=None, gt=0),
     authorization: str | None = Header(default=None),
 ):
     """Read a bounded, account-scoped page of immutable task lifecycle events."""
