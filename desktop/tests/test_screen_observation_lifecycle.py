@@ -333,7 +333,7 @@ def test_session_retention_handles_huge_integer_metadata_without_overflow():
     }}
     lifecycle = store.begin("huge-numeric-metadata", fixture)
     saved = store.get(lifecycle["session_id"])["observation"]
-    assert saved["text_regions"][0]["confidence"] is None or saved["text_regions"][0]["confidence"] == 100.0
+    assert "confidence" not in saved["text_regions"][0] or saved["text_regions"][0]["confidence"] == 100.0
     assert saved["freshness"]["max_age_seconds"] is None
     assert saved["freshness"]["sources"]["ocr"]["age_seconds"] is None
     assert saved["freshness"]["sources"]["ui_automation"]["age_seconds"] is None
