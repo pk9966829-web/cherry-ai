@@ -284,7 +284,7 @@ def test_plan_quality_handles_non_string_or_missing_step_fields():
 
 
 def test_dependency_cycle_detection_handles_deep_plans_without_recursion():
-    ids = [f"step-{index}" for index in range(1500)]
+    ids = [f"step-{index}" for index in range(1000)]
     receipts = [
         {"step_id": step_id, "status": "completed", "verified": True}
         for step_id in ids
@@ -434,3 +434,83 @@ def test_capability_assessment_rejects_missing_plan_step_collection():
     assert result["decision"] == "blocked"
     assert result["execution_authorized"] is False
 
+
+def test_receipt_evaluator_rejects_string_expected_ids_instead_of_splitting_characters():
+    result = evaluate_execution_evidence(
+        [{"step_id": "a", "status": "completed", "verified": True}],
+        expected_step_ids="a",  # type: ignore[arg-type]
+    )
+    assert result["state"] == "needs_attention"
+    assert result["success_claim_allowed"] is False
+    assert "invalid_expected_step_ids" in {issue["code"] for issue in result["issues"]}
+
+
+def test_receipt_evaluator_validates_status_even_without_expected_step_ids():
+    result = evaluate_execution_evidence([
+        {"step_id": "a", "status": "complete", "verified": True},
+    ])
+    assert result["state"] == "needs_attention"
+    assert result["success_claim_allowed"] is False
+    assert "invalid_step_status" in {issue["code"] for issue in result["issues"]}
+
+
+def test_receipt_evaluator_returns_auditable_step_id_sets():
+    result = evaluate_execution_evidence([
+        {"step_id": "a", "status": "completed", "verified": True},
+        {"step_id": "b", "status": "failed", "verified": False},
+        {"step_id": "c", "status": "running", "verified": False},
+    ])
+    assert result["verified_step_ids"] == ["a"]
+    assert result["failed_step_ids"] == ["b"]
+    assert result["unverified_step_ids"] == ["c"]
+
+
+def test_receipt_evaluator_bounds_expected_step_and_receipt_counts():
+    too_many_ids = [f"s{i}" for i in range(1001)]
+    result = evaluate_execution_evidence([], expected_step_ids=too_many_ids)
+    assert result["state"] == "needs_attention"
+    assert "expected_step_count_exceeds_limit" in {issue["code"] for issue in result["issues"]}
+    too_many_receipts = [
+        {"step_id": f"s{i}", "status": "pending", "verified": False}
+        for i in range(2001)
+    ]
+    receipt_result = evaluate_execution_evidence(too_many_receipts)
+    assert receipt_result["state"] == "needs_attention"
+    assert "receipt_count_exceeds_limit" in {issue["code"] for issue in receipt_result["issues"]}
+
+
+def test_mission_outcome_handles_missing_or_invalid_plan_steps():
+    from autonomous_task_intelligence import evaluate_mission_outcome
+    result = evaluate_mission_outcome(SimpleNamespace(steps=None), "Research topic", [])
+    assert result["state"] == "needs_attention"
+    assert result["success_claim_allowed"] is False
+    assert result["execution_authorized"] is False
+
+
+def test_capability_assessment_rejects_duplicate_step_ids():
+    duplicate = _step("same")
+    second = _step("same", title="Verify result")
+    result = assess_plan(
+        _plan(duplicate, second),
+        {"browser.research_public_web": {
+            "platforms": ["browser"],
+            "requires_permission": True,
+            "requires_approval": False,
+        }},
+    )
+    assert result["decision"] == "blocked"
+    assert any(item["reason"] == "duplicate_step_id" for item in result["blocked_steps"])
+    assert result["execution_authorized"] is False
+
+
+def test_capability_assessment_caps_oversized_plan():
+    result = assess_plan(
+        _plan(*[_step(f"s{i}") for i in range(1001)]),
+        {"browser.research_public_web": {
+            "platforms": ["browser"],
+            "requires_permission": True,
+            "requires_approval": False,
+        }},
+    )
+    assert result["decision"] == "blocked"
+    assert any(item["reason"] == "plan_step_limit_exceeded" for item in result["blocked_steps"])
