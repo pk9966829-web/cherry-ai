@@ -14,7 +14,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1] / "backend"
 sys.path.insert(0, str(BACKEND_DIR))
 
 import agent_api  # noqa: E402
-from agent_runtime import AgentRuntime  # noqa: E402
+from agent_runtime import AgentRuntime, AgentRuntimeError  # noqa: E402
 from device_registry import DeviceRegistry  # noqa: E402
 from receipt_security import arguments_sha256, sign_receipt  # noqa: E402
 
@@ -1198,7 +1198,7 @@ def test_device_heartbeat_rechecks_revocation_inside_atomic_update(tmp_path, mon
     })
     registry.revoke_device(paired["device_id"])
 
-    with pytest.raises(Exception, match="not found or revoked"):
+    with pytest.raises(AgentRuntimeError, match="not found or revoked"):
         registry.heartbeat(paired["device_id"], paired["device_token"])
 
 
