@@ -64,7 +64,7 @@ def run_specialist_work_order(
                 or latest.get("task_id") != work_order.get("task_id")
                 or latest.get("owner_user_id") != work_order.get("account_id")):
             raise WorkOrderValidationError("Live parent task no longer matches the specialist assignment.")
-        if latest.get("state") in {"completed", "failed", "cancelled"}:
+        if latest.get("state") in {"completed", "failed", "cancelled", "skipped"}:
             store.cancel_pending_for_task(
                 str(work_order.get("task_id")), account_id=str(work_order.get("account_id")), now=now,
             )
