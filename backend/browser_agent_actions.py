@@ -13,14 +13,28 @@ def _approval(token):
     expected=os.getenv("CHERRY_BROWSER_ACTION_APPROVAL_TOKEN","").strip()
     if not expected or not token or not secrets.compare_digest(token, expected):
         raise BrowserAgentError("Browser action approval token is missing or invalid.")
+def _dispose_session(session):
+    # Cleanup each resource independently. A failed context/browser close must
+    # not prevent Chromium or the Playwright manager from being stopped.
+    for resource_name, method_name in (
+        ("context", "close"), ("browser", "close"), ("manager", "stop")
+    ):
+        resource = session.get(resource_name)
+        if resource is None:
+            continue
+        try:
+            getattr(resource, method_name)()
+        except Exception:
+            pass
+
+
 def _cleanup():
     with _SESSION_LOCK:
         now=time.monotonic()
         for sid, session in list(_SESSIONS.items()):
             if now-session["created"]>SESSION_TTL:
-                try: session["context"].close(); session["browser"].close(); session["manager"].stop()
-                except Exception: pass
-                _SESSIONS.pop(sid,None)
+                _SESSIONS.pop(sid, None)
+                _dispose_session(session)
 def _get(sid):
     with _SESSION_LOCK:
         _cleanup()
@@ -100,7 +114,8 @@ def _act_locked(session_id, action, approval_token, target=None, text=None):
                 "links":[{"label":a.inner_text(timeout=1000)[:150],"url":a.get_attribute("href")} for a in page.locator("a[href]").all()[:20] if a.get_attribute("href") and a.get_attribute("href").startswith("https://")],
                 "visible_text":page.locator("body").inner_text(timeout=5000)[:4000]}
     elif action=="close":
-        s["context"].close(); s["browser"].close(); s["manager"].stop(); _SESSIONS.pop(session_id,None)
+        _SESSIONS.pop(session_id, None)
+        _dispose_session(s)
         return {"closed":True,"session_id":session_id}
     else: raise BrowserAgentError("Unsupported browser action.")
     return {"session_id":session_id,"url":page.url,"title":page.title()[:300],"visible_text":page.locator("body").inner_text(timeout=5000)[:4000],"action":action,"executed":True,"note":"No forms are submitted; sensitive actions must remain separately approved."}
