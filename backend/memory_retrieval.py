@@ -70,8 +70,8 @@ def select_relevant_memories(
 
         # Exact multiword matches are stronger evidence than scattered token
         # overlap, while keeping the scorer deterministic and dependency-free.
-        normalized_query = re.sub(r"\\s+", " ", query_text.casefold()).strip()
-        normalized_content = re.sub(r"\\s+", " ", content.casefold()).strip()
+        normalized_query = re.sub(r"\s+", " ", query_text.casefold()).strip()
+        normalized_content = re.sub(r"\s+", " ", content.casefold()).strip()
         if len(normalized_query) >= 4 and normalized_query in normalized_content:
             score += 3.0
 
