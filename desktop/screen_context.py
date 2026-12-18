@@ -59,12 +59,28 @@ def enforce_screen_context_freshness(
     freshness: dict[str, dict[str, Any]] = {}
     source_observations = observation.get("source_observations")
     source_observations = dict(source_observations) if isinstance(source_observations, dict) else {}
-    sensitive_sources = {
-        source for source in ("ocr", "ui_automation")
-        if _contains_sensitive_metadata(source_observations.get(source))
-    }
+    # Validate both raw provenance records and the flattened fields consumed by
+    # downstream agents. Callers may construct or modify a composed context.
+    sensitive_sources: set[str] = set()
+    if (
+        _contains_sensitive_metadata(source_observations.get("ocr"))
+        or _contains_sensitive_metadata(observation.get("text"))
+        or _contains_sensitive_metadata(observation.get("text_regions"))
+    ):
+        sensitive_sources.add("ocr")
+    if (
+        _contains_sensitive_metadata(source_observations.get("ui_automation"))
+        or _contains_sensitive_metadata(observation.get("interactive_elements"))
+    ):
+        sensitive_sources.add("ui_automation")
     foreground = observation.get("foreground_window")
-    if isinstance(foreground, dict) and _contains_sensitive_metadata(foreground.get("window_title")):
+    foreground_title_sensitive = (
+        isinstance(foreground, dict)
+        and _contains_sensitive_metadata(foreground.get("window_title"))
+    )
+    if foreground_title_sensitive or _contains_sensitive_metadata(observation.get("window_title")):
+        sensitive_sources.update(("ocr", "ui_automation"))
+    if foreground_title_sensitive and isinstance(foreground, dict):
         observation["foreground_window"] = {**foreground, "window_title": None}
     for source in ("ocr", "ui_automation"):
         timestamp = captured.get(source)
