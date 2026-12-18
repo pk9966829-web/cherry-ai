@@ -389,11 +389,13 @@ def _terminate_process_tree(process: subprocess.Popen[Any]) -> None:
     """Stop the complete process group/tree after a profile timeout."""
     if os.name == "nt":
         try:
-            subprocess.run(
+            stopped = subprocess.run(
                 ["taskkill", "/PID", str(process.pid), "/T", "/F"],
                 check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 timeout=10, shell=False,
             )
+            if stopped.returncode != 0:
+                process.kill()
         except (OSError, subprocess.SubprocessError):
             process.kill()
     else:
@@ -418,7 +420,7 @@ def run_step(step: dict[str, Any], env: dict[str, str]) -> dict[str, Any]:
         step_name = step["name"]
     except (TypeError, ValueError) as exc:
         result = {
-            "name": step.get("name", "invalid-step") if isinstance(step, dict) else "invalid-step",
+            "name": step.get("name") if isinstance(step, dict) and isinstance(step.get("name"), str) else "invalid-step",
             "command_label": "invalid-step",
             "command": [],
             "working_directory": ".",
