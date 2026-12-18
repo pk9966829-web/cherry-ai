@@ -945,7 +945,9 @@ def test_phone_can_request_full_grounded_desktop_screen_workflow(monkeypatch, tm
     invalid_cases = [
         ("screen.verify_text", {"expected_text": "Settings", "minimum_confidence": 101}, 422),
         ("screen.verify_control", {"expected_name": "Save", "control_type": "Text"}, 422),
+        ("screen.verify_control", {"expected_name": "Save", "control_type": ["Button"]}, 422),
         ("screen.verify_change", {"minimum_change_score": 101}, 422),
+        ("device.ui.click_named_element", {"name": "Open menu", "control_type": ["Button"]}, 422),
         ("device.ui.click_named_element", {"name": "Delete account", "control_type": "Button"}, 403),
     ]
     for index, (capability, arguments, expected_status) in enumerate(invalid_cases):
