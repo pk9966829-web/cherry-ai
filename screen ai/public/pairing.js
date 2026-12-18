@@ -168,8 +168,8 @@
             if (typeof QRCode === "undefined") throw new Error("QR display library did not load. Refresh this page and try again.");
             new QRCode(qrNode, {
                 text: JSON.stringify(data.qr_payload),
-                width: 224,
-                height: 224,
+                width: 280,
+                height: 280,
                 colorDark: "#07111d",
                 colorLight: "#ffffff",
                 correctLevel: QRCode.CorrectLevel.M
