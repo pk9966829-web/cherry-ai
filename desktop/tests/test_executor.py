@@ -342,7 +342,7 @@ def test_browser_and_power_capabilities_are_not_over_advertised():
 
 
 
-def test_poll_skips_claimed_step_when_advertisement_is_stale(monkeypatch):
+def test_poll_uses_authoritative_claim_when_advertisement_is_stale(monkeypatch):
     executor, session, _ = make_executor([
         FakeResponse(200, {"success": True, "tasks": [{
             "task_id": "task-1", "step_id": "step-advertised"
@@ -352,6 +352,8 @@ def test_poll_skips_claimed_step_when_advertisement_is_stale(monkeypatch):
             "capability": "device.app.launch",
             "arguments": {"app": "notepad"},
             "target_platform": "desktop",
+            "attempt_count": 1,
+            "receipt_context": {"account_id": "account-1"},
         }}),
     ])
     called = False
@@ -362,10 +364,11 @@ def test_poll_skips_claimed_step_when_advertisement_is_stale(monkeypatch):
         return {"success": True, "verified": True}
 
     monkeypatch.setattr(executor, "execute_step", forbidden)
+    monkeypatch.setattr(executor, "submit_result", lambda *args, **kwargs: {"task": {"state": "running"}})
 
-    assert executor.poll_once() == 0
-    assert called is False
-    # The executor must not submit a receipt for a different step.
+    assert executor.poll_once() == 1
+    assert called is True
+    # The executor uses the actual claim and does not abandon its lease.
     assert len(session.calls) == 2
 
 
