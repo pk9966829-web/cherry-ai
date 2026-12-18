@@ -116,7 +116,7 @@ def test_voice_turn_rejects_empty_or_oversized_transcripts(monkeypatch):
 def test_voice_request_id_replays_cached_response_without_generating_twice(monkeypatch, tmp_path):
     import account_companion_store
 
-    account_companion_store.DB_PATH = tmp_path / "voice-idempotency.sqlite3"
+    monkeypatch.setattr(account_companion_store, "DB_PATH", tmp_path / "voice-idempotency.sqlite3")
     monkeypatch.setattr(voice_api.agent_api, "devices", FakeDevices())
     calls = []
     monkeypatch.setattr(voice_api, "answer_companion", lambda message, **kwargs: (
@@ -146,7 +146,7 @@ def test_voice_request_id_replays_cached_response_without_generating_twice(monke
 def test_voice_request_id_rejects_transcript_reuse_and_in_progress_duplicates(monkeypatch, tmp_path):
     import account_companion_store
 
-    account_companion_store.DB_PATH = tmp_path / "voice-idempotency.sqlite3"
+    monkeypatch.setattr(account_companion_store, "DB_PATH", tmp_path / "voice-idempotency.sqlite3")
     monkeypatch.setattr(voice_api.agent_api, "devices", FakeDevices())
     monkeypatch.setattr(voice_api, "get_recent_interactions", lambda limit: [])
     monkeypatch.setattr(voice_api, "get_active_task", lambda: {})
@@ -188,7 +188,7 @@ def test_voice_request_id_is_validated_as_uuid(monkeypatch):
 def test_voice_idempotency_scope_does_not_mix_accounts(monkeypatch, tmp_path):
     import account_companion_store
 
-    account_companion_store.DB_PATH = tmp_path / "voice-idempotency.sqlite3"
+    monkeypatch.setattr(account_companion_store, "DB_PATH", tmp_path / "voice-idempotency.sqlite3")
     request_id = "af37d65a-4e2f-4a72-b85e-8d49f9f73f11"
     first, _ = account_companion_store.claim_voice_request(
         "phone-1", request_id, "Hello", user_id="account-a"
@@ -204,7 +204,7 @@ def test_voice_idempotency_scope_does_not_mix_accounts(monkeypatch, tmp_path):
 def test_completed_account_voice_request_and_history_commit_once(monkeypatch, tmp_path):
     import account_companion_store
 
-    account_companion_store.DB_PATH = tmp_path / "voice-account-history.sqlite3"
+    monkeypatch.setattr(account_companion_store, "DB_PATH", tmp_path / "voice-account-history.sqlite3")
     request_id = "db26d990-69d7-4e7a-b680-2c30a4d30d0b"
     response = {
         "success": True,
