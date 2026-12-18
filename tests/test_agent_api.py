@@ -326,6 +326,7 @@ def test_phone_can_request_supported_android_tasks_and_read_its_task_updates(mon
         json={
             "success": True,
             "verified": True,
+            "claim_attempt": 1,
             "receipt": signed_receipt,
         },
     )
@@ -653,7 +654,7 @@ def test_device_result_api_accepts_bounded_retry_hint(monkeypatch, tmp_path):
     response = client.post(
         f"/agent/tasks/{task['task_id']}/steps/volume/result",
         headers=device_headers,
-        json={"success": False, "verified": False, "receipt": {"error_code": "device_busy"}, "error": "Temporary service error.", "retryable": True},
+        json={"success": False, "verified": False, "claim_attempt": 1, "receipt": {"error_code": "device_busy"}, "error": "Temporary service error.", "retryable": True},
     )
     assert response.status_code == 200
     assert response.json()["task"]["state"] == "ready"
