@@ -40,6 +40,7 @@ class SpecialistSupervisor:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._run_lock = threading.Lock()
+        self._lifecycle_lock = threading.Lock()
         self._worker_prefix = "supervisor-" + uuid.uuid4().hex[:12]
 
     @property
@@ -90,22 +91,28 @@ class SpecialistSupervisor:
             self._stop.wait(self.interval_seconds)
 
     def start(self) -> bool:
-        if self.running:
-            return False
-        self._stop.clear()
-        self._thread = threading.Thread(
-            target=self._loop, name="cherry-specialist-supervisor", daemon=True,
-        )
-        self._thread.start()
-        return True
+        # Serialize lifecycle transitions: simultaneous startup hooks must not
+        # create two polling threads in the same API process.
+        with self._lifecycle_lock:
+            if self._thread is not None and self._thread.is_alive():
+                return False
+            self._stop.clear()
+            thread = threading.Thread(
+                target=self._loop, name="cherry-specialist-supervisor", daemon=True,
+            )
+            self._thread = thread
+            thread.start()
+            return True
 
     def stop(self, timeout: float = 5.0) -> None:
-        self._stop.set()
-        thread = self._thread
+        with self._lifecycle_lock:
+            self._stop.set()
+            thread = self._thread
         if thread and thread.is_alive():
             thread.join(timeout=max(0.0, min(float(timeout), 30.0)))
-        if thread and not thread.is_alive():
-            self._thread = None
+        with self._lifecycle_lock:
+            if self._thread is thread and thread and not thread.is_alive():
+                self._thread = None
 
 
 def build_configured_supervisor(*, store: Any, runtime: Any) -> SpecialistSupervisor | None:
