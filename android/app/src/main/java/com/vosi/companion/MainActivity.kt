@@ -62,6 +62,9 @@ class MainActivity : Activity() {
     private val callPermission = 101
     private val voicePermission = 103
     private val voiceRequest = 104
+    @Volatile private var voiceRecognitionPending = false
+    @Volatile private var voiceTurnInProgress = false
+    @Volatile private var voiceSessionGeneration = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -616,39 +619,60 @@ class MainActivity : Activity() {
     }
 
     private fun startVoiceConversation() {
+        if (voiceRecognitionPending || voiceTurnInProgress) {
+            deviceStatus.text = "A CHERRY AI voice session is already in progress."
+            return
+        }
         if (DeviceCredentialStore.load(this) == null) {
             deviceStatus.text = "Pair this phone with CHERRY AI before starting a voice conversation."
             return
         }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), voicePermission)
+            voiceConversationButton.isEnabled = false
+            try {
+                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), voicePermission)
+            } catch (_: Exception) {
+                voiceConversationButton.isEnabled = true
+                deviceStatus.text = "Android could not request microphone permission. Check app permissions in Settings."
+            }
+            return
+        }
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to CHERRY AI")
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        }
+        if (intent.resolveActivity(packageManager) == null) {
+            deviceStatus.text = "No speech recognition service is installed or available on this phone."
             return
         }
         try {
-            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
-                putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to CHERRY AI")
-                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-            }
+            voiceRecognitionPending = true
+            voiceConversationButton.isEnabled = false
+            deviceStatus.text = "Listening…"
             startActivityForResult(intent, voiceRequest)
-        } catch (error: Exception) {
-            deviceStatus.text = "No Android speech recognition service is available: ${error.message ?: "unknown error"}"
+        } catch (_: Exception) {
+            voiceRecognitionPending = false
+            voiceConversationButton.isEnabled = true
+            deviceStatus.text = "Could not start Android speech recognition. Check microphone permission and try again."
         }
     }
 
-    @Deprecated("Uses Android's system speech-recognition activity for broad device compatibility")
+    @Deprecated("Android system speech-recognition activity")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != voiceRequest) return
+        voiceRecognitionPending = false
+        if (!isFinishing) voiceConversationButton.isEnabled = true
         if (resultCode != RESULT_OK) {
-            deviceStatus.text = "Voice input was cancelled. Tap Talk to CHERRY AI when you're ready."
+            deviceStatus.text = "Voice input was cancelled or unavailable. Tap Talk to CHERRY AI to try again."
             return
         }
         val transcript = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
             ?.firstOrNull()?.trim().orEmpty()
         if (transcript.isBlank()) {
-            deviceStatus.text = "I didn't catch that. Please try speaking again."
+            deviceStatus.text = "I did not catch that. Please try speaking again."
             return
         }
         deviceCommandInput.setText(transcript)
@@ -661,8 +685,11 @@ class MainActivity : Activity() {
             deviceStatus.text = "Your phone is no longer paired with CHERRY AI."
             return
         }
+        if (voiceTurnInProgress) return
         val accountToken = AccountSessionStore.load()
+        voiceTurnInProgress = true
         voiceConversationButton.isEnabled = false
+        val sessionGeneration = voiceSessionGeneration
         deviceStatus.text = "CHERRY AI is thinking…"
         thread {
             try {
@@ -681,18 +708,22 @@ class MainActivity : Activity() {
                     throw IllegalStateException(response.optString("detail",
                         response.optString("response", "CHERRY AI could not answer this voice turn.")))
                 }
-                val answer = response.optString("response", "I'm here.")
+                val answer = response.optString("response", "I am here.")
                 runOnUiThread {
-                    deviceStatus.text = "You: $transcript\nCHERRY AI: $answer"
+                    if (sessionGeneration != voiceSessionGeneration || isFinishing) return@runOnUiThread
+                    voiceTurnInProgress = false
+                    deviceStatus.text = "You: $transcript\\nCHERRY AI: $answer"
                     voiceConversationButton.isEnabled = true
                     if (activityResumed && textToSpeechReady) {
                         textToSpeech?.speak(answer, TextToSpeech.QUEUE_FLUSH, null,
                             "vosi-voice-${System.currentTimeMillis()}")
                     }
                 }
-            } catch (error: Exception) {
+            } catch (_: Exception) {
                 runOnUiThread {
-                    deviceStatus.text = "Voice conversation failed: ${error.message ?: "backend unavailable"}"
+                    if (sessionGeneration != voiceSessionGeneration || isFinishing) return@runOnUiThread
+                    voiceTurnInProgress = false
+                    deviceStatus.text = "Voice conversation failed. Check your connection and pairing, then try again."
                     voiceConversationButton.isEnabled = true
                 }
             }
@@ -1454,6 +1485,9 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        voiceSessionGeneration += 1
+        voiceRecognitionPending = false
+        voiceTurnInProgress = false
         textToSpeech?.stop()
         textToSpeech?.shutdown()
         textToSpeech = null
@@ -1806,8 +1840,19 @@ class MainActivity : Activity() {
             callPermission -> status.text =
                 if (granted) "Call permission granted. Tap Call this number again to confirm."
                 else "Call permission denied. Calling is disabled until you grant it."
-            voicePermission -> if (granted) startVoiceConversation() else deviceStatus.text =
-                "Microphone permission denied. Tap Talk to CHERRY AI after allowing microphone access."
+            voicePermission -> {
+                voiceConversationButton.isEnabled = true
+                if (granted) {
+                    startVoiceConversation()
+                } else {
+                    val permanentlyDenied = !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)
+                    deviceStatus.text = if (permanentlyDenied) {
+                        "Microphone permission is disabled. Allow it in Android Settings to use voice."
+                    } else {
+                        "Microphone permission denied. Allow it when you are ready to talk to CHERRY AI."
+                    }
+                }
+            }
             102 -> deviceStatus.text =
                 if (granted) "CHERRY AI task and alarm notifications enabled."
                 else "Notifications are disabled. CHERRY AI can still execute tasks, but Android may hide completion alerts."
