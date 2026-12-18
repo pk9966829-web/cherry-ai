@@ -14,6 +14,12 @@ from typing import Any
 _CHANGE_FINGERPRINT_KEY = secrets.token_bytes(32)
 
 
+def _contains_sensitive_text(value: Any) -> bool:
+    """Use the same local high-confidence detector at verification boundaries."""
+    from desktop.screen_vision import contains_sensitive_ocr_content
+    return contains_sensitive_ocr_content(value) if isinstance(value, str) else False
+
+
 def _tokens(value: str) -> list[str]:
     return re.findall(r"\w+", value.casefold(), flags=re.UNICODE)
 
@@ -27,6 +33,18 @@ def _fingerprint(value: str) -> str:
 def _context_fingerprints(observation: Any) -> dict[str, Any] | None:
     """Return bounded fingerprints only for a stable, identified observation."""
     if not isinstance(observation, dict):
+        return None
+    regions = observation.get("text_regions")
+    elements = observation.get("interactive_elements")
+    if isinstance(regions, list) and any(
+        _contains_sensitive_text(region.get("text"))
+        for region in regions[:30] if isinstance(region, dict)
+    ):
+        return None
+    if isinstance(elements, list) and any(
+        _contains_sensitive_text(element.get("name"))
+        for element in elements[:60] if isinstance(element, dict)
+    ):
         return None
     foreground = observation.get("foreground_window")
     identity = foreground.get("window_identity") if isinstance(foreground, dict) else None
@@ -190,8 +208,9 @@ def verify_expected_screen_text(
     if not isinstance(observation, dict):
         raise ValueError("Screen observation must be an object.")
     if (not isinstance(expected_text, str) or not 1 <= len(expected_text.strip()) <= 200
-            or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in expected_text)):
-        raise ValueError("Expected text must contain 1 to 200 characters without control characters.")
+            or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in expected_text)
+            or _contains_sensitive_text(expected_text)):
+        raise ValueError("Expected text must contain 1 to 200 non-sensitive characters without control characters.")
     if isinstance(minimum_confidence, bool) or not isinstance(minimum_confidence, int) or not 35 <= minimum_confidence <= 95:
         raise ValueError("Minimum OCR confidence must be an integer from 35 to 95.")
 
@@ -276,8 +295,9 @@ def verify_expected_control(
     if not isinstance(observation, dict):
         raise ValueError("UI Automation observation must be an object.")
     if (not isinstance(expected_name, str) or not 1 <= len(expected_name.strip()) <= 160
-            or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in expected_name)):
-        raise ValueError("Expected control label must contain 1 to 160 characters without control characters.")
+            or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in expected_name)
+            or _contains_sensitive_text(expected_name)):
+        raise ValueError("Expected control label must contain 1 to 160 non-sensitive characters without control characters.")
     allowed_types = {"Button", "Hyperlink", "MenuItem", "TabItem", "CheckBox", "RadioButton"}
     if control_type is not None and control_type not in allowed_types:
         raise ValueError("Expected control type is not supported.")
