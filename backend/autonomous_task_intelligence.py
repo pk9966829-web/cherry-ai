@@ -12,26 +12,52 @@ from task_decomposition import DecomposedPlan
 
 
 def assess_plan(plan: DecomposedPlan, capability_policy: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
-    """Fail closed on unknown capabilities; mark consequential steps approval-gated."""
+    """Fail closed on malformed steps and incomplete capability policy."""
     blocked: list[dict[str, str]] = []
     approval_steps: list[str] = []
     low_risk_steps: list[str] = []
-    for step in plan.steps:
-        policy = capability_policy.get(step.capability)
+    steps = getattr(plan, "steps", None)
+    if not isinstance(steps, (list, tuple)):
+        steps = ()
+        blocked.append({"step_id": "", "reason": "invalid_plan_steps"})
+    if not isinstance(capability_policy, Mapping):
+        capability_policy = {}
+        blocked.append({"step_id": "", "reason": "invalid_capability_policy"})
+    for step in steps:
+        raw_id = getattr(step, "step_id", "")
+        step_id = raw_id.strip() if isinstance(raw_id, str) else ""
+        capability = getattr(step, "capability", None)
+        platform = getattr(step, "target_platform", None)
+        if not step_id:
+            blocked.append({"step_id": "", "reason": "invalid_step_id"})
+            continue
+        if not isinstance(capability, str) or not capability.strip():
+            blocked.append({"step_id": step_id, "reason": "invalid_capability"})
+            continue
+        if not isinstance(platform, str) or not platform.strip():
+            blocked.append({"step_id": step_id, "reason": "invalid_target_platform"})
+            continue
+        policy = capability_policy.get(capability)
         if not isinstance(policy, Mapping):
-            blocked.append({"step_id": step.step_id, "reason": "unknown_capability"})
+            blocked.append({"step_id": step_id, "reason": "unknown_capability"})
             continue
         platforms = policy.get("platforms")
-        if not isinstance(platforms, (list, tuple)) or step.target_platform not in platforms:
-            blocked.append({"step_id": step.step_id, "reason": "platform_not_supported"})
+        if (not isinstance(platforms, (list, tuple)) or not platforms
+                or any(not isinstance(item, str) or not item.strip() for item in platforms)
+                or platform not in platforms):
+            blocked.append({"step_id": step_id, "reason": "platform_not_supported"})
             continue
         if policy.get("requires_permission") is not True:
-            blocked.append({"step_id": step.step_id, "reason": "permission_policy_missing"})
+            blocked.append({"step_id": step_id, "reason": "permission_policy_missing"})
             continue
-        if policy.get("requires_approval") is True:
-            approval_steps.append(step.step_id)
+        requires_approval = policy.get("requires_approval")
+        if not isinstance(requires_approval, bool):
+            blocked.append({"step_id": step_id, "reason": "approval_policy_missing"})
+            continue
+        if requires_approval:
+            approval_steps.append(step_id)
         else:
-            low_risk_steps.append(step.step_id)
+            low_risk_steps.append(step_id)
     return {
         "decision": "blocked" if blocked else ("approval_required" if approval_steps else "eligible_for_permission_checks"),
         "blocked_steps": blocked,
@@ -112,9 +138,14 @@ def evaluate_plan_quality(plan: DecomposedPlan, user_goal: str) -> dict[str, Any
             if len(token) >= 3 and token not in stop_words
         }
 
-    goal_terms = tokens(user_goal)
+    steps_value = getattr(plan, "steps", None)
+    if not isinstance(steps_value, (list, tuple)):
+        steps_value = ()
+    step_count_exceeded = len(steps_value) > 1000
+    steps_value = steps_value[:1000]
+    goal_terms = tokens(user_goal[:12000] if isinstance(user_goal, str) else user_goal)
     plan_terms: set[str] = set()
-    for step in plan.steps:
+    for step in steps_value:
         title = getattr(step, "title", "")
         outcome = getattr(step, "expected_outcome", "")
         plan_terms.update(tokens(f"{title if isinstance(title, str) else ''} "
@@ -124,22 +155,24 @@ def evaluate_plan_quality(plan: DecomposedPlan, user_goal: str) -> dict[str, Any
     coverage = len(matched_terms) / len(goal_terms) if goal_terms else 0.0
 
     issues: list[dict[str, str]] = []
-    if not plan.steps:
+    if step_count_exceeded:
+        issues.append({"code": "step_count_exceeds_evaluation_limit", "message": "Plan exceeds the bounded evaluation limit."})
+    if not steps_value:
         issues.append({"code": "empty_plan", "message": "Plan has no actionable steps."})
     if not goal_terms:
         issues.append({"code": "empty_goal_terms", "message": "Goal has no searchable terms for coverage assessment."})
     normalized_titles = [
         step.title.strip().casefold()
-        for step in plan.steps
+        for step in steps_value
         if isinstance(getattr(step, "title", None), str) and step.title.strip()
     ]
-    if len(normalized_titles) != len(plan.steps):
+    if len(normalized_titles) != len(steps_value):
         issues.append({"code": "invalid_step_title", "message": "Every plan step needs a non-empty text title."})
     if len(set(normalized_titles)) != len(normalized_titles):
         issues.append({"code": "duplicate_steps", "message": "Plan contains duplicate step titles."})
     seen_step_ids: set[str] = set()
     known_step_ids: set[str] = set()
-    for index, step in enumerate(plan.steps):
+    for index, step in enumerate(steps_value):
         step_id = getattr(step, "step_id", None)
         if not isinstance(step_id, str) or not step_id.strip():
             issues.append({"code": "missing_step_id", "message": "A plan step has no valid ID."})
@@ -182,11 +215,11 @@ def evaluate_plan_quality(plan: DecomposedPlan, user_goal: str) -> dict[str, Any
             issues.append({"code": "missing_execution_contract", "step_id": str(step_id or ""),
                            "message": "Step is missing capability or target platform."})
 
-    completeness = 1.0 if plan.steps and all(
+    completeness = 1.0 if steps_value and all(
         isinstance(getattr(step, "title", None), str) and step.title.strip()
         and isinstance(getattr(step, "expected_outcome", None), str)
         and step.expected_outcome.strip()
-        for step in plan.steps
+        for step in steps_value
     ) else 0.0
     score = round(max(0.0, min(100.0, 65.0 * coverage + 35.0 * completeness)), 1)
     return {
@@ -194,7 +227,7 @@ def evaluate_plan_quality(plan: DecomposedPlan, user_goal: str) -> dict[str, Any
         "goal_term_coverage": round(coverage, 3),
         "matched_goal_terms": matched_terms,
         "unmatched_goal_terms": unmatched_terms,
-        "step_count": len(plan.steps),
+        "step_count": len(steps_value),
         "issues": issues,
         "recommendation": "review" if issues or score < 60 else "acceptable_for_policy_checks",
         "execution_authorized": False,
