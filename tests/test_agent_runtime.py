@@ -270,3 +270,35 @@ def test_task_expiry_invalidates_running_device_claim(tmp_path):
     assert expired["steps"][0]["state"] == "failed"
     assert expired["steps"][0]["claimed_by"] is None
     assert expired["steps"][0]["claimed_at"] is None
+
+
+def test_recovered_claim_rejects_late_result_from_same_device_attempt(tmp_path):
+    agent = runtime(tmp_path)
+    task = agent.create_task("Set phone volume", [step("device.volume.set", "android")])
+    first = agent.claim_next_step(task["task_id"], "phone-1", "android", {"device.volume.set"})
+    assert first["attempt_count"] == 1
+
+    with sqlite3.connect(agent.database_path) as db:
+        db.execute(
+            "UPDATE agent_steps SET claimed_at = ? WHERE task_id = ? AND step_id = ?",
+            ("2000-01-01T00:00:00+00:00", task["task_id"], "search"),
+        )
+
+    recovered = agent.claim_next_step(task["task_id"], "phone-1", "android", {"device.volume.set"})
+    assert recovered["attempt_count"] == 2
+    with pytest.raises(AgentRuntimeError, match="claim was replaced"):
+        agent.record_step_result(
+            task["task_id"], "search", "phone-1",
+            success=True, verified=True,
+            receipt={"confirmation": "old worker result"},
+            claim_attempt=first["attempt_count"],
+        )
+
+    completed = agent.record_step_result(
+        task["task_id"], "search", "phone-1",
+        success=True, verified=True,
+        receipt={"confirmation": "current worker result"},
+        claim_attempt=recovered["attempt_count"],
+    )
+    assert completed["state"] == "completed"
+    assert completed["steps"][0]["receipt"]["confirmation"] == "current worker result"
