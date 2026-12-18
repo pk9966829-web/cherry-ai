@@ -62,6 +62,18 @@ jobs:
           name: cherry-ai-android-companion-contract-evidence
           path: artifacts/selftest/android-companion.json
           if-no-files-found: ignore
+      - name: Run voice interruption and recovery SelfTest profile
+        env:
+          PYTHONPATH: backend:desktop
+        run: |
+          python scripts/selftest.py --profile voice --report artifacts/selftest/voice.json
+      - name: Upload voice contract evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cherry-ai-voice-interruption-evidence
+          path: artifacts/selftest/voice.json
+          if-no-files-found: ignore
       - name: Run telephony and call follow-up SelfTest profile
         env:
           PYTHONPATH: backend:desktop
