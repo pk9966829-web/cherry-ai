@@ -503,3 +503,47 @@ def test_pending_task_scopes_are_bounded_and_account_scoped(parent_task, tmp_pat
         result=result, task=parent_task, now=NOW + timedelta(seconds=1),
     )
     assert store.list_pending_task_scopes(limit=10) == []
+
+
+
+def test_submit_result_checks_live_parent_state_inside_same_database_transaction(tmp_path):
+    import json
+    import sqlite3
+    import pytest
+    from specialist_work_orders import WorkOrderValidationError
+
+    task = {**parent_task(), "goal": "Set desktop volume", "state": "ready"}
+    order = make_order(task, max_attempts=2)
+    database = str(tmp_path / "agent.sqlite3")
+    store = SpecialistWorkOrderStore(database)
+    store.assign(order, task=task, now=NOW)
+    claim = store.claim(
+        order["work_order_id"], specialist=order["specialist"], worker_id="worker-one",
+        task=task, now=NOW,
+    )
+    # Simulate the real AgentRuntime table in the same SQLite database. The
+    # result writer must consult this committed state, not its stale task dict.
+    with sqlite3.connect(database) as db:
+        db.execute(
+            "CREATE TABLE agent_tasks (task_id TEXT PRIMARY KEY, owner_user_id TEXT, state TEXT)"
+        )
+        db.execute(
+            "INSERT INTO agent_tasks(task_id, owner_user_id, state) VALUES (?, ?, ?)",
+            (task["task_id"], task["owner_user_id"], "cancelled"),
+        )
+        db.commit()
+
+    result = {
+        "work_order_id": order["work_order_id"], "task_id": task["task_id"],
+        "account_id": task["owner_user_id"], "attempt": claim["attempts"],
+        "status": "completed", "summary": "Late result from stale worker.",
+        "deliverables": {"test report": "No action executed."}, "proposed_actions": [],
+    }
+    with pytest.raises(WorkOrderValidationError, match="Parent task"):
+        store.submit_result(
+            order["work_order_id"], worker_id="worker-one", result=result,
+            task=task, now=NOW,
+        )
+    stored = store.list_for_task(task["task_id"], account_id=task["owner_user_id"])[0]
+    assert stored["status"] == "claimed"
+    assert stored["result"] is None
