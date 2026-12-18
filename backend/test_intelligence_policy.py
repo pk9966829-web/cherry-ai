@@ -228,3 +228,98 @@ def test_provider_performance_never_removes_fallbacks():
         performance={"preferred": {"success_rate": 1.0}},
     )
     assert {provider["name"] for provider in ordered} == {"preferred", "fallback"}
+
+
+
+def test_task_profile_exposes_secondary_categories_for_mixed_requests():
+    profile = classify_task("Research and implement a Python feature, then test it")
+    assert profile.category == "coding"
+    assert "research" in profile.secondary_categories
+
+
+def test_provider_performance_uses_sample_count_shrinkage():
+    providers = [
+        {"name": "tiny-sample", "model": "model-a"},
+        {"name": "stable", "model": "model-b"},
+    ]
+    performance = {
+        "tiny-sample": {"success_rate": 1.0, "sample_count": 1},
+        "stable": {"success_rate": 0.85, "sample_count": 200},
+    }
+    ordered = order_provider_candidates(
+        providers, "Explain this briefly", performance=performance
+    )
+    assert ordered[0]["name"] == "stable"
+
+
+def test_stale_and_future_provider_telemetry_is_ignored():
+    providers = [
+        {"name": "first", "model": "model-a"},
+        {"name": "second", "model": "model-b"},
+    ]
+    performance = {
+        "first": {"success_rate": 1.0, "measured_at": "2020-01-01T00:00:00Z"},
+        "second": {"success_rate": 0.0, "measured_at": "2999-01-01T00:00:00Z"},
+    }
+    assert order_provider_candidates(
+        providers, "Hi", performance=performance
+    ) == providers
+
+
+def test_cost_ceiling_penalizes_expensive_provider_without_removing_fallback():
+    providers = [
+        {"name": "expensive", "model": "model-a"},
+        {"name": "affordable", "model": "model-b"},
+    ]
+    performance = {
+        "expensive": {"cost_usd_per_1k_tokens": 0.5},
+        "affordable": {"cost_usd_per_1k_tokens": 0.005},
+    }
+    ordered = order_provider_candidates(
+        providers, "Explain this briefly", performance=performance,
+        max_cost_per_1k_tokens=0.01,
+    )
+    assert ordered[0]["name"] == "affordable"
+    assert {p["name"] for p in ordered} == {"expensive", "affordable"}
+
+
+def test_routing_explanation_is_safe_and_contains_stable_scores():
+    from intelligence_policy import explain_provider_ranking
+
+    providers = [
+        {"name": "first", "model": "model-a", "api_key": "must-not-leak"},
+        {"name": "second", "model": "model-b"},
+    ]
+    result = explain_provider_ranking(providers, "Research and implement a feature")
+    assert result["profile"]["category"] == "coding"
+    assert "research" in result["profile"]["secondary_categories"]
+    assert result["fallbacks_preserved"] is True
+    assert result["execution_authorized"] is False
+    assert "api_key" not in str(result)
+    assert [p["name"] for p in result["providers"]] == ["first", "second"]
+
+
+def test_memory_recency_breaks_equal_relevance_ties():
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 19, tzinfo=timezone.utc)
+    memories = [
+        {"category": "project", "content": "Python backend architecture",
+         "updated_at": "2024-01-01T00:00:00Z"},
+        {"category": "project", "content": "Python backend architecture",
+         "updated_at": "2026-12-18T00:00:00Z"},
+    ]
+    selected = select_relevant_memories(memories, "Python backend", now=now)
+    assert selected[0] == memories[1]
+
+
+def test_memory_confidence_adjustment_is_bounded_and_optional():
+    from datetime import datetime, timezone
+    now = datetime(2026, 12, 19, tzinfo=timezone.utc)
+    memories = [
+        {"category": "project", "content": "Python backend architecture",
+         "confidence": 0.0},
+        {"category": "project", "content": "Python backend architecture",
+         "confidence": 1.0},
+    ]
+    selected = select_relevant_memories(memories, "Python backend", now=now)
+    assert selected[0] == memories[1]
