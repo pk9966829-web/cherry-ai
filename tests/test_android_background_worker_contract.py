@@ -77,3 +77,12 @@ def test_background_worker_rejects_malformed_queue_items_and_missing_identity():
     assert "rawTaskId.isBlank() || rawCapability.isBlank()" in source
     assert "required identity or capability" in source
     assert "optJSONObject(index) ?: continue" not in source
+
+def test_android_task_update_notifications_use_validated_strict_fields():
+    source = _source()
+    assert "AndroidClaimProtocol.parseUpdates(body)" in source
+    assert "updates.getJSONObject(index)" in source
+    assert "task.getString(\"task_id\")" in source
+    assert "task.getString(\"goal\")" in source
+    assert "updates.optJSONObject(index) ?: continue" not in source
+    assert 'task.optString("goal", "VOSI task")' not in source
