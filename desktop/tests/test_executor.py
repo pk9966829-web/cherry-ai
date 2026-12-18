@@ -919,3 +919,27 @@ def test_submit_result_refuses_missing_claim_id_before_network_call():
             step={"receipt_context": {"claim_id": " "}},
         )
     assert session.calls == []
+
+
+def test_windows_credential_store_clears_partial_credentials_on_verification_mismatch():
+    from desktop.executor import WindowsCredentialStore, TOKEN_ACCOUNT, DEVICE_ID_ACCOUNT, SIGNING_KEY_ACCOUNT
+
+    class FakeKeyring:
+        def __init__(self):
+            self.values = {}
+        def set_password(self, service, account, value):
+            self.values[(service, account)] = value
+        def get_password(self, service, account):
+            if account == DEVICE_ID_ACCOUNT:
+                return "different-device"
+            return self.values.get((service, account))
+        def delete_password(self, service, account):
+            self.values.pop((service, account), None)
+
+    fake = FakeKeyring()
+    store = WindowsCredentialStore.__new__(WindowsCredentialStore)
+    store.service_name = "CHERRY_AI_DESKTOP_EXECUTOR"
+    store._keyring = fake
+    with pytest.raises(ExecutorError, match="verify the stored device credentials"):
+        store.save("device-token", "expected-device")
+    assert fake.values == {}
