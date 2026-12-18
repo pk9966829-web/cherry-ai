@@ -603,7 +603,7 @@ def test_selftest_dashboard_commands_match_real_profiles_and_unique_reports():
 
     dashboard = (ROOT / "screen ai" / "selftest.html").read_text(encoding="utf-8")
     commands = re.findall(
-        r'<code class="cmd">(py -3\\.12 scripts/selftest\\.py --profile ([a-z-]+) --report ([^<]+))</code>',
+        r'<code class="cmd">(py -3\.12 scripts/selftest\.py --profile ([a-z-]+) --report ([^<]+))</code>',
         dashboard,
     )
     assert commands, "dashboard should expose runnable profile commands"
