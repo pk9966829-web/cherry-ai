@@ -1073,3 +1073,36 @@ def test_desktop_execution_claim_heartbeat_fails_closed_if_renewal_is_lost(monke
     assert outcome["verified"] is False
     assert outcome["retryable"] is False
     assert outcome["receipt"]["claim_renewal_lost"] is True
+
+
+
+def test_claim_heartbeat_timeout_fails_closed_when_renewal_thread_is_still_alive(monkeypatch):
+    executor, _, _ = make_executor()
+    monkeypatch.setattr(
+        executor, "execute_step",
+        lambda _step: {"success": True, "verified": True, "retryable": False, "receipt": {"confirmation": "done"}},
+    )
+
+    import desktop.executor as desktop_module
+
+    class StuckThread:
+        def __init__(self, target, **_kwargs):
+            self.target = target
+        def start(self):
+            # Simulate a renewal request that remains blocked past the join timeout.
+            return None
+        def join(self, timeout=None):
+            return None
+        def is_alive(self):
+            return True
+
+    monkeypatch.setattr(desktop_module.threading, "Thread", StuckThread)
+    outcome = executor._execute_with_claim_heartbeat(
+        "task-1", {"step_id": "step-1", "attempt_count": 1},
+    )
+
+    assert outcome["success"] is False
+    assert outcome["verified"] is False
+    assert outcome["retryable"] is False
+    assert outcome["receipt"]["claim_renewal_lost"] is True
+    assert "uncertain" in outcome["error"]
