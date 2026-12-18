@@ -105,7 +105,7 @@ if ($foreground -ne [IntPtr]::Zero) { [void][VosiCaptureWindow]::GetWindowText($
 $foregroundProcess = if ($foregroundPid -gt 0) { Get-Process -Id $foregroundPid -ErrorAction SilentlyContinue } else { $null }
 $processName = if ($foregroundProcess) { $foregroundProcess.ProcessName } else { "" }
 $titleText = $foregroundTitle.ToString()
-$sensitiveProcess = $processName -match '^(?i)(1password|bitwarden|keepass|keepassxc|lastpass|dashlane|nordpass|protonpass|winlogon|logonui|consent|credentialuibroker)if ($bounds.Width -lt 1 -or $bounds.Height -lt 1) { throw 'Primary display geometry is unavailable.' }
+$sensitiveProcess = $processName -match '(?i)^(1password|bitwarden|keepass|keepassxc|lastpass|dashlane|nordpass|protonpass|winlogon|logonui|consent|credentialuibroker)if ($bounds.Width -lt 1 -or $bounds.Height -lt 1) { throw 'Primary display geometry is unavailable.' }
 $source = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height)
 $graphics = [System.Drawing.Graphics]::FromImage($source)
 try {
