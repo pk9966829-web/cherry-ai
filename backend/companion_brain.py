@@ -799,7 +799,7 @@ Do not put markdown fences around JSON."""
                 "action": "planned" if planned_task else "answer",
                 "confidence": 0.9,
                 "provider": provider["name"],
-                "memory_count": len(get_companion_memories(user_id=user_id)) if memory_enabled else 0,
+                "memory_count": len(memory_records),
                 "memories_updated": memory_saved,
                 "task_plan": planned_task,
                 "workflow_update": {},
@@ -812,7 +812,7 @@ Do not put markdown fences around JSON."""
         "error": "All configured VOSI providers failed: " + "; ".join(failures),
         "action": "provider_error",
         "confidence": 0.0,
-        "memory_count": len(memories),
+        "memory_count": len(memory_records),
         "task_plan": None,
         "workflow_update": {},
     }
