@@ -110,3 +110,11 @@ The paired-device task API now exposes OCR/UIA inspection, exact text/control/ch
 ### Companion task visibility and account-scoped recovery
 
 The voice companion now presents a per-step progress list, including step state and the latest verification detail, recommended recovery action, error, or expected outcome. Step labels and details are inserted as text rather than HTML. Account-owner manual confirmation is covered by an isolation regression test: a different account is denied, while another authenticated device within the task-owning account may confirm. Retained observation numeric metadata also rejects overflow-sized integers, booleans, non-finite values and unreasonable freshness ages without raising conversion errors.
+
+### Android companion owner recovery
+
+- The cross-device task dashboard exposes a manual result-confirmation action only when the backend marks the authenticated paired device as eligible and the task is explicitly waiting for verification.
+- The owner must pass a second confirmation dialog that explains they must personally inspect the target device. The companion sends the fixed `owner.manual_confirmation` method, the backend-required exact evidence statement, and a UTC observation timestamp.
+- The backend remains authoritative: it checks account ownership or origin-device ownership, validates the exact evidence statement, and records the confirmation in the task ledger. A client-side visibility check is not an authorization boundary.
+- Android task details also display each step\x27s expected outcome and any recorded verification method/evidence, alongside execution receipt and failure details.
+- Regression coverage checks the Android visibility/step-selection rules and the backend\x27s strict manual-confirmation evidence contract. CI Android unit tests and physical-device interaction still need to pass before this flow is considered production-validated.
