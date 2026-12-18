@@ -44,7 +44,10 @@ object DeviceCredentialStore {
             .putString(IV, Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
             .putString(CIPHERTEXT, Base64.encodeToString(encrypted, Base64.NO_WRAP))
             .commit()
-        check(saved) { "Android could not persist the encrypted device credential." }
+        if (!saved) {
+            clear(context)
+            throw IllegalStateException("Android could not persist the encrypted device credential.")
+        }
         VosiBackgroundTaskScheduler.ensureScheduled(context)
     }
 
