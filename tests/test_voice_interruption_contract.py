@@ -106,7 +106,9 @@ def test_hands_free_reconnect_attempts_are_bounded_and_pause_with_guidance():
 
 
 def test_manual_resume_resets_hands_free_retry_budget_and_backoff():
-    handler = HTML[HTML.index("document.getElementById('setting-hands-free')?.addEventListener"):HTML.index("document.getElementById('voice-pause-button')")]
+    start = HTML.index("document.getElementById('setting-hands-free')?.addEventListener('change'")
+    end = HTML.index("document.getElementById('voice-pause-button')?.addEventListener", start)
+    handler = HTML[start:end]
     assert "handsFreeRetryAttempts = 0;" in handler
     assert "handsFreeRetryDelay = 500;" in handler
     assert "startVoiceRecognition('handsfree')" in handler
