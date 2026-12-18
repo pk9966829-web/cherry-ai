@@ -13,6 +13,8 @@
     .actions{display:flex;gap:9px;flex-wrap:wrap}.btn{cursor:pointer;border:1px solid rgba(103,217,239,.28);background:rgba(59,130,246,.13);color:var(--text);padding:9px 12px;border-radius:10px;font:inherit}.btn:hover{background:rgba(59,130,246,.24)}.btn.primary{background:linear-gradient(100deg,rgba(8,145,178,.35),rgba(37,99,235,.35))}.hint{color:var(--muted);font-size:12px;margin:12px 0 0}
     .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(245px,1fr));gap:13px;margin:16px 0 26px}.test-card{border:1px solid var(--line);background:rgba(8,24,43,.76);border-radius:15px;padding:15px;display:flex;flex-direction:column;gap:9px;min-height:166px}.test-card h3{font-size:14px;margin:0}.test-card p{color:var(--muted);font-size:12px;margin:0;flex:1}.cmd{display:block;overflow-wrap:anywhere;white-space:normal;color:#b9e9f4;background:rgba(0,0,0,.24);padding:8px;border-radius:8px;font:11px/1.5 ui-monospace,Consolas,monospace}
     .section-title{font-size:19px;margin:28px 0 4px}.section-sub{color:var(--muted);margin:0 0 12px;font-size:12px}.manual-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:8px}.manual{display:flex;gap:10px;align-items:flex-start;padding:10px;border:1px solid var(--line);border-radius:10px;color:#d9e8f5;font-size:12px}.manual input{margin-top:3px;accent-color:#39b9cf}.notice{margin-top:18px;border-left:3px solid var(--amber);padding:10px 13px;background:rgba(243,197,107,.07);color:#d9cba9;font-size:12px;border-radius:0 10px 10px 0}footer{margin-top:26px;color:var(--muted);font-size:11px}
+
+    .evidence-controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:14px}.file-picker{display:inline-flex;align-items:center;gap:8px;border:1px solid rgba(103,217,239,.28);background:rgba(59,130,246,.13);color:var(--text);padding:9px 12px;border-radius:10px;cursor:pointer}.file-picker input{max-width:220px;font:inherit;font-size:12px}.evidence-meta{color:var(--muted);font-size:12px;margin:12px 0}.evidence-table{width:100%;border-collapse:collapse;font-size:12px;margin-top:12px}.evidence-table th,.evidence-table td{text-align:left;padding:9px;border-bottom:1px solid var(--line);vertical-align:top}.evidence-table th{color:var(--muted);font-weight:600}.evidence-status{display:inline-block;border:1px solid var(--line);border-radius:99px;padding:2px 8px;font-size:11px;white-space:nowrap}.evidence-status.pass{color:var(--green)}.evidence-status.fail{color:#ff9999}.evidence-status.blocked,.evidence-status.manual-required{color:var(--amber)}.evidence-empty{color:var(--muted);font-size:12px;padding:12px 0}.evidence-error{color:#ffb1a9;font-size:12px;margin-top:10px}
     @media(max-width:600px){.shell{padding:18px 14px 44px}header{align-items:flex-start}.panel{padding:14px}.runbar{align-items:flex-start;flex-direction:column}}
   </style>
 </head>
@@ -27,29 +29,36 @@
     </div>
     <p class="hint">CI tests code and builds in hosted runners. It cannot prove the microphone, speakers, physical phone, SIM calling or your local network work.</p>
   </section>
+  <section class="panel" id="evidence-panel" aria-live="polite">
+    <div class="runbar"><div><h2>Inspect a SelfTest evidence report</h2><div class="hint">Load a JSON report produced by scripts/selftest.py. The report is read locally in this browser tab and is not uploaded.</div></div><span class="status"><span class="dot"></span><span id="evidence-label">NO REPORT LOADED</span></span></div>
+    <div class="evidence-controls"><label class="file-picker" for="evidence-file">Choose JSON report <input id="evidence-file" type="file" accept=".json,application/json"></label><button class="btn" id="clear-evidence" type="button">Clear report</button></div>
+    <p class="evidence-meta" id="evidence-meta">Expected schema version 2 · Product CHERRY AI · Only sanitized test status fields are displayed.</p>
+    <div id="evidence-results"><p class="evidence-empty">No evidence loaded. Run a profile and select its JSON report here.</p></div>
+    <p class="hint">A report is evidence for the commands it lists only. Imported JSON is not independently authenticated; compare its commit SHA and workflow run with GitHub before using it as a release gate.</p>
+  </section>
   <h2 class="section-title">Run an individual test</h2>
   <p class="section-sub">From the CHERRY AI repository root in PowerShell, copy a command below and run it. Install the project's development dependencies first.</p>
   <div class="grid" id="profile-grid">
-    <article class="test-card"><h3>Backend & APIs</h3><p>Application endpoints, database contracts, account isolation and backend integration tests.</p><code class="cmd">py -3.12 scripts/selftest.py --profile backend</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile backend">Copy command</button></article>
-    <article class="test-card"><h3>AI agents & skills</h3><p>Planning, task execution, specialist delegation, worker lifecycle and skills.</p><code class="cmd">py -3.12 scripts/selftest.py --profile agents</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile agents">Copy command</button></article>
-    <article class="test-card"><h3>End-to-end agent acceptance</h3><p>Exercises persisted task planning, capability and platform grants, explicit approval, dependency ordering, independent verification, execution receipts and audit integrity. Uses inert synthetic adapters only; it never sends email or performs real external actions.</p><code class="cmd">py -3.12 scripts/selftest.py --profile e2e</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile e2e">Copy command</button></article>
-    <article class="test-card"><h3>Cross-component integration</h3><p>Tests the FastAPI agent API, paired-device authorization, browser worker queue, companion API, account isolation and trust-summary verification using inert fixtures. No real browser or external action is started.</p><code class="cmd">py -3.12 scripts/selftest.py --profile integration</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile integration">Copy command</button></article>
-    <article class="test-card"><h3>Browser automation</h3><p>Browser agent, approvals, bridge authentication and cloud browser tests.</p><code class="cmd">py -3.12 scripts/selftest.py --profile browser</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile browser">Copy command</button></article>
-    <article class="test-card"><h3>Memory</h3><p>Personal memory APIs, consent, lifecycle and account-scoped retrieval.</p><code class="cmd">py -3.12 scripts/selftest.py --profile memory</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile memory">Copy command</button></article>
-    <article class="test-card"><h3>Connectors & MCP</h3><p>Gmail, Calendar, Drive, OAuth, connector dispatch and MCP contracts.</p><code class="cmd">py -3.12 scripts/selftest.py --profile connectors</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile connectors">Copy command</button></article>
-    <article class="test-card"><h3>Model routing</h3><p>Provider selection, fallback, planner routing and model integration tests.</p><code class="cmd">py -3.12 scripts/selftest.py --profile models</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile models">Copy command</button></article>
-    <article class="test-card"><h3>Voice pipeline</h3><p>Voice API, transcript pipeline, speech cancellation, barge-in and hands-free recovery contracts. Not acoustic hardware testing.</p><code class="cmd">py -3.12 scripts/selftest.py --profile voice</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile voice">Copy command</button></article>
-    <article class="test-card"><h3>Call handling</h3><p>Telephony receptionist, consent gates, call summaries and follow-up API contracts. Does not place real calls.</p><code class="cmd">py -3.12 scripts/selftest.py --profile calls</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile calls">Copy command</button></article>
-    <article class="test-card"><h3>Device pairing</h3><p>QR pairing, companion authentication and device capability registration.</p><code class="cmd">py -3.12 scripts/selftest.py --profile pairing</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile pairing">Copy command</button></article>
-    <article class="test-card"><h3>Security & privacy</h3><p>Account isolation, approvals, secrets, audit, privacy and receipt security.</p><code class="cmd">py -3.12 scripts/selftest.py --profile security</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile security">Copy command</button></article>
-    <article class="test-card"><h3>Desktop execution</h3><p>Desktop executor, screen observation, UI automation and verification tests.</p><code class="cmd">py -3.12 scripts/selftest.py --profile desktop</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile desktop">Copy command</button></article>
-    <article class="test-card"><h3>Desktop safety regression</h3><p>Focused allowlists, file boundaries, named UI actions, screen privacy, observation lifecycle and verified control tests.</p><code class="cmd">py -3.12 scripts/selftest.py --profile desktop-safety</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile desktop-safety">Copy command</button></article>
-    <article class="test-card"><h3>Frontend build</h3><p>TypeScript type checking and production Vite build.</p><code class="cmd">py -3.12 scripts/selftest.py --profile frontend</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile frontend">Copy command</button></article>
-    <article class="test-card"><h3>Android build & unit tests</h3><p>Android JVM tests and debug APK compilation.</p><code class="cmd">py -3.12 scripts/selftest.py --profile android</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile android">Copy command</button></article>
-    <article class="test-card"><h3>Android companion safety & recovery</h3><p>Manifest permissions, opt-in capabilities, screen privacy, exact-label click guards, secure device credentials, backend URL policy and background recovery contracts.</p><code class="cmd">py -3.12 scripts/selftest.py --profile android-companion</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile android-companion">Copy command</button></article>
-    <article class="test-card"><h3>Android emulator UI tests</h3><p>Connected instrumentation tests. Requires an already running emulator or connected test device.</p><code class="cmd">py -3.12 scripts/selftest.py --profile android-instrumentation</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile android-instrumentation">Copy command</button></article>
-    <article class="test-card"><h3>Android device connection probe</h3><p>Checks that ADB sees exactly one authorized phone. It does not install or launch the app or inspect device data.</p><code class="cmd">py -3.12 scripts/selftest.py --profile android-device</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile android-device">Copy ADB probe command</button></article>
-    <article class="test-card"><h3>Complete automated suite</h3><p>Runs backend, desktop, end-to-end agent acceptance, frontend and Android unit/build checks in sequence.</p><code class="cmd">py -3.12 scripts/selftest.py --profile full</code><button class="btn primary" data-copy="py -3.12 scripts/selftest.py --profile full">Copy full-suite command</button></article>
+    <article class="test-card"><h3>Backend & APIs</h3><p>Application endpoints, database contracts, account isolation and backend integration tests.</p><code class="cmd">py -3.12 scripts/selftest.py --profile backend --report artifacts/selftest/backend.json</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile backend --report artifacts/selftest/backend.json">Copy command</button></article>
+    <article class="test-card"><h3>AI agents & skills</h3><p>Planning, task execution, specialist delegation, worker lifecycle and skills.</p><code class="cmd">py -3.12 scripts/selftest.py --profile agents --report artifacts/selftest/agents.json</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile agents --report artifacts/selftest/agents.json">Copy command</button></article>
+    <article class="test-card"><h3>End-to-end agent acceptance</h3><p>Exercises persisted task planning, capability and platform grants, explicit approval, dependency ordering, independent verification, execution receipts and audit integrity. Uses inert synthetic adapters only; it never sends email or performs real external actions.</p><code class="cmd">py -3.12 scripts/selftest.py --profile e2e --report artifacts/selftest/e2e.json</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile e2e --report artifacts/selftest/e2e.json">Copy command</button></article>
+    <article class="test-card"><h3>Cross-component integration</h3><p>Tests the FastAPI agent API, paired-device authorization, browser worker queue, companion API, account isolation and trust-summary verification using inert fixtures. No real browser or external action is started.</p><code class="cmd">py -3.12 scripts/selftest.py --profile integration --report artifacts/selftest/integration.json</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile integration --report artifacts/selftest/integration.json">Copy command</button></article>
+    <article class="test-card"><h3>Browser automation</h3><p>Browser agent, approvals, bridge authentication and cloud browser tests.</p><code class="cmd">py -3.12 scripts/selftest.py --profile browser --report artifacts/selftest/browser.json</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile browser --report artifacts/selftest/browser.json">Copy command</button></article>
+    <article class="test-card"><h3>Memory</h3><p>Personal memory APIs, consent, lifecycle and account-scoped retrieval.</p><code class="cmd">py -3.12 scripts/selftest.py --profile memory --report artifacts/selftest/memory.json</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile memory --report artifacts/selftest/memory.json">Copy command</button></article>
+    <article class="test-card"><h3>Connectors & MCP</h3><p>Gmail, Calendar, Drive, OAuth, connector dispatch and MCP contracts.</p><code class="cmd">py -3.12 scripts/selftest.py --profile connectors --report artifacts/selftest/connectors.json</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile connectors --report artifacts/selftest/connectors.json">Copy command</button></article>
+    <article class="test-card"><h3>Model routing</h3><p>Provider selection, fallback, planner routing and model integration tests.</p><code class="cmd">py -3.12 scripts/selftest.py --profile models --report artifacts/selftest/models.json</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile models --report artifacts/selftest/models.json">Copy command</button></article>
+    <article class="test-card"><h3>Voice pipeline</h3><p>Voice API, transcript pipeline, speech cancellation, barge-in and hands-free recovery contracts. Not acoustic hardware testing.</p><code class="cmd">py -3.12 scripts/selftest.py --profile voice --report artifacts/selftest/voice.json</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile voice --report artifacts/selftest/voice.json">Copy command</button></article>
+    <article class="test-card"><h3>Call handling</h3><p>Telephony receptionist, consent gates, call summaries and follow-up API contracts. Does not place real calls.</p><code class="cmd">py -3.12 scripts/selftest.py --profile calls --report artifacts/selftest/calls.json</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile calls --report artifacts/selftest/calls.json">Copy command</button></article>
+    <article class="test-card"><h3>Device pairing</h3><p>QR pairing, companion authentication and device capability registration.</p><code class="cmd">py -3.12 scripts/selftest.py --profile pairing --report artifacts/selftest/pairing.json</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile pairing --report artifacts/selftest/pairing.json">Copy command</button></article>
+    <article class="test-card"><h3>Security & privacy</h3><p>Account isolation, approvals, secrets, audit, privacy and receipt security.</p><code class="cmd">py -3.12 scripts/selftest.py --profile security --report artifacts/selftest/security.json</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile security --report artifacts/selftest/security.json">Copy command</button></article>
+    <article class="test-card"><h3>Desktop execution</h3><p>Desktop executor, screen observation, UI automation and verification tests.</p><code class="cmd">py -3.12 scripts/selftest.py --profile desktop --report artifacts/selftest/desktop.json</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile desktop --report artifacts/selftest/desktop.json">Copy command</button></article>
+    <article class="test-card"><h3>Desktop safety regression</h3><p>Focused allowlists, file boundaries, named UI actions, screen privacy, observation lifecycle and verified control tests.</p><code class="cmd">py -3.12 scripts/selftest.py --profile desktop --report artifacts/selftest/desktop.json-safety</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile desktop --report artifacts/selftest/desktop.json-safety">Copy command</button></article>
+    <article class="test-card"><h3>Frontend build</h3><p>TypeScript type checking and production Vite build.</p><code class="cmd">py -3.12 scripts/selftest.py --profile frontend --report artifacts/selftest/frontend.json</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile frontend --report artifacts/selftest/frontend.json">Copy command</button></article>
+    <article class="test-card"><h3>Android build & unit tests</h3><p>Android JVM tests and debug APK compilation.</p><code class="cmd">py -3.12 scripts/selftest.py --profile android --report artifacts/selftest/android.json</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile android --report artifacts/selftest/android.json">Copy command</button></article>
+    <article class="test-card"><h3>Android companion safety & recovery</h3><p>Manifest permissions, opt-in capabilities, screen privacy, exact-label click guards, secure device credentials, backend URL policy and background recovery contracts.</p><code class="cmd">py -3.12 scripts/selftest.py --profile android --report artifacts/selftest/android.json-companion</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile android --report artifacts/selftest/android.json-companion">Copy command</button></article>
+    <article class="test-card"><h3>Android emulator UI tests</h3><p>Connected instrumentation tests. Requires an already running emulator or connected test device.</p><code class="cmd">py -3.12 scripts/selftest.py --profile android --report artifacts/selftest/android.json-instrumentation</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile android --report artifacts/selftest/android.json-instrumentation">Copy command</button></article>
+    <article class="test-card"><h3>Android device connection probe</h3><p>Checks that ADB sees exactly one authorized phone. It does not install or launch the app or inspect device data.</p><code class="cmd">py -3.12 scripts/selftest.py --profile android --report artifacts/selftest/android.json-device</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile android --report artifacts/selftest/android.json-device">Copy ADB probe command</button></article>
+    <article class="test-card"><h3>Complete automated suite</h3><p>Runs backend, desktop, end-to-end agent acceptance, frontend and Android unit/build checks in sequence.</p><code class="cmd">py -3.12 scripts/selftest.py --profile full --report artifacts/selftest/full.json</code><button class="btn primary" data-copy="py -3.12 scripts/selftest.py --profile full --report artifacts/selftest/full.json">Copy full-suite command</button></article>
   </div>
   <h2 class="section-title">Capability coverage inventory</h2>
   <p class="section-sub">Loaded from the version-controlled inventory. Automated profiles and physical/provider checks are shown separately.</p>
@@ -119,6 +128,82 @@
     }
   }
   document.getElementById("refresh-ci").addEventListener("click", refreshCI);
+  const evidenceFile = document.getElementById("evidence-file");
+  const evidenceLabel = document.getElementById("evidence-label");
+  const evidenceMeta = document.getElementById("evidence-meta");
+  const evidenceResults = document.getElementById("evidence-results");
+  const allowedEvidenceStatuses = new Set(["PASS","FAIL","BLOCKED","NOT RUN","MANUAL REQUIRED"]);
+  function clearEvidence(message = "No evidence loaded. Run a profile and select its JSON report here.") {
+    evidenceFile.value = "";
+    evidenceLabel.textContent = "NO REPORT LOADED";
+    evidenceMeta.textContent = "Expected schema version 2 · Product CHERRY AI · Only sanitized test status fields are displayed.";
+    evidenceResults.replaceChildren();
+    const empty = document.createElement("p");
+    empty.className = "evidence-empty";
+    empty.textContent = message;
+    evidenceResults.append(empty);
+  }
+  function validateEvidence(report) {
+    if (!report || typeof report !== "object" || Array.isArray(report)) throw new Error("The report must be a JSON object.");
+    if (report.schema_version !== 2 || report.product !== "CHERRY AI") throw new Error("Unsupported report: expected schema version 2 and product CHERRY AI.");
+    if (!allowedEvidenceStatuses.has(report.status)) throw new Error("The report has an unknown overall status.");
+    if (typeof report.run_id !== "string" || !report.run_id.trim() || typeof report.profile !== "string" || !report.profile.trim()) throw new Error("The report is missing its run ID or profile.");
+    if (!Array.isArray(report.steps) || report.steps.length === 0) throw new Error("The report has no test steps.");
+    const names = new Set();
+    for (const step of report.steps) {
+      if (!step || typeof step !== "object" || typeof step.name !== "string" || !step.name.trim() || !allowedEvidenceStatuses.has(step.status)) throw new Error("A test step has invalid name or status fields.");
+      if (names.has(step.name)) throw new Error("The report contains duplicate test step names.");
+      names.add(step.name);
+    }
+    const statuses = new Set(report.steps.map(step => step.status));
+    if (report.status === "PASS" && (statuses.size !== 1 || !statuses.has("PASS"))) throw new Error("Overall PASS requires every step to PASS.");
+    if (report.status === "FAIL" && !statuses.has("FAIL")) throw new Error("Overall FAIL requires at least one failed step.");
+    if (report.status === "BLOCKED" && !statuses.has("BLOCKED")) throw new Error("Overall BLOCKED requires at least one blocked step.");
+    if (report.status === "MANUAL REQUIRED" && !statuses.has("MANUAL REQUIRED")) throw new Error("Overall MANUAL REQUIRED needs a manual step.");
+    if (report.status === "NOT RUN" && (statuses.size !== 1 || !statuses.has("NOT RUN"))) throw new Error("Overall NOT RUN requires every step to be NOT RUN.");
+  }
+  function renderEvidence(report, fileName) {
+    evidenceLabel.textContent = report.status;
+    const env = report.environment || {};
+    evidenceMeta.textContent = "Profile: " + report.profile + " · Run: " + report.run_id + " · File: " + fileName + (env.commit_sha ? " · Commit: " + String(env.commit_sha).slice(0,12) : "");
+    const table = document.createElement("table");
+    table.className = "evidence-table";
+    const head = document.createElement("thead");
+    const headerRow = document.createElement("tr");
+    for (const heading of ["Test step","Result","Duration","Failure code"]) {
+      const th = document.createElement("th"); th.textContent = heading; headerRow.append(th);
+    }
+    head.append(headerRow);
+    const body = document.createElement("tbody");
+    for (const step of report.steps) {
+      const row = document.createElement("tr");
+      const name = document.createElement("td"); name.textContent = step.name;
+      const result = document.createElement("td");
+      const badge = document.createElement("span");
+      badge.className = "evidence-status " + step.status.toLowerCase().replaceAll(" ","-");
+      badge.textContent = step.status; result.append(badge);
+      const duration = document.createElement("td");
+      duration.textContent = Number.isFinite(step.duration_seconds) ? step.duration_seconds + " s" : "—";
+      const failure = document.createElement("td"); failure.textContent = typeof step.failure_code === "string" ? step.failure_code : "—";
+      row.append(name,result,duration,failure); body.append(row);
+    }
+    table.append(head,body);
+    evidenceResults.replaceChildren(table);
+  }
+  evidenceFile.addEventListener("change", async () => {
+    const file = evidenceFile.files && evidenceFile.files[0];
+    if (!file) return;
+    if (file.size > 1024 * 1024) { clearEvidence("Report rejected: maximum supported size is 1 MB."); evidenceLabel.textContent = "INVALID REPORT"; return; }
+    try {
+      const report = JSON.parse(await file.text());
+      validateEvidence(report);
+      renderEvidence(report, file.name);
+    } catch (error) {
+      clearEvidence("Report rejected: " + error.message);
+      evidenceLabel.textContent = "INVALID REPORT";
+    }
+  });
+  document.getElementById("clear-evidence").addEventListener("click", () => clearEvidence());
   document.querySelectorAll("[data-copy]").forEach(button => button.addEventListener("click", async () => {
     const command = button.dataset.copy;
     try {
