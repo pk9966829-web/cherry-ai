@@ -163,6 +163,7 @@ def test_paired_device_can_claim_only_its_registered_platform_and_report_receipt
         f"/agent/tasks/{task_id}/steps/search/result",
         headers=device_headers,
         json={
+            "claim_attempt": claim.json()["step"]["attempt_count"],
             "success": True,
             "verified": True,
             "receipt": {
