@@ -57,6 +57,11 @@ def test_sensitive_ocr_detector_blocks_high_confidence_secret_patterns():
     assert contains_sensitive_ocr_content("Card 4111 1111 1111 1111")
     assert not contains_sensitive_ocr_content("Open Settings and choose Display")
     assert not contains_sensitive_ocr_content("Order reference 1234567890123456")
+    # Detection must scan the complete local OCR stream, not just the first
+    # 4,000 characters or the first 30 UI regions returned to the caller.
+    dense_window = ("ordinary interface text " * 250) + "verification code 482913"
+    assert len(dense_window) > 4000
+    assert contains_sensitive_ocr_content(dense_window)
 
 
 def test_sensitive_ocr_detector_handles_invalid_input_safely():
