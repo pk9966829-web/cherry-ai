@@ -189,9 +189,13 @@ def test_safe_task_plan_respects_adaptive_maximum_step_budget():
              "expected_outcome": "Alarm exists at 8 AM"},
         ],
     }
+    paired_devices = [{
+        "device_id": "phone-1", "platform": "android", "status": "online",
+        "capabilities": ["device.volume.set", "device.alarm.create"],
+    }]
     assert _safe_task_plan(plan, "Set volume and create alarm", runtime,
-                           max_steps=1) is None
+                           paired_devices=paired_devices, max_steps=1) is None
     assert _safe_task_plan(plan, "Set volume and create alarm", runtime,
-                           max_steps=2) is not None
+                           paired_devices=paired_devices, max_steps=2) is not None
     assert _safe_task_plan(plan, "Set volume and create alarm", runtime,
-                           max_steps=True) is None
+                           paired_devices=paired_devices, max_steps=True) is None
