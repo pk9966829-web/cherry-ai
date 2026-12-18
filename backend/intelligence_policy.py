@@ -506,6 +506,7 @@ def sanitize_recent_interactions(
 
 def sanitize_research_context(context: object, *, max_sources: int = 4) -> dict[str, object] | None:
     """Project research output onto a small evidence-only schema with HTTPS URLs."""
+    import ipaddress
     from urllib.parse import urlsplit
 
     if not isinstance(context, Mapping):
@@ -557,6 +558,12 @@ def sanitize_research_context(context: object, *, max_sources: int = 4) -> dict[
                         or parsed.username or parsed.password or port not in {None, 443}
                         or hostname.lower() in {"localhost", "localhost.localdomain"}
                         or hostname.lower().endswith(".local")):
+                    continue
+                try:
+                    address = ipaddress.ip_address(hostname)
+                except ValueError:
+                    address = None
+                if address is not None and not address.is_global:
                     continue
             except ValueError:
                 continue
