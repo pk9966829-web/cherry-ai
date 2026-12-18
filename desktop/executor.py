@@ -1129,8 +1129,18 @@ class DesktopExecutor:
                     continue
                 if url:
                     command_line = " ".join(info.get("cmdline") or [])
-                    host = urlsplit(url).hostname or ""
-                    if url not in command_line and host not in command_line:
+                    # Process presence is only supporting evidence when the exact
+                    # destination appears as a complete command-line argument.
+                    # Host-substring matching can falsely verify example.com.evil.
+                    exact_argument = re.search(
+                        r'(?<!\\S)(?:"' + re.escape(url) + r'"|' + re.escape(url) + r')(?!\\S)',
+                        command_line,
+                    )
+                    app_argument = re.search(
+                        r'(?<!\\S)--app=(?:"' + re.escape(url) + r'"|' + re.escape(url) + r')(?!\\S)',
+                        command_line,
+                    )
+                    if not exact_argument and not app_argument:
                         continue
                 return True
             except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError):
