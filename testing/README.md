@@ -5,6 +5,7 @@ Run these commands from the repository root after installing the project's norma
 ```powershell
 py -3.12 scripts/selftest.py --profile backend --report artifacts/selftest/backend.json
 py -3.12 scripts/selftest.py --profile desktop --report artifacts/selftest/desktop.json
+py -3.12 scripts/selftest.py --profile desktop-safety --report artifacts/selftest/desktop-safety.json
 py -3.12 scripts/selftest.py --profile voice --report artifacts/selftest/voice.json
 py -3.12 scripts/selftest.py --profile calls --report artifacts/selftest/calls.json
 py -3.12 scripts/selftest.py --profile frontend --report artifacts/selftest/frontend.json
@@ -48,7 +49,8 @@ Use one profile to isolate a subsystem:
 | `calls` | Telephony receptionist consent flow, call summaries and follow-up API contracts (no real calls) |
 | `pairing` | QR pairing, device authentication and capability registration |
 | `security` | Account isolation, approvals, secrets, audit, privacy and receipt security |
-| `desktop` | Desktop execution and screen/UI verification |
+| `desktop` | Complete desktop execution and screen/UI verification suite |
+| `desktop-safety` | Focused desktop action allowlists, file access, screen privacy and execution verification regression suite |
 | `frontend` | Frontend typecheck and production build |
 | `android` | Android unit tests and debug APK |
 | `android-instrumentation` | Connected emulator/device instrumentation tests |
@@ -59,6 +61,7 @@ Example:
 ```powershell
 py -3.12 scripts/selftest.py --profile agents
 py -3.12 scripts/selftest.py --profile browser
+py -3.12 scripts/selftest.py --profile desktop-safety
 py -3.12 scripts/selftest.py --profile calls
 py -3.12 scripts/selftest.py --profile memory
 py -3.12 scripts/selftest.py --profile connectors
