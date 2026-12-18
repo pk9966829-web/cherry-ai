@@ -122,11 +122,14 @@ def complete_voice_request(device_id: str, request_id: str, transcript: str, res
         """, (json.dumps(response, ensure_ascii=False, separators=(",", ":")), now, str(device_id), scope, str(request_id)))
         if cursor.rowcount != 1:
             raise RuntimeError("Voice request reservation is no longer active.")
-        if user_id:
-            db.execute("""
-                INSERT INTO account_companion_turns (user_id, timestamp, question, answer)
-                VALUES (?, ?, ?, ?)
-            """, (str(user_id), now, str(transcript)[:1000], str(response.get("response", ""))[:4000]))
+        # Store both account-owned and single-tenant shared history in the
+        # same transaction as the completed idempotency response. This prevents
+        # a retry from duplicating a shared-mode conversation turn.
+        history_scope = str(user_id or "__shared__")
+        db.execute("""
+            INSERT INTO account_companion_turns (user_id, timestamp, question, answer)
+            VALUES (?, ?, ?, ?)
+        """, (history_scope, now, str(transcript)[:1000], str(response.get("response", ""))[:4000]))
 
 
 def release_voice_request(device_id: str, request_id: str, user_id: str | None = None) -> None:
