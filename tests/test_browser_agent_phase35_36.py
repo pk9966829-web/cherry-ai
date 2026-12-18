@@ -371,3 +371,28 @@ def test_browser_approval_guard_rejects_non_string_and_oversized_tokens(monkeypa
         else:
             raise AssertionError("Malformed browser approval token was accepted")
     actions._approval("valid-token")
+
+def test_browser_approval_consumption_rejects_oversized_scope_values():
+    token = approvals.approve("click_text", "session-1", "Open settings", None)
+    assert not approvals.consume(token, "click_text", "session-1", "x" * 2049, None)
+    token = approvals.approve("fill_field", "session-1", "Search", "term")
+    assert not approvals.consume(token, "fill_field", "session-1", "Search", "x" * 501)
+
+
+def test_browser_task_store_rejects_coerced_limits_and_flags(monkeypatch, tmp_path):
+    monkeypatch.setattr(store, "DB_PATH", tmp_path / "strict-tasks.sqlite")
+    task = store.create_task("owner", "A bounded task")
+    for limit in (1.5, True, "2"):
+        try:
+            store.list_tasks("owner", limit)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Coerced browser task limit was accepted")
+    for kwargs in ({"verified": "false"}, {"expected_version": True}):
+        try:
+            store.update_task("owner", task["task_id"], **kwargs)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Coerced browser task state was accepted")
