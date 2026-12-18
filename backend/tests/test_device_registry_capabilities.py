@@ -150,3 +150,34 @@ def test_pairing_code_expiry_is_rechecked_when_consuming(tmp_path):
             (pairing["pairing_id"],),
         ).fetchone()
     assert row[0] is None
+
+
+def test_pairing_registry_evicts_oldest_pending_code_at_capacity(tmp_path, monkeypatch):
+    import device_registry as registry_module
+
+    monkeypatch.setattr(registry_module, "MAX_PENDING_PAIRINGS", 2)
+    registry = DeviceRegistry(tmp_path / "pairing-cap.db")
+    first = registry.create_pairing("desktop", "First")
+    second = registry.create_pairing("desktop", "Second")
+    third = registry.create_pairing("desktop", "Third")
+
+    with pytest.raises(AgentRuntimeError, match="Invalid or expired"):
+        registry.complete_pairing(first["pairing_code"], ["screen.observe"])
+    assert registry.complete_pairing(second["pairing_code"], ["screen.observe"])["label"] == "Second"
+    assert registry.complete_pairing(third["pairing_code"], ["screen.observe"])["label"] == "Third"
+
+
+def test_pairing_and_capability_inputs_reject_wrong_types_and_oversized_values(tmp_path):
+    registry = DeviceRegistry(tmp_path / "strict-inputs.db")
+    with pytest.raises(AgentRuntimeError, match="Platform"):
+        registry.create_pairing([], "Desktop")
+    with pytest.raises(AgentRuntimeError, match="label"):
+        registry.create_pairing("desktop", {"label": "not text"})
+    pairing = registry.create_pairing("desktop", "Desktop")
+    for capabilities in ([""], ["x" * 101], [None]):
+        with pytest.raises(AgentRuntimeError, match="Capabilities"):
+            registry.complete_pairing(pairing["pairing_code"], capabilities)
+    paired = registry.complete_pairing(pairing["pairing_code"], ["screen.observe"])
+    for capabilities in ([""], ["x" * 101], [None]):
+        with pytest.raises(AgentRuntimeError, match="Capabilities"):
+            registry.update_capabilities(paired["device_id"], paired["device_token"], capabilities)
