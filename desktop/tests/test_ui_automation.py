@@ -38,3 +38,41 @@ def test_payment_and_confirmation_labels_are_blocked():
     assert not is_safe_click_label("Payment")
     assert not is_safe_click_label("Install extension")
     assert not is_safe_click_label("Confirm")
+
+class _FakeInfo:
+    control_type = "Button"
+    automation_id = "safe-id"
+    runtime_id = (1, 2, 3)
+
+    def __init__(self, name):
+        self.name = name
+
+    @staticmethod
+    def is_visible():
+        return True
+
+    @staticmethod
+    def is_enabled():
+        return True
+
+
+class _FakeRectangle:
+    left, top, right, bottom = 1, 2, 30, 20
+
+
+class _FakeWrapper:
+    def __init__(self, name):
+        self.element_info = _FakeInfo(name)
+
+    @staticmethod
+    def rectangle():
+        return _FakeRectangle()
+
+
+def test_uia_filters_sensitive_accessible_labels_before_returning_them():
+    from desktop.ui_automation import _control_snapshot
+
+    assert _control_snapshot(_FakeWrapper("Settings"), 123)["name"] == "Settings"
+    assert _control_snapshot(_FakeWrapper("Verification code 482913"), 123) is None
+    assert _control_snapshot(_FakeWrapper("sk-abcdefghijklmnopqrstuvwxyz123456"), 123) is None
+    assert _control_snapshot(_FakeWrapper("4111 1111 1111 1111"), 123) is None
