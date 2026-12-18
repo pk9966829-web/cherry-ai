@@ -305,3 +305,52 @@ def test_raw_mouse_action_must_depend_on_prior_screen_context_step(tmp_path):
         [inspection, {**mouse, "depends_on": ["inspect"]}],
     )
     assert task["steps"][1]["depends_on"] == ["inspect"]
+
+def test_origin_device_can_manually_confirm_a_persistently_unverified_step(tmp_path):
+    from datetime import datetime, timezone
+
+    agent = runtime(tmp_path)
+    task = agent.create_task(
+        "Open menu and verify result",
+        origin_device_id="phone-origin",
+        steps=[{
+            "step_id": "click-menu",
+            "capability": "device.ui.click_named_element",
+            "target_platform": "desktop",
+            "title": "Open menu",
+            "arguments": {"name": "Open menu", "control_type": "Button"},
+            "verification_required": True,
+            "expected_outcome": "text:Settings",
+        }],
+    )
+    agent.approve_step(task["task_id"], "click-menu")
+    agent.claim_next_step(
+        task["task_id"], "desktop-worker", "desktop",
+        {"device.ui.click_named_element"},
+    )
+    agent.record_step_result(
+        task["task_id"], "click-menu", "desktop-worker",
+        True, True, {"execution": "Windows delivered the click."},
+    )
+
+    with pytest.raises(AgentRuntimeError, match="paired device holding"):
+        agent.record_step_verification(
+            task["task_id"], "click-menu", "phone-origin",
+            {
+                "method": "owner.manual_confirmation",
+                "evidence": "The user confirmed the result.",
+                "observed_at": datetime.now(timezone.utc).isoformat(),
+            },
+        )
+
+    completed = agent.record_step_verification(
+        task["task_id"], "click-menu", "phone-origin",
+        {
+            "method": "owner.manual_confirmation",
+            "evidence": "The user confirmed the result.",
+            "observed_at": datetime.now(timezone.utc).isoformat(),
+        },
+        owner_confirmation=True,
+    )
+    assert completed["state"] == "completed"
+    assert completed["steps"][0]["receipt"]["verification"]["method"] == "owner.manual_confirmation"
