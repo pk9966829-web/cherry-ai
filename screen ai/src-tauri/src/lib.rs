@@ -22,6 +22,54 @@ struct ScreenObservation {
     format: &'static str,
 }
 
+/// Parse and validate the fixed helper's single-frame response on every platform.
+/// Kept separate from PowerShell so metadata and payload limits have portable unit tests.
+fn parse_primary_screen_output(
+    output_text: &str,
+    captured_at_unix_ms: u128,
+) -> Result<ScreenObservation, String> {
+    use base64::Engine;
+
+    let mut fields = output_text.trim().splitn(7, '|');
+    let width: u32 = fields.next().and_then(|v| v.parse().ok())
+        .ok_or("Windows screen capture returned invalid image width.")?;
+    let height: u32 = fields.next().and_then(|v| v.parse().ok())
+        .ok_or("Windows screen capture returned invalid image height.")?;
+    let display_width: u32 = fields.next().and_then(|v| v.parse().ok())
+        .ok_or("Windows screen capture returned invalid display width.")?;
+    let display_height: u32 = fields.next().and_then(|v| v.parse().ok())
+        .ok_or("Windows screen capture returned invalid display height.")?;
+    let monitor_left: i32 = fields.next().and_then(|v| v.parse().ok())
+        .ok_or("Windows screen capture returned invalid monitor origin.")?;
+    let monitor_top: i32 = fields.next().and_then(|v| v.parse().ok())
+        .ok_or("Windows screen capture returned invalid monitor origin.")?;
+    let encoded_image = fields.next().unwrap_or_default().trim();
+    if width == 0 || height == 0 || width > 1600 || height > 1000
+        || display_width == 0 || display_height == 0
+        || encoded_image.is_empty() || encoded_image.len() > 5_500_000 {
+        return Err("Screen capture was empty or exceeded the bounded image transport limits.".into());
+    }
+    let image_bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded_image)
+        .map_err(|_| "Windows screen capture returned malformed image data.".to_string())?;
+    if image_bytes.len() < 4 || image_bytes.len() > 4_000_000
+        || image_bytes[0..2] != [0xFF, 0xD8]
+        || image_bytes[image_bytes.len() - 2..] != [0xFF, 0xD9] {
+        return Err("Screen capture was not a valid bounded JPEG image.".into());
+    }
+    Ok(ScreenObservation {
+        image_data_url: format!("data:image/jpeg;base64,{encoded_image}"),
+        captured_at_unix_ms,
+        width,
+        height,
+        monitor_left,
+        monitor_top,
+        display_width,
+        display_height,
+        format: "jpeg",
+    })
+}
+
 /// Capture the primary Windows display once. This is deliberately not a background recorder:
 /// each call captures exactly one frame after the UI has explicitly requested an observation.
 #[tauri::command]
@@ -29,7 +77,9 @@ fn capture_primary_screen() -> Result<ScreenObservation, String> {
     #[cfg(target_os = "windows")]
     {
         use base64::Engine;
-        use std::time::{SystemTime, UNIX_EPOCH};
+        use std::process::Stdio;
+        use std::thread;
+        use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
         // Fixed PowerShell source: no user-provided strings are interpolated or executed.
         // Capture the primary monitor only, downscale to at most 1600x1000, and encode JPEG.
@@ -65,10 +115,32 @@ try {
         let encoded_script = base64::engine::general_purpose::STANDARD.encode(
             script.encode_utf16().flat_map(|unit| unit.to_le_bytes()).collect::<Vec<u8>>()
         );
-        let output = Command::new("powershell.exe")
+        let mut child = Command::new("powershell.exe")
             .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", &encoded_script])
-            .output()
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
             .map_err(|error| format!("Could not start the Windows screen capture helper: {error}"))?;
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(50)),
+                Ok(None) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err("Windows screen capture timed out after 15 seconds; the helper was stopped.".into());
+                }
+                Err(error) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!("Could not monitor the Windows screen capture helper: {error}"));
+                }
+            }
+        }
+        let output = child.wait_with_output()
+            .map_err(|error| format!("Could not collect the Windows screen capture result: {error}"))?;
         if !output.status.success() {
             let detail = String::from_utf8_lossy(&output.stderr);
             return Err(format!("Windows screen capture failed: {}", detail.trim().chars().take(400).collect::<String>()));
@@ -79,43 +151,7 @@ try {
             .as_millis();
         let output_text = String::from_utf8(output.stdout)
             .map_err(|_| "Windows screen capture returned invalid output.".to_string())?;
-        let mut fields = output_text.trim().splitn(7, '|');
-        let width: u32 = fields.next().and_then(|v| v.parse().ok())
-            .ok_or("Windows screen capture returned invalid image width.")?;
-        let height: u32 = fields.next().and_then(|v| v.parse().ok())
-            .ok_or("Windows screen capture returned invalid image height.")?;
-        let display_width: u32 = fields.next().and_then(|v| v.parse().ok())
-            .ok_or("Windows screen capture returned invalid display width.")?;
-        let display_height: u32 = fields.next().and_then(|v| v.parse().ok())
-            .ok_or("Windows screen capture returned invalid display height.")?;
-        let monitor_left: i32 = fields.next().and_then(|v| v.parse().ok())
-            .ok_or("Windows screen capture returned invalid monitor origin.")?;
-        let monitor_top: i32 = fields.next().and_then(|v| v.parse().ok())
-            .ok_or("Windows screen capture returned invalid monitor origin.")?;
-        let encoded_image = fields.next().unwrap_or_default().trim();
-        if width == 0 || height == 0 || width > 1600 || height > 1000
-            || encoded_image.is_empty() || encoded_image.len() > 5_500_000 {
-            return Err("Screen capture was empty or exceeded the bounded image transport limits.".into());
-        }
-        // Validate that PowerShell returned base64 before exposing it to the frontend.
-        let image_bytes = base64::engine::general_purpose::STANDARD
-            .decode(encoded_image)
-            .map_err(|_| "Windows screen capture returned malformed image data.".to_string())?;
-        if image_bytes.len() < 4 || image_bytes.len() > 4_000_000
-            || image_bytes[0..2] != [0xFF, 0xD8] {
-            return Err("Screen capture was not a valid bounded JPEG image.".into());
-        }
-        Ok(ScreenObservation {
-            image_data_url: format!("data:image/jpeg;base64,{encoded_image}"),
-            captured_at_unix_ms,
-            width,
-            height,
-            monitor_left,
-            monitor_top,
-            display_width,
-            display_height,
-            format: "jpeg",
-        })
+        parse_primary_screen_output(&output_text, captured_at_unix_ms)
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -937,4 +973,58 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+
+#[cfg(test)]
+mod screen_capture_tests {
+    use super::parse_primary_screen_output;
+    use base64::Engine;
+
+    fn helper_output(image: &[u8]) -> String {
+        let encoded = base64::engine::general_purpose::STANDARD.encode(image);
+        format!("800|600|1920|1080|-1920|0|{encoded}")
+    }
+
+    #[test]
+    fn accepts_valid_bounded_jpeg_and_preserves_display_geometry() {
+        let observation = parse_primary_screen_output(&helper_output(&[0xFF, 0xD8, 0x01, 0x02, 0xFF, 0xD9]), 1234)
+            .expect("valid helper response");
+        assert_eq!(observation.width, 800);
+        assert_eq!(observation.height, 600);
+        assert_eq!(observation.display_width, 1920);
+        assert_eq!(observation.display_height, 1080);
+        assert_eq!(observation.monitor_left, -1920);
+        assert_eq!(observation.monitor_top, 0);
+        assert_eq!(observation.captured_at_unix_ms, 1234);
+        assert!(observation.image_data_url.starts_with("data:image/jpeg;base64,"));
+    }
+
+    #[test]
+    fn rejects_missing_or_malformed_metadata() {
+        assert!(parse_primary_screen_output("not|valid", 1).is_err());
+        assert!(parse_primary_screen_output("0|600|1920|1080|0|0|/w==", 1).is_err());
+        assert!(parse_primary_screen_output("1601|600|1920|1080|0|0|/w==", 1).is_err());
+        assert!(parse_primary_screen_output("800|600|0|1080|0|0|/w==", 1).is_err());
+    }
+
+    #[test]
+    fn rejects_non_jpeg_and_truncated_jpeg_payloads() {
+        let png_like = helper_output(&[0x89, 0x50, 0x4E, 0x47, 0x00, 0x00]);
+        let truncated = helper_output(&[0xFF, 0xD8, 0x01, 0x02]);
+        assert!(parse_primary_screen_output(&png_like, 1).is_err());
+        assert!(parse_primary_screen_output(&truncated, 1).is_err());
+    }
+
+    #[test]
+    fn rejects_invalid_base64() {
+        assert!(parse_primary_screen_output("800|600|1920|1080|0|0|not-base64!", 1).is_err());
+    }
+
+    #[test]
+    fn rejects_encoded_payload_over_transport_limit() {
+        let huge = "A".repeat(5_500_001);
+        let response = format!("800|600|1920|1080|0|0|{huge}");
+        assert!(parse_primary_screen_output(&response, 1).is_err());
+    }
 }
