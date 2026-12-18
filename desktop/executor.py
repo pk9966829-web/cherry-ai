@@ -1670,6 +1670,63 @@ class DesktopExecutor:
             payload=payload,
         )
 
+    def _renew_claim_once(self, task_id: str, step_id: str, claim_attempt: int) -> dict[str, Any]:
+        token, _ = self._require_device_credentials()
+        return self._request(
+            "POST",
+            f"/agent/tasks/{task_id}/steps/{step_id}/renew",
+            token=token,
+            payload={"claim_attempt": claim_attempt},
+        )
+
+    def _execute_with_claim_heartbeat(self, task_id: str, step: dict[str, Any]) -> dict[str, Any]:
+        """Keep a long-running desktop action leased; fail closed if renewal is lost."""
+        step_id = step.get("step_id")
+        attempt = step.get("attempt_count")
+        if not isinstance(step_id, str) or isinstance(attempt, bool) or not isinstance(attempt, int) or attempt < 1:
+            return self.execute_step(step)
+        stop_heartbeat = threading.Event()
+        lease_lost = threading.Event()
+
+        def renew_loop() -> None:
+            while not stop_heartbeat.wait(60):
+                try:
+                    result = self._renew_claim_once(task_id, step_id, attempt)
+                    claim = result.get("claim") if isinstance(result, dict) else None
+                    if result.get("success") is not True or not isinstance(claim, dict):
+                        raise ApiError("Backend did not confirm the active execution claim renewal.")
+                    if claim.get("claim_attempt") != attempt or claim.get("step_id") != step_id:
+                        raise ApiError("Backend returned a mismatched execution claim renewal.")
+                except Exception as exc:
+                    lease_lost.set()
+                    LOGGER.error(
+                        "Execution claim renewal failed; result will be treated as uncertain: task=%s step=%s error=%s",
+                        task_id, step_id, type(exc).__name__,
+                    )
+                    return
+
+        heartbeat = threading.Thread(
+            target=renew_loop, name=f"cherry-claim-{step_id[:24]}", daemon=True,
+        )
+        heartbeat.start()
+        try:
+            outcome = self.execute_step(step)
+        finally:
+            stop_heartbeat.set()
+            heartbeat.join(timeout=2)
+        if lease_lost.is_set():
+            outcome = dict(outcome) if isinstance(outcome, dict) else {}
+            outcome["success"] = False
+            outcome["verified"] = False
+            outcome["retryable"] = False
+            outcome["error"] = "The execution lease could not be renewed; the action outcome is uncertain and was not reported as successful."
+            receipt = outcome.get("receipt")
+            if not isinstance(receipt, dict):
+                receipt = {}
+            receipt["claim_renewal_lost"] = True
+            outcome["receipt"] = receipt
+        return outcome
+
     def poll_once(self) -> int:
         tasks = self.list_available_tasks()
         processed = 0
@@ -1713,7 +1770,7 @@ class DesktopExecutor:
 
             self._active_task_id = task_id
             try:
-                outcome = self.execute_step(step)
+                outcome = self._execute_with_claim_heartbeat(task_id, step)
             finally:
                 self._active_task_id = None
             response = self.submit_result(task_id, step_id, outcome, step=step)
