@@ -182,7 +182,7 @@ def _normalize_memory_token(token: str) -> str:
         return stem
     if len(token) > 4 and token.endswith("ed"):
         return token[:-2]
-    if len(token) > 4 and token.endswith("es"):
+    if len(token) > 5 and token.endswith("sses"):
         return token[:-2]
     if len(token) > 3 and token.endswith("s") and not token.endswith("ss"):
         return token[:-1]
