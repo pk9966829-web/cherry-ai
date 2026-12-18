@@ -95,6 +95,8 @@ py -3.12 scripts/selftest.py --profile backend --report artifacts/selftest/backe
 
 Evidence deliberately excludes the process environment, credentials, raw stdout/stderr, recordings and user data. A failed command points to the live console or CI logs rather than copying potentially sensitive output into a report. Keep `artifacts/selftest/` local and do not commit raw run artifacts.
 
+The SelfTest dashboard now includes a local evidence viewer. Open `screen ai/selftest.html` from the running frontend, run a profile using its displayed `--report artifacts/selftest/<profile>.json` command, then choose that JSON file in **Inspect a SelfTest evidence report**. The viewer checks the schema, product, overall/step statuses and duplicate step names before displaying the result table. It reads the selected file in the browser only; it does not upload it or persist a pass/fail claim. Imported JSON is not cryptographically authenticated, so compare the recorded commit SHA and corresponding GitHub Actions run before using it as release evidence.
+
 
 ## Opt-in voice hardware smoke tests
 
