@@ -86,6 +86,7 @@ def test_auto_assignment_is_idempotent_for_existing_roles():
     {"state": "completed"},
     {"state": "failed"},
     {"state": "cancelled"},
+    {"state": "skipped"},
 ])
 def test_auto_assignment_skips_unowned_or_terminal_tasks(overrides):
     store = FakeStore()
