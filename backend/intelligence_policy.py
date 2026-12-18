@@ -171,11 +171,30 @@ _MEMORY_STOP_WORDS = {
 }
 
 
+def _normalize_memory_token(token: str) -> str:
+    """Apply conservative English morphology for lexical memory matching."""
+    if len(token) > 5 and token.endswith("ies"):
+        return token[:-3] + "y"
+    if len(token) > 5 and token.endswith("ing"):
+        stem = token[:-3]
+        if len(stem) > 2 and stem[-1:] == stem[-2:-1]:
+            stem = stem[:-1]
+        return stem
+    if len(token) > 4 and token.endswith("ed"):
+        return token[:-2]
+    if len(token) > 4 and token.endswith("es"):
+        return token[:-2]
+    if len(token) > 3 and token.endswith("s") and not token.endswith("ss"):
+        return token[:-1]
+    return token
+
+
 def _memory_terms(value: object) -> set[str]:
     if not isinstance(value, str):
         return set()
     return {
-        token for token in re.findall(r"[a-z0-9]{3,}", value.casefold())
+        _normalize_memory_token(token)
+        for token in re.findall(r"[a-z0-9]{3,}", value.casefold())
         if token not in _MEMORY_STOP_WORDS
     }
 
@@ -208,26 +227,47 @@ def select_relevant_memories(
         return []
 
     documents: list[set[str]] = []
+    contents: list[str] = []
+    categories: list[str] = []
     for item in bounded:
         content = item.get("content", "")
         category = item.get("category", "")
-        documents.append(_memory_terms(f"{category} {content}"))
+        content_text = content if isinstance(content, str) else ""
+        category_text = category if isinstance(category, str) else ""
+        contents.append(content_text.casefold())
+        categories.append(category_text.casefold())
+        documents.append(_memory_terms(f"{category_text} {content_text}"))
 
     document_frequency = {
         term: sum(1 for terms in documents if term in terms)
         for term in query_terms
     }
     ranked: list[tuple[float, int, Mapping[str, object]]] = []
-    query_norm = math.sqrt(len(query_terms))
+    average_length = sum(len(terms) for terms in documents) / max(1, len(documents))
     for index, (item, terms) in enumerate(zip(bounded, documents)):
         overlap = query_terms.intersection(terms)
         if not overlap:
             continue
-        weighted_overlap = sum(
-            math.log((len(bounded) + 1) / (document_frequency[term] + 1)) + 1.0
-            for term in overlap
-        )
-        score = weighted_overlap / (query_norm * math.sqrt(max(1, len(terms))))
+        # BM25-style saturation and length normalization, with a small exact
+        # phrase bonus. Category matches receive less weight than content matches.
+        score = 0.0
+        content_terms = _memory_terms(contents[index])
+        category_terms = _memory_terms(categories[index])
+        doc_length = max(1, len(terms))
+        for term in overlap:
+            idf = math.log(1.0 + (len(bounded) - document_frequency[term] + 0.5)
+                           / (document_frequency[term] + 0.5))
+            frequency = (2.0 if term in content_terms else 0.0)
+            if term in category_terms:
+                frequency += 0.35
+            if frequency:
+                denominator = frequency + 1.2 * (
+                    1.0 - 0.75 + 0.75 * doc_length / max(1.0, average_length)
+                )
+                score += idf * frequency * 2.2 / denominator
+        query_phrase = " ".join(sorted(query_terms))
+        if len(query_terms) > 1 and query_phrase in contents[index]:
+            score += 0.35
         ranked.append((score, index, item))
 
     ranked.sort(key=lambda entry: (-entry[0], entry[1]))
