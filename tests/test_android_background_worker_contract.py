@@ -38,7 +38,7 @@ def test_background_worker_uses_a_finite_retry_budget():
 def test_background_actions_require_a_live_claim_heartbeat():
     source = _read(WORKER)
     assert "withClaimHeartbeat(" in source
-    assert "leaseLost.set()" in source
+    assert "leaseLost.set(true)" in source
     assert "if (leaseLost.get())" in source
     assert "heartbeat.join(" in source
 
