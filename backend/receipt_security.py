@@ -91,8 +91,11 @@ def verify_receipt(
         "capability", "args_sha256", "success", "verified", "issued_at",
         "expires_at", "evidence", "signature",
     }
-    if not required.issubset(receipt):
-        raise ReceiptVerificationError("Execution receipt is missing required fields.")
+    if set(receipt) != required:
+        missing = required.difference(receipt)
+        if missing:
+            raise ReceiptVerificationError("Execution receipt is missing required fields.")
+        raise ReceiptVerificationError("Execution receipt contains unsupported fields for version 1.")
     version = receipt.get("version")
     if isinstance(version, bool) or not isinstance(version, int) or version != 1:
         raise ReceiptVerificationError("Unsupported execution receipt version.")
