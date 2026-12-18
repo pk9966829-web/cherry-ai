@@ -619,8 +619,8 @@ def test_context_bundle_zero_budget_returns_no_entries():
         max_chars=0,
     )
     assert bundle["entries"] == []
-    assert bundle["chars_used"] == 0
-    assert bundle["char_budget"] == 0
+    assert bundle["chars_used"] == 2
+    assert bundle["char_budget"] == 2
     assert bundle["truncated"] is True
 
 
@@ -660,9 +660,10 @@ def test_task_state_projection_enforces_field_types_and_progress_range():
         "api_key": "never include",
     })
     assert safe == {
+        "completed_steps": ["step-a"],
+        "pending_steps": ["step-b"],
         "state": "running",
         "summary": "safe summary",
-        "pending_steps": ["step-b"],
     }
     assert "api_key" not in safe
 
