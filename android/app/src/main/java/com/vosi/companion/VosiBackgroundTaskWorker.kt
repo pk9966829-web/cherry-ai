@@ -66,10 +66,14 @@ class VosiBackgroundTaskWorker(
 
     private fun retryOrFail(): Result {
         if (runAttemptCount + 1 >= MAX_BACKGROUND_ATTEMPTS) {
-            postStatus(
-                "CHERRY AI background sync paused",
-                "Background sync stopped after repeated errors. Open CHERRY AI to reconnect or retry."
-            )
+            try {
+                postStatus(
+                    "CHERRY AI background sync paused",
+                    "Background sync stopped after repeated errors. Open CHERRY AI to reconnect or retry."
+                )
+            } catch (_: Exception) {
+                // Notification failure must not reset the retry budget.
+            }
             return Result.failure()
         }
         return Result.retry()
