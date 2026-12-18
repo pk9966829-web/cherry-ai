@@ -308,6 +308,57 @@ class SpecialistWorkOrderStore:
             db.commit()
         return {**order, 'status':'claimed', 'claimed_by':worker_id, 'claimed_at':claimed_at, 'lease_until':lease_until, 'attempts':attempts}
 
+    def renew_claim(
+        self, work_order_id: str, *, worker_id: str, attempt: int,
+        lease_seconds: int = 120, now: datetime | None = None,
+    ) -> dict[str, Any]:
+        """Extend only a live claim held by this exact worker/attempt generation."""
+        import sqlite3
+        if not isinstance(worker_id, str) or not _ID.fullmatch(worker_id):
+            raise WorkOrderValidationError("Worker ID is invalid.")
+        if not isinstance(attempt, int) or isinstance(attempt, bool) or attempt < 1:
+            raise WorkOrderValidationError("Claim attempt is invalid.")
+        if not isinstance(lease_seconds, int) or isinstance(lease_seconds, bool) or not 30 <= lease_seconds <= 300:
+            raise WorkOrderValidationError("Worker lease must be between 30 and 300 seconds.")
+        current = _now(now)
+        with sqlite3.connect(self.database_path, timeout=10) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT * FROM specialist_work_orders WHERE work_order_id=?", (work_order_id,)
+            ).fetchone()
+            if (row is None or row["status"] != "claimed" or row["claimed_by"] != worker_id
+                    or row["attempts"] != attempt):
+                raise WorkOrderValidationError("Only the active claim generation may renew its lease.")
+            if not row["lease_until"] or _timestamp(row["lease_until"], "lease_until") <= current:
+                raise WorkOrderValidationError("Expired specialist claim leases cannot be renewed.")
+            order = json.loads(row["order_json"])
+            order_expiry = _timestamp(order["expires_at"], "expires_at")
+            if order_expiry <= current:
+                raise WorkOrderValidationError("Expired work orders cannot renew worker leases.")
+            task_table = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_tasks'"
+            ).fetchone()
+            if task_table:
+                parent = db.execute(
+                    "SELECT state, owner_user_id FROM agent_tasks WHERE task_id=?",
+                    (row["task_id"],),
+                ).fetchone()
+                if (parent is None or parent["owner_user_id"] != row["account_id"]
+                        or parent["state"] in {"completed", "failed", "cancelled", "skipped"}):
+                    raise WorkOrderValidationError("Parent task is missing or terminal; lease renewal rejected.")
+            lease_until = min(current + timedelta(seconds=lease_seconds), order_expiry)
+            cursor = db.execute(
+                "UPDATE specialist_work_orders SET lease_until=?, updated_at=? "
+                "WHERE work_order_id=? AND status='claimed' AND claimed_by=? AND attempts=? AND lease_until>?",
+                (lease_until.isoformat(), current.isoformat(), work_order_id, worker_id, attempt, current.isoformat()),
+            )
+            if cursor.rowcount != 1:
+                raise WorkOrderValidationError("Specialist claim changed before lease renewal.")
+            db.commit()
+        return {"work_order_id": work_order_id, "worker_id": worker_id,
+                "attempt": attempt, "lease_until": lease_until.isoformat()}
+
     def submit_result(self, work_order_id: str, *, worker_id: str, result: Mapping[str, Any], task: Mapping[str, Any], now: datetime | None = None) -> dict[str, Any]:
         import sqlite3
         current = _now(now)
