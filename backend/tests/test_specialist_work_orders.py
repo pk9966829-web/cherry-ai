@@ -13,8 +13,7 @@ from specialist_work_orders import (
 NOW = datetime(2026, 12, 17, 12, 0, tzinfo=timezone.utc)
 
 
-@pytest.fixture
-def parent_task():
+def _parent_task_data():
     return {
         "task_id": "task-123",
         "owner_user_id": "account-abc",
@@ -23,6 +22,11 @@ def parent_task():
             {"capability": "device.app.launch", "target_platform": "desktop"},
         ],
     }
+
+
+@pytest.fixture
+def parent_task():
+    return _parent_task_data()
 
 
 def make_order(parent_task, **overrides):
