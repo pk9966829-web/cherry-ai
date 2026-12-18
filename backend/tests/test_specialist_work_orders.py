@@ -243,6 +243,47 @@ def test_durable_queue_rejects_wrong_role_and_concurrent_claim(parent_task, tmp_
         store.claim(order["work_order_id"], specialist="software_engineer", worker_id="worker-two", task=parent_task, now=NOW)
 
 
+@pytest.mark.parametrize("parent_state", ["completed", "failed", "cancelled", "skipped"])
+def test_claim_rechecks_live_parent_and_cancels_terminal_work(parent_task, tmp_path, parent_state):
+    import sqlite3
+    from specialist_work_orders import SpecialistWorkOrderStore
+
+    database = tmp_path / f"parent-{parent_state}.sqlite3"
+    store = SpecialistWorkOrderStore(str(database))
+    order = make_order(parent_task, max_attempts=2)
+    store.assign(order, task=parent_task, now=NOW)
+    with sqlite3.connect(database) as db:
+        db.execute("CREATE TABLE agent_tasks (task_id TEXT PRIMARY KEY, owner_user_id TEXT, state TEXT)")
+        db.execute("INSERT INTO agent_tasks VALUES (?, ?, ?)",
+                   (parent_task["task_id"], parent_task["owner_user_id"], parent_state))
+
+    with pytest.raises(WorkOrderValidationError, match="live parent task"):
+        store.claim(order["work_order_id"], specialist="software_engineer",
+                    worker_id="worker-one", task=parent_task, now=NOW)
+    saved = store.get_order(order["work_order_id"])
+    assert saved["status"] == "cancelled"
+
+
+@pytest.mark.parametrize("parent_row", [None, ("task-123", "different-account", "running")])
+def test_claim_rejects_missing_or_cross_account_live_parent(parent_task, tmp_path, parent_row):
+    import sqlite3
+    from specialist_work_orders import SpecialistWorkOrderStore
+
+    database = tmp_path / "parent-mismatch.sqlite3"
+    store = SpecialistWorkOrderStore(str(database))
+    order = make_order(parent_task)
+    store.assign(order, task=parent_task, now=NOW)
+    with sqlite3.connect(database) as db:
+        db.execute("CREATE TABLE agent_tasks (task_id TEXT PRIMARY KEY, owner_user_id TEXT, state TEXT)")
+        if parent_row is not None:
+            db.execute("INSERT INTO agent_tasks VALUES (?, ?, ?)", parent_row)
+
+    with pytest.raises(WorkOrderValidationError, match="live parent task"):
+        store.claim(order["work_order_id"], specialist="software_engineer",
+                    worker_id="worker-one", task=parent_task, now=NOW)
+    assert store.get_order(order["work_order_id"])["status"] == "cancelled"
+
+
 def test_durable_queue_reclaims_expired_lease_with_bounded_attempts(parent_task, tmp_path):
     from specialist_work_orders import SpecialistWorkOrderStore
 
