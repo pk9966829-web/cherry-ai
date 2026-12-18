@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import json
 import os
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -15,12 +16,23 @@ from device_registry import DeviceRegistry
 from receipt_security import ReceiptVerificationError, arguments_sha256, verify_receipt
 from execution_limits import claim_slot
 from task_presentation import task_presentation
+from specialist_review import build_specialist_review
+from specialist_dispatcher import dispatch_specialist_work_orders
+from specialist_provider import configured_specialist_runner
+from specialist_assignment import auto_assign_specialists
+from specialist_orchestrator import build_parent_follow_up_plan
+from mission_intelligence import build_mission_snapshot
+from mission_orchestrator import build_parent_mission_decision
+from specialist_work_orders import (
+    SpecialistWorkOrderStore, WorkOrderValidationError, create_work_order,
+)
 
 router = APIRouter(prefix="/agent", tags=["VOSI Agent"])
 
 _database_path = Path(os.getenv("VOSI_AGENT_DB_PATH", str(Path(__file__).with_name("vosi_agent.db"))))
 runtime = AgentRuntime(_database_path)
 devices = DeviceRegistry(_database_path)
+specialist_work_orders = SpecialistWorkOrderStore(_database_path)
 
 
 def _bearer(authorization: str | None) -> str | None:
@@ -35,6 +47,20 @@ def _authorize(authorization: str | None) -> None:
     supplied = _bearer(authorization)
     if not supplied or not hmac.compare_digest(supplied, expected):
         raise HTTPException(status_code=401, detail="Invalid VOSI agent token.")
+
+
+def _authorize_specialist(specialist: str, authorization: str | None) -> None:
+    """Require a distinct secret for each specialist role; the general API token is insufficient."""
+    if not isinstance(specialist, str) or specialist not in {
+        "researcher", "software_engineer", "productivity", "device_operator", "writer"
+    }:
+        raise HTTPException(status_code=403, detail="Specialist role is not allow-listed.")
+    expected = os.getenv("VOSI_SPECIALIST_TOKEN_" + specialist.upper(), "").strip()
+    if not expected:
+        raise HTTPException(status_code=503, detail="This specialist worker is disabled until its role token is configured.")
+    supplied = _bearer(authorization)
+    if not supplied or not hmac.compare_digest(supplied, expected):
+        raise HTTPException(status_code=401, detail="Invalid specialist worker token.")
 
 
 def _authorize_device(authorization: str | None) -> dict[str, Any]:
@@ -78,6 +104,7 @@ class DeviceCapabilitiesUpdateRequest(BaseModel):
 
 
 class DeviceStepResultRequest(BaseModel):
+    claim_id: str = Field(min_length=32, max_length=64)
     success: bool
     verified: bool
     receipt: dict[str, Any] = Field(default_factory=dict)
@@ -95,6 +122,7 @@ class DeviceTaskRequest(BaseModel):
 
 
 class StepOutcomeVerificationRequest(BaseModel):
+    claim_id: str = Field(min_length=32, max_length=64)
     method: str = Field(min_length=1, max_length=64)
     evidence: str = Field(min_length=1, max_length=1000)
     observed_at: str = Field(min_length=20, max_length=64)
@@ -106,6 +134,149 @@ class StepApprovalRequest(BaseModel):
 
 class TaskScheduleRequest(BaseModel):
     scheduled_at: str = Field(min_length=20, max_length=64)
+
+
+
+
+class SpecialistDispatchRequest(BaseModel):
+    max_concurrency: int = Field(default=3, ge=1, le=3)
+
+
+class SpecialistWorkOrderCreateRequest(BaseModel):
+    specialist: str = Field(min_length=1, max_length=40)
+    requested_capabilities: list[str] = Field(default_factory=list, max_length=30)
+    deliverables: list[str] = Field(min_length=1, max_length=8)
+    expires_at: str = Field(min_length=20, max_length=64)
+    max_steps: int = Field(default=3, ge=1, le=5)
+    max_attempts: int = Field(default=1, ge=1, le=2)
+
+
+class SpecialistWorkOrderClaimRequest(BaseModel):
+    specialist: str = Field(min_length=1, max_length=40)
+    worker_id: str = Field(min_length=1, max_length=100)
+    lease_seconds: int = Field(default=120, ge=30, le=300)
+
+
+class SpecialistWorkOrderResultRequest(BaseModel):
+    worker_id: str = Field(min_length=1, max_length=100)
+    claim_token: str = Field(min_length=32, max_length=128)
+    result: dict[str, Any]
+
+
+class SkillProposalCreateRequest(BaseModel):
+    skill_markdown: str = Field(min_length=1, max_length=24000)
+    evidence: str = Field(min_length=1, max_length=2000)
+    expected_benefit: str = Field(min_length=1, max_length=2000)
+    regression_risk: str = Field(min_length=1, max_length=2000)
+    test_plan: str = Field(min_length=1, max_length=2000)
+
+
+class SkillProposalReviewRequest(BaseModel):
+    approve: bool
+
+
+@router.get("/skills")
+def list_agent_skills(authorization: str | None = Header(default=None)):
+    """List installed skill metadata for an authenticated paired device."""
+    device = _authorize_device(authorization)
+    from agent_skills import skill_catalog
+    return {"success": True, "skills": skill_catalog(user_id=device.get("user_id"))}
+
+
+@router.get("/skills/{skill_name}")
+def get_agent_skill(skill_name: str, authorization: str | None = Header(default=None)):
+    """Fetch one installed skill's instructions; content remains untrusted guidance."""
+    device = _authorize_device(authorization)
+    from agent_skills import get_skill
+    skill = get_skill(skill_name, user_id=device.get("user_id"))
+    if skill is None:
+        raise HTTPException(status_code=404, detail="Skill not found.")
+    return {
+        "success": True,
+        "skill": {
+            "name": skill.name,
+            "description": skill.description,
+            "category": skill.category,
+            "keywords": list(skill.keywords),
+            "instructions": skill.instructions,
+        },
+        "execution": "instruction_only",
+    }
+
+
+@router.get("/skill-proposals")
+def list_agent_skill_proposals(authorization: str | None = Header(default=None)):
+    """List only the authenticated device owner's skill improvement proposals."""
+    device = _authorize_device(authorization)
+    user_id = device.get("user_id")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Device is not linked to an account.")
+    from skill_lifecycle import list_skill_proposals
+    return {"success": True, "proposals": list_skill_proposals(user_id)}
+
+
+@router.post("/skill-proposals")
+def create_agent_skill_proposal(
+    request: SkillProposalCreateRequest,
+    authorization: str | None = Header(default=None),
+):
+    """Create an inert proposal; creation never changes the active skill library."""
+    device = _authorize_device(authorization)
+    user_id = device.get("user_id")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Device is not linked to an account.")
+    from skill_lifecycle import SkillLifecycleError, create_skill_proposal
+    try:
+        proposal = create_skill_proposal(
+            user_id=user_id,
+            skill_markdown=request.skill_markdown,
+            evidence=request.evidence,
+            expected_benefit=request.expected_benefit,
+            regression_risk=request.regression_risk,
+            test_plan=request.test_plan,
+        )
+    except SkillLifecycleError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"success": True, "proposal": proposal}
+
+
+@router.get("/skill-proposals/{proposal_id}")
+def get_agent_skill_proposal(
+    proposal_id: str,
+    authorization: str | None = Header(default=None),
+):
+    device = _authorize_device(authorization)
+    user_id = device.get("user_id")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Device is not linked to an account.")
+    from skill_lifecycle import get_skill_proposal
+    proposal = get_skill_proposal(user_id, proposal_id)
+    if proposal is None:
+        raise HTTPException(status_code=404, detail="Skill proposal not found.")
+    return {"success": True, "proposal": proposal}
+
+
+@router.post("/skill-proposals/{proposal_id}/review")
+def review_agent_skill_proposal(
+    proposal_id: str,
+    request: SkillProposalReviewRequest,
+    authorization: str | None = Header(default=None),
+):
+    """Approve or reject a proposal as the same account that created it."""
+    device = _authorize_device(authorization)
+    user_id = device.get("user_id")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Device is not linked to an account.")
+    from skill_lifecycle import SkillLifecycleError, review_skill_proposal
+    try:
+        result = review_skill_proposal(
+            user_id=user_id, proposal_id=proposal_id, approve=request.approve,
+        )
+    except SkillLifecycleError as exc:
+        message = str(exc)
+        status = 404 if message == "Skill proposal not found." else 409 if "changed after" in message or "Only pending" in message else 422
+        raise HTTPException(status_code=status, detail=message) from exc
+    return {"success": True, "review": result}
 
 
 @router.get("/capabilities")
@@ -160,8 +331,17 @@ def plan_nl_task(request_body: dict, authorization: str | None = Header(default=
     )
     if result.error:
         raise HTTPException(status_code=422, detail=result.error)
-    # ``result.task`` is the durable task dict expected by the client API
-    return {"success": True, "task": result.task}
+    # Specialist routing is deterministic and bounded. It creates proposal-only
+    # work orders; the opt-in supervisor may dispatch them without granting tools.
+    assigned_specialists = auto_assign_specialists(
+        result.task, request.strip(), specialist_work_orders, limit=3,
+    )
+    # ``result.task`` remains the durable task dict expected by the client API.
+    return {
+        "success": True,
+        "task": result.task,
+        "specialist_work_orders": assigned_specialists,
+    }
 
 
 @router.get("/tasks")
@@ -202,7 +382,10 @@ def list_available_device_tasks(authorization: str | None = Header(default=None)
                 step["state"] in {"pending", "ready", "awaiting_approval", "running"}
                 and step["target_platform"] == device["platform"]
                 and step["capability"] in device["capabilities"]
-                and (step["state"] in {"pending", "ready"} or runtime.is_claim_stale(step))
+                and (
+                    step["state"] in {"pending", "ready"}
+                    or runtime.can_recover_stale_claim(step)
+                )
                 and (not step["approval_required"] or step["state"] == "ready")
                 and all(
                     next((
@@ -252,15 +435,23 @@ def request_agent_task(
             "desktop": {
                 "device.alarm.create", "device.volume.action", "device.timer.create", "device.app.launch", "device.app.wait_foreground", "device.explorer.open_known_folder", "device.browser.open_url",
                 "device.bluetooth.settings.open", "device.wifi.settings.open",
-                "device.pc.shutdown", "device.pc.restart", "device.keyboard.type_text", "device.keyboard.shortcut", "device.mouse.click", "device.mouse.scroll", "device.files.list", "device.files.preview", "device.files.create_text", "screen.observe", "screen.capture_ocr", "screen.inspect_elements", "device.ui.click_element",
+                "device.pc.shutdown", "device.pc.restart", "device.keyboard.type_text", "device.keyboard.shortcut", "device.mouse.click", "device.mouse.scroll", "device.files.list", "device.files.preview", "device.files.create_text", "screen.observe", "screen.capture_ocr", "screen.inspect_elements", "device.ui.click_element", "device.ui.click_named_element",
             },
-            "android": {"device.alarm.create", "device.volume.set"},
+            "android": {"device.alarm.create", "device.volume.set", "device.android.app.launch", "screen.observe", "device.ui.click_named_element"},
         }
         if capability not in supported_targets.get(target_platform, set()):
             raise HTTPException(status_code=403, detail="This phone command is not supported by an installed executor on that target device.")
         if capability == "browser.search_products" and os.getenv("VOSI_MULTI_TENANT", "").strip().lower() not in {"1", "true", "yes"}:
             raise HTTPException(status_code=503, detail="Browser research tasks require multi-tenant account-scoped cloud-worker authentication.")
         arguments = step.get("arguments") if isinstance(step, dict) else None
+        if capability == "device.android.app.launch":
+            label = arguments.get("app_label") if isinstance(arguments, dict) else None
+            if (target_platform != "android" or not isinstance(arguments, dict)
+                    or set(arguments) != {"app_label"} or not isinstance(label, str)
+                    or not 1 <= len(label.strip()) <= 80 or label != label.strip()
+                    or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in label)):
+                raise HTTPException(status_code=422, detail="Android app launch requires one exact visible app label of 1–80 plain-text characters.")
+
         if target_platform == "desktop" and capability == "device.explorer.open_known_folder":
             if not isinstance(arguments, dict) or arguments.get("folder") not in {"desktop", "documents", "downloads", "pictures", "music", "videos"}:
                 raise HTTPException(status_code=422, detail="Explorer folder must be one of the fixed Windows user folders.")
@@ -281,8 +472,8 @@ def request_agent_task(
             if not details or details["risk"] != "high" or not details["requires_approval"]:
                 raise HTTPException(status_code=403, detail="This Windows action must remain approval-gated.")
         elif capability == "screen.observe":
-            if target_platform != "desktop" or not details or details["risk"] != "medium" or not details["requires_approval"]:
-                raise HTTPException(status_code=403, detail="Screen observation must remain medium-risk, desktop-only, and approval-gated.")
+            if target_platform not in {"desktop", "android"} or not details or details["risk"] != "medium" or not details["requires_approval"]:
+                raise HTTPException(status_code=403, detail="Screen observation must remain medium-risk and approval-gated on a supported paired device.")
             if arguments not in (None, {}):
                 raise HTTPException(status_code=422, detail="Screen observation does not accept arguments.")
         elif capability == "screen.capture_ocr":
@@ -301,6 +492,19 @@ def request_agent_task(
             element_id = arguments.get("element_id") if isinstance(arguments, dict) else None
             if not isinstance(arguments, dict) or set(arguments) != {"element_id"} or not isinstance(element_id, str) or len(element_id) != 20 or any(char not in "0123456789abcdef" for char in element_id):
                 raise HTTPException(status_code=422, detail="UI click requires a fresh 20-character element ID from screen inspection.")
+        elif capability == "device.ui.click_named_element":
+            if target_platform not in {"android", "desktop"} or not details or details["risk"] != "high" or not details["requires_approval"]:
+                raise HTTPException(status_code=403, detail="Semantic UI clicks must remain high-risk and approval-gated on a supported device.")
+            label = arguments.get("name") if isinstance(arguments, dict) else None
+            if not isinstance(arguments, dict) or not isinstance(label, str) or not 1 <= len(label) <= 160 or label != label.strip() or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in label):
+                raise HTTPException(status_code=422, detail="Semantic UI clicks require one bounded, plain accessible element name.")
+            if target_platform == "android" and set(arguments) != {"name"}:
+                raise HTTPException(status_code=422, detail="Android semantic clicks accept exactly the name argument.")
+            if target_platform == "desktop":
+                allowed_keys = {"name", "control_type"}
+                allowed_types = {"Button", "Hyperlink", "MenuItem", "TabItem", "CheckBox", "RadioButton"}
+                if set(arguments) - allowed_keys or (arguments.get("control_type") is not None and arguments.get("control_type") not in allowed_types):
+                    raise HTTPException(status_code=422, detail="Windows semantic clicks accept name and an optional supported control type.")
         elif capability == "device.files.create_text":
             if target_platform != "desktop" or not details or details["risk"] != "medium" or not details["requires_approval"]:
                 raise HTTPException(status_code=403, detail="File creation must remain medium-risk, desktop-only, and approval-gated.")
@@ -364,7 +568,7 @@ def request_agent_task(
                 raise HTTPException(status_code=403, detail="Keyboard actions must remain medium-risk, desktop-only, and approval-gated.")
         elif capability in {"device.files.list", "device.files.preview", "device.files.create_text", "screen.observe", "screen.capture_ocr", "screen.inspect_elements", "device.ui.click_element"}:
             # These capabilities have already passed their dedicated
-            # desktop-only, argument-bound, approval-required checks above.
+            # platform-bound, argument-bound, approval-required checks above.
             pass
         elif not details or details["risk"] != "low" or details["requires_approval"]:
             raise HTTPException(status_code=403, detail="Phone requests are limited to supported low-risk actions or explicitly approval-gated actions.")
@@ -520,11 +724,16 @@ def list_desktop_task_approvals(authorization: str | None = Header(default=None)
     device = _authorize_device(authorization)
     if device["platform"] != "desktop":
         raise HTTPException(status_code=403, detail="Only a paired desktop can receive Windows confirmation requests.")
+    if not device.get("user_id"):
+        raise HTTPException(status_code=403, detail="An account-linked paired desktop is required for cross-device approvals.")
     approvals = []
+    desktop_approval_capabilities = {"device.pc.shutdown", "device.pc.restart", "device.ui.click_named_element"}
     for task in runtime.list_tasks(100, user_id=device.get("user_id") or ""):
         for step in task["steps"]:
-            if step["target_platform"] == "desktop" and step["state"] == "awaiting_approval" and step["capability"] in {"device.pc.shutdown", "device.pc.restart"} and step["capability"] in device["capabilities"]:
-                approvals.append({"task_id": task["task_id"], "goal": task["goal"], "step_id": step["step_id"], "title": step["title"], "capability": step["capability"]})
+            if (step["target_platform"] == "desktop" and step["state"] == "awaiting_approval"
+                    and step["capability"] in desktop_approval_capabilities
+                    and step["capability"] in device["capabilities"]):
+                approvals.append({"task_id": task["task_id"], "goal": task["goal"], "step_id": step["step_id"], "title": step["title"], "capability": step["capability"], "arguments": step["arguments"]})
     return {"success": True, "approvals": approvals}
 
 
@@ -532,12 +741,15 @@ def list_desktop_task_approvals(authorization: str | None = Header(default=None)
 def approve_desktop_task_step(task_id: str, step_id: str, authorization: str | None = Header(default=None)):
     device = _authorize_device(authorization)
     if device["platform"] != "desktop":
-        raise HTTPException(status_code=403, detail="Only a paired desktop can approve a Windows power action.")
+        raise HTTPException(status_code=403, detail="Only a paired desktop can approve a Windows action.")
+    if not device.get("user_id"):
+        raise HTTPException(status_code=403, detail="An account-linked paired desktop is required for cross-device approvals.")
     task = _runtime_call(runtime.get_task, task_id)
     if task.get("owner_user_id") != device.get("user_id"):
         raise HTTPException(status_code=403, detail="This task belongs to another VOSI account.")
     step = next((item for item in task["steps"] if item["step_id"] == step_id), None)
-    if not step or step["target_platform"] != "desktop" or step["capability"] not in {"device.pc.shutdown", "device.pc.restart"} or step["capability"] not in device["capabilities"]:
+    allowed = {"device.pc.shutdown", "device.pc.restart", "device.ui.click_named_element"}
+    if not step or step["target_platform"] != "desktop" or step["capability"] not in allowed or step["capability"] not in device["capabilities"]:
         raise HTTPException(status_code=403, detail="This desktop approval is not valid for the requested action.")
     return {"success": True, "task": _runtime_call(runtime.approve_step, task_id, step_id)}
 
@@ -546,12 +758,15 @@ def approve_desktop_task_step(task_id: str, step_id: str, authorization: str | N
 def reject_desktop_task_step(task_id: str, step_id: str, authorization: str | None = Header(default=None)):
     device = _authorize_device(authorization)
     if device["platform"] != "desktop":
-        raise HTTPException(status_code=403, detail="Only a paired desktop can reject a Windows power action.")
+        raise HTTPException(status_code=403, detail="Only a paired desktop can reject a Windows action.")
+    if not device.get("user_id"):
+        raise HTTPException(status_code=403, detail="An account-linked paired desktop is required for cross-device approvals.")
     task = _runtime_call(runtime.get_task, task_id)
     if task.get("owner_user_id") != device.get("user_id"):
         raise HTTPException(status_code=403, detail="This task belongs to another VOSI account.")
     step = next((item for item in task["steps"] if item["step_id"] == step_id), None)
-    if not step or step["target_platform"] != "desktop" or step["capability"] not in {"device.pc.shutdown", "device.pc.restart"} or step["capability"] not in device["capabilities"]:
+    allowed = {"device.pc.shutdown", "device.pc.restart", "device.ui.click_named_element"}
+    if not step or step["target_platform"] != "desktop" or step["capability"] not in allowed or step["capability"] not in device["capabilities"]:
         raise HTTPException(status_code=403, detail="This desktop rejection is not valid for the requested action.")
     return {"success": True, "task": _runtime_call(runtime.reject_step, task_id, step_id)}
 
@@ -838,7 +1053,7 @@ def claim_agent_task_step(
     if step is not None:
         step = {
             **step,
-            "receipt_context": {"account_id": task.get("owner_user_id") or ""},
+            "receipt_context": {"account_id": task.get("owner_user_id") or "", "claim_id": step.get("claim_id") or ""},
         }
     return {"success": True, "step": step}
 
@@ -855,24 +1070,37 @@ def record_agent_step_result(
     if existing_task.get("owner_user_id") != device.get("user_id"):
         raise HTTPException(status_code=403, detail="This task belongs to another VOSI account.")
 
+    claimed_step = next((item for item in existing_task.get("steps", []) if item.get("step_id") == step_id), None)
+    if (
+        not claimed_step
+        or claimed_step.get("claimed_by") != device["device_id"]
+        or claimed_step.get("state") != "running"
+    ):
+        raise HTTPException(status_code=409, detail="The device does not hold the active claim for this step.")
+    if not claimed_step.get("claim_id") or not hmac.compare_digest(
+        str(claimed_step.get("claim_id")), request.claim_id
+    ):
+        raise HTTPException(status_code=409, detail="The result does not match the active execution claim.")
+
     receipt_id = None
     if request.success:
         public_key = device.get("public_key_pem")
-        # Desktop and Android execute locally and must prove possession of their
-        # registered key. Browser sessions retain their separate server-managed
-        # page-evidence trust model until browser-key support is implemented.
-        if not public_key and device.get("platform") != "browser":
-            raise HTTPException(status_code=409, detail="This device has no registered signing key. Disconnect and pair it again with an updated CHERRY AI client.")
+        # Every execution platform must prove possession of its registered key.
+        # In particular, never treat a browser client's arbitrary receipt payload as
+        # server-managed page evidence: no such trusted evidence channel exists here.
+        if not public_key:
+            raise HTTPException(
+                status_code=409,
+                detail="This device has no registered signing key. Disconnect and pair it again with an updated CHERRY AI client.",
+            )
         if public_key:
             receipt = request.receipt
-            claimed_step = next((item for item in existing_task.get("steps", []) if item.get("step_id") == step_id), None)
-            if not claimed_step or claimed_step.get("claimed_by") != device["device_id"] or claimed_step.get("state") != "running":
-                raise HTTPException(status_code=409, detail="The device does not hold the active claim for this step.")
             expected = {
                 "account_id": existing_task.get("owner_user_id") or "",
                 "device_id": device["device_id"],
                 "task_id": task_id,
                 "step_id": step_id,
+                "claim_id": claimed_step.get("claim_id") or "",
                 "capability": claimed_step.get("capability"),
                 "args_sha256": arguments_sha256(claimed_step.get("arguments") or {}),
                 "verified": request.verified,
@@ -894,6 +1122,7 @@ def record_agent_step_result(
         request.error,
         request.retryable,
         receipt_id=receipt_id,
+        claim_id=request.claim_id,
     )
     return {"success": True, "task": task}
 
@@ -918,5 +1147,212 @@ def verify_agent_step_outcome(
     if capability not in device.get("capabilities", []):
         raise HTTPException(status_code=403, detail="This paired device has not been granted the requested verification capability.")
     evidence = {"method": capability, "evidence": request.evidence, "observed_at": request.observed_at}
-    verified = _runtime_call(runtime.record_step_verification, task_id, step_id, device["device_id"], evidence)
+    verified = _runtime_call(runtime.record_step_verification, task_id, step_id, device["device_id"], request.claim_id, evidence)
     return {"success": True, "task": verified}
+
+
+@router.post("/tasks/{task_id}/specialist-work-orders")
+def create_specialist_work_order(
+    task_id: str,
+    request: SpecialistWorkOrderCreateRequest,
+    authorization: str | None = Header(default=None),
+):
+    """Assign bounded specialist work to the durable queue; no device action executes here."""
+    _authorize(authorization)
+    task = _runtime_call(runtime.get_task, task_id)
+    if not task.get("owner_user_id"):
+        raise HTTPException(status_code=403, detail="Specialist delegation requires an account-owned task.")
+    if task.get("state") in {"completed", "failed", "cancelled"}:
+        raise HTTPException(status_code=409, detail="Terminal tasks cannot receive specialist assignments.")
+    try:
+        order = create_work_order(
+            task,
+            specialist=request.specialist,
+            requested_capabilities=request.requested_capabilities,
+            deliverables=request.deliverables,
+            expires_at=request.expires_at,
+            max_steps=request.max_steps,
+            max_attempts=request.max_attempts,
+        )
+        assigned = specialist_work_orders.assign(order, task=task)
+    except WorkOrderValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"success": True, "work_order": assigned}
+
+
+@router.get("/tasks/{task_id}/specialist-work-orders")
+def list_specialist_work_orders(
+    task_id: str,
+    authorization: str | None = Header(default=None),
+):
+    _authorize(authorization)
+    task = _runtime_call(runtime.get_task, task_id)
+    account_id = task.get("owner_user_id")
+    if not account_id:
+        raise HTTPException(status_code=403, detail="Specialist delegation requires an account-owned task.")
+    return {"success": True, "work_orders": specialist_work_orders.list_for_task(task_id, account_id=account_id)}
+
+
+@router.post("/tasks/{task_id}/specialist-dispatch")
+def dispatch_task_specialists(
+    task_id: str,
+    request: SpecialistDispatchRequest,
+    authorization: str | None = Header(default=None),
+):
+    """Dispatch assigned specialist work through configured server-side providers."""
+    _authorize(authorization)
+    task = _runtime_call(runtime.get_task, task_id)
+    account_id = task.get("owner_user_id")
+    if not account_id:
+        raise HTTPException(status_code=403, detail="Specialist delegation requires an account-owned task.")
+    if task.get("state") in {"completed", "failed", "cancelled"}:
+        raise HTTPException(status_code=409, detail="Terminal tasks cannot dispatch specialist work.")
+    try:
+        runner, provider_info = configured_specialist_runner(
+            store=specialist_work_orders, task=task,
+        )
+        result = dispatch_specialist_work_orders(
+            store=specialist_work_orders,
+            task=task,
+            account_id=account_id,
+            worker_runner=runner,
+            max_concurrency=request.max_concurrency,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail="Specialist model provider is unavailable or not configured.") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Specialist dispatch request is invalid.") from exc
+    return {
+        "success": True,
+        **result,
+        "provider": {key: value for key, value in provider_info.items() if key != "model"},
+    }
+
+
+@router.get("/tasks/{task_id}/specialist-review")
+def review_specialist_work_orders(
+    task_id: str,
+    authorization: str | None = Header(default=None),
+):
+    """Return a deterministic parent review packet; proposals remain non-executable."""
+    _authorize(authorization)
+    task = _runtime_call(runtime.get_task, task_id)
+    account_id = task.get("owner_user_id")
+    if not account_id:
+        raise HTTPException(status_code=403, detail="Specialist delegation requires an account-owned task.")
+    work_orders = specialist_work_orders.list_for_task(task_id, account_id=account_id)
+    try:
+        review = build_specialist_review(work_orders)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail="Stored specialist results require integrity review.") from exc
+    return {"success": True, "task_id": task_id, "review": review}
+
+
+@router.get("/tasks/{task_id}/specialist-next-steps")
+def get_specialist_parent_next_steps(
+    task_id: str,
+    authorization: str | None = Header(default=None),
+):
+    """Recommend bounded follow-up decisions from specialist results; no work is auto-created."""
+    _authorize(authorization)
+    task = _runtime_call(runtime.get_task, task_id)
+    account_id = task.get("owner_user_id")
+    if not account_id:
+        raise HTTPException(status_code=403, detail="Specialist delegation requires an account-owned task.")
+    work_orders = specialist_work_orders.list_for_task(task_id, account_id=account_id)
+    try:
+        review = build_specialist_review(work_orders)
+        next_steps = build_parent_follow_up_plan(
+            task=task, work_orders=work_orders, review=review,
+        )
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=409, detail="Stored specialist results require integrity review.") from exc
+    return {
+        "success": True,
+        "task_id": task_id,
+        "review": review,
+        "next_steps": next_steps,
+    }
+
+
+@router.get("/tasks/{task_id}/mission-status")
+def get_mission_status(task_id: str, authorization: str | None = Header(default=None)):
+    """Return one read-only mission view combining execution and specialist progress."""
+    _authorize(authorization)
+    task = _runtime_call(runtime.get_task, task_id)
+    account_id = task.get("owner_user_id")
+    work_orders = specialist_work_orders.list_for_task(task_id, account_id=account_id) if account_id else []
+    try:
+        audit_chain = runtime.verify_audit_chain(task_id)
+        if not isinstance(audit_chain, Mapping) or audit_chain.get("valid") is not True:
+            raise HTTPException(status_code=409, detail="Mission audit history failed integrity verification; completion cannot be trusted.")
+        mission = build_mission_snapshot(task=task, work_orders=work_orders)
+        specialist_review = build_specialist_review(work_orders)
+        specialist_next_steps = build_parent_follow_up_plan(
+            task=task, work_orders=work_orders, review=specialist_review,
+        )
+        parent_decision = build_parent_mission_decision(
+            mission=mission,
+            specialist_next_steps=specialist_next_steps,
+            specialist_review=specialist_review if work_orders else None,
+        )
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=409, detail="Mission ledger data requires integrity review.") from exc
+    return {
+        "success": True,
+        "mission": mission,
+        "audit_chain": {"valid": True, "event_count": audit_chain.get("event_count", 0)},
+        "specialist_review": specialist_review if work_orders else None,
+        "specialist_next_steps": specialist_next_steps,
+        "parent_decision": parent_decision,
+    }
+
+
+@router.post("/specialist-work-orders/{work_order_id}/claim")
+def claim_specialist_work_order(
+    work_order_id: str,
+    request: SpecialistWorkOrderClaimRequest,
+    authorization: str | None = Header(default=None),
+):
+    try:
+        order = specialist_work_orders.get_order(work_order_id)
+    except WorkOrderValidationError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    _authorize_specialist(order["specialist"], authorization)
+    try:
+        task = _runtime_call(runtime.get_task, order["task_id"])
+        claimed = specialist_work_orders.claim(
+            work_order_id,
+            specialist=request.specialist,
+            worker_id=request.worker_id,
+            task=task,
+            lease_seconds=request.lease_seconds,
+        )
+    except WorkOrderValidationError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"success": True, "work_order": claimed}
+
+
+@router.post("/specialist-work-orders/{work_order_id}/result")
+def submit_specialist_work_order_result(
+    work_order_id: str,
+    request: SpecialistWorkOrderResultRequest,
+    authorization: str | None = Header(default=None),
+):
+    try:
+        order = specialist_work_orders.get_order(work_order_id)
+    except WorkOrderValidationError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    _authorize_specialist(order["specialist"], authorization)
+    try:
+        task = _runtime_call(runtime.get_task, order["task_id"])
+        submitted = specialist_work_orders.submit_result(
+            work_order_id,
+            worker_id=request.worker_id,
+            claim_token=request.claim_token,
+            result=request.result,
+            task=task,
+        )
+    except WorkOrderValidationError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"success": True, "work_order": submitted}

@@ -45,6 +45,7 @@ backend/screen_ai.db
 backend/vosi_companion.sqlite3
 backend/uploads/
 uploads/
+backend/account_skills/
 
 # Frontend dependencies and build output
 screen ai/node_modules/

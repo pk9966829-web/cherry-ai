@@ -55,3 +55,49 @@ class CompanionEndpointGuardTest {
         }
     }
 }
+
+
+class AndroidExecutionClaimGuardTest {
+    @Test
+    fun acceptsOnlyClaimsWithBothStepAndAttemptIdentifiers() {
+        assertEquals(true, AndroidDeviceFoundation.hasCompleteExecutionClaim("step-1", "claim-1"))
+    }
+
+    @Test
+    fun rejectsMissingOrWhitespaceOnlyClaimIdentifiers() {
+        assertEquals(false, AndroidDeviceFoundation.hasCompleteExecutionClaim("", "claim-1"))
+        assertEquals(false, AndroidDeviceFoundation.hasCompleteExecutionClaim("step-1", ""))
+        assertEquals(false, AndroidDeviceFoundation.hasCompleteExecutionClaim("  ", "claim-1"))
+        assertEquals(false, AndroidDeviceFoundation.hasCompleteExecutionClaim("step-1", "  "))
+    }
+}
+
+
+class AndroidBackgroundRetryPolicyTest {
+    @org.junit.Test
+    fun retryBudgetIsBoundedToFiveAttempts() {
+        assertEquals(5, MAX_EXECUTION_ATTEMPTS)
+        assertEquals(true, shouldRetryBackgroundExecution(0))
+        assertEquals(true, shouldRetryBackgroundExecution(3))
+        assertEquals(false, shouldRetryBackgroundExecution(4))
+        assertEquals(false, shouldRetryBackgroundExecution(5))
+        assertEquals(false, shouldRetryBackgroundExecution(-1))
+    }
+}
+
+
+class AndroidCredentialEnvelopeGuardTest {
+    @Test
+    fun acceptsOnlyCompleteEncryptedCredentialEnvelope() {
+        assertEquals(true, hasCompleteCredentialEnvelope("base64-iv", "base64-ciphertext"))
+    }
+
+    @Test
+    fun rejectsMissingOrBlankEncryptedCredentialParts() {
+        assertEquals(false, hasCompleteCredentialEnvelope(null, null))
+        assertEquals(false, hasCompleteCredentialEnvelope("iv", null))
+        assertEquals(false, hasCompleteCredentialEnvelope(null, "ciphertext"))
+        assertEquals(false, hasCompleteCredentialEnvelope("", "ciphertext"))
+        assertEquals(false, hasCompleteCredentialEnvelope("iv", "  "))
+    }
+}

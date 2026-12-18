@@ -128,7 +128,7 @@ def test_available_claim_and_result_use_actual_backend_routes(monkeypatch):
             "capability": "device.app.launch",
             "arguments": {"app": "notepad"},
             "target_platform": "desktop",
-            "receipt_context": {"account_id": "account-1"},
+            "receipt_context": {"account_id": "account-1", "claim_id": "claim-1"},
         }}),
         FakeResponse(200, {"success": True, "task": {"state": "completed"}}),
     ])
@@ -150,9 +150,11 @@ def test_available_claim_and_result_use_actual_backend_routes(monkeypatch):
         "/agent/tasks/task-1/steps/step-1/result",
     ]
     result_payload = session.calls[2]["json"]
+    assert result_payload["claim_id"] == "claim-1"
     assert result_payload["success"] is True
     assert result_payload["verified"] is True
     assert result_payload["receipt"]["version"] == 1
+    assert result_payload["receipt"]["claim_id"] == "claim-1"
     assert result_payload["receipt"]["account_id"] == "account-1"
     assert result_payload["receipt"]["device_id"] == "device-123"
     assert result_payload["receipt"]["signature"]
@@ -832,3 +834,112 @@ def test_capability_sync_rejects_backend_mismatch():
     ])
     with pytest.raises(ApiError, match="did not confirm"):
         executor.sync_capabilities_once()
+
+
+def test_foreground_wait_is_bounded_and_observes_allowlisted_process(monkeypatch):
+    executor, _, _ = make_executor()
+    command, specification = executor._build_command({
+        "capability": "device.app.wait_foreground",
+        "arguments": {"app": "notepad", "timeout_seconds": 2},
+    })
+    assert command == "wait up to 2s for notepad"
+    assert specification == {
+        "kind": "process_wait", "process_name": "notepad.exe",
+        "app": "notepad", "timeout_seconds": 2,
+    }
+    monkeypatch.setattr(executor, "_foreground_process_matches", lambda name: name == "notepad.exe")
+    result = executor.execute_step({
+        "capability": "device.app.wait_foreground",
+        "arguments": {"app": "notepad", "timeout_seconds": 2},
+    })
+    assert result["success"] is True
+    assert result["verified"] is True
+    assert result["receipt"]["verification"]["method"] == "bounded_process_presence_wait"
+
+
+def test_foreground_wait_rejects_unbounded_or_unapproved_apps():
+    executor, _, _ = make_executor()
+    for arguments in (
+        {"app": "powershell", "timeout_seconds": 5},
+        {"app": "notepad", "timeout_seconds": 0},
+        {"app": "notepad", "timeout_seconds": 16},
+        {"app": "notepad", "timeout_seconds": True},
+        {"app": "notepad", "timeout_seconds": 5, "extra": True},
+    ):
+        with pytest.raises(UnsupportedCapability):
+            executor._build_command({
+                "capability": "device.app.wait_foreground",
+                "arguments": arguments,
+            })
+
+
+def test_poll_once_skips_claim_without_active_claim_id_before_local_execution(monkeypatch):
+    executor, session, _ = make_executor([
+        FakeResponse(200, {"success": True, "tasks": [{
+            "task_id": "task-claim-gap", "step_id": "step-claim-gap",
+            "capability": "device.app.launch",
+        }]}),
+        FakeResponse(200, {"success": True, "step": {
+            "step_id": "step-claim-gap",
+            "capability": "device.app.launch",
+            "arguments": {"app": "notepad"},
+            "target_platform": "desktop",
+            "receipt_context": {"account_id": "account-1", "claim_id": ""},
+        }}),
+    ])
+    monkeypatch.setattr(
+        "desktop.executor.route_local_command",
+        lambda _command: pytest.fail("An unbound execution claim must never reach the OS command router."),
+    )
+
+    assert executor.poll_once() == 0
+    assert len(session.calls) == 2
+    assert session.calls[-1]["url"].endswith("/agent/tasks/task-claim-gap/claim")
+
+
+def test_submit_failure_result_includes_active_claim_id():
+    executor, session, _ = make_executor([
+        FakeResponse(200, {"success": True, "task": {"state": "failed"}}),
+    ])
+    executor.submit_result(
+        "task-result", "step-result",
+        {"success": False, "verified": False, "receipt": {}, "error": "temporary"},
+        step={"receipt_context": {"claim_id": "d" * 32}},
+    )
+    assert session.calls[0]["json"]["claim_id"] == "d" * 32
+    assert session.calls[0]["json"]["success"] is False
+
+
+def test_submit_result_refuses_missing_claim_id_before_network_call():
+    executor, session, _ = make_executor([])
+    with pytest.raises(ExecutorError, match="active execution claim ID"):
+        executor.submit_result(
+            "task-result", "step-result",
+            {"success": False, "verified": False, "receipt": {}},
+            step={"receipt_context": {"claim_id": " "}},
+        )
+    assert session.calls == []
+
+
+def test_windows_credential_store_clears_partial_credentials_on_verification_mismatch():
+    from desktop.executor import WindowsCredentialStore, TOKEN_ACCOUNT, DEVICE_ID_ACCOUNT, SIGNING_KEY_ACCOUNT
+
+    class FakeKeyring:
+        def __init__(self):
+            self.values = {}
+        def set_password(self, service, account, value):
+            self.values[(service, account)] = value
+        def get_password(self, service, account):
+            if account == DEVICE_ID_ACCOUNT:
+                return "different-device"
+            return self.values.get((service, account))
+        def delete_password(self, service, account):
+            self.values.pop((service, account), None)
+
+    fake = FakeKeyring()
+    store = WindowsCredentialStore.__new__(WindowsCredentialStore)
+    store.service_name = "CHERRY_AI_DESKTOP_EXECUTOR"
+    store._keyring = fake
+    with pytest.raises(ExecutorError, match="verify the stored device credentials"):
+        store.save("device-token", "expected-device")
+    assert fake.values == {}

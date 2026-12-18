@@ -34,7 +34,19 @@ def _host_is_public(host: str) -> bool:
 def validate_public_https_url(url: object) -> str:
     if not isinstance(url, str) or not url or len(url) > MAX_URL_LENGTH:
         raise BrowserAgentError("URL must be a non-empty string up to 2048 characters.")
-    parsed = urlsplit(url.strip())
+    candidate = url.strip()
+    if (
+        not candidate
+        or "\\" in candidate
+        or any(character.isspace() or ord(character) < 32 or ord(character) == 127 for character in candidate)
+    ):
+        raise BrowserAgentError("URL contains ambiguous whitespace, control characters, or backslashes.")
+    try:
+        parsed = urlsplit(candidate)
+        # Accessing .port validates numeric range and malformed port syntax.
+        _ = parsed.port
+    except ValueError as exc:
+        raise BrowserAgentError("URL authority or port is malformed.") from exc
     if parsed.scheme.lower() != "https" or not parsed.hostname:
         raise BrowserAgentError("Only public HTTPS URLs are supported.")
     if parsed.username or parsed.password:
@@ -42,7 +54,7 @@ def validate_public_https_url(url: object) -> str:
     host = parsed.hostname.lower().rstrip(".")
     if not _host_is_public(host):
         raise BrowserAgentError("Private, local, or non-public destinations are blocked.")
-    return url.strip()
+    return candidate
 
 
 def validate_query(query: object) -> str:

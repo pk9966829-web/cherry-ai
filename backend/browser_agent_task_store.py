@@ -34,7 +34,14 @@ def create_task(owner_id: str, goal: str):
     with _db() as db:
         db.execute("INSERT INTO browser_tasks(task_id,owner_id,status,goal,created_at,updated_at,steps_json) VALUES(?,?,?,?,?,?,?)",
             (task_id,owner_id,"queued",goal,now,now,"[]"))
-        db.execute("DELETE FROM browser_tasks WHERE task_id IN (SELECT task_id FROM browser_tasks ORDER BY updated_at ASC LIMIT MAX(0,(SELECT COUNT(*) FROM browser_tasks)-?))",(MAX_TASKS,))
+        # Retention is per account: one noisy account must never evict
+        # another account's browser-task history.
+        db.execute(
+            "DELETE FROM browser_tasks WHERE owner_id=? AND task_id IN ("
+            "SELECT task_id FROM browser_tasks WHERE owner_id=? ORDER BY updated_at ASC "
+            "LIMIT MAX(0,(SELECT COUNT(*) FROM browser_tasks WHERE owner_id=?)-?))",
+            (owner_id, owner_id, owner_id, MAX_TASKS),
+        )
     return get_task(owner_id,task_id)
 
 def get_task(owner_id: str, task_id: str):
@@ -54,9 +61,14 @@ def update_task(owner_id: str, task_id: str, *, status: str|None=None, step: dic
     if status is not None and status not in TASK_STATES: raise ValueError("Unsupported task state.")
     now=_now()
     with _db() as db:
+        # Serialize read/validate/write so two API workers cannot both commit
+        # updates against the same browser-task version.
+        db.execute("BEGIN IMMEDIATE")
         row=db.execute("SELECT * FROM browser_tasks WHERE task_id=? AND owner_id=?",(task_id,owner_id)).fetchone()
         if not row: return None
         if expected_version is not None and row["version"]!=expected_version: raise ValueError("Task version conflict; reload before updating.")
+        if row["status"] in {"completed", "failed", "cancelled"}:
+            raise ValueError("Terminal task state cannot be modified.")
         steps=json.loads(row["steps_json"])
         if step is not None:
             if not isinstance(step,dict) or not isinstance(step.get("step_id"),str) or not step["step_id"] or len(step["step_id"])>100: raise ValueError("Step requires a stable step_id.")
@@ -68,8 +80,10 @@ def update_task(owner_id: str, task_id: str, *, status: str|None=None, step: dic
             if len(steps)>100: raise ValueError("Task step limit reached.")
         new_status=status or row["status"]
         if row["status"] in {"completed","failed","cancelled"} and new_status!=row["status"]: raise ValueError("Terminal task state cannot be reopened.")
-        db.execute("UPDATE browser_tasks SET status=?,updated_at=?,steps_json=?,result_json=?,verified=?,version=version+1 WHERE task_id=? AND owner_id=?",
-            (new_status,now,json.dumps(steps),json.dumps(result) if result is not None else row["result_json"],int(verified if verified is not None else row["verified"]),task_id,owner_id))
+        updated = db.execute("UPDATE browser_tasks SET status=?,updated_at=?,steps_json=?,result_json=?,verified=?,version=version+1 WHERE task_id=? AND owner_id=? AND version=?",
+            (new_status,now,json.dumps(steps),json.dumps(result) if result is not None else row["result_json"],int(verified if verified is not None else row["verified"]),task_id,owner_id,row["version"]))
+        if updated.rowcount != 1:
+            raise ValueError("Task version conflict; reload before updating.")
     return get_task(owner_id,task_id)
 
 def recoverable_tasks(owner_id: str):
@@ -80,6 +94,17 @@ def recoverable_tasks(owner_id: str):
     for row in rows:
         task=get_task(owner_id,row["task_id"])
         if task["status"]=="running":
-            task=update_task(owner_id,task["task_id"],status="queued",result={"recovery":"interrupted; resume only after checking the last receipt"})
+            try:
+                # Do not overwrite a concurrent update made after the recovery
+                # snapshot; a version conflict means another worker won.
+                task=update_task(
+                    owner_id, task["task_id"], status="queued",
+                    result={"recovery":"interrupted; resume only after checking the last receipt"},
+                    expected_version=task["version"],
+                )
+            except ValueError:
+                task=get_task(owner_id, row["task_id"])
+                if task is None or task["status"] in {"completed", "failed", "cancelled"}:
+                    continue
         recovered.append(task)
     return recovered

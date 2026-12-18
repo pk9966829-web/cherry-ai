@@ -1,4 +1,5 @@
-from companion_brain import IMPLEMENTED_EXECUTORS, _safe_task_plan, _validate_plan_arguments
+import json
+from companion_brain import IMPLEMENTED_EXECUTORS, _provider_candidates, _safe_task_plan, _validate_plan_arguments
 from agent_runtime import AgentRuntime, CAPABILITIES
 
 
@@ -7,11 +8,8 @@ class FakeRuntime:
         self.created = None
 
     def list_capabilities(self):
-        return [
-            {"name": "device.volume.set", "platforms": ["android", "desktop"]},
-            {"name": "browser.search_products", "platforms": ["browser"]},
-            {"name": "device.alarm.create", "platforms": ["android", "desktop"]},
-        ]
+        names = ("device.volume.set", "browser.search_products", "device.alarm.create")
+        return [{"name": name, **CAPABILITIES[name]} for name in names]
 
     def create_task(self, **kwargs):
         self.created = kwargs
@@ -104,11 +102,107 @@ def test_runtime_exposes_progress_and_next_step(tmp_path):
     assert task["waiting_for_approval"] is False
 
 
+def test_android_screen_observation_requires_the_explicit_accessibility_executor(tmp_path):
+    details = CAPABILITIES["screen.observe"]
+    assert "android" in details["platforms"]
+    assert details["risk"] == "medium"
+    assert details["requires_permission"] is True
+    assert details["requires_approval"] is True
+    assert "screen.observe" in IMPLEMENTED_EXECUTORS["android"]
+    assert _validate_plan_arguments("screen.observe", {})
+    assert not _validate_plan_arguments("screen.observe", {"include_editable_text": True})
+
+    runtime = AgentRuntime(tmp_path / "android-screen-observation.db")
+    plan = {
+        "goal": "Read the current phone screen",
+        "steps": [{
+            "step_id": "observe-phone",
+            "capability": "screen.observe",
+            "target_platform": "android",
+            "title": "Observe the current phone screen",
+            "arguments": {},
+            "depends_on": [],
+            "expected_outcome": "A fresh, bounded accessibility snapshot is returned",
+        }],
+    }
+    paired = [{
+        "device_id": "phone-1", "platform": "android", "status": "paired",
+        "capabilities": ["screen.observe"],
+    }]
+    accepted = _safe_task_plan(
+        plan, "Read the current phone screen", runtime, paired, "phone-1"
+    )
+    assert accepted is not None
+    assert accepted["steps"][0]["capability"] == "screen.observe"
+    assert accepted["steps"][0]["target_platform"] == "android"
+
+
 def test_planner_never_queues_capabilities_without_an_installed_executor():
     assert "phone.call" not in IMPLEMENTED_EXECUTORS["android"]
     assert "phone.whatsapp.quick_reply" not in IMPLEMENTED_EXECUTORS["android"]
     assert "email.send" not in IMPLEMENTED_EXECUTORS["desktop"]
     assert "commerce.order.place" not in IMPLEMENTED_EXECUTORS["browser"]
+
+
+def test_android_app_launch_is_plannable_only_for_a_paired_android_executor():
+    runtime = FakeRuntime()
+    runtime.list_capabilities = lambda: [CAPABILITIES["device.android.app.launch"] | {
+        "name": "device.android.app.launch",
+    }]
+    plan = {
+        "goal": "Open Chrome on my phone",
+        "steps": [{
+            "step_id": "open-chrome",
+            "capability": "device.android.app.launch",
+            "target_platform": "android",
+            "title": "Open Chrome",
+            "arguments": {"app_label": "Chrome"},
+            "depends_on": [],
+            "expected_outcome": "Chrome opens on the phone",
+        }],
+    }
+    phone = [{
+        "device_id": "phone-1", "platform": "android", "status": "paired",
+        "capabilities": ["device.android.app.launch"],
+    }]
+    accepted = _safe_task_plan(plan, "Open Chrome on my phone", runtime, phone, "phone-1")
+    assert accepted is not None
+    assert accepted["steps"][0]["arguments"] == {"app_label": "Chrome"}
+    assert _safe_task_plan(plan, "Open Chrome on my phone", runtime, [], "phone-1") is None
+
+
+def test_desktop_planner_allowlist_matches_real_executor_and_rejects_unimplemented_actions():
+    expected = {
+        "device.app.launch", "device.app.wait_foreground", "device.browser.open_url", "device.volume.set",
+        "device.volume.action", "device.keyboard.shortcut", "device.keyboard.type_text",
+        "device.mouse.click", "device.mouse.scroll", "device.files.list",
+        "device.files.preview", "device.files.create_text", "screen.observe",
+        "screen.capture_ocr", "screen.inspect_elements", "screen.inspect_context",
+        "screen.verify_text", "screen.verify_control", "screen.verify_change",
+        "device.ui.click_element", "device.ui.click_named_element",
+    }
+    assert IMPLEMENTED_EXECUTORS["desktop"] == expected
+
+    runtime = FakeRuntime()
+    runtime.list_capabilities = lambda: [
+        {"name": "device.pc.shutdown", **CAPABILITIES["device.pc.shutdown"]}
+    ]
+    forged_device = [{
+        "device_id": "pc-1", "platform": "desktop", "status": "paired",
+        "capabilities": ["device.pc.shutdown"],
+    }]
+    unsupported_plan = {
+        "goal": "Shut down the PC",
+        "steps": [{
+            "step_id": "shutdown", "capability": "device.pc.shutdown",
+            "target_platform": "desktop", "title": "Shut down the PC",
+            "arguments": {}, "depends_on": [],
+            "expected_outcome": "The PC shuts down",
+        }],
+    }
+    assert _safe_task_plan(
+        unsupported_plan, "Shut down the PC", runtime, forged_device, "pc-1"
+    ) is None
 
 
 def test_failed_step_error_is_visible_and_does_not_suggest_later_steps(tmp_path):
@@ -134,8 +228,30 @@ def test_failed_step_error_is_visible_and_does_not_suggest_later_steps(tmp_path)
 def test_desktop_app_launch_plan_is_allowlisted():
     assert _validate_plan_arguments("device.app.launch", {"app": "calculator"})
     assert _validate_plan_arguments("device.app.launch", {"app": "chrome"})
+    assert _validate_plan_arguments("device.app.launch", {"app": "file explorer"})
+    assert _validate_plan_arguments("device.app.launch", {"app": "task manager"})
+    assert not _validate_plan_arguments("device.app.launch", {"app": "file-explorer"})
+    assert not _validate_plan_arguments("device.app.launch", {"app": "paint"})
+    assert not _validate_plan_arguments("device.app.launch", {"app": "word"})
     assert not _validate_plan_arguments("device.app.launch", {"app": "powershell"})
     assert not _validate_plan_arguments("device.app.launch", {"app": "C:/Windows/System32/cmd.exe"})
+    assert not _validate_plan_arguments("device.app.launch", {"app": "chrome", "command": "shutdown"})
+
+
+def test_mouse_click_rejects_unvalidated_extra_arguments_and_buttons():
+    assert _validate_plan_arguments("device.mouse.click", {"x": 100, "y": 200})
+    assert _validate_plan_arguments("device.mouse.click", {"x": 100, "y": 200, "button": "right"})
+    assert not _validate_plan_arguments("device.mouse.click", {"x": 100, "y": 200, "button": "middle"})
+    assert not _validate_plan_arguments("device.mouse.click", {"x": 100, "y": 200, "command": "delete"})
+    assert not _validate_plan_arguments("device.mouse.click", {"x": 40000, "y": 200})
+
+
+def test_desktop_volume_action_plans_match_supported_adapter_actions():
+    assert _validate_plan_arguments("device.volume.action", {"action": "up"})
+    assert _validate_plan_arguments("device.volume.action", {"action": "down"})
+    assert not _validate_plan_arguments("device.volume.action", {"action": "mute"})
+    assert not _validate_plan_arguments("device.volume.action", {"action": "unmute"})
+    assert not _validate_plan_arguments("device.volume.action", {"action": "up", "command": "shutdown"})
 
 
 def test_desktop_browser_url_requires_safe_https():
@@ -163,3 +279,289 @@ def test_generic_ui_element_click_is_high_risk_and_approval_gated():
     assert details["requires_approval"] is True
     assert details["reversible"] is False
     assert details["platforms"] == ["desktop"]
+
+def test_provider_chain_keeps_distinct_credentials_for_same_endpoint(monkeypatch):
+    monkeypatch.setenv("VOSI_PROVIDER_CHAIN", "primary,fallback,duplicate")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    for name, key in (("PRIMARY", "key-one"), ("FALLBACK", "key-two"), ("DUPLICATE", "key-one")):
+        monkeypatch.setenv(f"VOSI_{name}_API_KEY", key)
+        monkeypatch.setenv(f"VOSI_{name}_BASE_URL", "https://provider.example/v1/")
+        monkeypatch.setenv(f"VOSI_{name}_MODEL", "shared-model")
+
+    providers = _provider_candidates()
+
+    # Separate credentials may represent separate quotas/accounts and must remain
+    # available as failover candidates; exact duplicate credentials are collapsed.
+    assert [provider["api_key"] for provider in providers] == ["key-one", "key-two"]
+
+
+def test_provider_chain_preserves_preferred_order_and_default_fallback(monkeypatch):
+    monkeypatch.setenv("VOSI_PROVIDER_CHAIN", "secondary,primary")
+    monkeypatch.setenv("VOSI_SECONDARY_API_KEY", "secondary-key")
+    monkeypatch.setenv("VOSI_SECONDARY_BASE_URL", "https://secondary.example/v1")
+    monkeypatch.setenv("VOSI_SECONDARY_MODEL", "secondary-model")
+    monkeypatch.setenv("VOSI_PRIMARY_API_KEY", "primary-key")
+    monkeypatch.setenv("VOSI_PRIMARY_BASE_URL", "https://primary.example/v1")
+    monkeypatch.setenv("VOSI_PRIMARY_MODEL", "primary-model")
+    monkeypatch.setenv("OPENAI_API_KEY", "default-key")
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://default.example/v1")
+    monkeypatch.setenv("VOSI_MODEL", "default-model")
+
+    providers = _provider_candidates()
+
+    assert [provider["name"] for provider in providers] == ["secondary", "primary", "default"]
+
+def test_semantic_click_planner_keeps_android_and_windows_argument_contracts():
+    runtime = FakeRuntime()
+    runtime.list_capabilities = lambda: [{
+        "name": "device.ui.click_named_element",
+        **CAPABILITIES["device.ui.click_named_element"],
+    }]
+    android = [{
+        "device_id": "phone-1", "platform": "android", "status": "paired",
+        "capabilities": ["device.ui.click_named_element"],
+    }]
+    desktop = [{
+        "device_id": "pc-1", "platform": "desktop", "status": "paired",
+        "capabilities": ["device.ui.click_named_element"],
+    }]
+
+    def plan(platform, arguments):
+        return {
+            "goal": "Click the Save control",
+            "steps": [{
+                "step_id": "click-save",
+                "capability": "device.ui.click_named_element",
+                "target_platform": platform,
+                "title": "Click Save",
+                "arguments": arguments,
+                "depends_on": [],
+                "expected_outcome": "The requested control action is performed",
+            }],
+        }
+
+    assert _safe_task_plan(
+        plan("android", {"name": "Save"}), "Click Save", runtime, android, "phone-1"
+    ) is not None
+    assert _safe_task_plan(
+        plan("android", {"name": "Save", "control_type": "Button"}),
+        "Click Save", runtime, android, "phone-1"
+    ) is None
+    assert _safe_task_plan(
+        plan("desktop", {"name": "Save", "control_type": "Button"}),
+        "Click Save", runtime, desktop, "pc-1"
+    ) is not None
+
+
+def test_companion_plan_fails_closed_when_capability_policy_metadata_is_missing():
+    runtime = FakeRuntime()
+    runtime.list_capabilities = lambda: [{
+        "name": "device.volume.set",
+        "platforms": ["android", "desktop"],
+        # Missing risk, permission and reversibility fields must not default safe.
+    }]
+    devices = [{
+        "device_id": "phone-1", "platform": "android", "status": "paired",
+        "capabilities": ["device.volume.set"],
+    }]
+    plan = {
+        "goal": "Set phone volume to 70 percent",
+        "steps": [{
+            "step_id": "step-1", "capability": "device.volume.set",
+            "target_platform": "android", "title": "Set media volume",
+            "arguments": {"volume": 70}, "depends_on": [],
+            "expected_outcome": "The phone volume is set to 70 percent",
+        }],
+    }
+    assert _safe_task_plan(plan, "Set phone volume to 70 percent", runtime, devices, "phone-1") is None
+    assert runtime.created is None
+
+
+def test_companion_plan_uses_registered_high_risk_approval_policy():
+    runtime = FakeRuntime()
+    runtime.list_capabilities = lambda: [{
+        "name": "device.volume.set", "platforms": ["android"],
+        "risk": "high", "requires_permission": True,
+        "requires_approval": False, "reversible": False,
+    }]
+    devices = [{
+        "device_id": "phone-1", "platform": "android", "status": "paired",
+        "capabilities": ["device.volume.set"],
+    }]
+    plan = {
+        "goal": "Set phone volume to 70 percent",
+        "steps": [{
+            "step_id": "step-1", "capability": "device.volume.set",
+            "target_platform": "android", "title": "Set media volume",
+            "arguments": {"volume": 70}, "depends_on": [],
+            "expected_outcome": "The phone volume is set to 70 percent",
+        }],
+    }
+    assert _safe_task_plan(plan, "Set phone volume to 70 percent", runtime, devices, "phone-1") is None
+    assert runtime.created is None
+
+
+def test_companion_plan_ignores_malformed_registry_rows_without_crashing():
+    runtime = FakeRuntime()
+    runtime.list_capabilities = lambda: [
+        None,
+        {"platforms": ["android"]},
+        {"name": "device.volume.set", **CAPABILITIES["device.volume.set"]},
+    ]
+    devices = [{
+        "device_id": "phone-1", "platform": "android", "status": "paired",
+        "capabilities": ["device.volume.set"],
+    }]
+    plan = {
+        "goal": "Set phone volume to 70 percent",
+        "steps": [{
+            "step_id": "step-1", "capability": "device.volume.set",
+            "target_platform": "android", "title": "Set media volume",
+            "arguments": {"volume": 70}, "depends_on": [],
+            "expected_outcome": "The phone volume is set to 70 percent",
+        }],
+    }
+    result = _safe_task_plan(plan, "Set phone volume to 70 percent", runtime, devices, "phone-1")
+    assert result is not None
+    assert runtime.created is not None
+
+
+def test_specialist_delegation_runs_independent_review_and_returns_accepted_analysis():
+    from types import SimpleNamespace
+    from companion_brain import _run_specialist_review
+
+    outputs = [
+        {"analysis": "Compare the available evidence.", "uncertainties": ["One source is dated."], "risks": []},
+        {"accept": True, "issues": [], "summary": "Scope and uncertainty are appropriate."},
+    ]
+
+    class FakeCompletions:
+        def create(self, **kwargs):
+            payload = outputs.pop(0)
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(payload)))])
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=FakeCompletions()))
+    result = _run_specialist_review(client, "test-model", "Research and compare sources", {
+        "name": "researcher", "role": "Research specialist",
+        "objective": "Compare reliable evidence.", "principles": ["Cite sources."],
+    })
+    assert result["status"] == "accepted"
+    assert result["analysis"] == "Compare the available evidence."
+    assert result["uncertainties"] == ["One source is dated."]
+    assert not outputs
+
+
+def test_specialist_delegation_rejected_by_reviewer_is_not_forwarded():
+    from types import SimpleNamespace
+    from companion_brain import _run_specialist_review
+
+    outputs = [
+        {"analysis": "Unsupported claim.", "uncertainties": [], "risks": []},
+        {"accept": False, "issues": ["Claim lacks evidence."], "summary": "Reject unsupported claim."},
+    ]
+
+    class FakeCompletions:
+        def create(self, **kwargs):
+            payload = outputs.pop(0)
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(payload)))])
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=FakeCompletions()))
+    result = _run_specialist_review(client, "test-model", "Research a claim", {
+        "name": "researcher", "role": "Research specialist",
+        "objective": "Assess evidence.", "principles": [],
+    })
+    assert result["status"] == "rejected"
+    assert result["analysis"] == ""
+    assert result["review_issues"] == ["Claim lacks evidence."]
+
+
+def test_specialist_delegation_failure_falls_back_without_claiming_review():
+    from companion_brain import _run_specialist_review
+
+    class BrokenClient:
+        class chat:
+            class completions:
+                @staticmethod
+                def create(**kwargs):
+                    raise TimeoutError("provider unavailable")
+
+    result = _run_specialist_review(BrokenClient(), "test-model", "Debug code", {
+        "name": "software_engineer", "role": "Software engineer",
+        "objective": "Inspect code.", "principles": [],
+    })
+    assert result["status"] == "unavailable"
+    assert result["reason"] == "TimeoutError"
+
+
+def test_specialist_review_uses_a_distinct_configured_reviewer_provider():
+    from types import SimpleNamespace
+    from companion_brain import _run_specialist_review
+
+    class FakeClient:
+        def __init__(self, payload):
+            self.payload = payload
+            self.calls = []
+
+            def create(**kwargs):
+                self.calls.append(kwargs)
+                return SimpleNamespace(choices=[SimpleNamespace(
+                    message=SimpleNamespace(content=json.dumps(self.payload))
+                )])
+
+            self.chat = SimpleNamespace(completions=SimpleNamespace(create=create))
+
+    specialist_client = FakeClient({
+        "analysis": "The evidence supports a qualified conclusion.",
+        "uncertainties": ["One source may be outdated."],
+        "risks": [],
+    })
+    reviewer_client = FakeClient({
+        "accept": True, "issues": [],
+        "summary": "Independent provider agrees the analysis is appropriately qualified.",
+    })
+
+    result = _run_specialist_review(
+        specialist_client, "specialist-model", "Research a technical question",
+        {"name": "researcher", "role": "Research specialist",
+         "objective": "Compare reliable evidence.", "principles": []},
+        reviewer_client=reviewer_client,
+        reviewer_model="review-model",
+        reviewer_provider="secondary",
+    )
+
+    assert result["status"] == "accepted"
+    assert result["reviewer_mode"] == "separate_endpoint"
+    assert result["reviewer_provider"] == "secondary"
+    assert result["reviewer_model"] == "review-model"
+    assert specialist_client.calls[0]["model"] == "specialist-model"
+    assert len(specialist_client.calls) == 1
+    assert reviewer_client.calls[0]["model"] == "review-model"
+    assert len(reviewer_client.calls) == 1
+
+
+def test_specialist_review_discloses_same_provider_fallback():
+    from types import SimpleNamespace
+    from companion_brain import _run_specialist_review
+
+    outputs = [
+        {"analysis": "A bounded analysis.", "uncertainties": [], "risks": []},
+        {"accept": True, "issues": [], "summary": "No material issues found."},
+    ]
+
+    class FakeCompletions:
+        def create(self, **kwargs):
+            payload = outputs.pop(0)
+            return SimpleNamespace(choices=[SimpleNamespace(
+                message=SimpleNamespace(content=json.dumps(payload))
+            )])
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=FakeCompletions()))
+    result = _run_specialist_review(client, "one-model", "Analyze this", {
+        "name": "software_engineer", "role": "Engineer",
+        "objective": "Review implementation.", "principles": [],
+    })
+
+    assert result["status"] == "accepted"
+    assert result["reviewer_mode"] == "same_provider_fallback"
+    assert result["reviewer_provider"] is None
+    assert result["reviewer_model"] == "one-model"

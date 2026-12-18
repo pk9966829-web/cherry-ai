@@ -2828,6 +2828,13 @@
         try {
             const credential = await readCredential();
             if (!credential) return;
+            // This legacy WebView executor has no device-held signing-key bridge.
+            // Never claim or execute OS tasks here: use the native Python executor
+            // until the Windows Credential Manager signing bridge is available.
+            if (credential.execution_receipts_supported !== true) {
+                setDeviceStatus("PC paired. Secure task execution requires the native CHERRY AI desktop executor; unsigned WebView execution is disabled.");
+                return;
+            }
             const response = await fetch(DEVICE_API + "/agent/tasks/available", {
                 headers: { "Authorization": "Bearer " + credential.device_token },
                 cache: "no-store"

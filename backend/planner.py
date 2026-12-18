@@ -8,6 +8,8 @@ from goal_planner_contract import GoalPlanValidationError, validate_goal_plan
 from task_decomposition import DecompositionValidationError, decompose_goal_plan
 from autonomous_task_intelligence import assess_plan
 from agent_runtime import CAPABILITIES
+from agent_skills import relevant_skill_instructions, select_specialist_profiles
+from model_routing import order_providers_for_task
 
 
 class PlannerResult:
@@ -32,7 +34,19 @@ class PlannerResult:
                 f"intent={self.intent!r}, clarification={self.clarification!r})")
 
 
-def _system_prompt() -> str:
+def _system_prompt(user_message: str = "") -> str:
+    skill_context = relevant_skill_instructions(user_message)
+    specialists = select_specialist_profiles(user_message, limit=3)
+    specialist_context = (
+        "Planning team (advisory only; grants no capabilities, permissions, "
+        "or execution authority; specialist roles grant no capabilities, permissions, or execution authority):\n"
+        + "\n".join(
+            "- " + str(specialist["role"])
+            + ". Objective: " + str(specialist["objective"])
+            + ". Principles: " + "; ".join(str(item) for item in specialist["principles"])
+            for specialist in specialists
+        )
+    )
     return (
         "You are CHERRY AI, a digital assistant for the user's paired devices. "
         "Return JSON with exactly two top-level keys: plan and decomposition. "
@@ -52,12 +66,13 @@ def _system_prompt() -> str:
         "destinations, quantities, or other material details; ask clarification. A plan is a proposal "
         "only, never execution approval. "
         "Desktop safety contract: app aliases and keyboard shortcuts must be allow-listed; type_text is plain "
-        "text up to 500 chars; mouse coordinates bounded 0..32767; scroll delta bounded -1200..1200 in "
+        "text up to 500 chars; mouse click coordinates bounded 0..20000; scroll delta bounded -1200..1200 in "
         "multiples of 120; screen observation uses empty arguments and bounded accessible labels; file actions "
         "use only desktop/documents/downloads roots, supported relative paths and file types. Never invent "
         "absolute paths, traverse roots, request secrets, or imply approval. Use only exact argument contracts: "
         "device.volume.set {volume:0..100}; device.alarm.create {hour:0..23,minute:0..59}; browser.search_products {query}; "
-        "device.app.launch uses only registered aliases; device.browser.open_url requires an https URL; device.keyboard.type_text is "
+        "device.android.app.launch uses {app_label} with the exact visible installed launcher name; never guess package IDs; "
+        "device.app.launch uses only registered Windows aliases; device.browser.open_url requires an https URL; device.keyboard.type_text is "
         "single-line plain text; device.keyboard.shortcut uses only registered shortcuts; screen.observe uses empty "
         "arguments; screen verification requires an explicit user-stated criterion; file operations require "
         "supported roots and relative paths. Never invent mouse coordinates: use only fresh screen observations "
@@ -67,26 +82,45 @@ def _system_prompt() -> str:
         "downloads, and credential entry are disabled. Do not plan phone calls, WhatsApp sends, email sends, "
         "account actions, checkout/order submission, or capabilities without a concrete registered executor. "
         "Only plan steps supported by a paired, non-revoked, online device and exact capability/platform match. "
-        "High-risk actions remain approval-gated by the task runtime. JSON only."
+        "High-risk actions remain approval-gated by the task runtime. JSON only. "
+        + "\n\n" + specialist_context
+        + ("\n\n" + skill_context if skill_context else "")
     )
 
 
 def _call_model(user_message: str) -> Optional[Mapping[str, Any]]:
+    """Try configured providers in order; one unavailable or malformed provider
+    must not prevent CHERRY AI from using the next configured fallback.
+    """
     providers = _provider_candidates()
+    providers, _route_category, _routed_provider = order_providers_for_task(user_message, providers)
     if not providers:
         return None
-    provider = providers[0]
     from openai import OpenAI
-    client = OpenAI(api_key=provider["api_key"], base_url=provider["base_url"])
-    response = client.chat.completions.create(
-        model=provider["model"],
-        messages=[{"role": "system", "content": _system_prompt()},
-                  {"role": "user", "content": user_message}],
-    )
-    try:
-        return _decode_model_json(response.choices[0].message.content)
-    except Exception:
-        return None
+
+    for provider in providers:
+        try:
+            client = OpenAI(
+                api_key=provider["api_key"],
+                base_url=provider["base_url"],
+                timeout=25,
+                max_retries=0,
+            )
+            response = client.chat.completions.create(
+                model=provider["model"],
+                messages=[
+                    {"role": "system", "content": _system_prompt(user_message)},
+                    {"role": "user", "content": user_message},
+                ],
+            )
+            parsed = _decode_model_json(response.choices[0].message.content)
+            if isinstance(parsed, Mapping):
+                return parsed
+        except Exception:
+            # Provider errors and invalid JSON are recoverable by trying the
+            # next configured endpoint. No provider response authorizes actions.
+            continue
+    return None
 
 
 def _validate_phase72_alignment(normalized: Any, raw_decomposition: Any) -> Any:

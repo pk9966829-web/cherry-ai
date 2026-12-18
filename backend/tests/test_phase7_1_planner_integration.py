@@ -1,4 +1,6 @@
 import planner
+import json
+from agent_runtime import CAPABILITIES
 from goal_planner_contract import GoalPlanValidationError, validate_goal_plan
 
 
@@ -7,7 +9,7 @@ class FakeRuntime:
         self.created = None
 
     def list_capabilities(self):
-        return [{"name": "device.volume.set", "platforms": ["android"]}]
+        return [{"name": "device.volume.set", **CAPABILITIES["device.volume.set"]}]
 
     def create_task(self, **kwargs):
         self.created = kwargs
@@ -157,3 +159,85 @@ def test_multi_step_decomposition_reaches_runtime_in_declared_order(monkeypatch)
     assert result.task is not None
     assert result.decomposition.steps[1].depends_on == ("volume-1",)
     assert [step["step_id"] for step in runtime.created["steps"]] == ["volume-1", "volume-verify"]
+
+
+def test_planner_provider_failover_uses_next_configured_endpoint(monkeypatch):
+    from types import SimpleNamespace
+    import openai
+
+    providers = [
+        {"name": "primary", "api_key": "primary-key", "base_url": "https://primary.invalid/v1", "model": "primary-model"},
+        {"name": "fallback", "api_key": "fallback-key", "base_url": "https://fallback.invalid/v1", "model": "fallback-model"},
+    ]
+    monkeypatch.setattr(planner, "_provider_candidates", lambda: providers)
+
+    class FakeClient:
+        def __init__(self, *, api_key, base_url, timeout, max_retries):
+            self.base_url = base_url
+            assert timeout == 25
+            assert max_retries == 0
+
+            def create(**kwargs):
+                if self.base_url == providers[0]["base_url"]:
+                    raise RuntimeError("primary provider unavailable")
+                assert kwargs["model"] == "fallback-model"
+                return SimpleNamespace(choices=[SimpleNamespace(
+                    message=SimpleNamespace(content=json.dumps(model_payload()))
+                )])
+
+            self.chat = SimpleNamespace(completions=SimpleNamespace(create=create))
+
+    monkeypatch.setattr(openai, "OpenAI", FakeClient)
+    result = planner._call_model("Set phone volume to 60 percent")
+    assert result == model_payload()
+
+
+def test_planner_provider_failover_skips_malformed_primary_response(monkeypatch):
+    from types import SimpleNamespace
+    import openai
+
+    providers = [
+        {"name": "primary", "api_key": "primary-key", "base_url": "https://primary.invalid/v1", "model": "primary-model"},
+        {"name": "fallback", "api_key": "fallback-key", "base_url": "https://fallback.invalid/v1", "model": "fallback-model"},
+    ]
+    monkeypatch.setattr(planner, "_provider_candidates", lambda: providers)
+
+    class FakeClient:
+        def __init__(self, *, api_key, base_url, timeout, max_retries):
+            self.base_url = base_url
+            def create(**kwargs):
+                content = "not-json" if self.base_url == providers[0]["base_url"] else json.dumps(model_payload())
+                return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))])
+            self.chat = SimpleNamespace(completions=SimpleNamespace(create=create))
+
+    monkeypatch.setattr(openai, "OpenAI", FakeClient)
+    assert planner._call_model("Set phone volume to 60 percent") == model_payload()
+
+
+def test_planner_provider_failover_returns_none_when_all_providers_fail(monkeypatch):
+    import openai
+
+    providers = [
+        {"name": "primary", "api_key": "primary-key", "base_url": "https://primary.invalid/v1", "model": "primary-model"},
+        {"name": "fallback", "api_key": "fallback-key", "base_url": "https://fallback.invalid/v1", "model": "fallback-model"},
+    ]
+    attempted = []
+    monkeypatch.setattr(planner, "_provider_candidates", lambda: providers)
+
+    class FakeClient:
+        def __init__(self, *, api_key, base_url, timeout, max_retries):
+            attempted.append(base_url)
+            self.chat = type("Chat", (), {"completions": type("Completions", (), {
+                "create": lambda self, **kwargs: (_ for _ in ()).throw(RuntimeError("provider unavailable"))
+            })()})()
+
+    monkeypatch.setattr(openai, "OpenAI", FakeClient)
+    assert planner._call_model("Set phone volume to 60 percent") is None
+    assert attempted == [provider["base_url"] for provider in providers]
+
+
+
+def test_planner_prompt_matches_enforced_mouse_click_bounds():
+    prompt = planner._system_prompt()
+    assert "mouse click coordinates bounded 0..20000" in prompt
+    assert "mouse coordinates bounded 0..32767" not in prompt

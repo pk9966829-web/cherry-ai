@@ -1222,6 +1222,11 @@ class MainActivity : Activity() {
             if (claimCode !in 200..299) continue
             val step = JSONObject(claimBody).optJSONObject("step") ?: continue
             val stepId = step.optString("step_id")
+            val claimId = step.optJSONObject("receipt_context")?.optString("claim_id").orEmpty()
+            if (!AndroidDeviceFoundation.hasCompleteExecutionClaim(stepId, claimId)) {
+                deviceStatus.text = "CHERRY AI paused this task because its execution claim was incomplete. It will be retried safely."
+                continue
+            }
             try {
                 val args = step.optJSONObject("arguments") ?: JSONObject()
                 val confirmation: String
@@ -1271,13 +1276,16 @@ class MainActivity : Activity() {
                     .put("account_id", step.optJSONObject("receipt_context")?.optString("account_id", "") ?: "")
                     .put("device_id", storedCredential.optString("device_id"))
                     .put("task_id", taskId).put("step_id", stepId)
+                    .put("claim_id", step.optJSONObject("receipt_context")?.optString("claim_id", "") ?: "")
                     .put("capability", step.optString("capability"))
                     .put("args_sha256", DeviceCredentialStore.argumentsSha256(args))
                     .put("success", true).put("verified", true)
                     .put("issued_at", issuedAt).put("expires_at", issuedAt + 120L)
                     .put("evidence", JSONObject().put("confirmation", confirmation))
                 receipt.put("signature", DeviceCredentialStore.signReceipt(receipt))
-                val result = JSONObject().put("success", true).put("verified", true).put("receipt", receipt)
+                val result = JSONObject()
+                    .put("claim_id", step.optJSONObject("receipt_context")?.optString("claim_id", "") ?: "")
+                    .put("success", true).put("verified", true).put("receipt", receipt)
                 val (resultCode, _) = requestDeviceApi(
                     baseUrl,
                     "/agent/tasks/${Uri.encode(taskId)}/steps/${Uri.encode(stepId)}/result",
@@ -1288,6 +1296,7 @@ class MainActivity : Activity() {
                 if (resultCode !in 200..299) throw IllegalStateException("CHERRY AI could not save the Android execution receipt (HTTP $resultCode).")
             } catch (error: Exception) {
                 val failed = JSONObject()
+                    .put("claim_id", step.optJSONObject("receipt_context")?.optString("claim_id", "") ?: "")
                     .put("success", false)
                     .put("verified", false)
                     .put("receipt", JSONObject())
@@ -1535,7 +1544,7 @@ class MainActivity : Activity() {
                             .setMessage("Click the visible element labeled “$chosen” in ${snapshot.optString("package_name", "the active app")}? This performs one local click only.")
                             .setNegativeButton("Cancel", null)
                             .setPositiveButton("Click") { _, _ ->
-                                val succeeded = CherryScreenUnderstandingService.clickLabel(this, chosen)
+                                val succeeded = CherryScreenUnderstandingService.clickLabel(this, chosen, snapshot.optString("package_name"))
                                 deviceStatus.text = if (succeeded) "Local click action performed on: $chosen"
                                 else "Click not performed. The label may be ambiguous, no longer visible, disabled, or blocked by a sensitive screen."
                             }.show()

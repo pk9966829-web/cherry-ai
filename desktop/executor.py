@@ -52,6 +52,7 @@ def _is_windows_platform() -> bool:
 # Power actions, alarms, and demo-only timers remain intentionally unadvertised.
 SUPPORTED_CAPABILITIES = (
     "device.app.launch",
+    "device.app.wait_foreground",
     "device.browser.open_url",
     "device.volume.set",
     "device.volume.action",
@@ -173,14 +174,15 @@ class WindowsCredentialStore:
         try:
             self._keyring.set_password(self.service_name, DEVICE_ID_ACCOUNT, device_id)
         except Exception:
-            try:
-                self._keyring.delete_password(self.service_name, TOKEN_ACCOUNT)
-            except Exception:
-                pass
-            raise
-        if self._keyring.get_password(self.service_name, TOKEN_ACCOUNT) != token:
+            # A partial write must never leave an old device ID or signing key
+            # paired with a newly issued token.
             self.clear()
-            raise ExecutorError("Windows Credential Manager did not verify the stored token.")
+            raise
+        stored_token = self._keyring.get_password(self.service_name, TOKEN_ACCOUNT)
+        stored_device_id = self._keyring.get_password(self.service_name, DEVICE_ID_ACCOUNT)
+        if stored_token != token or stored_device_id != device_id:
+            self.clear()
+            raise ExecutorError("Windows Credential Manager did not verify the stored device credentials.")
 
     def clear(self) -> None:
         for account in (TOKEN_ACCOUNT, DEVICE_ID_ACCOUNT, SIGNING_KEY_ACCOUNT):
@@ -444,6 +446,23 @@ class DesktopExecutor:
                 "kind": "process",
                 "process_name": process_name,
                 "app": app,
+            }
+
+        if capability == "device.app.wait_foreground":
+            if set(arguments) != {"app", "timeout_seconds"}:
+                raise UnsupportedCapability("Foreground wait requires only an allow-listed app and timeout_seconds.")
+            app = arguments.get("app")
+            timeout_seconds = arguments.get("timeout_seconds")
+            if (not isinstance(app, str) or app.strip().lower() not in SAFE_APP_ALIASES
+                    or app.strip().lower() not in APP_ALIASES
+                    or isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, int)
+                    or not 1 <= timeout_seconds <= 15):
+                raise UnsupportedCapability("Foreground wait requires an allow-listed app and a timeout from 1 to 15 seconds.")
+            app = app.strip().lower()
+            _, process_name = APP_ALIASES[app]
+            return f"wait up to {timeout_seconds}s for {app}", {
+                "kind": "process_wait", "process_name": process_name,
+                "app": app, "timeout_seconds": timeout_seconds,
             }
 
         if capability == "device.browser.open_url":
@@ -1048,6 +1067,27 @@ class DesktopExecutor:
             return None
 
     @staticmethod
+    def _foreground_process_matches(process_name: str | None) -> bool:
+        """Return true only when the current foreground window belongs to this process."""
+        if not process_name or os.name != "nt":
+            return False
+        try:
+            user32 = ctypes.WinDLL("user32", use_last_error=True)
+            user32.GetForegroundWindow.restype = ctypes.c_void_p
+            hwnd = user32.GetForegroundWindow()
+            if not hwnd:
+                return False
+            process_id = ctypes.c_ulong()
+            user32.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong)]
+            user32.GetWindowThreadProcessId.restype = ctypes.c_ulong
+            if not user32.GetWindowThreadProcessId(hwnd, ctypes.byref(process_id)) or not process_id.value:
+                return False
+            observed_name = psutil.Process(process_id.value).name().lower()
+            return observed_name == process_name.lower()
+        except (OSError, psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, AttributeError):
+            return False
+
+    @staticmethod
     def _process_exists(process_name: str | None, url: str | None = None) -> bool:
         if not process_name:
             return False
@@ -1073,6 +1113,15 @@ class DesktopExecutor:
     def _verify(self, specification: dict[str, Any], before_volume: float | None = None, local_result: dict[str, Any] | None = None) -> dict[str, Any]:
         kind = specification.get("kind")
         deadline = time.monotonic() + self.verification_timeout
+        if kind == "process_wait":
+            observed = bool(isinstance(local_result, dict) and local_result.get("foreground_process_observed"))
+            return {
+                "verified": observed,
+                "method": "bounded_process_presence_wait",
+                "process_name": specification.get("process_name"),
+                "detail": "The requested application process was detected." if observed else "The requested application process was not detected before the bounded timeout.",
+            }
+
         if kind == "process":
             process_name = specification.get("process_name")
             if not process_name:
@@ -1309,7 +1358,21 @@ class DesktopExecutor:
                     "retryable": False,
                 }
 
-            if specification.get("kind") == "keyboard_shortcut":
+            if specification.get("kind") == "process_wait":
+                deadline = time.monotonic() + specification["timeout_seconds"]
+                observed = False
+                while time.monotonic() < deadline and not self.stop_event.is_set():
+                    if self._foreground_process_matches(specification["process_name"]):
+                        observed = True
+                        break
+                    self.stop_event.wait(0.2)
+                local_result = {
+                    "success": observed,
+                    "foreground_process_observed": observed,
+                    "process_name": specification["process_name"],
+                    "app": specification["app"],
+                }
+            elif specification.get("kind") == "keyboard_shortcut":
                 local_result = self._dispatch_approved_keyboard("shortcut", specification["shortcut"])
             elif specification.get("kind") == "keyboard_text":
                 local_result = self._dispatch_approved_keyboard("text", specification["text"])
@@ -1530,6 +1593,10 @@ class DesktopExecutor:
         step: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         token, device_id = self._require_device_credentials()
+        context = step.get("receipt_context") if isinstance(step, dict) else None
+        claim_id = context.get("claim_id") if isinstance(context, dict) else None
+        if not isinstance(claim_id, str) or not claim_id.strip():
+            raise ExecutorError("The active execution claim ID is required to submit a task result.")
         success = bool(outcome.get("success"))
         verified = bool(outcome.get("verified"))
         evidence = outcome.get("receipt") if isinstance(outcome.get("receipt"), dict) else {}
@@ -1543,6 +1610,7 @@ class DesktopExecutor:
                 "version": 1, "receipt_id": str(uuid.uuid4()),
                 "account_id": str(context.get("account_id") or ""),
                 "device_id": device_id, "task_id": task_id, "step_id": step_id,
+                "claim_id": str(context.get("claim_id") or ""),
                 "capability": str(step.get("capability") or ""),
                 "args_sha256": arguments_sha256(step.get("arguments") or {}),
                 "success": True, "verified": verified,
@@ -1551,6 +1619,7 @@ class DesktopExecutor:
             }
             receipt = sign_receipt(receipt_payload, self.signing_private_key_pem)
         payload = {
+            "claim_id": claim_id,
             "success": success,
             "verified": verified,
             "receipt": receipt if success else evidence,
@@ -1580,6 +1649,14 @@ class DesktopExecutor:
             step_id = step.get("step_id")
             if not isinstance(step_id, str) or not step_id:
                 LOGGER.error("Claim response for task %s did not contain a step ID.", task_id)
+                continue
+            receipt_context = step.get("receipt_context")
+            claim_id = receipt_context.get("claim_id") if isinstance(receipt_context, dict) else None
+            if not isinstance(claim_id, str) or not claim_id.strip():
+                LOGGER.error(
+                    "Skipping task %s step %s because the backend did not return an active claim ID.",
+                    task_id, step_id,
+                )
                 continue
 
             # The available-task list is only a snapshot. Another worker or an

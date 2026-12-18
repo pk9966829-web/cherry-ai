@@ -4,6 +4,8 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"backend"))
 
 import browser_agent_task_store as store
 import browser_agent_policy as policy
+import browser_agent_actions as actions
+import time
 
 def test_task_store_create_update_and_idempotent_step(monkeypatch,tmp_path):
     monkeypatch.setattr(store,"DB_PATH",tmp_path/"tasks.sqlite")
@@ -100,3 +102,130 @@ def test_companion_chat_passes_research_context_to_ai_provider(monkeypatch,tmp_p
     assert result["success"]
     assert captured["payload"]["web_research_context"]==research
     assert "web_research_context" in captured["payload"]
+
+
+def test_task_store_terminal_task_cannot_be_mutated(monkeypatch,tmp_path):
+    monkeypatch.setattr(store,"DB_PATH",tmp_path/"tasks.sqlite")
+    task=store.create_task("owner","Finish research")
+    done=store.update_task("owner",task["task_id"],status="completed",result={"summary":"done"})
+    assert done["version"]==1
+    for kwargs in (
+        {"step":{"step_id":"late","action":"click","status":"done"}},
+        {"result":{"summary":"overwritten"}},
+        {"verified":True},
+        {"status":"completed"},
+    ):
+        try:
+            store.update_task("owner",task["task_id"],**kwargs)
+        except ValueError as exc:
+            assert "Terminal task state cannot be modified" in str(exc)
+        else:
+            raise AssertionError("Terminal browser task was mutable")
+    saved=store.get_task("owner",task["task_id"])
+    assert saved["version"]==1
+    assert saved["result"]=={"summary":"done"}
+
+
+def test_task_store_serializes_updates_and_rejects_stale_version(monkeypatch,tmp_path):
+    monkeypatch.setattr(store,"DB_PATH",tmp_path/"tasks.sqlite")
+    task=store.create_task("owner","Concurrent updates")
+    first=store.update_task("owner",task["task_id"],status="running",expected_version=0)
+    assert first["version"]==1
+    try:
+        store.update_task("owner",task["task_id"],step={"step_id":"stale","action":"inspect","status":"done"},expected_version=0)
+    except ValueError as exc:
+        assert "version conflict" in str(exc).lower()
+    else:
+        raise AssertionError("Stale task version was accepted")
+    saved=store.get_task("owner",task["task_id"])
+    assert saved["version"]==1
+    assert saved["steps"]==[]
+
+
+def test_browser_session_limit_is_checked_before_engine_start(monkeypatch):
+    monkeypatch.setenv("CHERRY_BROWSER_ACTION_APPROVAL_TOKEN","test-approval")
+    monkeypatch.setattr(actions,"validate_public_https_url",lambda url:url)
+    actions._SESSIONS.clear()
+    for index in range(actions.MAX_SESSIONS):
+        actions._SESSIONS[f"session-{index}"]={"created":time.monotonic()}
+    try:
+        actions.start_session("https://example.com","test-approval")
+    except Exception as exc:
+        assert "session limit" in str(exc).lower()
+    else:
+        raise AssertionError("Browser session limit was exceeded")
+    finally:
+        actions._SESSIONS.clear()
+
+
+def test_task_retention_is_scoped_to_each_account(monkeypatch, tmp_path):
+    monkeypatch.setattr(store, "DB_PATH", tmp_path / "tasks.sqlite")
+    monkeypatch.setattr(store, "MAX_TASKS", 1)
+    user_a_first = store.create_task("user-a", "First A")
+    user_b = store.create_task("user-b", "Only B")
+    user_a_second = store.create_task("user-a", "Second A")
+    assert store.get_task("user-a", user_a_first["task_id"]) is None
+    assert store.get_task("user-a", user_a_second["task_id"]) is not None
+    assert store.get_task("user-b", user_b["task_id"]) is not None
+
+
+def test_recovery_does_not_overwrite_a_newer_task_version(monkeypatch, tmp_path):
+    monkeypatch.setattr(store, "DB_PATH", tmp_path / "tasks.sqlite")
+    task = store.create_task("owner", "Concurrent recovery")
+    running = store.update_task("owner", task["task_id"], status="running")
+    newer = store.update_task("owner", task["task_id"], step={
+        "step_id": "fresh", "action": "inspect", "status": "started"
+    })
+    # Simulate the recovery reader having observed the earlier version.
+    try:
+        store.update_task("owner", task["task_id"], status="queued",
+                          expected_version=running["version"])
+    except ValueError as exc:
+        assert "version conflict" in str(exc).lower()
+    else:
+        raise AssertionError("Recovery overwrote a newer task version")
+    saved = store.get_task("owner", task["task_id"])
+    assert saved["version"] == newer["version"]
+    assert saved["steps"][0]["step_id"] == "fresh"
+
+
+def test_browser_session_disposal_attempts_every_resource_after_failure():
+    calls = []
+    class Resource:
+        def __init__(self, name, fail=False):
+            self.name, self.fail = name, fail
+        def close(self):
+            calls.append(self.name)
+            if self.fail:
+                raise RuntimeError("close failed")
+        def stop(self):
+            calls.append(self.name)
+            if self.fail:
+                raise RuntimeError("stop failed")
+    actions._dispose_session({
+        "context": Resource("context", fail=True),
+        "browser": Resource("browser"),
+        "manager": Resource("manager"),
+    })
+    assert calls == ["context", "browser", "manager"]
+
+
+def test_expired_browser_session_is_removed_even_if_resource_cleanup_fails(monkeypatch):
+    calls = []
+    class Resource:
+        def close(self):
+            calls.append("close")
+            raise RuntimeError("context close failed")
+        def stop(self):
+            calls.append("stop")
+    session = {
+        "created": time.monotonic() - actions.SESSION_TTL - 1,
+        "context": Resource(), "browser": Resource(), "manager": Resource(),
+    }
+    actions._SESSIONS["expired-cleanup-test"] = session
+    try:
+        actions._cleanup()
+        assert "expired-cleanup-test" not in actions._SESSIONS
+        assert calls == ["close", "close", "stop"]
+    finally:
+        actions._SESSIONS.pop("expired-cleanup-test", None)

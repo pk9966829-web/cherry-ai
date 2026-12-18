@@ -31,6 +31,11 @@ import java.util.concurrent.TimeUnit
  * WorkManager persists the schedule across process death and device reboot.
  * Android still controls execution timing; force-stop and battery policies can pause it.
  */
+internal const val MAX_EXECUTION_ATTEMPTS = 5
+
+internal fun shouldRetryBackgroundExecution(runAttemptCount: Int): Boolean =
+    runAttemptCount >= 0 && runAttemptCount + 1 < MAX_EXECUTION_ATTEMPTS
+
 class VosiBackgroundTaskWorker(
     appContext: Context,
     workerParams: WorkerParameters
@@ -56,9 +61,21 @@ class VosiBackgroundTaskWorker(
             publishTaskUpdates(baseUrl, token)
             Result.success()
         } catch (_: IOException) {
-            Result.retry()
+            if (shouldRetryBackgroundExecution(runAttemptCount)) {
+                postStatus("background_retry", "Connection issue; CHERRY AI will retry the pending task.")
+                Result.retry()
+            } else {
+                postStatus("background_retry_exhausted", "Background retries were exhausted. Reconnect CHERRY AI and retry this task.")
+                Result.failure()
+            }
         } catch (_: Exception) {
-            Result.retry()
+            if (shouldRetryBackgroundExecution(runAttemptCount)) {
+                postStatus("background_retry", "The task could not be completed; CHERRY AI will retry safely.")
+                Result.retry()
+            } else {
+                postStatus("background_retry_exhausted", "Background retries were exhausted. Reconnect CHERRY AI and retry this task.")
+                Result.failure()
+            }
         }
     }
 
@@ -68,17 +85,29 @@ class VosiBackgroundTaskWorker(
         val tasks = JSONObject(body).optJSONArray("tasks") ?: JSONArray()
         for (index in 0 until minOf(tasks.length(), 3)) {
             val task = tasks.optJSONObject(index) ?: continue
-            if (task.optString("capability") !in setOf("device.alarm.create", "device.volume.set")) continue
+            if (task.optString("capability") !in setOf("device.alarm.create", "device.volume.set", "device.android.app.launch", "screen.observe", "device.ui.click_named_element")) continue
             val taskId = task.optString("task_id")
             val (claimCode, claimBody) = request(baseUrl, "/agent/tasks/${segment(taskId)}/claim", "POST", token)
             if (claimCode !in 200..299) continue
             val step = JSONObject(claimBody).optJSONObject("step") ?: continue
             val stepId = step.optString("step_id")
+            val claimId = step.optJSONObject("receipt_context")?.optString("claim_id").orEmpty()
+            if (!AndroidDeviceFoundation.hasCompleteExecutionClaim(stepId, claimId)) {
+                // Do not perform a device action unless its signed result can be
+                // bound to the exact server-issued execution attempt.
+                postStatus("CHERRY AI paused a task", "The execution claim was incomplete. Android will retry the task safely.")
+                throw IOException("Backend returned an incomplete Android execution claim.")
+            }
             val result = try {
                 val args = step.optJSONObject("arguments") ?: JSONObject()
-                val confirmation = when (step.optString("capability")) {
+                val capability = step.optString("capability")
+                val screenObservation = if (capability == "screen.observe") observePhoneScreen() else null
+                val confirmation = when (capability) {
+                    "device.android.app.launch" -> launchPhoneApp(args)
                     "device.volume.set" -> setPhoneVolume(args)
                     "device.alarm.create" -> schedulePhoneAlarm(taskId, args)
+                    "screen.observe" -> "Fresh Android Accessibility observation captured."
+                    "device.ui.click_named_element" -> clickPhoneElement(args)
                     else -> throw IllegalArgumentException("This Android capability is not supported in background.")
                 }
                 val issuedAt = System.currentTimeMillis() / 1000L
@@ -91,15 +120,22 @@ class VosiBackgroundTaskWorker(
                     .put("account_id", step.optJSONObject("receipt_context")?.optString("account_id", "") ?: "")
                     .put("device_id", storedCredential.optString("device_id"))
                     .put("task_id", taskId).put("step_id", stepId)
+                    .put("claim_id", step.optJSONObject("receipt_context")?.optString("claim_id", "") ?: "")
                     .put("capability", step.optString("capability"))
                     .put("args_sha256", DeviceCredentialStore.argumentsSha256(arguments))
                     .put("success", true).put("verified", true)
                     .put("issued_at", issuedAt).put("expires_at", issuedAt + 120L)
-                    .put("evidence", JSONObject().put("confirmation", confirmation))
+                    .put("evidence", JSONObject().put("confirmation", confirmation)
+                        .apply {
+                            screenObservation?.let { put("screen_observation", it) }
+                        })
                 receipt.put("signature", DeviceCredentialStore.signReceipt(receipt))
-                JSONObject().put("success", true).put("verified", true).put("receipt", receipt)
+                JSONObject()
+                    .put("claim_id", claimId)
+                    .put("success", true).put("verified", true).put("receipt", receipt)
             } catch (error: Exception) {
-                JSONObject().put("success", false).put("verified", false).put("receipt", JSONObject())
+                JSONObject().put("claim_id", claimId)
+                    .put("success", false).put("verified", false).put("receipt", JSONObject())
                     .put("error", (error.message ?: "Android background task failed").take(1500))
             }
             val (resultCode, _) = request(
@@ -108,6 +144,112 @@ class VosiBackgroundTaskWorker(
             )
             if (resultCode !in 200..299) throw IOException("Could not save the task receipt (HTTP $resultCode).")
         }
+    }
+
+    /**
+     * Performs a user-approved exact-label click only on the same fresh foreground
+     * app that was observed immediately before execution. The backend has already
+     * enforced the high-risk approval digest; this is the local final revalidation.
+     */
+    private fun clickPhoneElement(args: JSONObject): String {
+        require(args.keys().asSequence().toSet() == setOf("name")) {
+            "Android UI click accepts only an exact element name."
+        }
+        val name = args.optString("name").trim()
+        require(name.length in 1..160 && name.none { it.code < 32 || it.code in 127..159 }) {
+            "Provide one exact visible control label."
+        }
+        require(!Regex("\\b(delete|remove|purchase|buy|pay|payment|checkout|place\\s+order|submit|send|transfer|publish|post|share|invite|grant|revoke|sign\\s*out|log\\s*out|shutdown|restart|format|reset|install|uninstall|close\\s+account|cancel\\s+subscription)\\b", RegexOption.IGNORE_CASE).containsMatchIn(name)) {
+            "This potentially destructive or external action must be completed manually."
+        }
+        check(CherryScreenUnderstandingService.isEnabled(applicationContext)) {
+            "Enable CHERRY AI Screen Understanding in Android Accessibility settings first."
+        }
+        val snapshot = CherryScreenUnderstandingService.latestObservation(applicationContext)
+            ?: throw IllegalStateException("No fresh Android screen observation is available.")
+        val packageName = snapshot.optString("package_name")
+        val observedAt = snapshot.optLong("observed_at_ms", 0L)
+        val age = System.currentTimeMillis() - observedAt
+        require(packageName.isNotBlank() && packageName != applicationContext.packageName &&
+            observedAt > 0L && age in 0L..20_000L) {
+            "The foreground app changed or its screen observation is stale. Observe it again before clicking."
+        }
+        check(CherryScreenUnderstandingService.clickLabel(applicationContext, name, packageName)) {
+            "The exact control was not uniquely available in the observed app; nothing was clicked."
+        }
+        return "Clicked the exact approved control '$name' in $packageName."
+    }
+
+    /**
+     * Returns only the bounded, non-editable accessibility snapshot collected by
+     * the explicitly enabled service. It must be fresh and the task must already
+     * have passed backend approval before this worker can claim it.
+     */
+    private fun observePhoneScreen(): JSONObject {
+        check(CherryScreenUnderstandingService.isEnabled(applicationContext)) {
+            "Enable CHERRY AI Screen Understanding in Android Accessibility settings first."
+        }
+        val snapshot = CherryScreenUnderstandingService.latestObservation(applicationContext)
+            ?: throw IllegalStateException("No Android screen observation is available yet.")
+        val observedAt = snapshot.optLong("observed_at_ms", 0L)
+        val age = System.currentTimeMillis() - observedAt
+        require(observedAt > 0L && age in 0L..20_000L) {
+            "The Android screen observation is stale. Keep the target screen open and try again."
+        }
+        require(snapshot.optString("package_name").isNotBlank() &&
+            snapshot.optString("package_name") != applicationContext.packageName) {
+            "The current screen is not an external application."
+        }
+        val source = snapshot.optJSONArray("elements") ?: JSONArray()
+        require(source.length() <= 100) { "The Android screen snapshot exceeds the element limit." }
+        val safeElements = JSONArray()
+        for (index in 0 until source.length()) {
+            val item = source.optJSONObject(index) ?: continue
+            val label = item.optString("label").trim().take(300)
+            if (label.isBlank()) continue
+            safeElements.put(JSONObject()
+                .put("label", label)
+                .put("class_name", item.optString("class_name").take(120))
+                .put("clickable", item.optBoolean("clickable"))
+                .put("enabled", item.optBoolean("enabled")))
+        }
+        val safeSnapshot = JSONObject()
+            .put("schema_version", 1)
+            .put("observed_at_ms", observedAt)
+            .put("age_ms", age)
+            .put("package_name", snapshot.optString("package_name"))
+            .put("elements", safeElements)
+        require(safeSnapshot.toString().length <= 16_000) {
+            "The Android screen snapshot exceeds the response size limit."
+        }
+        return safeSnapshot
+    }
+
+    private fun launchPhoneApp(args: JSONObject): String {
+        require(args.keys().asSequence().toSet() == setOf("app_label")) {
+            "Android app launch accepts only one exact visible app label."
+        }
+        val requested = args.optString("app_label").trim()
+        require(requested.length in 1..80 &&
+            requested.none { it.code < 32 || it.code in 127..159 }) {
+            "Provide an installed app's exact visible name."
+        }
+        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val matches = applicationContext.packageManager
+            .queryIntentActivities(launcherIntent, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
+            .filter { it.loadLabel(applicationContext.packageManager).toString().equals(requested, ignoreCase = true) }
+            .map { it.activityInfo.packageName }
+            .filter { it != applicationContext.packageName }
+            .distinct()
+        require(matches.size == 1) {
+            if (matches.isEmpty()) "No installed app exactly matches '$requested'."
+            else "More than one installed app matches '$requested'; use a more specific app name."
+        }
+        val launchIntent = applicationContext.packageManager.getLaunchIntentForPackage(matches.single())
+            ?: throw IllegalStateException("The selected app does not expose a launcher activity.")
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        applicationContext.startActivity(launchIntent)
+        return "Opened $requested."
     }
 
     private fun setPhoneVolume(args: JSONObject): String {

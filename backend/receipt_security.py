@@ -84,16 +84,30 @@ def verify_receipt(
     expected should include account_id, device_id, task_id, step_id, capability,
     and args_sha256. Raises ReceiptVerificationError on any failure.
     """
+    if not isinstance(expected, Mapping):
+        raise ReceiptVerificationError("Expected execution context must be an object.")
+    expected_required = {
+        "account_id", "device_id", "task_id", "step_id", "claim_id",
+        "capability", "args_sha256",
+    }
+    if not expected_required.issubset(expected):
+        raise ReceiptVerificationError("Expected execution context is missing required claim bindings.")
+    if not isinstance(expected.get("claim_id"), str) or not expected["claim_id"]:
+        raise ReceiptVerificationError("Expected execution context has no active claim ID.")
     if not isinstance(receipt, Mapping) or len(canonical_json(receipt)) > 10_000:
         raise ReceiptVerificationError("Execution receipt must be an object under 10 KB.")
     required = {
-        "version", "receipt_id", "account_id", "device_id", "task_id", "step_id",
+        "version", "receipt_id", "account_id", "device_id", "task_id", "step_id", "claim_id",
         "capability", "args_sha256", "success", "verified", "issued_at",
         "expires_at", "evidence", "signature",
     }
-    if not required.issubset(receipt):
-        raise ReceiptVerificationError("Execution receipt is missing required fields.")
-    if receipt.get("version") != 1:
+    if set(receipt) != required:
+        missing = required.difference(receipt)
+        if missing:
+            raise ReceiptVerificationError("Execution receipt is missing required fields.")
+        raise ReceiptVerificationError("Execution receipt contains unsupported fields for version 1.")
+    version = receipt.get("version")
+    if isinstance(version, bool) or not isinstance(version, int) or version != 1:
         raise ReceiptVerificationError("Unsupported execution receipt version.")
     receipt_id = receipt.get("receipt_id")
     if not isinstance(receipt_id, str) or not 16 <= len(receipt_id) <= 128:
@@ -105,8 +119,9 @@ def verify_receipt(
         raise ReceiptVerificationError("Only successful execution receipts can complete a step.")
     if not isinstance(receipt.get("verified"), bool):
         raise ReceiptVerificationError("Execution receipt verification flag is invalid.")
-    if not isinstance(receipt.get("evidence"), dict):
-        raise ReceiptVerificationError("Execution receipt evidence must be an object.")
+    evidence = receipt.get("evidence")
+    if not isinstance(evidence, dict) or not evidence:
+        raise ReceiptVerificationError("Execution receipt evidence must be a non-empty object.")
     issued_at, expires_at = receipt.get("issued_at"), receipt.get("expires_at")
     if isinstance(issued_at, bool) or not isinstance(issued_at, int):
         raise ReceiptVerificationError("Execution receipt issue time is invalid.")

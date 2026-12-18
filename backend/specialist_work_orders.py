@@ -1,0 +1,512 @@
+"""Strict, account-bound contracts for delegated CHERRY AI specialist work.
+
+This module validates proposals and results only. It does not execute tools, grant
+capabilities, approve actions, or replace AgentRuntime's device/approval/receipt gates.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import re
+import secrets
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Any, Mapping
+
+from agent_runtime import CAPABILITIES
+
+SPECIALIST_ROLES = {
+    "researcher",
+    "software_engineer",
+    "productivity",
+    "device_operator",
+    "writer",
+}
+MAX_WORK_ORDER_TTL = timedelta(minutes=30)
+MAX_STEPS = 5
+MAX_ATTEMPTS = 2
+MAX_DELIVERABLES = 8
+MAX_RESULT_CHARS = 6000
+_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$")
+_SHA256 = re.compile(r"^[a-f0-9]{64}$")
+
+
+class WorkOrderValidationError(ValueError):
+    """Raised when a delegated work order or result violates its contract."""
+
+
+def _stored_object(raw: Any, field: str) -> dict[str, Any]:
+    """Decode persisted JSON defensively; corrupted rows must fail closed."""
+    try:
+        value = json.loads(raw) if isinstance(raw, str) else None
+    except (json.JSONDecodeError, TypeError, ValueError) as exc:
+        raise WorkOrderValidationError(f"Stored {field} is corrupt and requires integrity review.") from exc
+    if not isinstance(value, dict):
+        raise WorkOrderValidationError(f"Stored {field} is not a valid object and requires integrity review.")
+    return value
+
+
+def _timestamp(value: Any, field: str) -> datetime:
+    if not isinstance(value, str) or len(value) > 64:
+        raise WorkOrderValidationError(f"{field} must be an ISO-8601 timestamp.")
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise WorkOrderValidationError(f"{field} must be an ISO-8601 timestamp.") from exc
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise WorkOrderValidationError(f"{field} must include a timezone.")
+    return parsed.astimezone(timezone.utc)
+
+
+def _now(value: datetime | None = None) -> datetime:
+    current = value or datetime.now(timezone.utc)
+    if current.tzinfo is None or current.utcoffset() is None:
+        raise WorkOrderValidationError("Current time must include a timezone.")
+    return current.astimezone(timezone.utc)
+
+
+def _parent_capability_targets(task: Mapping[str, Any]) -> set[tuple[str, str]]:
+    steps = task.get("steps")
+    if not isinstance(steps, list) or not steps or len(steps) > 30:
+        raise WorkOrderValidationError("Parent task must contain 1 to 30 validated steps.")
+    grants: set[tuple[str, str]] = set()
+    for step in steps:
+        if not isinstance(step, Mapping):
+            raise WorkOrderValidationError("Parent task contains an invalid step.")
+        capability = step.get("capability")
+        platform = step.get("target_platform")
+        if (not isinstance(capability, str) or capability not in CAPABILITIES
+                or not isinstance(platform, str) or platform not in CAPABILITIES[capability]["platforms"]):
+            raise WorkOrderValidationError("Parent task contains an unsupported capability/platform pair.")
+        grants.add((capability, platform))
+    return grants
+
+
+def create_work_order(
+    task: Mapping[str, Any],
+    *,
+    specialist: str,
+    requested_capabilities: list[str],
+    deliverables: list[str],
+    expires_at: str,
+    max_steps: int = 3,
+    max_attempts: int = 1,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Create a bounded proposal contract; permissions can only narrow the parent task."""
+    if not isinstance(task, Mapping):
+        raise WorkOrderValidationError("A validated parent task is required.")
+    task_id = task.get("task_id")
+    account_id = task.get("owner_user_id")
+    if not isinstance(task_id, str) or not _ID.fullmatch(task_id):
+        raise WorkOrderValidationError("Parent task ID is invalid.")
+    if not isinstance(account_id, str) or not account_id.strip() or len(account_id) > 128:
+        raise WorkOrderValidationError("Delegated work requires an account-bound parent task.")
+    if not isinstance(specialist, str) or specialist not in SPECIALIST_ROLES:
+        raise WorkOrderValidationError("Specialist role is not allow-listed.")
+    if not isinstance(max_steps, int) or isinstance(max_steps, bool) or not 1 <= max_steps <= MAX_STEPS:
+        raise WorkOrderValidationError("max_steps must be between 1 and 5.")
+    if not isinstance(max_attempts, int) or isinstance(max_attempts, bool) or not 1 <= max_attempts <= MAX_ATTEMPTS:
+        raise WorkOrderValidationError("max_attempts must be between 1 and 2.")
+
+    parent_capabilities = {capability for capability, _platform in _parent_capability_targets(task)}
+    if (not isinstance(requested_capabilities, list) or len(requested_capabilities) > len(CAPABILITIES)
+            or any(not isinstance(item, str) for item in requested_capabilities)
+            or len(set(requested_capabilities)) != len(requested_capabilities)):
+        raise WorkOrderValidationError("Requested capabilities must be a unique list.")
+    requested = set(requested_capabilities)
+    if not requested.issubset(parent_capabilities):
+        raise WorkOrderValidationError("Specialist capabilities cannot exceed the parent task's capabilities.")
+
+    if (not isinstance(deliverables, list) or not 1 <= len(deliverables) <= MAX_DELIVERABLES
+            or any(not isinstance(item, str) or not item.strip() or len(item.strip()) > 200 for item in deliverables)
+            or len({item.strip().casefold() for item in deliverables}) != len(deliverables)):
+        raise WorkOrderValidationError("Provide 1 to 8 unique, bounded deliverables.")
+
+    current = _now(now)
+    expiry = _timestamp(expires_at, "expires_at")
+    if expiry <= current or expiry > current + MAX_WORK_ORDER_TTL:
+        raise WorkOrderValidationError("Work order expiry must be in the next 30 minutes.")
+
+    return {
+        "schema_version": 1,
+        "work_order_id": uuid.uuid4().hex,
+        "task_id": task_id,
+        "account_id": account_id,
+        "specialist": specialist,
+        "allowed_capabilities": sorted(requested),
+        "deliverables": [item.strip() for item in deliverables],
+        "issued_at": current.isoformat(),
+        "expires_at": expiry.isoformat(),
+        "max_steps": max_steps,
+        "max_attempts": max_attempts,
+        "status": "assigned",
+        "execution_policy": "propose-through-agent-runtime-only",
+    }
+
+
+def validate_work_order(
+    order: Mapping[str, Any],
+    *,
+    task: Mapping[str, Any],
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Revalidate a received order against the live parent task and expiry."""
+    if not isinstance(order, Mapping):
+        raise WorkOrderValidationError("Work order must be an object.")
+    required = {
+        "schema_version", "work_order_id", "task_id", "account_id", "specialist",
+        "allowed_capabilities", "deliverables", "issued_at", "expires_at",
+        "max_steps", "max_attempts", "status", "execution_policy",
+    }
+    if set(order) != required:
+        raise WorkOrderValidationError("Work order fields do not match the supported schema.")
+    if type(order["schema_version"]) is not int or order["schema_version"] != 1 or order["execution_policy"] != "propose-through-agent-runtime-only":
+        raise WorkOrderValidationError("Work order schema or execution policy is unsupported.")
+    if not isinstance(order["status"], str) or order["status"] not in {"assigned", "claimed"}:
+        raise WorkOrderValidationError("Work order is not available for execution.")
+    if not isinstance(order["work_order_id"], str) or not re.fullmatch(r"[a-f0-9]{32}", order["work_order_id"]):
+        raise WorkOrderValidationError("Work order ID is invalid.")
+    if order["task_id"] != task.get("task_id") or order["account_id"] != task.get("owner_user_id"):
+        raise WorkOrderValidationError("Work order does not belong to this parent task and account.")
+    if not isinstance(order["specialist"], str) or order["specialist"] not in SPECIALIST_ROLES:
+        raise WorkOrderValidationError("Specialist role is not allow-listed.")
+    issued = _timestamp(order["issued_at"], "issued_at")
+    expiry = _timestamp(order["expires_at"], "expires_at")
+    current = _now(now)
+    if issued > current or expiry <= current or expiry <= issued or expiry > issued + MAX_WORK_ORDER_TTL:
+        raise WorkOrderValidationError("Work order is expired or has an invalid lease.")
+    if not isinstance(order["max_steps"], int) or isinstance(order["max_steps"], bool) or not 1 <= order["max_steps"] <= MAX_STEPS:
+        raise WorkOrderValidationError("Work order step limit is invalid.")
+    if not isinstance(order["max_attempts"], int) or isinstance(order["max_attempts"], bool) or not 1 <= order["max_attempts"] <= MAX_ATTEMPTS:
+        raise WorkOrderValidationError("Work order attempt limit is invalid.")
+    capabilities = order["allowed_capabilities"]
+    if (not isinstance(capabilities, list)
+            or any(not isinstance(item, str) for item in capabilities)
+            or len(set(capabilities)) != len(capabilities)
+            or not set(capabilities).issubset({capability for capability, _platform in _parent_capability_targets(task)})):
+        raise WorkOrderValidationError("Work order capability grant exceeds the parent task.")
+    deliverables = order["deliverables"]
+    if (not isinstance(deliverables, list) or not 1 <= len(deliverables) <= MAX_DELIVERABLES
+            or any(not isinstance(item, str) or not item.strip() or len(item.strip()) > 200 for item in deliverables)
+            or len({item.strip().casefold() for item in deliverables}) != len(deliverables)):
+        raise WorkOrderValidationError("Work order deliverables are invalid.")
+    return dict(order)
+
+
+def validate_work_result(
+    result: Mapping[str, Any],
+    *,
+    order: Mapping[str, Any],
+    task: Mapping[str, Any],
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Validate a specialist's bounded output; proposed actions remain untrusted."""
+    valid_order = validate_work_order(order, task=task, now=now)
+    if not isinstance(result, Mapping) or set(result) != {
+        "work_order_id", "task_id", "account_id", "attempt", "status", "summary",
+        "deliverables", "proposed_actions",
+    }:
+        raise WorkOrderValidationError("Specialist result fields do not match the supported schema.")
+    if (result["work_order_id"] != valid_order["work_order_id"]
+            or result["task_id"] != valid_order["task_id"]
+            or result["account_id"] != valid_order["account_id"]):
+        raise WorkOrderValidationError("Specialist result is not bound to this work order and account.")
+    attempt = result["attempt"]
+    if not isinstance(attempt, int) or isinstance(attempt, bool) or not 1 <= attempt <= valid_order["max_attempts"]:
+        raise WorkOrderValidationError("Specialist result exceeds the allowed attempt count.")
+    if not isinstance(result["status"], str) or result["status"] not in {"completed", "blocked", "failed"}:
+        raise WorkOrderValidationError("Specialist result status is invalid.")
+    summary = result["summary"]
+    if not isinstance(summary, str) or not summary.strip() or len(summary) > MAX_RESULT_CHARS:
+        raise WorkOrderValidationError("Specialist summary must be non-empty and at most 6000 characters.")
+    outputs = result["deliverables"]
+    if not isinstance(outputs, dict) or set(outputs) - set(valid_order["deliverables"]) or len(outputs) > MAX_DELIVERABLES:
+        raise WorkOrderValidationError("Specialist returned an undeclared deliverable.")
+    if any(not isinstance(value, str) or len(value) > MAX_RESULT_CHARS for value in outputs.values()):
+        raise WorkOrderValidationError("Specialist deliverable content is invalid or too large.")
+    actions = result["proposed_actions"]
+    if not isinstance(actions, list) or len(actions) > valid_order["max_steps"]:
+        raise WorkOrderValidationError("Specialist proposed too many actions.")
+    allowed = set(valid_order["allowed_capabilities"])
+    parent_targets = _parent_capability_targets(task)
+    for action in actions:
+        if not isinstance(action, dict) or set(action) != {"capability", "target_platform", "arguments"}:
+            raise WorkOrderValidationError("Each proposed action must match the exact action schema.")
+        capability = action["capability"]
+        platform = action["target_platform"]
+        arguments = action["arguments"]
+        if (not isinstance(capability, str) or not isinstance(platform, str)
+                or capability not in allowed or platform not in CAPABILITIES[capability]["platforms"]
+                or (capability, platform) not in parent_targets):
+            raise WorkOrderValidationError("Specialist proposed an action outside its delegated capability scope.")
+        if not isinstance(arguments, dict):
+            raise WorkOrderValidationError("Proposed action arguments must be an object.")
+        try:
+            encoded = json.dumps(arguments, ensure_ascii=False, allow_nan=False)
+        except (TypeError, ValueError) as exc:
+            raise WorkOrderValidationError("Proposed action arguments must be JSON-safe.") from exc
+        if len(encoded) > 4000:
+            raise WorkOrderValidationError("Proposed action arguments exceed 4 KB.")
+    return {
+        **dict(result),
+        "proposed_actions_untrusted": True,
+        "execution_authority": "none",
+        "requires_parent_runtime_revalidation": True,
+    }
+
+class SpecialistWorkOrderStore:
+    """Durable assignment queue sharing the agent runtime SQLite database."""
+
+    def __init__(self, database_path: str):
+        import sqlite3
+        from pathlib import Path
+        self.database_path = str(database_path)
+        Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(self.database_path) as db:
+            db.execute("""CREATE TABLE IF NOT EXISTS specialist_work_orders (
+                work_order_id TEXT PRIMARY KEY, task_id TEXT NOT NULL, account_id TEXT NOT NULL,
+                specialist TEXT NOT NULL, status TEXT NOT NULL, order_json TEXT NOT NULL,
+                result_json TEXT, claimed_by TEXT, claimed_at TEXT, lease_until TEXT,
+                attempts INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+                claim_token_hash TEXT
+            )""")
+            columns = {row[1] for row in db.execute("PRAGMA table_info(specialist_work_orders)")}
+            if "claim_token_hash" not in columns:
+                db.execute("ALTER TABLE specialist_work_orders ADD COLUMN claim_token_hash TEXT")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_specialist_orders_task ON specialist_work_orders(account_id, task_id, created_at)")
+
+    def assign(self, order: Mapping[str, Any], *, task: Mapping[str, Any], now: datetime | None = None) -> dict[str, Any]:
+        import sqlite3
+        valid = validate_work_order(order, task=task, now=now)
+        current = _now(now).isoformat()
+        with sqlite3.connect(self.database_path) as db:
+            try:
+                db.execute("INSERT INTO specialist_work_orders (work_order_id, task_id, account_id, specialist, status, order_json, created_at, updated_at) VALUES (?, ?, ?, ?, 'assigned', ?, ?, ?)",
+                    (valid['work_order_id'], valid['task_id'], valid['account_id'], valid['specialist'], json.dumps(valid, ensure_ascii=False, sort_keys=True), current, current))
+            except sqlite3.IntegrityError as exc:
+                raise WorkOrderValidationError("Work order has already been assigned.") from exc
+        return {**valid, 'status': 'assigned'}
+
+    def claim(self, work_order_id: str, *, specialist: str, worker_id: str, task: Mapping[str, Any], lease_seconds: int = 120, now: datetime | None = None) -> dict[str, Any]:
+        import sqlite3
+        if not isinstance(worker_id, str) or not _ID.fullmatch(worker_id):
+            raise WorkOrderValidationError("Worker ID is invalid.")
+        if not isinstance(lease_seconds, int) or isinstance(lease_seconds, bool) or not 30 <= lease_seconds <= 300:
+            raise WorkOrderValidationError("Worker lease must be between 30 and 300 seconds.")
+        current = _now(now)
+        with sqlite3.connect(self.database_path, timeout=10) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM specialist_work_orders WHERE work_order_id = ?", (work_order_id,)).fetchone()
+            if row is None:
+                raise WorkOrderValidationError("Work order not found.")
+            order = _stored_object(row['order_json'], "work order")
+            status = row['status']
+            if status == 'claimed':
+                if not row['lease_until'] or not row['claimed_by'] or not row['claim_token_hash']:
+                    raise WorkOrderValidationError("Claimed specialist work order is missing lease or credential metadata and requires integrity review.")
+                if _timestamp(row['lease_until'], 'lease_until') <= current:
+                    status = 'assigned'
+            order['status'] = status
+            valid_order = validate_work_order(order, task=task, now=current)
+            if (row['task_id'] != valid_order['task_id']
+                    or row['account_id'] != valid_order['account_id']
+                    or row['specialist'] != valid_order['specialist']):
+                raise WorkOrderValidationError("Stored work-order scope does not match its validated contract.")
+            if order['specialist'] != specialist:
+                raise WorkOrderValidationError("Work order is assigned to a different specialist role.")
+            if status != 'assigned':
+                if status == 'claimed' and row['claimed_by']:
+                    raise WorkOrderValidationError("Work order is already claimed by an active worker.")
+                raise WorkOrderValidationError("Work order is not available to claim.")
+            stored_attempts = row['attempts']
+            if not isinstance(stored_attempts, int) or stored_attempts < 0:
+                raise WorkOrderValidationError("Stored specialist attempt counter is corrupt and requires integrity review.")
+            attempts = stored_attempts + 1
+            if attempts > order['max_attempts']:
+                raise WorkOrderValidationError("Work order has exhausted its allowed attempts.")
+            claimed_at = current.isoformat()
+            lease_until = (current + timedelta(seconds=lease_seconds)).isoformat()
+            claim_token = secrets.token_urlsafe(32)
+            claim_token_hash = hashlib.sha256(claim_token.encode("utf-8")).hexdigest()
+            updated = db.execute("UPDATE specialist_work_orders SET status='claimed', claimed_by=?, claimed_at=?, lease_until=?, attempts=?, claim_token_hash=?, updated_at=? WHERE work_order_id=? AND status IN ('assigned','claimed')",
+                (worker_id, claimed_at, lease_until, attempts, claim_token_hash, claimed_at, work_order_id))
+            if updated.rowcount != 1:
+                raise WorkOrderValidationError("Work order claim was lost to another worker.")
+            db.commit()
+        return {**order, 'status':'claimed', 'claimed_by':worker_id, 'claimed_at':claimed_at, 'lease_until':lease_until, 'attempts':attempts, 'claim_token':claim_token}
+
+    def submit_result(self, work_order_id: str, *, worker_id: str, claim_token: str, result: Mapping[str, Any], task: Mapping[str, Any], now: datetime | None = None) -> dict[str, Any]:
+        import sqlite3
+        current = _now(now)
+        with sqlite3.connect(self.database_path, timeout=10) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM specialist_work_orders WHERE work_order_id = ?", (work_order_id,)).fetchone()
+            if row is None:
+                raise WorkOrderValidationError("Work order not found.")
+            if row['status'] != 'claimed' or row['claimed_by'] != worker_id:
+                raise WorkOrderValidationError("Only the active worker holding this claim may submit a result.")
+            if not isinstance(claim_token, str) or len(claim_token) < 32 or not isinstance(row["claim_token_hash"], str):
+                raise WorkOrderValidationError("A valid per-claim credential is required to submit a result.")
+            supplied_hash = hashlib.sha256(claim_token.encode("utf-8")).hexdigest()
+            if not hmac.compare_digest(supplied_hash, row["claim_token_hash"]):
+                raise WorkOrderValidationError("Per-claim credential is invalid or has been rotated.")
+            if not row['lease_until'] or _timestamp(row['lease_until'], 'lease_until') <= current:
+                raise WorkOrderValidationError("Specialist work-order claim lease has expired.")
+            order = _stored_object(row['order_json'], "work order")
+            order['status'] = 'claimed'
+            valid_order = validate_work_order(order, task=task, now=current)
+            if (row['task_id'] != valid_order['task_id']
+                    or row['account_id'] != valid_order['account_id']
+                    or row['specialist'] != valid_order['specialist']):
+                raise WorkOrderValidationError("Stored work-order scope does not match its validated contract.")
+            validated = validate_work_result(result, order=order, task=task, now=current)
+            if result.get('attempt') != row['attempts']:
+                raise WorkOrderValidationError("Specialist result attempt does not match the active claim generation.")
+            status = result['status']
+            updated = db.execute("UPDATE specialist_work_orders SET status=?, result_json=?, claim_token_hash=NULL, claimed_by=NULL, lease_until=NULL, updated_at=? WHERE work_order_id=? AND status='claimed' AND claimed_by=? AND claim_token_hash=?",
+                (status, json.dumps(validated, ensure_ascii=False, sort_keys=True), current.isoformat(), work_order_id, worker_id, supplied_hash))
+            if updated.rowcount != 1:
+                raise WorkOrderValidationError("Specialist claim changed before the result could be committed.")
+            db.commit()
+        return {'work_order_id':work_order_id, 'status':status, 'result':validated}
+
+    def recover_expired_claims(
+        self, task_id: str, *, account_id: str, now: datetime | None = None,
+    ) -> dict[str, int]:
+        """Requeue expired leases within the attempt budget; terminalize exhausted work."""
+        import sqlite3
+        current = _now(now)
+        requeued = exhausted = 0
+        with sqlite3.connect(self.database_path, timeout=10) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("BEGIN IMMEDIATE")
+            rows = db.execute(
+                "SELECT * FROM specialist_work_orders WHERE task_id=? AND account_id=? AND status='claimed'",
+                (task_id, account_id),
+            ).fetchall()
+            for row in rows:
+                if not row["lease_until"] or not row["claimed_by"] or not row["claim_token_hash"]:
+                    raise WorkOrderValidationError("Expired specialist claim is missing lease or credential metadata and requires integrity review.")
+                if _timestamp(row["lease_until"], "lease_until") > current:
+                    continue
+                order = _stored_object(row["order_json"], "work order")
+                if (order.get("work_order_id") != row["work_order_id"]
+                        or order.get("task_id") != row["task_id"]
+                        or order.get("account_id") != row["account_id"]
+                        or order.get("specialist") != row["specialist"]):
+                    raise WorkOrderValidationError("Expired specialist claim has mismatched stored scope.")
+                max_attempts = order.get("max_attempts")
+                if not isinstance(max_attempts, int) or isinstance(max_attempts, bool) or not 1 <= max_attempts <= MAX_ATTEMPTS:
+                    raise WorkOrderValidationError("Expired specialist claim has an invalid attempt limit.")
+                attempts = row["attempts"]
+                if not isinstance(attempts, int) or isinstance(attempts, bool) or attempts < 1:
+                    raise WorkOrderValidationError("Expired specialist claim has an invalid attempt counter.")
+                expired_order = _timestamp(order.get("expires_at"), "expires_at") <= current
+                if attempts < max_attempts and not expired_order:
+                    db.execute(
+                        "UPDATE specialist_work_orders SET status='assigned', claimed_by=NULL, claim_token_hash=NULL, "
+                        "claimed_at=NULL, lease_until=NULL, updated_at=? WHERE work_order_id=? AND status='claimed'",
+                        (current.isoformat(), row["work_order_id"]),
+                    )
+                    requeued += 1
+                    continue
+                failure = {
+                    "work_order_id": row["work_order_id"],
+                    "task_id": row["task_id"],
+                    "account_id": row["account_id"],
+                    "attempt": attempts,
+                    "status": "failed",
+                    "summary": (
+                        "Specialist work order expired before a safe retry was available."
+                        if expired_order else
+                        "Specialist lease expired after the allowed attempts were used."
+                    ),
+                    "deliverables": {},
+                    "proposed_actions": [],
+                    "proposed_actions_untrusted": True,
+                    "execution_authority": "none",
+                    "requires_parent_runtime_revalidation": True,
+                }
+                db.execute(
+                    "UPDATE specialist_work_orders SET status='failed', result_json=?, "
+                    "claimed_by=NULL, claim_token_hash=NULL, lease_until=NULL, updated_at=? WHERE work_order_id=? AND status='claimed'",
+                    (json.dumps(failure, ensure_ascii=False, sort_keys=True), current.isoformat(), row["work_order_id"]),
+                )
+                exhausted += 1
+            db.commit()
+        return {"requeued": requeued, "exhausted": exhausted}
+
+    def list_pending_task_scopes(self, *, limit: int = 50) -> list[dict[str, str]]:
+        """Return bounded account/task scopes that still have assigned or claimed work."""
+        import sqlite3
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 200:
+            raise ValueError("Pending task scope limit must be between 1 and 200.")
+        with sqlite3.connect(self.database_path) as db:
+            rows = db.execute(
+                "SELECT task_id, account_id FROM specialist_work_orders "
+                "WHERE status IN ('assigned', 'claimed') GROUP BY task_id, account_id ORDER BY MIN(created_at) LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [{"task_id": row[0], "account_id": row[1]} for row in rows]
+
+    def list_for_task(self, task_id: str, *, account_id: str) -> list[dict[str, Any]]:
+        """List delegated work for one account, including validated completed output."""
+        import sqlite3
+        with sqlite3.connect(self.database_path) as db:
+            db.row_factory = sqlite3.Row
+            rows = db.execute(
+                "SELECT work_order_id, task_id, account_id, specialist, status, claimed_by, "
+                "claimed_at, lease_until, attempts, created_at, updated_at, result_json, claim_token_hash "
+                "FROM specialist_work_orders WHERE task_id=? AND account_id=? ORDER BY created_at",
+                (task_id, account_id),
+            ).fetchall()
+        items = []
+        for row in rows:
+            item = dict(row)
+            raw_result = item.pop("result_json", None)
+            stored_order = self.get_order(item["work_order_id"])
+            if (stored_order.get("task_id") != item["task_id"]
+                    or stored_order.get("account_id") != item["account_id"]
+                    or stored_order.get("specialist") != item["specialist"]):
+                raise WorkOrderValidationError("Stored work-order scope does not match its queue metadata.")
+            result = _stored_object(raw_result, "specialist result") if raw_result else None
+            if item["status"] == "claimed" and (
+                not item.get("claimed_by") or not item.get("claimed_at")
+                or not item.get("lease_until") or not item.get("claim_token_hash")
+            ):
+                raise WorkOrderValidationError("Claimed specialist work order is missing lease or credential metadata and requires integrity review.")
+            if item["status"] != "claimed" and item.get("claim_token_hash"):
+                raise WorkOrderValidationError("Non-claimed specialist work order unexpectedly retains a claim credential.")
+            item.pop("claim_token_hash", None)
+            if result is not None and (
+                result.get("work_order_id") != item["work_order_id"]
+                or result.get("task_id") != item["task_id"]
+                or result.get("account_id") != item["account_id"]
+                or result.get("execution_authority") != "none"
+                or result.get("proposed_actions_untrusted") is not True
+                or result.get("requires_parent_runtime_revalidation") is not True
+            ):
+                raise WorkOrderValidationError("Stored specialist result failed its identity or trust-boundary check.")
+            if item["status"] in {"completed", "blocked", "failed"} and result is None:
+                raise WorkOrderValidationError("Terminal specialist work order has no stored result.")
+            if item["status"] not in {"assigned", "claimed", "completed", "blocked", "failed"}:
+                raise WorkOrderValidationError("Stored specialist work order has an unknown status.")
+            if result is not None and result.get("status") != item["status"]:
+                raise WorkOrderValidationError("Stored specialist result status does not match its queue status.")
+            if item["status"] in {"assigned", "claimed"} and result is not None:
+                raise WorkOrderValidationError("Non-terminal specialist work order unexpectedly contains a result.")
+            item["result"] = result
+            items.append(item)
+        return items
+
+    def get_order(self, work_order_id: str) -> dict[str, Any]:
+        import sqlite3
+        with sqlite3.connect(self.database_path) as db:
+            row = db.execute("SELECT order_json FROM specialist_work_orders WHERE work_order_id = ?", (work_order_id,)).fetchone()
+        if row is None:
+            raise WorkOrderValidationError("Work order not found.")
+        return _stored_object(row[0], "work order")

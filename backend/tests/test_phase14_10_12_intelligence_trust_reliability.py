@@ -24,7 +24,8 @@ def _plan(capability="device.volume.set", platform="android"):
 
 def test_policy_assessment_never_authorizes_execution_and_blocks_unknown_capabilities():
     policy = {"device.volume.set": {
-        "platforms": ["android"], "requires_permission": True, "requires_approval": False,
+        "platforms": ["android"], "requires_permission": True, "risk": "low",
+        "requires_approval": False, "reversible": True,
     }}
     eligible = assess_plan(_plan(), policy)
     assert eligible["decision"] == "eligible_for_permission_checks"
@@ -39,7 +40,8 @@ def test_policy_assessment_never_authorizes_execution_and_blocks_unknown_capabil
 
 def test_policy_assessment_requires_approval_for_consequential_capability():
     policy = {"email.send": {
-        "platforms": ["desktop"], "requires_permission": True, "requires_approval": True,
+        "platforms": ["desktop"], "requires_permission": True, "risk": "high",
+        "requires_approval": True, "reversible": False,
     }}
     plan = _plan("email.send", "desktop")
     result = assess_plan(plan, policy)

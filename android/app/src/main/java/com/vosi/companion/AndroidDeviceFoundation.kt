@@ -16,6 +16,10 @@ import org.json.JSONArray
  * are available. This inventory intentionally excludes identifiers and personal data.
  */
 internal object AndroidDeviceFoundation {
+    /** A device must have both identifiers before any side effect can be executed. */
+    fun hasCompleteExecutionClaim(stepId: String, claimId: String): Boolean =
+        stepId.isNotBlank() && claimId.isNotBlank()
+
     fun advertisedCapabilities(context: Context): List<String> {
         val packageManager = context.packageManager
         val capabilities = mutableSetOf<String>()
@@ -34,11 +38,21 @@ internal object AndroidDeviceFoundation {
         // The paired phone can originate low-risk cross-device requests.
         capabilities += "agent.task.request"
 
+        // Android exposes app launching through the system launcher API; the worker
+        // resolves one exact installed launcher label before starting it.
+        capabilities += "device.android.app.launch"
+
         if (context.getSystemService(Context.ALARM_SERVICE) is AlarmManager) {
             capabilities += "device.alarm.create"
         }
         if (context.getSystemService(Context.AUDIO_SERVICE) is AudioManager) {
             capabilities += "device.volume.set"
+        }
+        // Screen observation is available only after the user explicitly enables
+        // CHERRY AI's Accessibility service in Android Settings.
+        if (CherryScreenUnderstandingService.isEnabled(context)) {
+            capabilities += "screen.observe"
+            capabilities += "device.ui.click_named_element"
         }
         return capabilities.sorted()
     }
