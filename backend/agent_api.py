@@ -414,13 +414,14 @@ def request_agent_task(
             if not isinstance(arguments, dict):
                 raise HTTPException(status_code=422, detail="Mouse actions require structured arguments.")
             x, y = arguments.get("x"), arguments.get("y")
-            required = {"x", "y", "observation_session_id", "window_identity"}
+            required = {"x", "y", "observation_session_id", "window_identity", "coordinate_space"}
             allowed = required | ({"button"} if capability == "device.mouse.click" else {"delta"})
             session_id = arguments.get("observation_session_id")
             window_identity = arguments.get("window_identity")
             if (set(arguments) - allowed or not required.issubset(arguments)
                     or isinstance(x, bool) or not isinstance(x, int) or isinstance(y, bool) or not isinstance(y, int)
                     or not (0 <= x <= 32767 and 0 <= y <= 32767)
+                    or arguments.get("coordinate_space") != "absolute_screen_pixels"
                     or not isinstance(session_id, str) or not isinstance(window_identity, str)
                     or not (
                         (session_id == "latest" and window_identity == "latest")
