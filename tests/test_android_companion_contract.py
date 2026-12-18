@@ -309,3 +309,12 @@ def test_android_background_worker_validates_actual_claim_before_side_effects():
     assert "val claimAttempt = step.optInt(\"attempt_count\", 0)" in claim_guard
     assert claim_guard.index("postStatus(") < len(claim_guard)
     assert claim_guard.index("if (stepId.isBlank()") < claim_guard.index("postStatus(")
+
+
+
+def test_android_background_http_responses_are_size_bounded():
+    worker = source("java/com/vosi/companion/VosiBackgroundTaskWorker.kt")
+    request = worker.split("private fun request(", 1)[1].split("private fun segment", 1)[0]
+    assert "output.length + count > 1_048_576" in request
+    assert "CHERRY AI backend response exceeded the 1 MiB safety limit." in request
+    assert "reader.read(buffer)" in request
