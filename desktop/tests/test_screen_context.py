@@ -136,3 +136,38 @@ def test_fresh_source_can_survive_stale_peer_without_stale_title_or_text():
     assert obs["window_title"] == "Current editor"
     assert obs["source_observations"]["ocr"] == {"withheld": True, "reason": "stale"}
     assert obs["freshness"]["sources"]["ui_automation"]["status"] == "fresh"
+
+
+def test_composition_withholds_entire_source_when_sensitive_metadata_is_present():
+    ocr = {"observation": {
+        "window_title": "Inbox - cherry.user@example.com",
+        "text": "Ordinary visible text",
+        "regions": [{"text": "Ordinary", "confidence": 95}],
+    }}
+    uia = {"observation": {
+        "window_title": "Inbox - cherry.user@example.com",
+        "elements": [{"name": "Open"}],
+    }}
+    result = compose_screen_context(ocr, uia)
+    observation = result["observation"]
+    assert result["success"] is False
+    assert observation["text"] == ""
+    assert observation["text_regions"] == []
+    assert observation["interactive_elements"] == []
+    assert observation["source_status"] == {"ocr": "unavailable", "ui_automation": "unavailable"}
+    assert observation["source_observations"] == {"ocr": None, "ui_automation": None}
+    assert "cherry.user@example.com" not in repr(observation)
+
+
+def test_composition_redacts_sensitive_foreground_title_without_leaking_metadata():
+    ocr = {"observation": {"window_title": "Settings", "text": "Network"}}
+    foreground = {
+        "application_name": "settings.exe",
+        "window_title": "Account cherry.user+work@example.co.in",
+        "window_identity": "opaque-window-id",
+        "bounds": {"left": 0, "top": 0, "right": 100, "bottom": 100},
+    }
+    observation = compose_screen_context(ocr, None, foreground_window=foreground)["observation"]
+    assert observation["foreground_window"]["window_title"] is None
+    assert observation["window_title"] == "Settings"
+    assert "cherry.user+work@example.co.in" not in repr(observation)
