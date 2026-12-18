@@ -1520,6 +1520,26 @@ class AgentRuntime:
                        WHERE task_id = ? AND state IN ('pending', 'ready', 'awaiting_approval')""",
                     (now, task_id),
                 )
+                # An executed action awaiting independent verification is not
+                # "skipped": its external outcome may already have happened.
+                # Terminalize it as failed/unknown and record why verification ended.
+                unverified = db.execute(
+                    "SELECT step_id FROM agent_steps WHERE task_id = ? AND state = 'awaiting_verification'",
+                    (task_id,),
+                ).fetchall()
+                db.execute(
+                    """UPDATE agent_steps SET state = 'failed', finished_at = ?,
+                       error = 'Task cancelled before outcome verification; the external result may be unknown.'
+                       WHERE task_id = ? AND state = 'awaiting_verification'""",
+                    (now, task_id),
+                )
+                for step in unverified:
+                    self._record_audit_event(
+                        db, task_id, "step_verification_abandoned",
+                        step_id=step["step_id"],
+                        actor_device_id=task_row["origin_device_id"],
+                        metadata={"state": "failed", "outcome": "cancelled_unverified"},
+                    )
                 # A running external action cannot necessarily be interrupted.
                 # Invalidate its lease and mark its outcome indeterminate so a
                 # late worker receipt cannot turn a cancelled task into success.
@@ -1608,6 +1628,24 @@ class AgentRuntime:
                    WHERE task_id = ? AND state IN ('pending','ready','awaiting_approval')""",
                 (now, task_id),
             )
+            # An action already dispatched but awaiting independent verification
+            # must be represented as an unknown/failed outcome, never left active.
+            unverified = db.execute(
+                "SELECT step_id FROM agent_steps WHERE task_id = ? AND state = 'awaiting_verification'",
+                (task_id,),
+            ).fetchall()
+            db.execute(
+                """UPDATE agent_steps SET state = 'failed', finished_at = ?,
+                   error = 'Task expired before outcome verification; the external result may be unknown.'
+                   WHERE task_id = ? AND state = 'awaiting_verification'""",
+                (now, task_id),
+            )
+            for step in unverified:
+                self._record_audit_event(
+                    db, task_id, "step_verification_abandoned",
+                    step_id=step["step_id"],
+                    metadata={"state": "failed", "outcome": "expired_unverified"},
+                )
             db.execute(
                 """UPDATE agent_steps SET state = 'failed', finished_at = ?,
                    error = 'Task expired while execution was in progress; the late result will be discarded.',
