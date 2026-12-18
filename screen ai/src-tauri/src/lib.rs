@@ -217,7 +217,7 @@ try {
             .duration_since(UNIX_EPOCH)
             .map_err(|error| format!("System clock is unavailable: {error}"))?
             .as_millis();
-        let output_text = String::from_utf8(output.stdout)
+        let output_text = String::from_utf8(stdout)
             .map_err(|_| "Windows screen capture returned invalid output.".to_string())?;
         parse_primary_screen_output(&output_text, captured_at_unix_ms)
     }
