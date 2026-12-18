@@ -98,3 +98,28 @@ def test_tools_call_rejects_empty_required_string_before_dispatch(monkeypatch):
         "params": {"name": "gmail_read_message", "arguments": {"message_id": ""}},
     }, headers={"Authorization": "Bearer account-token"}).json()
     assert response["error"]["code"] == -32602
+
+def test_mcp_rejects_null_params_and_non_scalar_request_ids(monkeypatch):
+    client = _client(monkeypatch)
+    null_params = client.post("/mcp", json={
+        "jsonrpc": "2.0", "id": 7, "method": "tools/list", "params": None,
+    }).json()
+    invalid_id = client.post("/mcp", json={
+        "jsonrpc": "2.0", "id": {"nested": "id"}, "method": "ping",
+    }).json()
+    assert null_params["error"]["code"] == -32602
+    assert invalid_id["error"]["code"] == -32600
+
+
+def test_mcp_bounds_and_validates_connector_response(monkeypatch):
+    client = _client(monkeypatch)
+    for connector_result in (
+        {"success": True, "data": "x" * 65_000},
+        {"success": True, "data": float("nan")},
+    ):
+        monkeypatch.setattr(mcp, "dispatch_connector_action", lambda *args, value=connector_result, **kwargs: value)
+        response = client.post("/mcp", json={
+            "jsonrpc": "2.0", "id": "bounded", "method": "tools/call",
+            "params": {"name": "gmail_search", "arguments": {"query": "test"}},
+        }, headers={"Authorization": "Bearer account-token"}).json()
+        assert response["error"]["code"] == -32603
