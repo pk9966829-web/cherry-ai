@@ -1051,7 +1051,7 @@ def claim_agent_task_step(
     if step is not None:
         step = {
             **step,
-            "receipt_context": {"account_id": task.get("owner_user_id") or ""},
+            "receipt_context": {"account_id": task.get("owner_user_id") or "", "claim_id": step.get("claim_id") or ""},
         }
     return {"success": True, "step": step}
 
@@ -1089,6 +1089,7 @@ def record_agent_step_result(
                 "device_id": device["device_id"],
                 "task_id": task_id,
                 "step_id": step_id,
+                "claim_id": claimed_step.get("claim_id") or "",
                 "capability": claimed_step.get("capability"),
                 "args_sha256": arguments_sha256(claimed_step.get("arguments") or {}),
                 "verified": request.verified,
