@@ -1071,11 +1071,14 @@ def record_agent_step_result(
     receipt_id = None
     if request.success:
         public_key = device.get("public_key_pem")
-        # Desktop and Android execute locally and must prove possession of their
-        # registered key. Browser sessions retain their separate server-managed
-        # page-evidence trust model until browser-key support is implemented.
-        if not public_key and device.get("platform") != "browser":
-            raise HTTPException(status_code=409, detail="This device has no registered signing key. Disconnect and pair it again with an updated CHERRY AI client.")
+        # Every execution platform must prove possession of its registered key.
+        # In particular, never treat a browser client's arbitrary receipt payload as
+        # server-managed page evidence: no such trusted evidence channel exists here.
+        if not public_key:
+            raise HTTPException(
+                status_code=409,
+                detail="This device has no registered signing key. Disconnect and pair it again with an updated CHERRY AI client.",
+            )
         if public_key:
             receipt = request.receipt
             claimed_step = next((item for item in existing_task.get("steps", []) if item.get("step_id") == step_id), None)
