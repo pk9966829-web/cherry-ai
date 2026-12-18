@@ -19,6 +19,7 @@ _ALLOWED_EVENTS = {
     "device.revoked",
     "device.pairing_approved",
     "device.pairing_denied",
+    "device.pairing_code_created",
     "device.paired",
 }
 _ALLOWED_OUTCOMES = {"success", "denied", "failure"}
