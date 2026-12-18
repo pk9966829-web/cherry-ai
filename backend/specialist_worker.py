@@ -51,6 +51,7 @@ def run_specialist_work_order(
     lease_seconds: int = 120,
     now: datetime | None = None,
     task_loader: Any | None = None,
+    heartbeat_interval_seconds: float | None = None,
 ) -> dict[str, Any]:
     """Claim one order, produce a bounded proposal, validate it, and persist it.
 
@@ -100,6 +101,31 @@ def run_specialist_work_order(
         ),
     }
 
+    # A daemon heartbeat keeps long provider calls alive. The store atomically
+    # fences renewals by worker ID + attempt and refuses expired/terminal claims.
+    import threading
+    interval = heartbeat_interval_seconds
+    if interval is None:
+        interval = max(1.0, min(float(lease_seconds) / 3.0, 30.0))
+    if isinstance(interval, bool) or not isinstance(interval, (int, float)) or not 0.1 <= interval <= 100:
+        raise WorkOrderValidationError("Heartbeat interval must be between 0.1 and 100 seconds.")
+    heartbeat_stop = threading.Event()
+    heartbeat_errors: list[Exception] = []
+
+    def heartbeat() -> None:
+        while not heartbeat_stop.wait(float(interval)):
+            try:
+                store.renew_claim(
+                    order["work_order_id"], worker_id=worker_id, attempt=attempt,
+                    lease_seconds=lease_seconds,
+                )
+            except Exception as exc:
+                heartbeat_errors.append(exc)
+                heartbeat_stop.set()
+                return
+
+    heartbeat_thread = threading.Thread(target=heartbeat, name="cherry-specialist-lease", daemon=True)
+    heartbeat_thread.start()
     try:
         response = client.chat.completions.create(
             model=model,
@@ -113,6 +139,8 @@ def run_specialist_work_order(
             ],
             response_format={"type": "json_object"},
         )
+        if heartbeat_errors:
+            raise WorkOrderValidationError("Specialist lease renewal failed; result cannot be trusted.")
         generated = _decode_object(response.choices[0].message.content or "")
         if set(generated) != {"status", "summary", "deliverables", "proposed_actions"}:
             raise ValueError("Specialist output fields do not match the worker contract.")
@@ -132,6 +160,9 @@ def run_specialist_work_order(
             order["work_order_id"], worker_id=worker_id, attempt=attempt,
             error_code=error_code, now=now,
         )
+    finally:
+        heartbeat_stop.set()
+        heartbeat_thread.join(timeout=max(1.0, float(interval) + 0.5))
 
     # Re-read immediately before persistence. A cancelled/completed parent must
     # never receive a late specialist result from an older dispatch snapshot.
