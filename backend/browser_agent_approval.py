@@ -58,8 +58,8 @@ def consume(token: str, action: str, session_id: str, target: str | None, text: 
         not isinstance(token, str) or not token or len(token) > 256
         or not isinstance(action, str) or action not in APPROVABLE_ACTIONS
         or not isinstance(session_id, str) or not session_id or len(session_id) > 100
-        or (target is not None and not isinstance(target, str))
-        or (text is not None and not isinstance(text, str))
+        or (target is not None and (not isinstance(target, str) or len(target) > 2048))
+        or (text is not None and (not isinstance(text, str) or len(text) > 500))
     ):
         return False
     with _LOCK:
