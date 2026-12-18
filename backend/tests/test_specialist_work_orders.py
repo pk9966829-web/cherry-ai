@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from specialist_work_orders import (
+    SpecialistWorkOrderStore,
     WorkOrderValidationError,
     create_work_order,
     validate_work_order,
