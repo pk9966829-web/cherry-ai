@@ -76,3 +76,11 @@ def test_uia_filters_sensitive_accessible_labels_before_returning_them():
     assert _control_snapshot(_FakeWrapper("Verification code 482913"), 123) is None
     assert _control_snapshot(_FakeWrapper("sk-abcdefghijklmnopqrstuvwxyz123456"), 123) is None
     assert _control_snapshot(_FakeWrapper("4111 1111 1111 1111"), 123) is None
+
+
+def test_uia_filters_account_email_labels_before_returning_them():
+    from desktop.ui_automation import _control_snapshot
+
+    assert _control_snapshot(_FakeWrapper("Settings"), 123)["name"] == "Settings"
+    assert _control_snapshot(_FakeWrapper("Signed in as cherry.user@example.com"), 123) is None
+    assert _control_snapshot(_FakeWrapper("cherry.user+work@example.co.in"), 123) is None
