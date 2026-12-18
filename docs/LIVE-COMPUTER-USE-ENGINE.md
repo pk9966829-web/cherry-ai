@@ -60,7 +60,8 @@ Deliver a native Windows computer-use loop that can observe the desktop, reason 
 ### C4 — Voice and UI integration
 - [x] Reuse the paired-device voice route and existing companion planner.
 - [x] Authenticate one-shot screen upload with the paired desktop credential and resolve the owning account server-side.
-- [ ] Show live task progress, target application, pending approvals, verification evidence and a reliable stop control inside the existing companion UI.
+- [x] Show live task state, current step and pending-approval status in the existing companion UI; allow the originating paired desktop to request task cancellation.
+- [ ] Show target application and verification evidence in the companion UI; validate stop behavior against in-flight native actions.
 - [ ] Validate the complete flow on a real Windows desktop with multiple apps and display configurations.
 - Preserve the existing CHERRY AI product name, visual design, and Android pairing behavior.
 
