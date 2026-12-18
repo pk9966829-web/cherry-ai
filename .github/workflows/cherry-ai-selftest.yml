@@ -17,8 +17,8 @@ permissions:
 # Keep each commit's evidence run intact. Cancelling a test run on every new push
 # can leave the dashboard with incomplete or misleading results.
 concurrency:
-  group: cherry-ai-selftest-${{ github.workflow }}-${{ github.sha }}
-  cancel-in-progress: false
+  group: cherry-ai-selftest-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   backend-and-desktop-python:
