@@ -484,6 +484,11 @@ def get_origin_device_task_updates(authorization: str | None = Header(default=No
             ),
             "waiting_for_approval": task.get("waiting_for_approval", False),
             "waiting_for_verification": task.get("waiting_for_verification", False),
+            "can_owner_confirm": (
+                task.get("owner_user_id") == device.get("user_id")
+                if task.get("owner_user_id")
+                else task.get("origin_device_id") == device.get("device_id")
+            ),
             **task_presentation(task),
             "steps": [{
                 "step_id": step["step_id"],
