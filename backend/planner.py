@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any, List, Mapping, Optional
 
 from companion_brain import _provider_candidates, _decode_model_json, _safe_task_plan
+from intelligence_policy import order_provider_candidates
 from goal_planner_contract import GoalPlanValidationError, validate_goal_plan
 from task_decomposition import DecompositionValidationError, decompose_goal_plan
 from autonomous_task_intelligence import assess_plan
@@ -72,21 +73,32 @@ def _system_prompt() -> str:
 
 
 def _call_model(user_message: str) -> Optional[Mapping[str, Any]]:
-    providers = _provider_candidates()
+    """Use task-aware provider ordering and fail over on transport or JSON errors."""
+    providers = order_provider_candidates(_provider_candidates(), user_message)
     if not providers:
         return None
-    provider = providers[0]
     from openai import OpenAI
-    client = OpenAI(api_key=provider["api_key"], base_url=provider["base_url"])
-    response = client.chat.completions.create(
-        model=provider["model"],
-        messages=[{"role": "system", "content": _system_prompt()},
-                  {"role": "user", "content": user_message}],
-    )
-    try:
-        return _decode_model_json(response.choices[0].message.content)
-    except Exception:
-        return None
+    for provider in providers:
+        try:
+            client = OpenAI(
+                api_key=provider["api_key"],
+                base_url=provider["base_url"],
+                timeout=35,
+                max_retries=0,
+            )
+            response = client.chat.completions.create(
+                model=provider["model"],
+                messages=[{"role": "system", "content": _system_prompt()},
+                          {"role": "user", "content": user_message}],
+            )
+            payload = _decode_model_json(response.choices[0].message.content)
+            if isinstance(payload, Mapping):
+                return payload
+        except Exception:
+            # Try the next configured provider; never turn an invalid response
+            # into an executable plan.
+            continue
+    return None
 
 
 def _validate_phase72_alignment(normalized: Any, raw_decomposition: Any) -> Any:
