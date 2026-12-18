@@ -25,12 +25,23 @@ def _complete_sensitive_step(runtime: AgentRuntime, capability: str):
         task["task_id"], "desktop-1", "desktop", {capability}
     )
     assert claimed is not None
-    runtime.record_step_result(
+    _record_step_result(runtime,
         task["task_id"], "step-1", "desktop-1",
         True, True,
         {"evidence": "private screen or file data"},
     )
     return task["task_id"]
+
+
+def _record_step_result(runtime, task_id, step_id, device_id, *args, **kwargs):
+    """Supply the active claim generation for legacy behavior-focused test calls."""
+    if "claim_attempt" not in kwargs:
+        step = next(
+            item for item in runtime.get_task(task_id)["steps"]
+            if item["step_id"] == step_id
+        )
+        kwargs["claim_attempt"] = step["attempt_count"]
+    return runtime.record_step_result(task_id, step_id, device_id, *args, **kwargs)
 
 
 def test_sensitive_screen_and_file_receipts_are_redacted_after_one_hour(tmp_path):
@@ -67,7 +78,7 @@ def test_non_sensitive_execution_receipts_do_not_receive_sensitive_ttl(tmp_path)
         task["task_id"], "desktop-1", "desktop", {"device.app.launch"}
     )
     assert claimed is not None
-    runtime.record_step_result(
+    _record_step_result(runtime,
         task["task_id"], "step-1", "desktop-1",
         True, True, {"verification": {"method": "process_presence"}},
     )
@@ -242,7 +253,7 @@ def test_expired_running_task_discards_late_executor_result(tmp_path):
         )
 
     with pytest.raises(AgentRuntimeError, match="Terminal tasks"):
-        runtime.record_step_result(
+        _record_step_result(runtime,
             task["task_id"], "step-click", "desktop-1",
             True, True, {"delivered": True},
         )
