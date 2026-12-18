@@ -57,6 +57,7 @@ def test_valid_device_receipt_is_accepted():
     verify_receipt(receipt, public, {
         "account_id": "account-a", "device_id": "device-a",
         "task_id": "task-a", "step_id": "step-a",
+        "claim_attempt": 1,
         "capability": "device.app.launch",
         "args_sha256": arguments_sha256({"app": "notepad"}),
     }, now=1050)
@@ -76,6 +77,7 @@ def test_wrong_device_or_account_is_rejected():
     expected = {
         "account_id": "account-b", "device_id": "device-a",
         "task_id": "task-a", "step_id": "step-a",
+        "claim_attempt": 1,
         "capability": "device.app.launch",
         "args_sha256": arguments_sha256({"app": "notepad"}),
     }
