@@ -83,6 +83,8 @@ def create_work_order(
     """Create a bounded proposal contract; permissions can only narrow the parent task."""
     if not isinstance(task, Mapping):
         raise WorkOrderValidationError("A validated parent task is required.")
+    if task.get("state") in {"completed", "failed", "cancelled"}:
+        raise WorkOrderValidationError("Terminal parent tasks cannot receive or run specialist work.")
     task_id = task.get("task_id")
     account_id = task.get("owner_user_id")
     if not isinstance(task_id, str) or not _ID.fullmatch(task_id):
@@ -154,6 +156,8 @@ def validate_work_order(
         raise WorkOrderValidationError("Work order is not available for execution.")
     if not isinstance(order["work_order_id"], str) or not re.fullmatch(r"[a-f0-9]{32}", order["work_order_id"]):
         raise WorkOrderValidationError("Work order ID is invalid.")
+    if task.get("state") in {"completed", "failed", "cancelled"}:
+        raise WorkOrderValidationError("Terminal parent tasks cannot receive or run specialist work.")
     if order["task_id"] != task.get("task_id") or order["account_id"] != task.get("owner_user_id"):
         raise WorkOrderValidationError("Work order does not belong to this parent task and account.")
     if not isinstance(order["specialist"], str) or order["specialist"] not in SPECIALIST_ROLES:
@@ -376,6 +380,26 @@ class SpecialistWorkOrderStore:
                 exhausted += 1
             db.commit()
         return {"requeued": requeued, "exhausted": exhausted}
+
+    def cancel_pending_for_task(
+        self, task_id: str, *, account_id: str, now: datetime | None = None,
+    ) -> int:
+        """Invalidate every unsubmitted specialist claim when its parent becomes terminal."""
+        import sqlite3
+        if not isinstance(task_id, str) or not task_id or not isinstance(account_id, str) or not account_id:
+            raise WorkOrderValidationError("A task and account scope are required for cancellation.")
+        current = _now(now).isoformat()
+        with sqlite3.connect(self.database_path, timeout=10) as db:
+            db.execute("BEGIN IMMEDIATE")
+            cursor = db.execute(
+                """UPDATE specialist_work_orders
+                   SET status='cancelled', claimed_by=NULL, claimed_at=NULL,
+                       lease_until=NULL, updated_at=?
+                   WHERE task_id=? AND account_id=? AND status IN ('assigned','claimed')""",
+                (current, task_id, account_id),
+            )
+            db.commit()
+        return int(cursor.rowcount)
 
     def list_pending_task_scopes(self, *, limit: int = 50) -> list[dict[str, str]]:
         """Return bounded account/task scopes that still have assigned or claimed work."""
