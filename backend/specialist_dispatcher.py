@@ -45,6 +45,12 @@ def dispatch_specialist_work_orders(
     if not isinstance(task_id, str) or not task_id:
         raise ValueError("Parent task ID is required.")
 
+    owner_id = task.get("owner_user_id")
+    if not isinstance(owner_id, str) or not owner_id.strip() or owner_id != account_id:
+        raise ValueError("Parent task must belong to the requested account scope.")
+    if task.get("state") in {"completed", "failed", "cancelled", "skipped"}:
+        raise ValueError("Terminal parent tasks cannot dispatch specialist work.")
+
     recovery = {"requeued": 0, "exhausted": 0}
     recover = getattr(store, "recover_expired_claims", None)
     if callable(recover):
