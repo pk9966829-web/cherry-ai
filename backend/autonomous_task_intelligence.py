@@ -240,8 +240,13 @@ def evaluate_execution_evidence(
     expected_dependencies: Mapping[str, Sequence[str]] | None = None,
 ) -> dict[str, Any]:
     """Require one verified receipt for every expected step before claiming success."""
-    records = [item for item in step_results if isinstance(item, Mapping)]
+    valid_collection = isinstance(step_results, Sequence) and not isinstance(step_results, (str, bytes))
+    records = [item for item in step_results if isinstance(item, Mapping)] if valid_collection else []
     issues: list[dict[str, str]] = []
+    if not valid_collection:
+        issues.append({"code": "invalid_step_results"})
+    elif len(records) != len(step_results):
+        issues.append({"code": "invalid_receipt_record"})
     duplicates: set[str] = set()
     unexpected: set[str] = set()
 
@@ -288,6 +293,14 @@ def evaluate_execution_evidence(
         dependency_graph: dict[str, list[str]] = {}
         dependency_blocked: set[str] = set()
         if expected_dependencies is not None:
+            if not isinstance(expected_dependencies, Mapping):
+                issues.append({"code": "invalid_dependency_map"})
+                dependency_blocked.update(expected_set)
+                expected_dependencies = {}
+            missing_dependency_owners = expected_set.difference(expected_dependencies)
+            if missing_dependency_owners:
+                issues.append({"code": "missing_dependency_definitions"})
+                dependency_blocked.update(missing_dependency_owners)
             for step_id, dependencies in expected_dependencies.items():
                 if step_id not in expected_set:
                     issues.append({"code": "unexpected_dependency_owner"})
@@ -350,10 +363,12 @@ def evaluate_execution_evidence(
         seen_ids: set[str] = set()
         for item in records:
             step_id = item.get("step_id")
-            if isinstance(step_id, str) and step_id:
-                if step_id in seen_ids:
-                    duplicates.add(step_id)
-                seen_ids.add(step_id)
+            if not isinstance(step_id, str) or not step_id.strip():
+                issues.append({"code": "missing_step_id"})
+                continue
+            if step_id in seen_ids:
+                duplicates.add(step_id)
+            seen_ids.add(step_id)
         if duplicates:
             issues.append({"code": "duplicate_step_results"})
         verified = sum(1 for item in records
@@ -363,8 +378,10 @@ def evaluate_execution_evidence(
         total = len(records)
 
     attention_codes = {"invalid_expected_step_ids", "missing_step_id",
+                       "invalid_step_results", "invalid_receipt_record",
                        "duplicate_step_results", "unexpected_step_results",
-                       "unexpected_dependency_owner", "invalid_dependency_list",
+                       "unexpected_dependency_owner", "invalid_dependency_map",
+                       "missing_dependency_definitions", "invalid_dependency_list",
                        "invalid_dependency_reference", "dependency_cycle",
                        "invalid_step_status", "invalid_verification_flag"}
     if not total:
