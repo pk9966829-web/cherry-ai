@@ -37,7 +37,7 @@ def validate_public_https_url(url: object) -> str:
     candidate = url.strip()
     if (
         not candidate
-        or "\\\\" in candidate
+        or "\\" in candidate
         or any(character.isspace() or ord(character) < 32 or ord(character) == 127 for character in candidate)
     ):
         raise BrowserAgentError("URL contains ambiguous whitespace, control characters, or backslashes.")
