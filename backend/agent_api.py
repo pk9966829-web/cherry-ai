@@ -941,6 +941,24 @@ def claim_agent_task_step(
     return {"success": True, "step": step}
 
 
+@router.post("/tasks/{task_id}/steps/{step_id}/lease")
+def renew_agent_task_claim(
+    task_id: str,
+    step_id: str,
+    authorization: str | None = Header(default=None),
+):
+    """Renew a live execution lease for the exact authenticated paired worker."""
+    device = _authorize_device(authorization)
+    task = _runtime_call(runtime.get_task, task_id)
+    if task.get("owner_user_id") != device.get("user_id"):
+        raise HTTPException(status_code=403, detail="This task belongs to another VOSI account.")
+    step = next((item for item in task.get("steps", []) if item.get("step_id") == step_id), None)
+    if not step or step.get("target_platform") != device.get("platform") or step.get("capability") not in device.get("capabilities", []):
+        raise HTTPException(status_code=403, detail="This paired device is not authorized for the claimed step.")
+    lease = _runtime_call(runtime.renew_claim, task_id, step_id, device["device_id"])
+    return {"success": True, "lease": lease}
+
+
 @router.post("/tasks/{task_id}/steps/{step_id}/result")
 def record_agent_step_result(
     task_id: str,
