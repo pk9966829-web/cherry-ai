@@ -279,7 +279,7 @@ def list_available_device_tasks(authorization: str | None = Header(default=None)
     device = _authorize_device(authorization)
     available = []
     for task in runtime.list_tasks(100, user_id=device.get("user_id") or ""):
-        if task["state"] in {"completed", "failed", "cancelled"}:
+        if task["state"] in {"completed", "failed", "cancelled", "skipped"}:
             continue
         if task.get("scheduled_at") and task["scheduled_at"] > datetime.now(timezone.utc).isoformat():
             continue
@@ -903,7 +903,7 @@ def revoke_paired_device(device_id: str, authorization: str | None = Header(defa
     for task in runtime.list_tasks(100, user_id=account_id):
         if (
             task.get("origin_device_id") == device_id
-            and task.get("state") not in {"completed", "failed", "cancelled"}
+            and task.get("state") not in {"completed", "failed", "cancelled", "skipped"}
         ):
             cancelled_task = _runtime_call(runtime.cancel_task, task["task_id"])
             _invalidate_specialist_work(cancelled_task)
@@ -943,7 +943,7 @@ def claim_agent_task_step(
     # another step. Offline origin devices remain valid; revocation is the
     # explicit security signal.
     origin_device_id = task.get("origin_device_id")
-    if origin_device_id and task.get("state") not in {"completed", "failed", "cancelled"}:
+    if origin_device_id and task.get("state") not in {"completed", "failed", "cancelled", "skipped"}:
         origin_records = devices.list_devices(user_id=device.get("user_id"))
         origin_record = next(
             (item for item in origin_records if item.get("device_id") == origin_device_id),
@@ -1119,7 +1119,7 @@ def dispatch_task_specialists(
     account_id = task.get("owner_user_id")
     if not account_id:
         raise HTTPException(status_code=403, detail="Specialist delegation requires an account-owned task.")
-    if task.get("state") in {"completed", "failed", "cancelled"}:
+    if task.get("state") in {"completed", "failed", "cancelled", "skipped"}:
         raise HTTPException(status_code=409, detail="Terminal tasks cannot dispatch specialist work.")
     try:
         runner, provider_info = configured_specialist_runner(
