@@ -47,7 +47,9 @@ def test_parent_review_detects_conflicting_deliverables():
         order("writer", payload=result(deliverables={"notes": "Option B"})),
     ])
     assert review["deliverable_conflicts"][0]["deliverable"] == "notes"
-    assert review["review_status"] == "ready_for_parent_review"
+    assert review["review_status"] == "conflicts_require_resolution"
+    assert review["parent_decision_required"] is True
+    assert review["execution_authority"] == "none"
 
 
 def test_parent_review_marks_pending_and_failed_work():
