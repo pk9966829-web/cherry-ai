@@ -78,8 +78,8 @@ class VosiBackgroundTaskWorker(
             if (stepId.isBlank() || claimId.isBlank()) {
                 // Do not perform a device action unless its signed result can be
                 // bound to the exact server-issued execution attempt.
-                postStatus("CHERRY AI paused a task", "The execution claim was incomplete. It will be retried after the claim lease expires.")
-                continue
+                postStatus("CHERRY AI paused a task", "The execution claim was incomplete. Android will retry the task safely.")
+                throw IOException("Backend returned an incomplete Android execution claim.")
             }
             val result = try {
                 val args = step.optJSONObject("arguments") ?: JSONObject()
