@@ -25,11 +25,11 @@ function stopTaskPolling(){if(taskPollHandle!==null){window.clearTimeout(taskPol
 function renderTask(task:AgentTaskUpdate){
  if(!task.task_id)return;activeTaskId=task.task_id;if(taskPanel)taskPanel.hidden=false;
  const state=String(task.state||"planned"),step=task.current_step?.title||task.current_step?.capability||"";
- let message="Task "+state.replaceAll("_"," ");if(step)message+=" · "+step;
+ let message="Task "+state.replace(/_/g," ");if(step)message+=" · "+step;
  if(task.waiting_for_approval)message+=" · waiting for approval on your authorized device";
- if(task.error)message+=" · "+task.error;
+ if(task.error)message+=" · "+task.error;if(state==="cancelled")message+=" · any native action already in progress may finish; later steps are stopped";
  if(taskStatus)taskStatus.textContent=message;
- const terminal=taskIsTerminal(state);if(cancelTaskButton){cancelTaskButton.hidden=terminal;cancelTaskButton.disabled=false}
+ const terminal=taskIsTerminal(state);if(cancelTaskButton){cancelTaskButton.hidden=terminal;button.disabled=false}
  if(terminal)stopTaskPolling();
 }
 function scheduleTaskRefresh(taskId:string){
@@ -100,7 +100,7 @@ talkButton?.addEventListener("click",startListening);
 stopButton?.addEventListener("click",()=>window.speechSynthesis?.cancel());
 textForm?.addEventListener("submit",(event)=>{event.preventDefault();const message=textInput?.value||"";if(textInput)textInput.value="";void sendToCHERRYAI(message)});
 cancelTaskButton?.addEventListener("click",async()=>{
- const taskId=activeTaskId;if(!taskId)return;cancelTaskButton.disabled=true;if(taskStatus)taskStatus.textContent="Sending stop request...";
+ const button=cancelTaskButton;if(!button)return;const taskId=activeTaskId;if(!taskId)return;button.disabled=true;if(taskStatus)taskStatus.textContent="Sending stop request...";
  try{const credential=pairedCredential||await readDesktopCredential();const response=await fetch(API+"/agent/tasks/"+encodeURIComponent(taskId)+"/cancel/origin",{method:"POST",headers:{"Authorization":"Bearer "+credential.device_token}});const payload=await response.json().catch(()=>({}));if(!response.ok)throw new Error(String(payload.detail||"CHERRY AI could not stop this task."));if(payload.task)renderTask(payload.task as AgentTaskUpdate);else if(taskStatus)taskStatus.textContent="Stop request accepted.";stopTaskPolling()}
  catch(error){if(taskStatus)taskStatus.textContent="Could not stop task: "+(error instanceof Error?error.message:String(error));cancelTaskButton.disabled=false}
 });
