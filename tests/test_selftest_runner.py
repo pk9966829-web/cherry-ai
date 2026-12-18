@@ -499,6 +499,8 @@ def test_selftest_dashboard_can_import_and_validate_local_evidence():
     assert "validateEvidence(report)" in dashboard
     assert "report.schema_version !== 2" in dashboard
     assert 'new Set(["PASS","FAIL","BLOCKED","NOT RUN","MANUAL REQUIRED"])' in dashboard
+    assert "allowedEvidenceFailureCodes.has(step.failure_code)" in dashboard
+    assert "Number.isFinite(step.duration_seconds)" in dashboard
     assert "replaceChildren(table)" in dashboard
     assert "is not uploaded" in dashboard
     for profile in PROFILES:
