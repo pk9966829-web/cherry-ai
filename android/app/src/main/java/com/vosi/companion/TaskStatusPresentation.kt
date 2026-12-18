@@ -60,8 +60,17 @@ internal object TaskStatusPresentation {
         return (0 until events.length()).mapNotNull { index ->
             val event = events.optJSONObject(index) ?: return@mapNotNull null
             val rawType = event.optString("event_type").trim()
-            val type = rawType.replace(Regex("[^A-Za-z0-9_.-]"), "").take(64)
-                .replace('_', ' ').ifBlank { "Task event" }
+            val safeType = rawType.replace(Regex("[^A-Za-z0-9_.-]"), "").take(64)
+            val type = when (safeType) {
+                "stale_claim_outcome_unknown" -> "Worker lease expired — action outcome unknown; owner review required"
+                "step_started" -> "Step started"
+                "step_completed" -> "Step completed"
+                "step_failed" -> "Step failed"
+                "step_approved" -> "Step approved"
+                "step_skipped" -> "Step skipped"
+                "task_cancelled" -> "Task cancelled"
+                else -> safeType.replace('_', ' ').ifBlank { "Task event" }
+            }
             val step = event.optString("step_id").trim()
                 .replace(Regex("[^A-Za-z0-9_-]"), "").take(64)
             val occurred = event.optString("occurred_at").trim()
