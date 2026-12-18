@@ -180,3 +180,7 @@ The provider-backed worker renews its active claim while a provider request is i
 ## Expired work-order recovery
 
 The supervisor recovery pass examines both assigned and claimed work. If a work order's own deadline has passed, it is terminalized with a sanitized `WORK_ORDER_EXPIRED` failure receipt even when attempts remain or a claim lease would otherwise still be active. Only unexpired orders with an expired worker lease are eligible for bounded requeue. This prevents expired assignments from remaining in the supervisor's pending polling set indefinitely.
+
+
+### Lost-claim failure fencing
+If provider generation fails after a lease expires, a parent task becomes terminal, or recovery assigns a newer claim generation, the old worker must not release or overwrite the replacement claim. The worker catches the store's active-claim validation failure and returns a sanitized `lease_lost` outcome with `CLAIM_NO_LONGER_ACTIVE` and no execution authority. It does not retry or write a failure receipt against a claim it no longer owns. The durable supervisor/recovery loop remains responsible for the current work-order state.
