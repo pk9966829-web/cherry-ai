@@ -110,7 +110,7 @@ def test_synthesis_rejects_invalid_source_urls(monkeypatch):
 def test_url_validation_rejects_ambiguous_authority_and_whitespace(monkeypatch):
     monkeypatch.setattr(core, "_host_is_public", lambda host: True)
     for bad in (
-        "https://example.com\\\\@127.0.0.1/",
+        "https://example.com\\@127.0.0.1/",
         "https://example.com/path with spaces",
         "https://example.com\\nheader",
         "https://example.com:99999/path",
