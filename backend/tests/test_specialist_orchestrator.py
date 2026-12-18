@@ -53,7 +53,7 @@ def test_failed_or_blocked_review_requires_parent_decision():
     plan = build_parent_follow_up_plan(
         task={"state": "running"},
         work_orders=[order("researcher", "failed")],
-        review(status="contains_failures"),
+        review=review(status="contains_failures"),
     )
     assert plan["status"] == "parent_decision_required"
     assert plan["recommendations"] == []
