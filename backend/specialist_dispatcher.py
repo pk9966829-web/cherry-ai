@@ -87,7 +87,7 @@ def dispatch_specialist_work_orders(
     return {
         "task_id": task_id,
         "account_id": account_id,
-        "dispatched_count": len(ordered_outcomes),
+        "dispatched_count": sum(1 for item in ordered_outcomes if item.get("status") == "dispatched"),
         "lease_recovery": recovery,
         "outcomes": ordered_outcomes,
         "review": review,
