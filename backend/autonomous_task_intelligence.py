@@ -382,14 +382,24 @@ def evaluate_execution_evidence(
         total = len(expected)
     else:
         seen_ids: set[str] = set()
+        valid_statuses = {
+            "completed", "failed", "rejected", "pending", "running",
+            "cancelled", "skipped", "awaiting_approval", "awaiting_verification",
+        }
         for item in records:
             step_id = item.get("step_id")
             if not isinstance(step_id, str) or not step_id.strip():
                 issues.append({"code": "missing_step_id"})
-                continue
-            if step_id in seen_ids:
+            elif step_id in seen_ids:
                 duplicates.add(step_id)
-            seen_ids.add(step_id)
+            else:
+                seen_ids.add(step_id)
+            status = item.get("status")
+            verified_flag = item.get("verified")
+            if not isinstance(status, str) or status not in valid_statuses:
+                issues.append({"code": "invalid_step_status"})
+            if not isinstance(verified_flag, bool):
+                issues.append({"code": "invalid_verification_flag"})
         if duplicates:
             issues.append({"code": "duplicate_step_results"})
         verified = sum(1 for item in records
