@@ -62,7 +62,7 @@ PROFILES: dict[str, dict[str, Any]] = {
         ],
     },
     "voice": {
-        "description": "Voice API, account-scoped transcript pipeline and browser speech interruption/recovery contracts; does not test physical microphone or speakers.",
+        "description": "Voice API authentication/account isolation, provider failure handling, transcript persistence, browser speech interruption and hands-free recovery contracts; does not test physical microphone or speakers.",
         "steps": [
             {
                 "name": "voice-contract-tests",
