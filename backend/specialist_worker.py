@@ -125,18 +125,13 @@ def run_specialist_work_order(
         }
         validate_work_result(result, order=order, task=live_task, now=now)
     except Exception as exc:
-        # Fail closed and persist a bounded failure receipt. Do not leak provider
-        # messages, prompts, credentials, or exception text into the result.
-        result = {
-            "work_order_id": order["work_order_id"],
-            "task_id": order["task_id"],
-            "account_id": order["account_id"],
-            "attempt": attempt,
-            "status": "failed",
-            "summary": f"Specialist worker could not produce a valid result ({type(exc).__name__}).",
-            "deliverables": {},
-            "proposed_actions": [],
-        }
+        # Release only this exact claim generation. A retry is picked up by the
+        # durable supervisor on its next poll; no provider text or secrets persist.
+        error_code = "INVALID_WORKER_OUTPUT" if isinstance(exc, (ValueError, json.JSONDecodeError)) else "WORKER_EXECUTION_FAILED"
+        return store.fail_claim(
+            order["work_order_id"], worker_id=worker_id, attempt=attempt,
+            error_code=error_code, now=now,
+        )
 
     # Re-read immediately before persistence. A cancelled/completed parent must
     # never receive a late specialist result from an older dispatch snapshot.
