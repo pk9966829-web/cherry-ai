@@ -74,14 +74,21 @@ def enforce_screen_context_freshness(
     ):
         sensitive_sources.add("ui_automation")
     foreground = observation.get("foreground_window")
-    foreground_title_sensitive = (
-        isinstance(foreground, dict)
-        and _contains_sensitive_metadata(foreground.get("window_title"))
-    )
-    if foreground_title_sensitive or _contains_sensitive_metadata(observation.get("window_title")):
+    foreground_metadata_sensitive = _contains_sensitive_metadata(foreground)
+    application_name_sensitive = _contains_sensitive_metadata(observation.get("application_name"))
+    if (
+        foreground_metadata_sensitive
+        or application_name_sensitive
+        or _contains_sensitive_metadata(observation.get("window_title"))
+    ):
+        # Foreground metadata is a shared identity record. If any field contains
+        # sensitive text, withhold the whole record rather than retaining a
+        # partially scrubbed object that future consumers may reinterpret.
         sensitive_sources.update(("ocr", "ui_automation"))
-    if foreground_title_sensitive and isinstance(foreground, dict):
-        observation["foreground_window"] = {**foreground, "window_title": None}
+    if foreground_metadata_sensitive:
+        observation["foreground_window"] = None
+    if application_name_sensitive:
+        observation["application_name"] = None
     for source in ("ocr", "ui_automation"):
         timestamp = captured.get(source)
         fresh = False
@@ -159,8 +166,10 @@ def compose_screen_context(
     if ui_observation is not None and _contains_sensitive_metadata(ui_observation):
         ui_observation = None
     safe_foreground = dict(foreground_window) if isinstance(foreground_window, dict) else {}
-    if _contains_sensitive_metadata(safe_foreground.get("window_title")):
-        safe_foreground["window_title"] = None
+    if _contains_sensitive_metadata(safe_foreground):
+        # Treat the foreground identity as one privacy unit; do not leak a
+        # sensitive value through application name or future metadata fields.
+        safe_foreground = {}
 
     ocr_title = str(ocr_observation.get("window_title") or "") if ocr_observation else ""
     ui_title = str(ui_observation.get("window_title") or "") if ui_observation else ""
