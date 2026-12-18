@@ -110,6 +110,67 @@ def test_device_task_queue_is_scoped_to_paired_platform_and_capabilities(monkeyp
     assert client.get("/agent/tasks/available", headers=browser_headers).json()["tasks"] == []
 
 
+def test_paired_worker_claim_renew_and_result_lifecycle(monkeypatch, tmp_path):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "admin-secret")
+    db_path = tmp_path / "worker-lease-lifecycle.sqlite3"
+    agent_api.devices = DeviceRegistry(db_path)
+    agent_api.runtime = AgentRuntime(db_path)
+    client = make_client()
+    admin = {"Authorization": "Bearer admin-secret"}
+    pairing = client.post(
+        "/agent/devices/pairing",
+        headers=admin,
+        json={"platform": "browser", "label": "Lifecycle browser"},
+    ).json()["pairing"]
+    device = client.post(
+        "/agent/devices/pair",
+        json={
+            "pairing_code": pairing["pairing_code"],
+            "capabilities": ["browser.search_products"],
+        },
+    ).json()["device"]
+    worker_headers = {"Authorization": f"Bearer {device['device_token']}"}
+    task = agent_api.runtime.create_task(
+        "Search for a desk lamp",
+        origin_device_id="owner-phone",
+        owner_user_id=device["user_id"],
+        steps=[{
+            "step_id": "lookup",
+            "capability": "browser.search_products",
+            "target_platform": "browser",
+            "title": "Search for a desk lamp",
+            "arguments": {"query": "desk lamp"},
+        }],
+    )
+    task_id = task["task_id"]
+
+    claim = client.post(f"/agent/tasks/{task_id}/claim", headers=worker_headers)
+    assert claim.status_code == 200, claim.text
+    assert claim.json()["step"]["step_id"] == "lookup"
+
+    renewed = client.post(
+        f"/agent/tasks/{task_id}/steps/lookup/lease",
+        headers=worker_headers,
+    )
+    assert renewed.status_code == 200, renewed.text
+    assert renewed.json()["lease"]["claimed_by"] == device["device_id"]
+
+    result = client.post(
+        f"/agent/tasks/{task_id}/steps/lookup/result",
+        headers=worker_headers,
+        json={"success": True, "verified": False, "receipt": {}},
+    )
+    assert result.status_code == 200, result.text
+    assert result.json()["task"]["state"] == "completed"
+    assert result.json()["task"]["steps"][0]["state"] == "completed"
+
+    terminal_renewal = client.post(
+        f"/agent/tasks/{task_id}/steps/lookup/lease",
+        headers=worker_headers,
+    )
+    assert terminal_renewal.status_code == 422, terminal_renewal.text
+
+
 def test_worker_lease_renewal_is_account_device_and_capability_scoped(monkeypatch, tmp_path):
     runtime = AgentRuntime(tmp_path / "lease-renewal-api.sqlite3")
     agent_api.runtime = runtime
