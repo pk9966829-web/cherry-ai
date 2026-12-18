@@ -14,7 +14,7 @@ The `.github/workflows/cherry-ai-selftest.yml` workflow runs on pull requests to
 | Python source | compileall | Python modules compile |
 | Frontend | npm ci + npm run build | TypeScript typecheck and production Vite build |
 | Android | Gradle unit tests + debug APK | Android source compiles and local JVM tests pass |
-| Android UI | Connected instrumentation tests on API 35 emulator | Instrumented Android UI tests execute in an emulator |
+| Android UI | Connected instrumentation tests on API 34 Google APIs emulator | Instrumented Android UI tests execute in an emulator |
 | Windows desktop | Windows pytest suite + Tauri cargo check | Desktop Python behavior and Rust/Tauri compile check on Windows |
 | Repository hygiene | JSON parsing, inline JS syntax and git diff check | Selected manifests and inline scripts are syntactically valid |
 
