@@ -161,27 +161,56 @@ try {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|error| format!("Could not start the Windows screen capture helper: {error}"))?;
+
+        // Drain both pipes while PowerShell runs. Waiting for process exit before
+        // reading stdout can deadlock when the base64 JPEG exceeds the OS pipe buffer.
+        let stdout = child.stdout.take()
+            .ok_or("Windows screen capture stdout pipe was unavailable.")?;
+        let stderr = child.stderr.take()
+            .ok_or("Windows screen capture stderr pipe was unavailable.")?;
+        let stdout_reader = thread::spawn(move || {
+            use std::io::Read;
+            let mut bytes = Vec::new();
+            stdout.take(5_500_001).read_to_end(&mut bytes).map(|_| bytes)
+        });
+        let stderr_reader = thread::spawn(move || {
+            use std::io::Read;
+            let mut bytes = Vec::new();
+            stderr.take(64 * 1024 + 1).read_to_end(&mut bytes).map(|_| bytes)
+        });
+
         let deadline = Instant::now() + Duration::from_secs(15);
-        loop {
+        let status = loop {
             match child.try_wait() {
-                Ok(Some(_)) => break,
+                Ok(Some(status)) => break status,
                 Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(50)),
                 Ok(None) => {
                     let _ = child.kill();
                     let _ = child.wait();
+                    let _ = stdout_reader.join();
+                    let _ = stderr_reader.join();
                     return Err("Windows screen capture timed out after 15 seconds; the helper was stopped.".into());
                 }
                 Err(error) => {
                     let _ = child.kill();
                     let _ = child.wait();
+                    let _ = stdout_reader.join();
+                    let _ = stderr_reader.join();
                     return Err(format!("Could not monitor the Windows screen capture helper: {error}"));
                 }
             }
+        };
+        let stdout = stdout_reader.join()
+            .map_err(|_| "Windows screen capture stdout reader stopped unexpectedly.")?
+            .map_err(|error| format!("Could not read Windows screen capture output: {error}"))?;
+        let stderr = stderr_reader.join()
+            .map_err(|_| "Windows screen capture stderr reader stopped unexpectedly.")?
+            .map_err(|error| format!("Could not read Windows screen capture errors: {error}"))?;
+        if stdout.len() > 5_500_000 || stderr.len() > 64 * 1024 {
+            return Err("Windows screen capture helper exceeded its output limits.".into());
         }
-        let output = child.wait_with_output()
-            .map_err(|error| format!("Could not collect the Windows screen capture result: {error}"))?;
-        if !output.status.success() {
-            let detail = String::from_utf8_lossy(&output.stderr);
+        if !status.success() {
+            let detail = String::from_utf8_lossy(&stderr);
             return Err(format!("Windows screen capture failed: {}", detail.trim().chars().take(400).collect::<String>()));
         }
         let captured_at_unix_ms = SystemTime::now()
