@@ -6,7 +6,7 @@ declare global{interface Window{__TAURI__?:any;SpeechRecognition?:RecognitionCon
 const API="http://127.0.0.1:8001";
 const invoke=window.__TAURI__?.core?.invoke as ((command:string,args?:Record<string,unknown>)=>Promise<any>)|undefined;
 const statusElement=document.getElementById("status"),transcriptBox=document.getElementById("transcript"),replyBox=document.getElementById("reply");
-const talkButton=document.getElementById("talk") as HTMLButtonElement|null,stopButton=document.getElementById("stop-speaking") as HTMLButtonElement|null,closeButton=document.getElementById("close") as HTMLButtonElement|null;
+const talkButton=document.getElementById("talk") as HTMLButtonElement|null,stopButton=document.getElementById("stop-speaking") as HTMLButtonElement|null,closeButton=document.getElementById("close") as HTMLButtonElement|null,observeButton=document.getElementById("observe-once") as HTMLButtonElement|null;\nconst screenStatus=document.getElementById("screen-status"),screenPreview=document.getElementById("screen-preview") as HTMLImageElement|null;
 const textForm=document.getElementById("text-form") as HTMLFormElement|null,textInput=document.getElementById("text-input") as HTMLInputElement|null,voiceOrb=document.getElementById("voice-orb");
 let recognition:RecognitionInstance|null=null,busy=false;
 function setStatus(message:string){if(statusElement)statusElement.textContent=message}
@@ -32,6 +32,27 @@ function startListening(){
  activeRecognition.onend=()=>{recognition=null;setListening(false);if(!busy&&statusElement?.textContent==="Listening...")setStatus("Ready when you are")};setListening(true);setStatus("Listening...");activeRecognition.start()}
  catch(error){recognition=null;setListening(false);setStatus("Could not start speech recognition: "+String(error))}
 }
+async function observeScreenOnce(){
+ if(!invoke){if(screenStatus)screenStatus.textContent="Screen observation requires the Windows CHERRY AI desktop app.";return}
+ if(observeButton)observeButton.disabled=true;
+ if(screenStatus)screenStatus.textContent="Capturing the primary display once...";
+ try{
+  const observation=await invoke("capture_primary_screen") as {image_data_url:string;captured_at_unix_ms:number;width:number;height:number;display_width:number;display_height:number;monitor_left:number;monitor_top:number};
+  if(!observation?.image_data_url?.startsWith("data:image/jpeg;base64,"))throw new Error("The desktop returned an invalid screen image.");
+  if(screenPreview){screenPreview.src=observation.image_data_url;screenPreview.hidden=false}
+  if(screenStatus)screenStatus.textContent="Captured "+observation.display_width+"×"+observation.display_height+" display (analysis image "+observation.width+"×"+observation.height+"). Sending this one frame to your local CHERRY AI backend...";
+  const blob=await (await fetch(observation.image_data_url)).blob();
+  const form=new FormData();form.append("file",blob,"cherry-screen-observation.jpg");
+  const response=await fetch(API+"/screen",{method:"POST",body:form});
+  const payload=await response.json().catch(()=>({}));
+  if(!response.ok)throw new Error(String(payload.detail||"Screen analysis failed with HTTP "+response.status));
+  const summary=typeof payload.summary==="string"?payload.summary:typeof payload.description==="string"?payload.description:JSON.stringify(payload);
+  if(replyBox)replyBox.textContent=summary.slice(0,5000);
+  if(screenStatus)screenStatus.textContent="Screen observed and submitted for analysis. The image was captured once; continuous observation remains off.";
+ }catch(error){if(screenStatus)screenStatus.textContent="Screen observation failed: "+(error instanceof Error?error.message:String(error))}
+ finally{if(observeButton)observeButton.disabled=false}
+}
+observeButton?.addEventListener("click",()=>void observeScreenOnce());
 talkButton?.addEventListener("click",startListening);
 stopButton?.addEventListener("click",()=>window.speechSynthesis?.cancel());
 textForm?.addEventListener("submit",(event)=>{event.preventDefault();const message=textInput?.value||"";if(textInput)textInput.value="";void sendToCHERRYAI(message)});
