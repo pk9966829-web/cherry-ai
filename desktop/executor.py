@@ -1675,7 +1675,7 @@ class DesktopExecutor:
                 self._active_task_id = None
             response = self.submit_result(task_id, step_id, outcome, step=step)
             task_result = response.get("task") if isinstance(response, dict) else None
-            if isinstance(task_result, dict) and task_result.get("state") in {"completed", "failed", "cancelled"}:
+            if isinstance(task_result, dict) and task_result.get("state") in {"completed", "failed", "cancelled", "skipped"}:
                 self._screen_change_baselines.pop(task_id, None)
                 self._screen_observation_sessions.clear_task(task_id)
             processed += 1
