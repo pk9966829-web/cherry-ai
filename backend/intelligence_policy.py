@@ -189,14 +189,20 @@ def _normalize_memory_token(token: str) -> str:
     return token
 
 
-def _memory_terms(value: object) -> set[str]:
+def _memory_tokens(value: object) -> list[str]:
     if not isinstance(value, str):
-        return set()
-    return {
-        _normalize_memory_token(token)
+        return []
+    return [
+        normalized
         for token in re.findall(r"[a-z0-9]{3,}", value.casefold())
         if token not in _MEMORY_STOP_WORDS
-    }
+        for normalized in [_normalize_memory_token(token)]
+        if normalized and normalized not in _MEMORY_STOP_WORDS
+    ]
+
+
+def _memory_terms(value: object) -> set[str]:
+    return set(_memory_tokens(value))
 
 
 def select_relevant_memories(
@@ -220,53 +226,61 @@ def select_relevant_memories(
     bounded = [item for item in list(memories)[:50] if isinstance(item, Mapping)]
     if not bounded:
         return []
-    query_terms = _memory_terms(query)
+    query_tokens = _memory_tokens(query)
+    query_terms = set(query_tokens)
     # If the query has no searchable terms, do not fall back to recency-only
     # injection: that can place unrelated personal context in the model prompt.
     if not query_terms:
         return []
 
-    documents: list[set[str]] = []
+    documents: list[dict[str, object]] = []
     contents: list[str] = []
-    categories: list[str] = []
     for item in bounded:
         content = item.get("content", "")
         category = item.get("category", "")
         content_text = content if isinstance(content, str) else ""
         category_text = category if isinstance(category, str) else ""
         contents.append(content_text.casefold())
-        categories.append(category_text.casefold())
-        documents.append(_memory_terms(f"{category_text} {content_text}"))
+        content_counts = __import__("collections").Counter(_memory_tokens(content_text))
+        category_counts = __import__("collections").Counter(_memory_tokens(category_text))
+        weighted_counts = {
+            term: float(content_counts.get(term, 0)) + 0.25 * category_counts.get(term, 0)
+            for term in set(content_counts) | set(category_counts)
+        }
+        documents.append({
+            "counts": weighted_counts,
+            "terms": set(weighted_counts),
+            "length": sum(content_counts.values()) + 0.25 * sum(category_counts.values()),
+        })
 
     document_frequency = {
-        term: sum(1 for terms in documents if term in terms)
+        term: sum(1 for document in documents if term in document["terms"])
         for term in query_terms
     }
+    average_length = sum(float(document["length"]) for document in documents) / max(1, len(documents))
     ranked: list[tuple[float, int, Mapping[str, object]]] = []
-    average_length = sum(len(terms) for terms in documents) / max(1, len(documents))
-    for index, (item, terms) in enumerate(zip(bounded, documents)):
+    query_phrase = " ".join(query_tokens)
+    for index, (item, document) in enumerate(zip(bounded, documents)):
+        terms = document["terms"]
         overlap = query_terms.intersection(terms)
         if not overlap:
             continue
-        # BM25-style saturation and length normalization, with a small exact
-        # phrase bonus. Category matches receive less weight than content matches.
+        # BM25 term-frequency saturation and length normalization. Category
+        # matches contribute only one quarter of an equivalent content match.
         score = 0.0
-        content_terms = _memory_terms(contents[index])
-        category_terms = _memory_terms(categories[index])
-        doc_length = max(1, len(terms))
+        doc_length = max(1.0, float(document["length"]))
+        counts = document["counts"]
         for term in overlap:
             idf = math.log(1.0 + (len(bounded) - document_frequency[term] + 0.5)
                            / (document_frequency[term] + 0.5))
-            frequency = (2.0 if term in content_terms else 0.0)
-            if term in category_terms:
-                frequency += 0.35
-            if frequency:
-                denominator = frequency + 1.2 * (
-                    1.0 - 0.75 + 0.75 * doc_length / max(1.0, average_length)
-                )
-                score += idf * frequency * 2.2 / denominator
-        query_phrase = " ".join(sorted(query_terms))
-        if len(query_terms) > 1 and query_phrase in contents[index]:
+            frequency = float(counts[term])
+            denominator = frequency + 1.2 * (
+                1.0 - 0.75 + 0.75 * doc_length / max(1.0, average_length)
+            )
+            score += idf * frequency * 2.2 / denominator
+        # Phrase bonus preserves the user's original token order; it is not
+        # synthesized from a set, which would produce false phrase matches.
+        if len(query_tokens) > 1 and query_phrase in " ".join(_memory_tokens(contents[index])):
             score += 0.35
         ranked.append((score, index, item))
 
