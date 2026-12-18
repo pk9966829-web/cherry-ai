@@ -427,6 +427,24 @@ def test_specialist_delegation_is_authenticated_bounded_and_never_executes_propo
     )
     assert submitted.status_code == 200, submitted.text
     stored_result = submitted.json()["work_order"]["result"]
+    duplicate_result = client.post(
+        f"/agent/specialist-work-orders/{order['work_order_id']}/result",
+        headers=specialist_headers,
+        json={
+            "worker_id": "synthetic-worker",
+            "result": {
+                "work_order_id": order["work_order_id"],
+                "task_id": task["task_id"],
+                "account_id": "synthetic-owner",
+                "attempt": 1,
+                "status": "failed",
+                "summary": "Conflicting late result must not replace the accepted result.",
+                "deliverables": {},
+                "proposed_actions": [],
+            },
+        },
+    )
+    assert duplicate_result.status_code == 409
     assert stored_result["proposed_actions_untrusted"] is True
     assert stored_result["execution_authority"] == "none"
     assert stored_result["requires_parent_runtime_revalidation"] is True
@@ -448,3 +466,63 @@ def test_specialist_delegation_is_authenticated_bounded_and_never_executes_propo
     assert unchanged["steps"][0]["state"] == "pending"
     assert unchanged["steps"][0].get("receipt") is None
     assert agent_api.runtime.verify_audit_chain(task["task_id"])["valid"] is True
+
+    # Parent cancellation invalidates an active specialist lease and any late result.
+    cancelled_parent = agent_api.runtime.create_task(
+        "A second synthetic task that will be cancelled",
+        [{
+            "step_id": "cancelled-volume",
+            "capability": "device.volume.set",
+            "target_platform": "desktop",
+            "title": "Synthetic volume task",
+            "arguments": {"volume": 30},
+        }],
+        owner_user_id="synthetic-owner",
+        origin_device_id="synthetic-origin",
+    )
+    cancelled_payload = {**create_payload, "max_attempts": 2}
+    cancelled_order_response = client.post(
+        f"/agent/tasks/{cancelled_parent['task_id']}/specialist-work-orders",
+        headers=parent_headers,
+        json=cancelled_payload,
+    )
+    assert cancelled_order_response.status_code == 200, cancelled_order_response.text
+    cancelled_order = cancelled_order_response.json()["work_order"]
+    active_claim = client.post(
+        f"/agent/specialist-work-orders/{cancelled_order['work_order_id']}/claim",
+        headers=specialist_headers,
+        json={"specialist": "software_engineer", "worker_id": "late-worker", "lease_seconds": 30},
+    )
+    assert active_claim.status_code == 200, active_claim.text
+    agent_api.runtime.cancel_task(cancelled_parent["task_id"])
+    late_result = client.post(
+        f"/agent/specialist-work-orders/{cancelled_order['work_order_id']}/result",
+        headers=specialist_headers,
+        json={
+            "worker_id": "late-worker",
+            "result": {
+                "work_order_id": cancelled_order["work_order_id"],
+                "task_id": cancelled_parent["task_id"],
+                "account_id": "synthetic-owner",
+                "attempt": 1,
+                "status": "completed",
+                "summary": "This late result must be rejected.",
+                "deliverables": {"test report": "Must not be accepted."},
+                "proposed_actions": [],
+            },
+        },
+    )
+    assert late_result.status_code == 409
+    cancelled_count = agent_api.specialist_work_orders.cancel_pending_for_task(
+        cancelled_parent["task_id"], account_id="synthetic-owner",
+    )
+    assert cancelled_count == 1
+    cancelled_review = client.get(
+        f"/agent/tasks/{cancelled_parent['task_id']}/specialist-review",
+        headers=parent_headers,
+    )
+    assert cancelled_review.status_code == 200
+    assert cancelled_review.json()["review"]["review_status"] == "cancelled"
+    assert cancelled_review.json()["review"]["counts"]["cancelled"] == 1
+    assert agent_api.runtime.get_task(cancelled_parent["task_id"])["steps"][0]["state"] != "completed"
+    assert agent_api.runtime.verify_audit_chain(cancelled_parent["task_id"])["valid"] is True
