@@ -902,3 +902,38 @@ def test_verification_required_step_stays_pending_verification_when_evidence_fai
     assert executor.poll_once() == 1
     assert len(session.calls) == 3
     assert session.calls[2]["url"].endswith("/result")
+
+def test_mouse_observation_validation_rejects_stale_wrong_task_and_out_of_bounds(monkeypatch):
+    executor, _, _ = make_executor()
+    executor._active_task_id = "task-1"
+    session_id = "a" * 32
+    window_identity = "b" * 24
+    observation = {"foreground_window": {
+        "window_identity": window_identity,
+        "bounds": {"left": 100, "top": 100, "right": 900, "bottom": 700},
+    }}
+
+    class Store:
+        def get(self, requested_id, *, task_id=None):
+            if requested_id != session_id or task_id != "task-1":
+                return None
+            return {"observation": observation}
+
+    executor._screen_observation_sessions = Store()
+    monkeypatch.setattr(
+        "desktop.screen_context._read_foreground_window_metadata",
+        lambda: {"window_identity": window_identity, "bounds": {"left": 100, "top": 100, "right": 900, "bottom": 700}},
+    )
+    assert executor._validate_mouse_observation(session_id, window_identity, 200, 200)["observation"] == observation
+
+    with pytest.raises(UnsupportedCapability, match="missing, expired, or belongs to another task"):
+        executor._validate_mouse_observation("c" * 32, window_identity, 200, 200)
+    with pytest.raises(UnsupportedCapability, match="inside the observed foreground"):
+        executor._validate_mouse_observation(session_id, window_identity, 99, 200)
+
+    monkeypatch.setattr(
+        "desktop.screen_context._read_foreground_window_metadata",
+        lambda: {"window_identity": "d" * 24, "bounds": {"left": 100, "top": 100, "right": 900, "bottom": 700}},
+    )
+    with pytest.raises(UnsupportedCapability, match="Foreground application changed"):
+        executor._validate_mouse_observation(session_id, window_identity, 200, 200)
