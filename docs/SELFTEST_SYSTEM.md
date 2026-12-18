@@ -69,3 +69,10 @@ Android emulator tests do not prove pairing and behavior on the owner's actual p
 
 
 9. **Implemented:** dedicated `android-device` profile invokes the non-invasive ADB probe and records sanitized evidence. It proves exactly one authorized ADB target is visible; app installation, pairing, LAN and OEM behavior remain manual.
+
+
+## Android companion contract profile
+
+The `android-companion` profile runs source-contract regression tests for Android manifest permissions and exported service bindings, optional capability gates, password/editable-field screen privacy, bounded accessibility collection, exact unique enabled-target click safeguards, Android Keystore credential encryption/clearing, HTTPS/private-LAN backend URL policy, and bounded WorkManager task/retry behavior.
+
+These checks are static integration contracts, not runtime proof. The Android Gradle unit/build and emulator instrumentation jobs remain separate, and physical phone permission prompts, pairing, HyperOS background behavior, LAN reconnect and real screen interaction remain manual/device-lab acceptance items.
