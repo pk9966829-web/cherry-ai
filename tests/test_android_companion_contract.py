@@ -170,3 +170,42 @@ def test_android_voice_network_completion_cannot_update_destroyed_activity():
     assert "voiceSessionGeneration += 1" in activity
     assert "Voice conversation failed. Check your connection and pairing, then try again." in activity
     assert "Voice conversation failed: ${error.message" not in activity
+
+
+def test_android_voice_cancelled_or_empty_recognition_restores_retryable_controls():
+    activity = source("java/com/vosi/companion/MainActivity.kt")
+    result = activity.split("override fun onActivityResult", 1)[1].split("private fun sendVoiceTurn", 1)[0]
+    assert "voiceRecognitionPending = false" in result
+    assert "if (!isFinishing) voiceConversationButton.isEnabled = true" in result
+    assert "if (resultCode != RESULT_OK)" in result
+    assert "Voice input was cancelled or unavailable." in result
+    assert "if (transcript.isBlank())" in result
+    assert "I did not catch that. Please try speaking again." in result
+    assert result.index("if (transcript.isBlank())") < result.index("sendVoiceTurn(transcript)")
+
+
+def test_android_voice_turn_has_bounded_network_timeouts_and_recovers_controls():
+    activity = source("java/com/vosi/companion/MainActivity.kt")
+    request = activity.split("private fun requestDeviceApi", 1)[1].split("private fun pairPhoneDevice", 1)[0]
+    voice = activity.split("private fun sendVoiceTurn", 1)[1].split("private fun reviewOriginTaskApprovals", 1)[0]
+    assert "connection.connectTimeout = 10000" in request
+    assert "connection.readTimeout = readTimeoutMs" in request
+    assert "readTimeoutMs = 45000" in voice
+    assert "voiceTurnInProgress = false" in voice
+    assert "voiceConversationButton.isEnabled = true" in voice
+    assert "Voice conversation failed. Check your connection and pairing, then try again." in voice
+
+
+def test_android_voice_tts_and_pending_network_callbacks_are_cleaned_up_with_activity_lifecycle():
+    activity = source("java/com/vosi/companion/MainActivity.kt")
+    pause = activity.split("override fun onPause()", 1)[1].split("private fun showPhoneBatteryStatus", 1)[0]
+    destroy = activity.split("override fun onDestroy()", 1)[1].split("private fun disconnectPhoneDevice", 1)[0]
+    assert "activityResumed = false" in pause
+    assert "textToSpeech?.stop()" in pause
+    assert "voiceSessionGeneration += 1" in destroy
+    assert "voiceRecognitionPending = false" in destroy
+    assert "voiceTurnInProgress = false" in destroy
+    assert "textToSpeech?.stop()" in destroy
+    assert "textToSpeech?.shutdown()" in destroy
+    assert "textToSpeech = null" in destroy
+    assert "textToSpeechReady = false" in destroy
