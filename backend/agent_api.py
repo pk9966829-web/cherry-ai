@@ -466,6 +466,9 @@ def get_origin_device_task_updates(authorization: str | None = Header(default=No
                 continue
         elif task.get("origin_device_id") != device["device_id"]:
             continue
+        display_step = task.get("current_step") or (
+            task.get("next_step") if task.get("waiting_for_verification") else None
+        )
         updates.append({
             "task_id": task["task_id"],
             "origin_device_id": task.get("origin_device_id"),
@@ -475,8 +478,8 @@ def get_origin_device_task_updates(authorization: str | None = Header(default=No
             "error": task["error"],
             "progress": task.get("progress"),
             "current_step": (
-                {key: task["current_step"].get(key) for key in ("step_id", "title", "capability", "state")}
-                if task.get("current_step") else None
+                {key: display_step.get(key) for key in ("step_id", "title", "capability", "state")}
+                if display_step else None
             ),
             "next_step": (
                 {key: task["next_step"].get(key) for key in ("step_id", "title", "capability", "state")}
