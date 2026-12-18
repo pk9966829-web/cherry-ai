@@ -969,3 +969,71 @@ def test_mouse_action_resolves_latest_observation_from_prior_task_step(monkeypat
     })
     assert spec["observation_session_id"] == session_id
     assert spec["window_identity"] == window_identity
+
+def test_declared_text_outcome_uses_fresh_ocr_after_action(monkeypatch):
+    executor, _, _ = make_executor()
+    executor._active_task_id = "task-text"
+    captured = "2026-12-18T12:00:00+00:00"
+    monkeypatch.setattr(
+        "desktop.screen_context.capture_screen_context",
+        lambda: {"observation": {
+            "application_name": "notepad.exe",
+            "text_regions": [{"text": "Untitled - Notepad", "confidence": 96}],
+            "source_captured_at": {"ocr": captured},
+        }},
+    )
+    result = executor._verify_declared_outcome({
+        "verification_required": True,
+        "expected_outcome": "text:Untitled Notepad",
+    })
+    assert result["verified"] is True
+    assert result["method"] == "foreground_app_and_ocr_exact_token_phrase"
+    assert result["observed_at"] == captured
+
+
+def test_declared_control_outcome_rechecks_foreground_identity(monkeypatch):
+    executor, _, _ = make_executor()
+    executor._active_task_id = "task-control"
+    foreground = {
+        "application_name": "notepad.exe",
+        "window_identity": "a" * 24,
+    }
+    monkeypatch.setattr("desktop.screen_context._read_foreground_window_metadata", lambda: dict(foreground))
+    monkeypatch.setattr(
+        "desktop.ui_automation.inspect_foreground_elements",
+        lambda before: {"observation": {"elements": [
+            {"name": "Save", "control_type": "Button", "visible": True, "enabled": True},
+        ], "truncated": False}},
+    )
+    result = executor._verify_declared_outcome({
+        "verification_required": True,
+        "expected_outcome": "control:Save",
+    })
+    assert result["verified"] is True
+    assert result["method"] == "windows_uia_exact_unique_visible_enabled_control"
+
+    monkeypatch.setattr(
+        "desktop.screen_context._read_foreground_window_metadata",
+        lambda: {"application_name": "notepad.exe", "window_identity": "c" * 24},
+    )
+    changed = executor._verify_declared_outcome({
+        "verification_required": True,
+        "expected_outcome": "control:Save",
+    })
+    assert changed["verified"] is False
+    assert "changed during post-action verification" in changed["detail"]
+
+
+def test_change_outcome_requires_a_fresh_pre_action_baseline(monkeypatch):
+    executor, _, _ = make_executor()
+    executor._active_task_id = "task-change"
+    monkeypatch.setattr(
+        "desktop.screen_context.capture_screen_context",
+        lambda: {"observation": {"foreground_window": {"window_identity": "a" * 24}}},
+    )
+    monkeypatch.setattr("desktop.screen_verification.build_screen_change_baseline", lambda observation: None)
+    with pytest.raises(UnsupportedCapability, match="stable foreground"):
+        executor._capture_declared_outcome_baseline({
+            "verification_required": True,
+            "expected_outcome": "change",
+        })
