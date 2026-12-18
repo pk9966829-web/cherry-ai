@@ -92,8 +92,8 @@ internal object DeviceBackendEndpoint {
         require((scheme == "http" || scheme == "https") && !host.isNullOrBlank()) {
             "Enter a valid backend URL beginning with http:// or https://."
         }
-        require(uri.userInfo.isNullOrBlank() && uri.fragment.isNullOrBlank()) {
-            "Backend URL must not contain credentials or a fragment."
+        require(uri.userInfo.isNullOrBlank() && uri.fragment.isNullOrBlank() && uri.query.isNullOrBlank()) {
+            "Backend URL must not contain credentials, query strings, or fragments."
         }
         if (scheme == "http") {
             require(isLocalOrPrivateHost(host!!)) {
