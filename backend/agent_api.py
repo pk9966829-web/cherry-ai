@@ -482,6 +482,7 @@ def get_origin_device_task_updates(authorization: str | None = Header(default=No
                 if task.get("next_step") else None
             ),
             "waiting_for_approval": task.get("waiting_for_approval", False),
+            "waiting_for_verification": task.get("waiting_for_verification", False),
             **task_presentation(task),
             "steps": [{
                 "step_id": step["step_id"],
