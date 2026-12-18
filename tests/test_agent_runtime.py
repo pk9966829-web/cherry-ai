@@ -116,7 +116,7 @@ def test_verification_method_must_support_the_target_platform(tmp_path):
     agent = runtime(tmp_path)
     task = agent.create_task(
         "Set Android volume",
-        [step("device.volume.set", "android", verification_required=True)],
+        [step("device.volume.set", "android", verification_required=True, expected_outcome="Android volume reflects the requested level")],
     )
     agent.claim_next_step(task["task_id"], "phone-1", "android", {"device.volume.set"})
     agent.record_step_result(
