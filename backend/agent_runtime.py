@@ -930,6 +930,39 @@ class AgentRuntime:
                     candidate["state"] == "running"
                     and _claim_timestamp_is_stale(candidate["claimed_at"])
                 )
+                if candidate_stale and (
+                    candidate["capability"] not in RETRYABLE_CAPABILITIES
+                    or candidate["attempt_count"] >= candidate["max_attempts"]
+                ):
+                    # A lease timeout does not prove that a native action did not
+                    # happen. Never replay non-idempotent work (or exceed the
+                    # explicit retry budget); mark the outcome unknown and stop
+                    # the task instead of risking a duplicate external action.
+                    now = _now()
+                    reason = "Worker lease expired; external action outcome is unknown. Manual review is required before retrying."
+                    db.execute(
+                        "UPDATE agent_steps SET state = 'failed', finished_at = ?, error = ?, claimed_by = NULL, claimed_at = NULL WHERE task_id = ? AND step_id = ? AND state = 'running' AND claimed_at = ?",
+                        (now, reason, task_id, candidate["step_id"], candidate["claimed_at"]),
+                    )
+                    db.execute(
+                        "UPDATE agent_steps SET state = 'skipped', finished_at = ?, error = 'Skipped because a prior action has an unknown outcome.' WHERE task_id = ? AND state IN ('pending','ready','awaiting_approval')",
+                        (now, task_id),
+                    )
+                    db.execute(
+                        "UPDATE agent_tasks SET state = 'failed', error = ?, updated_at = ? WHERE task_id = ?",
+                        (reason, now, task_id),
+                    )
+                    self._record_audit_event(
+                        db, task_id, "stale_claim_outcome_unknown", step_id=candidate["step_id"],
+                        actor_device_id=device_id,
+                        metadata={"capability": candidate["capability"], "state": "failed", "outcome": "unknown_external_action_not_replayed"},
+                    )
+                    self._record_task_state_change(
+                        db, task_id, task["state"], "failed", actor_device_id=device_id,
+                        outcome="stale_claim_outcome_unknown",
+                    )
+                    db.commit()
+                    return None
                 if candidate["state"] not in {"pending", "ready"} and not candidate_stale:
                     continue
                 if candidate["state"] == "pending" and candidate["retry_at"] and candidate["retry_at"] > _now():
