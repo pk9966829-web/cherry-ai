@@ -318,3 +318,17 @@ The companion's validated-plan diagnostics now include a second, explicitly boun
 - **Goal satisfaction evaluation** is available as a pure receipt evaluator: each expected step must have exactly one completed, verified receipt, with no missing, duplicate or unexpected receipts. It does not create receipts or authorize execution.
 
 The companion response attaches concept matching, memory conflicts, clarification, adaptive budgets and source-quality diagnostics to validated plans. Receipt-based goal satisfaction remains a callable policy boundary for the runtime integration that owns durable execution receipts. Every result remains advisory and explicitly non-authorizing.
+
+
+## Evidence-grounded reasoning extensions
+
+The optional `reasoning_evolution` policy module adds six bounded capabilities:
+
+- **Embedding-backed requirement matching:** callers may supply requirement and plan-step vectors from an approved embedding provider. The evaluator performs bounded cosine matching and reports dimension/metadata failures. It does not generate vectors or invoke a provider; lexical/concept matching remains the fallback when no embedding adapter is configured.
+- **Provenance-aware memory conflict review:** detected conflicts are ordered using explicit source class and recency metadata. This priority is only a review queue; stored memory never becomes authoritative over a current instruction.
+- **Multi-turn clarification state:** a small bounded state projection preserves the last ten question/answer turns and unresolved fields, allowing a later turn to resolve selected fields without losing outstanding questions. Persistence and account isolation remain caller responsibilities.
+- **Safe plan refinement:** a proposed revision is rejected if it mutates/removes completed steps, contains duplicate identities, invalid dependencies or cycles. The result describes added/removed step IDs and never dispatches the revised plan.
+- **Evidence-linked claim review:** answer claims must reference known, explicitly verified evidence records with non-empty snippets. Unsupported claims are listed separately. A valid link is not proof of truth.
+- **End-to-end mission assessment:** a success claim requires both exact verified receipts for every expected step and evidence links for every supplied answer claim. The evaluator does not authorize execution.
+
+The companion's reasoning diagnostics now include provenance/recency ordering for memory conflicts. Embedding generation, clarification persistence, plan revision application and durable receipt retrieval are integration seams owned by their respective provider/runtime layers. These policies are pure, bounded and non-authorizing.
