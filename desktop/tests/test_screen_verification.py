@@ -278,3 +278,28 @@ def test_successful_verification_does_not_receive_failure_guidance():
     result = add_verification_guidance({"verified": True, "detail": "Exact result observed."})
     assert result["diagnostic_code"] is None
     assert result["recommended_action"] is None
+
+
+def test_verification_rejects_sensitive_expected_text_and_control_labels():
+    from desktop.screen_verification import verify_expected_control
+
+    with pytest.raises(ValueError, match="non-sensitive"):
+        verify_expected_screen_text(
+            _observation([("ordinary", 99.0)]), "cherry.user@example.com"
+        )
+    with pytest.raises(ValueError, match="non-sensitive"):
+        verify_expected_control(
+            _uia_observation([_element("Open")]), "cherry.user+work@example.co.in"
+        )
+
+
+def test_screen_change_baseline_is_withheld_for_sensitive_observation_values():
+    from desktop.screen_verification import build_screen_change_baseline
+
+    observation = _change_observation()
+    observation["text_regions"][0]["text"] = "Account: cherry.user@example.com"
+    assert build_screen_change_baseline(observation) is None
+
+    observation = _change_observation()
+    observation["interactive_elements"][0]["name"] = "Signed in as cherry.user@example.com"
+    assert build_screen_change_baseline(observation) is None
