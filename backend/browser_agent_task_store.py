@@ -26,8 +26,9 @@ def _db():
     return con
 
 def create_task(owner_id: str, goal: str):
-    if not owner_id or len(owner_id)>128: raise ValueError("Valid owner identifier required.")
-    goal=(goal or "").strip()
+    if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id)>128: raise ValueError("Valid owner identifier required.")
+    if not isinstance(goal, str): raise ValueError("Task goal must be text.")
+    goal=goal.strip()
     if not 1<=len(goal)<=1000: raise ValueError("Task goal must be 1-1000 characters.")
     task_id=uuid.uuid4().hex
     now=_now()
@@ -58,7 +59,19 @@ def list_tasks(owner_id: str, limit: int=25):
     return [get_task(owner_id,row["task_id"]) for row in rows]
 
 def update_task(owner_id: str, task_id: str, *, status: str|None=None, step: dict|None=None, result: dict|None=None, verified: bool|None=None, expected_version: int|None=None):
+    if not isinstance(owner_id, str) or not owner_id.strip() or len(owner_id)>128:
+        raise ValueError("Valid owner identifier required.")
     if status is not None and status not in TASK_STATES: raise ValueError("Unsupported task state.")
+    if step is not None and not isinstance(step, dict):
+        raise ValueError("Task step must be an object.")
+    if result is not None:
+        if not isinstance(result, dict):
+            raise ValueError("Task result must be an object.")
+        try:
+            if len(json.dumps(result, ensure_ascii=False)) > 20000:
+                raise ValueError("Task result exceeds the 20 KB storage limit.")
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Task result must contain JSON-safe values under 20 KB.") from exc
     now=_now()
     with _db() as db:
         # Serialize read/validate/write so two API workers cannot both commit
@@ -71,7 +84,12 @@ def update_task(owner_id: str, task_id: str, *, status: str|None=None, step: dic
             raise ValueError("Terminal task state cannot be modified.")
         steps=json.loads(row["steps_json"])
         if step is not None:
-            if not isinstance(step,dict) or not isinstance(step.get("step_id"),str) or not step["step_id"] or len(step["step_id"])>100: raise ValueError("Step requires a stable step_id.")
+            if not isinstance(step.get("step_id"),str) or not step["step_id"] or len(step["step_id"])>100: raise ValueError("Step requires a stable step_id.")
+            try:
+                if len(json.dumps(step, ensure_ascii=False)) > 5000:
+                    raise ValueError("Task step exceeds the 5 KB storage limit.")
+            except (TypeError, ValueError) as exc:
+                raise ValueError("Task step must contain JSON-safe values under 5 KB.") from exc
             # Stable step ID makes repeated updates idempotent rather than appending duplicates.
             existing=next((i for i,x in enumerate(steps) if x.get("step_id")==step["step_id"]),None)
             clean={k:v for k,v in step.items() if k in {"step_id","action","status","started_at","completed_at","receipt","verification"}}
