@@ -860,6 +860,43 @@ class AgentRuntime:
     def is_claim_stale(step: dict[str, Any]) -> bool:
         return step.get("state") == "running" and _claim_timestamp_is_stale(step.get("claimed_at"))
 
+    def renew_claim(self, task_id: str, step_id: str, device_id: str) -> dict[str, Any]:
+        """Extend only a live claim held by this exact worker; expired claims cannot be revived."""
+        if not device_id or len(device_id) > 100:
+            raise AgentRuntimeError("A valid device ID is required.")
+        now = _now()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            task = db.execute(
+                "SELECT state FROM agent_tasks WHERE task_id = ?", (task_id,)
+            ).fetchone()
+            if not task:
+                raise AgentRuntimeError("Task not found.")
+            if task["state"] in {"completed", "failed", "cancelled", "paused"}:
+                raise AgentRuntimeError("Terminal or paused tasks cannot renew execution claims.")
+            step = db.execute(
+                "SELECT state, claimed_by, claimed_at FROM agent_steps WHERE task_id = ? AND step_id = ?",
+                (task_id, step_id),
+            ).fetchone()
+            if not step:
+                raise AgentRuntimeError("Step not found.")
+            if step["state"] != "running" or step["claimed_by"] != device_id:
+                raise AgentRuntimeError("Only the device holding the active execution claim can renew it.")
+            if _claim_timestamp_is_stale(step["claimed_at"]):
+                raise AgentRuntimeError("The execution claim has expired and cannot be renewed; inspect the external outcome before retrying.")
+            cursor = db.execute(
+                """UPDATE agent_steps SET claimed_at = ?
+                   WHERE task_id = ? AND step_id = ? AND state = 'running'
+                     AND claimed_by = ? AND claimed_at = ?""",
+                (now, task_id, step_id, device_id, step["claimed_at"]),
+            )
+            if cursor.rowcount != 1:
+                raise AgentRuntimeError("The execution claim changed before it could be renewed.")
+            db.commit()
+        expires_at = (datetime.now(timezone.utc) + timedelta(seconds=CLAIM_LEASE_SECONDS)).isoformat()
+        return {"task_id": task_id, "step_id": step_id, "claimed_by": device_id,
+                "claimed_at": now, "lease_expires_at": expires_at}
+
     def claim_next_step(self, task_id: str, device_id: str, device_platform: str, granted_capabilities: set[str]) -> dict[str, Any] | None:
         if not device_id or len(device_id) > 100:
             raise AgentRuntimeError("A valid device ID is required.")
