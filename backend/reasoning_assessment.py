@@ -4,6 +4,7 @@ All scores are heuristics. This module never authorizes, dispatches, or executes
 """
 from __future__ import annotations
 
+import ipaddress
 import math
 import re
 from collections.abc import Mapping, Sequence
@@ -177,7 +178,14 @@ def evaluate_evidence_quality(sources: Sequence[Mapping[str, Any]]) -> dict[str,
         try:
             parsed = urlsplit(url)
             host = parsed.hostname.casefold() if parsed.hostname else ""
-            safe_url = parsed.scheme == "https" and bool(host) and not parsed.username and not parsed.password and not parsed.port
+            ip_literal = None
+            try:
+                ip_literal = ipaddress.ip_address(host)
+            except ValueError:
+                pass
+            public_ip = ip_literal is None or ip_literal.is_global
+            safe_url = (parsed.scheme == "https" and bool(host) and not parsed.username
+                        and not parsed.password and not parsed.port and public_ip)
         except ValueError:
             safe_url, host = False, ""
         if not safe_url or host in {"localhost"} or host.endswith(".local"):
