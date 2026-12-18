@@ -575,7 +575,7 @@ def test_submit_result_checks_live_parent_state_inside_same_database_transaction
     import json
     import sqlite3
     import pytest
-    from specialist_work_orders import WorkOrderValidationError
+    from specialist_work_orders import SpecialistWorkOrderStore, WorkOrderValidationError
 
     task = {
         "task_id": "task-123", "owner_user_id": "account-abc",
