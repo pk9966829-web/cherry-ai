@@ -51,6 +51,19 @@ def valid_receipt(private_pem, now=None):
     return sign_receipt(payload, private_pem)
 
 
+
+def expected_context(**overrides):
+    context = {
+        "account_id": "account-a",
+        "device_id": "device-a",
+        "task_id": "task-a",
+        "step_id": "step-a",
+        "claim_id": "claim-unique-0001",
+        "capability": "device.app.launch",
+        "args_sha256": arguments_sha256({"app": "notepad"}),
+    }
+    context.update(overrides)
+    return context
 def test_valid_device_receipt_is_accepted():
     private, public = key_pair()
     receipt = valid_receipt(private, 1000)
@@ -67,7 +80,7 @@ def test_tampered_receipt_is_rejected():
     receipt = valid_receipt(private, 1000)
     receipt["evidence"] = {"process_name": "evil.exe"}
     with pytest.raises(ReceiptVerificationError):
-        verify_receipt(receipt, public, {}, now=1050)
+        verify_receipt(receipt, public, expected_context(), now=1050)
 
 
 def test_wrong_device_or_account_is_rejected():
@@ -75,7 +88,7 @@ def test_wrong_device_or_account_is_rejected():
     receipt = valid_receipt(private, 1000)
     expected = {
         "account_id": "account-b", "device_id": "device-a",
-        "task_id": "task-a", "step_id": "step-a",
+        "task_id": "task-a", "step_id": "step-a", "claim_id": "claim-unique-0001",
         "capability": "device.app.launch",
         "args_sha256": arguments_sha256({"app": "notepad"}),
     }
@@ -87,7 +100,7 @@ def test_expired_receipt_is_rejected():
     private, public = key_pair()
     receipt = valid_receipt(private, 1000)
     with pytest.raises(ReceiptVerificationError):
-        verify_receipt(receipt, public, {}, now=1200)
+        verify_receipt(receipt, public, expected_context(), now=1200)
 
 
 def test_non_p256_key_is_rejected():
@@ -146,6 +159,7 @@ def test_successful_but_not_independently_verified_receipt_is_still_signed():
         "device_id": "device-a",
         "task_id": "task-a",
         "step_id": "step-a",
+        "claim_id": "claim-unique-0001",
         "capability": "device.app.launch",
         "args_sha256": arguments_sha256({"app": "notepad"}),
         "verified": False,
@@ -160,7 +174,7 @@ def test_receipt_rejects_empty_execution_evidence():
     payload["evidence"] = {}
     empty_evidence_receipt = sign_receipt(payload, private)
     with pytest.raises(ReceiptVerificationError, match="non-empty object"):
-        verify_receipt(empty_evidence_receipt, public, {})
+        verify_receipt(empty_evidence_receipt, public, expected_context())
 
 
 def test_receipt_rejects_boolean_version_even_though_true_equals_one():
@@ -170,7 +184,7 @@ def test_receipt_rejects_boolean_version_even_though_true_equals_one():
     payload["version"] = True
     malformed_receipt = sign_receipt(payload, private)
     with pytest.raises(ReceiptVerificationError, match="version"):
-        verify_receipt(malformed_receipt, public, {})
+        verify_receipt(malformed_receipt, public, expected_context())
 def test_receipt_rejects_unsupported_version_one_fields():
     private, public = key_pair()
     receipt = valid_receipt(private)
@@ -179,7 +193,7 @@ def test_receipt_rejects_unsupported_version_one_fields():
     extended = sign_receipt(payload, private)
 
     with pytest.raises(ReceiptVerificationError, match="unsupported fields"):
-        verify_receipt(extended, public, {})
+        verify_receipt(extended, public, expected_context())
 
 def test_receipt_verification_requires_server_claim_bindings():
     private, public = key_pair()
