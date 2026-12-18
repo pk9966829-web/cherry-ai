@@ -272,3 +272,47 @@ def test_session_retention_redacts_sensitive_freshness_evaluation_metadata():
     assert saved["interactive_elements"] == []
     assert "cherry.user@example.com" not in repr(saved)
 
+
+
+def test_session_retention_rejects_non_finite_or_invalid_freshness_numbers():
+    store = ScreenObservationSessionStore()
+    fixture = {"observation": {
+        "text": "safe",
+        "text_regions": [
+            {"text": "valid", "confidence": float("nan")},
+            {"text": "also valid", "confidence": float("inf")},
+        ],
+        "freshness": {
+            "max_age_seconds": True,
+            "sources": {
+                "ocr": {"status": "fresh", "age_seconds": float("nan"), "captured_at": "2026-12-18T10:00:00Z"},
+                "ui_automation": {"status": "fresh", "age_seconds": float("inf"), "captured_at": "2026-12-18T10:00:00Z"},
+            },
+        },
+    }}
+    lifecycle = store.begin("numeric-safety", fixture)
+    saved = store.get(lifecycle["session_id"])["observation"]
+    assert "confidence" not in saved["text_regions"][0]
+    assert "confidence" not in saved["text_regions"][1]
+    assert saved["freshness"]["max_age_seconds"] is None
+    assert saved["freshness"]["sources"]["ocr"]["age_seconds"] is None
+    assert saved["freshness"]["sources"]["ui_automation"]["age_seconds"] is None
+
+
+def test_session_retention_bounds_unreasonable_freshness_ages():
+    store = ScreenObservationSessionStore()
+    fixture = {"observation": {
+        "text": "safe",
+        "freshness": {
+            "max_age_seconds": 86401,
+            "sources": {
+                "ocr": {"status": "fresh", "age_seconds": 86401},
+                "ui_automation": {"status": "fresh", "age_seconds": True},
+            },
+        },
+    }}
+    lifecycle = store.begin("age-bounds", fixture)
+    freshness = store.get(lifecycle["session_id"])["observation"]["freshness"]
+    assert freshness["max_age_seconds"] is None
+    assert freshness["sources"]["ocr"]["age_seconds"] is None
+    assert freshness["sources"]["ui_automation"]["age_seconds"] is None
