@@ -241,6 +241,8 @@ def test_session_retention_scans_metadata_that_would_otherwise_be_copied():
     assert saved["text_regions"] == []
     assert saved["interactive_elements"] == [{"name": "Save"}]
     assert saved["source_status"]["ocr"] == "withheld_sensitive"
-    assert saved["source_captured_at"]["ocr"] == "capture cherry.user@example.com"[:80]
+    assert saved["source_captured_at"]["ocr"] is None
+    assert saved["freshness"]["sources"]["ocr"]["captured_at"] is None
+    assert "cherry.user@example.com" not in repr(saved)
     assert saved["freshness"]["sources"]["ocr"]["status"] == "withheld_sensitive"
 
