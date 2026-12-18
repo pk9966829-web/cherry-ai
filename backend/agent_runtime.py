@@ -606,6 +606,13 @@ class AgentRuntime:
                     or step_id in dependencies
                     or any(dep not in seen_ids for dep in dependencies)):
                 raise AgentRuntimeError("Step dependencies must be unique references to earlier steps (maximum 5).")
+            if capability in {"device.mouse.click", "device.mouse.scroll"}:
+                grounded_predecessors = {
+                    prior["step_id"] for prior in normalized
+                    if prior["capability"] == "screen.inspect_context"
+                }
+                if not grounded_predecessors.intersection(dependencies):
+                    raise AgentRuntimeError("Raw mouse actions must directly depend on a prior screen.inspect_context step in the same task.")
             verification_required = raw.get("verification_required", False)
             if not isinstance(verification_required, bool):
                 raise AgentRuntimeError("verification_required must be a boolean.")
