@@ -488,3 +488,27 @@ def test_android_device_profile_runs_only_the_non_invasive_probe():
     assert command[1:3] == ["scripts/android_adb_probe.py", "--report"]
     assert "devices" not in command
     assert steps[0]["timeout"] == 30
+
+
+def test_selftest_dashboard_can_import_and_validate_local_evidence():
+    from scripts.selftest import ROOT, PROFILES
+
+    dashboard = (ROOT / "screen ai" / "selftest.html").read_text(encoding="utf-8")
+    assert 'id="evidence-file"' in dashboard
+    assert "file.text()" in dashboard
+    assert "validateEvidence(report)" in dashboard
+    assert "report.schema_version !== 2" in dashboard
+    assert 'new Set(["PASS","FAIL","BLOCKED","NOT RUN","MANUAL REQUIRED"])' in dashboard
+    assert "replaceChildren(table)" in dashboard
+    assert "is not uploaded" in dashboard
+    for profile in PROFILES:
+        assert f"--report artifacts/selftest/{profile}.json" in dashboard
+
+
+def test_selftest_dashboard_does_not_render_imported_report_fields_as_html():
+    from scripts.selftest import ROOT
+
+    dashboard = (ROOT / "screen ai" / "selftest.html").read_text(encoding="utf-8")
+    assert "textContent = step.name" in dashboard
+    assert "textContent = step.failure_code" in dashboard
+    assert "innerHTML" not in dashboard
