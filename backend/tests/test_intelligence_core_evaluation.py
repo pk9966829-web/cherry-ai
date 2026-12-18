@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 from autonomous_task_intelligence import (
+    recovery_guidance,
     evaluate_execution_evidence,
     evaluate_plan_quality,
 )
