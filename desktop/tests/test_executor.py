@@ -946,3 +946,32 @@ def test_poll_executes_authoritative_claim_when_available_snapshot_changes(monke
     assert session.calls[-1]["url"].endswith(
         "/agent/tasks/task-1/steps/actual-claimed-step/result"
     )
+
+ 
+def test_browser_executor_blocks_private_and_ambiguous_hosts():
+    executor, _, _ = make_executor()
+    accepted = executor._build_command({
+        "capability": "device.browser.open_url",
+        "arguments": {"url": "https://example.com/path"},
+    })
+    assert accepted[0] == "open https://example.com/path"
+    blocked = (
+        "https://localhost/admin",
+        "https://printer.local/",
+        "https://service.internal/",
+        "https://127.0.0.1/",
+        "https://10.0.0.1/",
+        "https://192.168.1.10/",
+        "https://169.254.1.2/",
+        "https://0177.0.0.1/",
+        "https://0x7f.0.0.1/",
+        "https://example.123/",
+        "https://user:pass@example.com/",
+        "https://example.com\\n@attacker.test/",
+    )
+    for url in blocked:
+        with pytest.raises(UnsupportedCapability):
+            executor._build_command({
+                "capability": "device.browser.open_url",
+                "arguments": {"url": url},
+            })
