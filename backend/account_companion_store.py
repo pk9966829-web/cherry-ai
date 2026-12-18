@@ -80,6 +80,14 @@ def claim_voice_request(device_id: str, request_id: str, transcript: str, user_i
     initialize()
     with _connect() as db:
         db.execute("BEGIN IMMEDIATE")
+        from datetime import timedelta
+        completed_cutoff = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
+        processing_cutoff = (datetime.now(timezone.utc) - timedelta(minutes=15)).isoformat()
+        db.execute("""
+            DELETE FROM companion_voice_requests
+            WHERE (status = 'completed' AND updated_at < ?)
+               OR (status = 'processing' AND updated_at < ?)
+        """, (completed_cutoff, processing_cutoff))
         cursor = db.execute("""
             INSERT OR IGNORE INTO companion_voice_requests
                 (device_id, user_scope, request_id, transcript_hash, status, response_json, created_at, updated_at)
