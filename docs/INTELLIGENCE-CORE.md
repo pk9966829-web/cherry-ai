@@ -17,6 +17,8 @@ authorization, or execution.
 - `reasoning_tier`: `low`, `standard`, or `high`.
 - `latency_tier`: `fast` or `balanced`.
 - `modalities`: required hints from `text`, `vision`, and `audio`.
+- `secondary_categories`: additional matching task categories for mixed requests;
+  `category` remains the stable primary category for backwards compatibility.
 
 This is a cheap deterministic routing hint. It is not a safety classifier, an
 authorization decision, or proof that a task can be executed.
@@ -51,8 +53,20 @@ telemetry can supply `success_rate` (0.0–1.0) and `latency_ms` (positive
 milliseconds). Reliability contributes a bounded score; latency contributes a
 smaller bounded score, with stronger weight for requests classified as
 latency-sensitive. Invalid, non-finite, negative, boolean, or out-of-range
-measurements are ignored. Stable configured order remains the tie-breaker, and
-all providers remain in the fallback list.
+measurements are ignored. Success rates may include `sample_count`; the router
+shrinks small samples toward a neutral prior so one or two requests cannot
+dominate provider choice. Optional `measured_at` timestamps must be within the
+last 24 hours and no more than five minutes in the future. Optional
+`cost_usd_per_1k_tokens` measurements contribute a bounded cost preference;
+callers may pass `max_cost_per_1k_tokens` to penalize providers above a cost
+ceiling. A ceiling affects ranking only and never removes a fallback. Invalid
+ceilings are ignored. Stable configured order remains the tie-breaker, and all
+providers remain in the fallback list.
+
+`explain_provider_ranking(...)` returns the task profile, provider names/models,
+scores, and original positions for diagnostics. It deliberately excludes
+credentials and prompt contents, and always reports that routing does not
+authorize execution.
 
 This is an integration seam, not a telemetry store: Part 1 does not persist,
 collect, or fabricate provider measurements. Part 4 or the runtime may supply
@@ -120,10 +134,12 @@ probability of mission success.
 
 ## Evidence-complete mission evaluation
 
-Plan quality uses exact normalized token matches rather than substring matches.
+Plan quality uses exact token matches rather than substring matches.
 The result includes matched and unmatched goal terms for review; goals without
-searchable terms are explicitly marked for review. The score remains a heuristic,
-not a probability or authorization.
+searchable terms are explicitly marked for review. It also checks duplicate or
+missing step IDs, invalid/duplicate/self dependencies, and dependencies that do
+not point to an earlier step. The score remains a heuristic, not a probability
+or authorization.
 
 Execution evidence can receive the plan's expected step IDs. A mission can be
 reported as verified only when every expected ID appears exactly once with
