@@ -899,3 +899,69 @@ def test_desktop_mouse_tasks_are_bounded_and_approval_gated(monkeypatch, tmp_pat
     })
     assert invalid_scroll.status_code == 422
 
+def test_phone_can_request_full_grounded_desktop_screen_workflow(monkeypatch, tmp_path):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "admin-secret")
+    db_path = tmp_path / "grounded-screen-workflow.sqlite3"
+    agent_api.devices = DeviceRegistry(db_path)
+    agent_api.runtime = AgentRuntime(db_path)
+    client = make_client()
+    pairing = client.post(
+        "/agent/devices/pairing",
+        headers={"Authorization": "Bearer admin-secret"},
+        json={"platform": "android", "label": "CHERRY AI origin phone"},
+    ).json()["pairing"]
+    phone = client.post(
+        "/agent/devices/pair",
+        json={"pairing_code": pairing["pairing_code"], "capabilities": ["agent.task.request"]},
+    ).json()["device"]
+    headers = {"Authorization": f"Bearer {phone['device_token']}"}
+
+    supported = [
+        ("screen.inspect_context", {}),
+        ("screen.verify_text", {"expected_text": "Settings", "minimum_confidence": 70}),
+        ("screen.verify_control", {"expected_name": "Save", "control_type": "Button"}),
+        ("screen.verify_change", {"minimum_change_score": 10}),
+        ("device.ui.click_named_element", {"name": "Open menu", "control_type": "Button"}),
+    ]
+    for index, (capability, arguments) in enumerate(supported):
+        response = client.post(
+            "/agent/tasks/request",
+            headers=headers,
+            json={
+                "goal": f"Grounded screen workflow capability {index}",
+                "idempotency_key": f"grounded-screen-{index}",
+                "steps": [{
+                    "step_id": f"screen-step-{index}",
+                    "capability": capability,
+                    "target_platform": "desktop",
+                    "title": f"Run {capability}",
+                    "arguments": arguments,
+                }],
+            },
+        )
+        assert response.status_code == 200, (capability, response.text)
+        assert response.json()["task"]["steps"][0]["capability"] == capability
+
+    invalid_cases = [
+        ("screen.verify_text", {"expected_text": "Settings", "minimum_confidence": 101}, 422),
+        ("screen.verify_control", {"expected_name": "Save", "control_type": "Text"}, 422),
+        ("screen.verify_change", {"minimum_change_score": 101}, 422),
+        ("device.ui.click_named_element", {"name": "Delete account", "control_type": "Button"}, 403),
+    ]
+    for index, (capability, arguments, expected_status) in enumerate(invalid_cases):
+        response = client.post(
+            "/agent/tasks/request",
+            headers=headers,
+            json={
+                "goal": f"Reject unsafe screen capability {index}",
+                "idempotency_key": f"reject-screen-{index}",
+                "steps": [{
+                    "step_id": f"unsafe-screen-step-{index}",
+                    "capability": capability,
+                    "target_platform": "desktop",
+                    "title": f"Reject {capability}",
+                    "arguments": arguments,
+                }],
+            },
+        )
+        assert response.status_code == expected_status, (capability, response.text)
