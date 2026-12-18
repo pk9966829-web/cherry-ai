@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,13 @@ from execution_limits import claim_slot
 from task_presentation import task_presentation
 
 router = APIRouter(prefix="/agent", tags=["VOSI Agent"])
+
+_BLOCKED_UI_CLICK_LABEL = re.compile(
+    r"\\b(delete|remove|purchase|buy|pay|payment|checkout|place\\s+order|submit|send|transfer|publish|post|confirm|"
+    r"share|invite|grant|revoke|sign\\s*out|log\\s*out|shutdown|restart|format|"
+    r"reset|install|uninstall|close\\s+account|cancel\\s+subscription)\\b",
+    re.IGNORECASE,
+)
 
 _database_path = Path(os.getenv("VOSI_AGENT_DB_PATH", str(Path(__file__).with_name("vosi_agent.db"))))
 runtime = AgentRuntime(_database_path)
@@ -354,8 +362,7 @@ def request_agent_task(
                     or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in name)
                     or (control_type is not None and control_type not in allowed_control_types)):
                 raise HTTPException(status_code=422, detail="Named UI click requires an exact bounded label and an optional supported control type.")
-            from desktop.ui_automation import is_safe_click_label
-            if not is_safe_click_label(name):
+            if _BLOCKED_UI_CLICK_LABEL.search(name):
                 raise HTTPException(status_code=403, detail="This UI control label is blocked as a consequential action.")
         elif capability == "device.files.create_text":
             if target_platform != "desktop" or not details or details["risk"] != "medium" or not details["requires_approval"]:
