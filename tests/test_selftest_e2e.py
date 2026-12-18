@@ -494,7 +494,11 @@ def test_specialist_delegation_is_authenticated_bounded_and_never_executes_propo
         json={"specialist": "software_engineer", "worker_id": "late-worker", "lease_seconds": 30},
     )
     assert active_claim.status_code == 200, active_claim.text
-    agent_api.runtime.cancel_task(cancelled_parent["task_id"])
+    cancel_response = client.post(
+        f"/agent/tasks/{cancelled_parent['task_id']}/cancel",
+        headers=parent_headers,
+    )
+    assert cancel_response.status_code == 200, cancel_response.text
     late_result = client.post(
         f"/agent/specialist-work-orders/{cancelled_order['work_order_id']}/result",
         headers=specialist_headers,
@@ -513,10 +517,6 @@ def test_specialist_delegation_is_authenticated_bounded_and_never_executes_propo
         },
     )
     assert late_result.status_code == 409
-    cancelled_count = agent_api.specialist_work_orders.cancel_pending_for_task(
-        cancelled_parent["task_id"], account_id="synthetic-owner",
-    )
-    assert cancelled_count == 1
     cancelled_review = client.get(
         f"/agent/tasks/{cancelled_parent['task_id']}/specialist-review",
         headers=parent_headers,
