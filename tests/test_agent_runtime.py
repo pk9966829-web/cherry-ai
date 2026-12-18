@@ -222,6 +222,7 @@ def test_supported_desktop_verification_method_completes_verification_step(tmp_p
     )
     assert result["state"] == "completed"
     assert result["steps"][0]["receipt"]["outcome_verified"] is True
+    assert result["steps"][0]["receipt"]["verification"]["claim_id"] == claimed["claim_id"]
 
 def test_verified_receipt_completes_task(tmp_path):
     agent = runtime(tmp_path)
