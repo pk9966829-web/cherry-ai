@@ -214,3 +214,11 @@ The profile writes sanitized evidence to `artifacts/selftest/android-adb.json`. 
 - Android WorkManager background sync has a five-attempt retry budget. Repeated failures surface a reconnect/retry notification and stop that work request rather than retrying indefinitely.
 - Browser navigation planning accepts only exact `url` arguments and public HTTPS destinations. It rejects credentials, malformed hosts, local/internal hostnames, and non-global IP literals; product-search plans accept only a bounded, control-character-free `query`.
 - Regression coverage includes concurrent-revocation simulation, skipped-origin task claims, Android retry-budget source contracts, and public-host browser URL policy. DNS resolution and real browser navigation remain runtime/device acceptance tests; static policy checks do not prove DNS rebinding resistance.
+
+
+## Multi-device execution and task-state consistency follow-up
+- Task progress accounting treats cancelled step rows as terminal, so they are not counted as unfinished work in progress and summary totals.
+- The Windows executor now treats the server's successful claim response as authoritative when the earlier available-task snapshot becomes stale. This avoids abandoning a valid, already-acquired claim solely because another worker or state transition changed the next eligible step between listing and claiming.
+- Android background task notifications, reconnect prompts, alarm labels and notification channel names use the CHERRY AI product identity consistently.
+- Regression coverage was added for cancelled-step progress, desktop stale-snapshot/authoritative-claim handling, and Android notification branding.
+- These are source-level regression tests. They do not establish a physical Windows/Android acceptance pass; GitHub Actions for the resulting commit must complete before this batch is considered CI-validated.
