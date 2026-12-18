@@ -1102,6 +1102,7 @@ class DesktopExecutor:
             verify_expected_screen_text, verify_expected_control,
             verify_screen_context_change,
         )
+        from desktop.ui_automation import UIAutomationError
         try:
             if contract.casefold() == "change":
                 stored = self._screen_change_baselines.get(task_id or "")
@@ -1132,7 +1133,7 @@ class DesktopExecutor:
                 return result
 
             from desktop.screen_context import _read_foreground_window_metadata
-            from desktop.ui_automation import UIAutomationError, inspect_foreground_elements
+            from desktop.ui_automation import inspect_foreground_elements
             before = _read_foreground_window_metadata()
             observed = inspect_foreground_elements(before)
             after = _read_foreground_window_metadata()
