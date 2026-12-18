@@ -1073,7 +1073,7 @@ def create_specialist_work_order(
     task = _runtime_call(runtime.get_task, task_id)
     if not task.get("owner_user_id"):
         raise HTTPException(status_code=403, detail="Specialist delegation requires an account-owned task.")
-    if task.get("state") in {"completed", "failed", "cancelled"}:
+    if task.get("state") in {"completed", "failed", "cancelled", "skipped"}:
         raise HTTPException(status_code=409, detail="Terminal tasks cannot receive specialist assignments.")
     try:
         order = create_work_order(
