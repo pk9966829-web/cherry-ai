@@ -1309,13 +1309,16 @@ class AgentRuntime:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             task = db.execute("SELECT state FROM agent_tasks WHERE task_id = ?", (task_id,)).fetchone()
-            step = db.execute("SELECT state, claimed_by, receipt_json, verification_required, checkpoint_after FROM agent_steps WHERE task_id = ? AND step_id = ?", (task_id, step_id)).fetchone()
+            step = db.execute("SELECT state, claimed_by, receipt_json, verification_required, checkpoint_after, target_platform FROM agent_steps WHERE task_id = ? AND step_id = ?", (task_id, step_id)).fetchone()
             if not task or not step:
                 raise AgentRuntimeError("Task or step not found.")
             if task["state"] in {"failed", "cancelled", "completed"}:
                 raise AgentRuntimeError("Terminal tasks cannot accept verification evidence.")
             if step["state"] != "awaiting_verification" or not step["verification_required"]:
                 raise AgentRuntimeError("This step is not awaiting independent outcome verification.")
+            verifier = CAPABILITIES.get(method)
+            if not verifier or step["target_platform"] not in verifier.get("platforms", []):
+                raise AgentRuntimeError("This verification method is not supported for the step target platform.")
             if step["claimed_by"] != device_id:
                 raise AgentRuntimeError("Only the paired device holding the step claim can submit verification evidence.")
             receipt = json.loads(step["receipt_json"] or "{}")
