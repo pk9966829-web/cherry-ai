@@ -1223,7 +1223,7 @@ class MainActivity : Activity() {
             val step = JSONObject(claimBody).optJSONObject("step") ?: continue
             val stepId = step.optString("step_id")
             val claimId = step.optJSONObject("receipt_context")?.optString("claim_id").orEmpty()
-            if (stepId.isBlank() || claimId.isBlank()) {
+            if (!AndroidDeviceFoundation.hasCompleteExecutionClaim(stepId, claimId)) {
                 deviceStatus.text = "CHERRY AI paused this task because its execution claim was incomplete. It will be retried safely."
                 continue
             }
