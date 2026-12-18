@@ -819,3 +819,81 @@ def test_evidence_writer_rejects_reports_over_one_megabyte(tmp_path):
         write_report_atomic(report, tmp_path / "large.json")
     assert not (tmp_path / "large.json").exists()
     assert MAX_REPORT_BYTES == 1_000_000
+
+
+def test_evidence_rejects_control_characters_and_unbounded_identifiers():
+    from scripts.selftest_evidence import validate_report
+
+    base = {
+        "schema_version": 2, "run_id": "run-1", "product": "CHERRY AI",
+        "profile": "backend", "status": "PASS",
+        "steps": [{"name": "check", "status": "PASS"}],
+    }
+    for field, value in (
+        ("run_id", "run\\nforged"), ("run_id", "x" * 101),
+        ("profile", "backend\\x00hidden"), ("profile", "x" * 81),
+    ):
+        with pytest.raises(ValueError):
+            validate_report({**base, field: value})
+
+    with pytest.raises(ValueError, match="step name"):
+        validate_report({**base, "steps": [{"name": "check\\x7f", "status": "PASS"}]})
+
+
+def test_evidence_bounds_description_and_limitation_text():
+    from scripts.selftest_evidence import validate_report
+
+    base = {
+        "schema_version": 2, "run_id": "run-2", "product": "CHERRY AI",
+        "profile": "backend", "status": "PASS",
+        "steps": [{"name": "check", "status": "PASS"}],
+    }
+    with pytest.raises(ValueError, match="description"):
+        validate_report({**base, "description": "x" * 501})
+    with pytest.raises(ValueError, match="limitations"):
+        validate_report({**base, "limitations": ["x"] * 21})
+    with pytest.raises(ValueError, match="limitations"):
+        validate_report({**base, "limitations": ["bad\\x00text"]})
+
+
+def test_evidence_rejects_step_timestamps_outside_report_window():
+    from scripts.selftest_evidence import validate_report
+
+    base = {
+        "schema_version": 2, "run_id": "run-3", "product": "CHERRY AI",
+        "profile": "backend", "status": "PASS",
+        "started_at": "2026-12-19T01:00:00+00:00",
+        "finished_at": "2026-12-19T02:00:00+00:00",
+        "steps": [{
+            "name": "check", "status": "PASS",
+            "started_at": "2026-12-19T00:59:59+00:00",
+            "finished_at": "2026-12-19T01:30:00+00:00",
+        }],
+    }
+    with pytest.raises(ValueError, match="within the report timeline"):
+        validate_report(base)
+
+
+def test_evidence_rejects_implausibly_long_step_durations():
+    from scripts.selftest_evidence import validate_report
+
+    base = {
+        "schema_version": 2, "run_id": "run-4", "product": "CHERRY AI",
+        "profile": "backend", "status": "PASS",
+        "steps": [{"name": "check", "status": "PASS", "duration_seconds": 86400.01}],
+    }
+    with pytest.raises(ValueError, match="duration_seconds"):
+        validate_report(base)
+
+
+def test_selftest_dashboard_matches_strict_evidence_metadata_and_command_limits():
+    from scripts.selftest import ROOT
+
+    dashboard = (ROOT / "screen ai" / "selftest.html").read_text(encoding="utf-8")
+    assert "report.run_id.length > 100" in dashboard
+    assert "report.profile.length > 80" in dashboard
+    assert "report.description" in dashboard
+    assert "report.limitations" in dashboard
+    assert "step.command.some(argument" in dashboard
+    assert "step.duration_seconds > 86400" in dashboard
+    assert "Step timestamps must fall within the report timeline" in dashboard
