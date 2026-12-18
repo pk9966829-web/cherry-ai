@@ -64,7 +64,9 @@ internal object AndroidClaimProtocol {
             ?: throw IllegalArgumentException("Claimed step is missing its arguments object.")
         val context = step.opt("receipt_context") as? JSONObject
             ?: throw IllegalArgumentException("Claimed step is missing its receipt context.")
-        val accountId = strictString(context, "account_id", 1, 128)
+        // Guest/legacy paired devices may legitimately have an empty account ID;
+        // the backend signs and verifies the same empty owner scope for those devices.
+        val accountId = strictString(context, "account_id", 0, 128, allowEmpty = true)
         return AndroidClaimedStep(stepId, capability, attempt.toInt(), accountId, args)
     }
 
@@ -106,9 +108,11 @@ internal object AndroidClaimProtocol {
         return updates
     }
 
-    private fun strictString(value: JSONObject, key: String, min: Int, max: Int): String {
+    private fun strictString(
+        value: JSONObject, key: String, min: Int, max: Int, allowEmpty: Boolean = false
+    ): String {
         val raw = value.opt(key)
-        require(raw is String && raw.length in min..max && raw.isNotBlank()) {
+        require(raw is String && raw.length in min..max && (allowEmpty || raw.isNotBlank())) {
             "Backend field '$key' is missing or malformed."
         }
         require(raw.none { it.code < 32 || it.code in 127..159 }) {

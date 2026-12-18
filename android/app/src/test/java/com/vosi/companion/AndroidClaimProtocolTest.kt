@@ -55,6 +55,14 @@ class AndroidClaimProtocolTest {
         }
     }
 
+    @Test fun acceptsExplicitEmptyGuestAccountScope() {
+        val claim = AndroidClaimProtocol.parseClaim(
+            """{"success":true,"step":{"step_id":"step-1","capability":"device.volume.set","target_platform":"android","attempt_count":1,"arguments":{},"receipt_context":{"account_id":""}}}""",
+            queued, "device-1"
+        )
+        assertEquals("", claim.accountId)
+    }
+
     @Test fun rejectsMissingArgumentsAndWrongPlatform() {
         val noArgs = """{"success":true,"step":{"step_id":"step-1","capability":"device.volume.set","target_platform":"android","attempt_count":1,"receipt_context":{"account_id":"account-1"}}}"""
         assertThrows(IllegalArgumentException::class.java) {
