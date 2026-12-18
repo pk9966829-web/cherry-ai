@@ -87,7 +87,7 @@ def verify_receipt(
     if not isinstance(receipt, Mapping) or len(canonical_json(receipt)) > 10_000:
         raise ReceiptVerificationError("Execution receipt must be an object under 10 KB.")
     required = {
-        "version", "receipt_id", "account_id", "device_id", "task_id", "step_id",
+        "version", "receipt_id", "account_id", "device_id", "task_id", "step_id", "claim_id",
         "capability", "args_sha256", "success", "verified", "issued_at",
         "expires_at", "evidence", "signature",
     }
