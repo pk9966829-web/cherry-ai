@@ -883,3 +883,64 @@ def test_recovery_cancels_assigned_and_claimed_work_for_terminal_parent(parent_t
     rows = store.list_for_task(parent_task["task_id"], account_id=parent_task["owner_user_id"])
     assert {item["status"] for item in rows} == {"cancelled"}
     assert store.list_pending_task_scopes(limit=10) == []
+
+
+def _install_parent_state_table(store, parent_task, state):
+    import sqlite3
+
+    with sqlite3.connect(store.database_path) as db:
+        db.execute(
+            "CREATE TABLE agent_tasks (task_id TEXT PRIMARY KEY, owner_user_id TEXT, state TEXT)"
+        )
+        db.execute(
+            "INSERT INTO agent_tasks (task_id, owner_user_id, state) VALUES (?, ?, ?)",
+            (parent_task["task_id"], parent_task["owner_user_id"], state),
+        )
+
+
+def test_failed_worker_cannot_requeue_work_after_parent_task_is_terminal(parent_task, tmp_path):
+    from specialist_work_orders import SpecialistWorkOrderStore
+
+    store = SpecialistWorkOrderStore(str(tmp_path / "terminal-fail-claim.sqlite3"))
+    order = make_order(parent_task, max_attempts=2)
+    store.assign(order, task=parent_task, now=NOW)
+    store.claim(
+        order["work_order_id"], specialist="software_engineer",
+        worker_id="worker-terminal", task=parent_task, lease_seconds=60, now=NOW,
+    )
+    _install_parent_state_table(store, parent_task, "cancelled")
+
+    result = store.fail_claim(
+        order["work_order_id"], worker_id="worker-terminal", attempt=1, now=NOW,
+    )
+
+    assert result["status"] == "cancelled"
+    assert result["error_code"] == "PARENT_TASK_TERMINAL"
+    rows = store.list_for_task(parent_task["task_id"], account_id=parent_task["owner_user_id"])
+    assert rows[0]["status"] == "cancelled"
+    assert store.list_pending_task_scopes(limit=10) == []
+
+
+def test_recovery_cancels_assigned_and_claimed_work_for_terminal_parent(parent_task, tmp_path):
+    from specialist_work_orders import SpecialistWorkOrderStore
+
+    store = SpecialistWorkOrderStore(str(tmp_path / "terminal-recovery.sqlite3"))
+    assigned = make_order(parent_task, max_attempts=2)
+    claimed = make_order(parent_task, max_attempts=2)
+    store.assign(assigned, task=parent_task, now=NOW)
+    store.assign(claimed, task=parent_task, now=NOW)
+    store.claim(
+        claimed["work_order_id"], specialist="software_engineer",
+        worker_id="worker-terminal", task=parent_task, lease_seconds=60, now=NOW,
+    )
+    _install_parent_state_table(store, parent_task, "completed")
+
+    recovered = store.recover_expired_claims(
+        parent_task["task_id"], account_id=parent_task["owner_user_id"],
+        now=NOW + timedelta(seconds=1),
+    )
+
+    assert recovered == {"requeued": 0, "exhausted": 0}
+    rows = store.list_for_task(parent_task["task_id"], account_id=parent_task["owner_user_id"])
+    assert {item["status"] for item in rows} == {"cancelled"}
+    assert store.list_pending_task_scopes(limit=10) == []
