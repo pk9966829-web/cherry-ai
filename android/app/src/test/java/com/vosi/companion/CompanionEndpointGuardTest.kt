@@ -81,5 +81,6 @@ class AndroidBackgroundRetryPolicyTest {
         assertEquals(true, shouldRetryBackgroundExecution(3))
         assertEquals(false, shouldRetryBackgroundExecution(4))
         assertEquals(false, shouldRetryBackgroundExecution(5))
+        assertEquals(false, shouldRetryBackgroundExecution(-1))
     }
 }
