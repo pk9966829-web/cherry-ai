@@ -253,3 +253,8 @@ The profile writes sanitized evidence to `artifacts/selftest/android-adb.json`. 
 - Owner cancellation and expiry cleanup now preserve `skipped` as terminal rather than rewriting it to `cancelled` or `failed`.
 - Task summaries now report the explicit `skipped` outcome instead of incorrectly falling through to `in_progress`; progress remains terminal with no remaining work.
 - Regression tests cover cancellation, expiry, summary outcome and the declared state set. CI must validate these changes before merge.
+
+
+## Long-running device execution claim leases
+
+Device execution claims expire after the runtime's fixed five-minute lease. A paired executor may renew only its own currently running claim by sending the exact claim attempt generation to `POST /agent/tasks/{task_id}/steps/{step_id}/renew`. The backend performs the renewal under a SQLite write transaction and rejects wrong devices, replaced attempts, expired leases, expired/terminal tasks and paused tasks; renewal cannot resurrect a stale worker. The Windows executor renews during long local actions and treats a lost renewal as an uncertain, unsuccessful outcome rather than reporting success. Authenticated requests do not follow redirects. Android background actions currently rely on the fixed lease and should remain bounded; Android long-running foreground execution requires the same renewal loop before being considered fully covered. CI/source tests do not replace physical Windows or Android acceptance.
