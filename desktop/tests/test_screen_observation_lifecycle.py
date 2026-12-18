@@ -316,3 +316,24 @@ def test_session_retention_bounds_unreasonable_freshness_ages():
     assert freshness["max_age_seconds"] is None
     assert freshness["sources"]["ocr"]["age_seconds"] is None
     assert freshness["sources"]["ui_automation"]["age_seconds"] is None
+
+
+def test_session_retention_handles_huge_integer_metadata_without_overflow():
+    store = ScreenObservationSessionStore()
+    fixture = {"observation": {
+        "text": "safe",
+        "text_regions": [{"text": "bounded confidence", "confidence": 10 ** 10000}],
+        "freshness": {
+            "max_age_seconds": 10 ** 10000,
+            "sources": {
+                "ocr": {"status": "fresh", "age_seconds": 10 ** 10000},
+                "ui_automation": {"status": "fresh", "age_seconds": -1},
+            },
+        },
+    }}
+    lifecycle = store.begin("huge-numeric-metadata", fixture)
+    saved = store.get(lifecycle["session_id"])["observation"]
+    assert saved["text_regions"][0]["confidence"] is None or saved["text_regions"][0]["confidence"] == 100.0
+    assert saved["freshness"]["max_age_seconds"] is None
+    assert saved["freshness"]["sources"]["ocr"]["age_seconds"] is None
+    assert saved["freshness"]["sources"]["ui_automation"]["age_seconds"] is None
