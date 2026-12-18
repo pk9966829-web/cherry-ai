@@ -57,13 +57,36 @@ def select_relevant_memories(
         category = item.get("category") if isinstance(item.get("category"), str) else "other"
         content_terms = _terms(content)
         overlap = query_terms & content_terms
-        score = float(len(overlap))
-        if overlap:
-            score += 2.0 * len(overlap) / max(1, len(query_terms))
-        if content and content.casefold() in query_text.casefold():
-            score += 2.0
+        # Category labels are only a tie-breaker after actual content overlap.
+        # Otherwise a generic query such as "project" could surface a note
+        # whose body is completely unrelated merely because it is categorized
+        # as a project.
+        if not overlap:
+            continue
+
+        coverage = len(overlap) / max(1, len(query_terms))
+        precision = len(overlap) / max(1, len(content_terms))
+        score = float(len(overlap)) + (2.0 * coverage) + (0.5 * precision)
+
+        # Exact multiword matches are stronger evidence than scattered token
+        # overlap, while keeping the scorer deterministic and dependency-free.
+        normalized_query = re.sub(r"\\s+", " ", query_text.casefold()).strip()
+        normalized_content = re.sub(r"\\s+", " ", content.casefold()).strip()
+        if len(normalized_query) >= 4 and normalized_query in normalized_content:
+            score += 3.0
+
         if query_terms & _CATEGORY_HINTS.get(category, set()):
-            score += 1.0
+            score += 0.5
+
+        # Confidence is a small multiplier, never enough to make a weak match
+        # outrank a substantially better lexical match. Old/missing metadata
+        # remains compatible with legacy rows.
+        confidence = item.get("confidence", 0.7)
+        if isinstance(confidence, bool) or not isinstance(confidence, (int, float)):
+            confidence = 0.7
+        confidence = max(0.0, min(float(confidence), 1.0))
+        score *= 0.9 + (0.2 * confidence)
+
         if score > 0:
             ranked.append((score, index, dict(item)))
 
