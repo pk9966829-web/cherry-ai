@@ -52,9 +52,10 @@ class VosiBackgroundTaskWorker(
                 postStatus("CHERRY AI needs you to reconnect this phone", "Open CHERRY AI and pair this phone again.")
                 return Result.success()
             }
-            if (heartbeatCode !in 200..299 || !JSONObject(heartbeatBody).optBoolean("success")) {
+            if (heartbeatCode !in 200..299) {
                 throw IOException("CHERRY AI backend heartbeat failed (HTTP $heartbeatCode).")
             }
+            AndroidClaimProtocol.validateSuccessEnvelope(heartbeatBody)
             executeAvailableTasks(baseUrl, token)
             publishTaskUpdates(baseUrl, token)
             Result.success()
@@ -83,23 +84,10 @@ class VosiBackgroundTaskWorker(
     private fun executeAvailableTasks(baseUrl: String, token: String) {
         val (code, body) = request(baseUrl, "/agent/tasks/available", "GET", token)
         if (code !in 200..299) throw IOException("Task queue unavailable (HTTP $code).")
-        val queue = JSONObject(body)
-        val tasks = queue.optJSONArray("tasks")
-            ?: throw IOException("CHERRY AI returned an invalid task-queue response.")
-        if (tasks.length() > 100) {
-            throw IOException("CHERRY AI task queue exceeded the supported item limit.")
-        }
-        for (index in 0 until minOf(tasks.length(), 3)) {
-            val task = tasks.optJSONObject(index)
-                ?: throw IOException("CHERRY AI returned a malformed task-queue item.")
-            val rawTaskId = task.opt("task_id")
-            val rawCapability = task.opt("capability")
-            if (rawTaskId !is String || rawCapability !is String ||
-                rawTaskId.isBlank() || rawCapability.isBlank()) {
-                throw IOException("CHERRY AI returned a task without its required identity or capability.")
-            }
-            val taskId = rawTaskId
-            val queuedCapability = rawCapability
+        val tasks = AndroidClaimProtocol.parseQueue(body)
+        for (queued in tasks.take(3)) {
+            val taskId = queued.taskId
+            val queuedCapability = queued.capability
             if (queuedCapability !in setOf("device.alarm.create", "device.volume.set", "device.android.app.launch", "screen.observe", "device.ui.click_named_element")) continue
             val (claimCode, claimBody) = request(baseUrl, "/agent/tasks/${segment(taskId)}/claim", "POST", token)
             // A stale queue snapshot is an expected race, not a worker failure.
@@ -109,27 +97,16 @@ class VosiBackgroundTaskWorker(
             if (claimCode !in 200..299) {
                 throw IOException("CHERRY AI could not claim the queued task (HTTP $claimCode).")
             }
-            val step = JSONObject(claimBody).optJSONObject("step")
-                ?: throw IOException("CHERRY AI returned an invalid task-claim response.")
-            val stepId = step.optString("step_id")
-            val capability = step.optString("capability")
-            val claimAttempt = step.optInt("attempt_count", 0)
-            // The queue listing is only a snapshot. Validate the server's actual
-            // claim response before dispatching any Android-side effect. If the
-            // claimed step is for a foreground-only capability, leave its claim
-            // untouched so it can expire and be picked up by the appropriate client.
-            if (stepId.isBlank() || claimAttempt < 1 ||
-                capability !in setOf("device.alarm.create", "device.volume.set",
-                    "device.android.app.launch", "screen.observe", "device.ui.click_named_element") ||
-                step.optString("target_platform") != "android") {
-                postStatus(
-                    "CHERRY AI task needs foreground execution",
-                    "A claimed task is not supported by background sync. Open CHERRY AI to continue."
-                )
-                continue
-            }
+            // The claimed step must match the exact queue snapshot before any
+            // local action. Its receipt context is the authoritative account scope.
+            val storedCredential = DeviceCredentialStore.load(applicationContext)
+                ?: throw IOException("Android device credential is unavailable.")
+            val claimed = AndroidClaimProtocol.parseClaim(claimBody, queued, storedCredential.optString("device_id"))
+            val stepId = claimed.stepId
+            val capability = claimed.capability
+            val claimAttempt = claimed.claimAttempt
+            val args = claimed.arguments
             val result = try {
-                val args = step.optJSONObject("arguments") ?: JSONObject()
                 val (confirmation, screenObservation) = withClaimHeartbeat(
                     baseUrl, token, taskId, stepId, claimAttempt
                 ) {
@@ -145,18 +122,15 @@ class VosiBackgroundTaskWorker(
                     confirmation to screenObservation
                 }
                 val issuedAt = System.currentTimeMillis() / 1000L
-                val arguments = step.optJSONObject("arguments") ?: JSONObject()
-                val storedCredential = DeviceCredentialStore.load(applicationContext)
-                    ?: throw IllegalStateException("Android device credential is unavailable.")
                 val receipt = JSONObject()
                     .put("version", 1)
                     .put("receipt_id", java.util.UUID.randomUUID().toString())
-                    .put("account_id", step.optJSONObject("receipt_context")?.optString("account_id", "") ?: "")
+                    .put("account_id", claimed.accountId)
                     .put("device_id", storedCredential.optString("device_id"))
                     .put("task_id", taskId).put("step_id", stepId)
                     .put("claim_attempt", claimAttempt)
-                    .put("capability", step.optString("capability"))
-                    .put("args_sha256", DeviceCredentialStore.argumentsSha256(arguments))
+                    .put("capability", capability)
+                    .put("args_sha256", DeviceCredentialStore.argumentsSha256(args))
                     .put("success", true).put("verified", true)
                     .put("issued_at", issuedAt).put("expires_at", issuedAt + 120L)
                     .put("evidence", JSONObject().put("confirmation", confirmation)
@@ -323,8 +297,8 @@ class VosiBackgroundTaskWorker(
 
     private fun publishTaskUpdates(baseUrl: String, token: String) {
         val (code, body) = request(baseUrl, "/agent/tasks/updates", "GET", token)
-        if (code !in 200..299) return
-        val updates = JSONObject(body).optJSONArray("updates") ?: JSONArray()
+        if (code !in 200..299) throw IOException("CHERRY AI task updates failed (HTTP $code).")
+        val updates = AndroidClaimProtocol.parseUpdates(body)
         val preferences = applicationContext.getSharedPreferences("vosi_task_notifications", Context.MODE_PRIVATE)
         for (index in 0 until updates.length()) {
             val task = updates.optJSONObject(index) ?: continue
@@ -390,13 +364,10 @@ class VosiBackgroundTaskWorker(
                         "/agent/tasks/${segment(taskId)}/steps/${segment(stepId)}/renew",
                         "POST", token, body
                     )
-                    val claim = JSONObject(response).optJSONObject("claim")
-                    if (code !in 200..299 || !JSONObject(response).optBoolean("success") ||
-                        claim == null || claim.optInt("claim_attempt", -1) != claimAttempt ||
-                        claim.optString("step_id") != stepId
-                    ) {
-                        throw IOException("CHERRY AI execution lease renewal was not confirmed.")
+                    if (code !in 200..299) {
+                        throw IOException("CHERRY AI execution lease renewal failed (HTTP $code).")
                     }
+                    AndroidClaimProtocol.validateRenewal(response, stepId, claimAttempt)
                 } catch (_: Exception) {
                     leaseLost.set(true)
                     return@Thread

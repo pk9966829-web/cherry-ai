@@ -324,11 +324,9 @@ The supervisor reports recovered and exhausted leases separately from dispatcher
 - This is a fail-closed interim boundary, not a completed native in-app executor. The WebView must remain unable to execute tasks until it delegates to the native signed-receipt implementation.
 
 
-
-### SelfTest runner isolation and evidence bounds
-- Every named profile step is validated before process launch: argument arrays and individual arguments are bounded, control characters are rejected, the working directory must resolve inside the repository, and timeouts are restricted to 1–3600 seconds.
-- Profile commands continue to use argument arrays with `shell=False`; no profile accepts a caller-supplied shell command.
-- A timed-out test is stopped as a process group on POSIX and as a process tree on Windows. The runner waits for termination and falls back to killing the root process if the platform tree-stop command fails.
-- Evidence descriptions, limitations and command arguments have explicit field bounds. Atomic JSON output is refused if the serialized report exceeds 1 MB, matching the dashboard importer's file-size ceiling.
-- Regression tests cover path escape, excessive timeout, control characters, timeout cleanup, malformed evidence metadata and oversized reports.
-- These safeguards do not prove that a test command itself is correct or that its assertions pass. Run the named profile and inspect its exact-commit CI evidence; no passing result is inferred from adding the safeguards.
+## Android background task protocol hardening
+- Queue, claim, lease-renewal, heartbeat and task-update responses are validated with strict JSON types before any device-side action or successful receipt.
+- A claim must match the exact queued task step and capability, target Android, include a bounded integer attempt generation, a JSON arguments object, and a non-empty account ID from the server's receipt context.
+- Android signs receipts using the exact validated claim arguments and account context; it does not substitute empty defaults for malformed fields.
+- Malformed task updates trigger bounded WorkManager retry rather than being silently ignored.
+- JVM regression tests cover malformed envelopes, duplicate queue steps, mismatched claims, coerced attempt numbers, missing arguments/context, invalid renewal data and malformed task updates.
