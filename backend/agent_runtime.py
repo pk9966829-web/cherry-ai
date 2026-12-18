@@ -930,6 +930,9 @@ class AgentRuntime:
                     candidate["state"] == "running"
                     and _claim_timestamp_is_stale(candidate["claimed_at"])
                 )
+                # Only the matching registered platform/capability may act on this claim.
+                if candidate["target_platform"] != device_platform or candidate["capability"] not in granted_capabilities:
+                    continue
                 if candidate_stale and (
                     candidate["capability"] not in RETRYABLE_CAPABILITIES
                     or candidate["attempt_count"] >= candidate["max_attempts"]
@@ -996,9 +999,6 @@ class AgentRuntime:
                             break
                     if not satisfied:
                         continue
-                # Only a device with the exact registered platform/capability may claim it.
-                if candidate["target_platform"] != device_platform or candidate["capability"] not in granted_capabilities:
-                    continue
                 row = candidate
                 stale_running_claim = candidate_stale
                 break
