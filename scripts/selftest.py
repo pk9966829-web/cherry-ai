@@ -62,7 +62,7 @@ PROFILES: dict[str, dict[str, Any]] = {
         ],
     },
     "voice": {
-        "description": "Voice API authentication/account isolation, provider failure handling, transcript persistence, browser speech interruption, Windows microphone disconnect/permission recovery, generation-scoped hands-free retries and bounded network backoff; does not test physical microphone or speakers.",
+        "description": "Voice API authentication/account isolation, persistent request-ID deduplication for Android retries, replay-safe responses, provider failure handling, transcript persistence, browser speech interruption, Windows microphone disconnect/permission recovery and bounded hands-free retry backoff; does not test physical microphone or speakers.",
         "steps": [
             {
                 "name": "voice-contract-tests",
@@ -241,7 +241,7 @@ PROFILES: dict[str, dict[str, Any]] = {
         ],
     },
     "android-companion": {
-        "description": "Android companion source contracts for manifest permissions, secure pairing credentials, screen privacy, semantic-click guards, backend URL policy, background recovery, voice cancellation/timeout recovery, Activity lifecycle cleanup and TTS shutdown.",
+        "description": "Android companion source contracts for manifest permissions, secure pairing credentials, screen privacy, semantic-click guards, backend URL policy, background recovery, voice cancellation/timeout recovery, persistent request-ID reuse after network failure, Activity lifecycle cleanup and TTS shutdown.",
         "steps": [{
             "name": "android-companion-contract-tests",
             "command": [sys.executable, "-m", "pytest", "--import-mode=importlib", "-q",
