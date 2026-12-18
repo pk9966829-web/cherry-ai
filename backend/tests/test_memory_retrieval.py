@@ -70,3 +70,51 @@ def test_retrieval_ties_preserve_existing_recency_order():
     selected = select_relevant_memories(memories, "CHERRY AI project")
 
     assert selected == memories
+
+
+def test_category_hint_alone_never_returns_unrelated_memory_content():
+    memories = [
+        _memory("Prefers short answers", "project"),
+        _memory("CHERRY AI Android project architecture", "project"),
+    ]
+
+    selected = select_relevant_memories(memories, "Continue the project")
+
+    assert [item["content"] for item in selected] == [
+        "CHERRY AI Android project architecture"
+    ]
+
+
+def test_exact_phrase_match_ranks_above_scattered_token_overlap():
+    memories = [
+        _memory("Android pairing is one part of a larger project"),
+        _memory("CHERRY AI Android pairing"),
+    ]
+
+    selected = select_relevant_memories(memories, "CHERRY AI Android pairing")
+
+    assert selected[0]["content"] == "CHERRY AI Android pairing"
+
+
+def test_confidence_is_a_bounded_tiebreaker_not_a_relevance_override():
+    memories = [
+        {**_memory("CHERRY AI Android pairing project"), "confidence": 0.1},
+        {**_memory("CHERRY AI Android pairing project"), "confidence": 0.95},
+    ]
+
+    selected = select_relevant_memories(memories, "CHERRY AI Android pairing project")
+
+    assert selected[0]["confidence"] == 0.95
+    assert len(selected) == 2
+
+
+def test_missing_or_invalid_confidence_keeps_legacy_memory_compatible():
+    memories = [
+        _memory("CHERRY AI Android project"),
+        {**_memory("CHERRY AI desktop project"), "confidence": float("nan")},
+    ]
+
+    selected = select_relevant_memories(memories, "CHERRY AI project")
+
+    assert len(selected) == 2
+    assert selected[0]["content"] == memories[0]["content"]
