@@ -1,7 +1,7 @@
 import pytest
 from types import SimpleNamespace
 
-from specialist_work_orders import SpecialistWorkOrderStore
+from specialist_work_orders import SpecialistWorkOrderStore, WorkOrderValidationError
 from specialist_worker import run_specialist_work_order
 
 from datetime import datetime, timedelta, timezone
