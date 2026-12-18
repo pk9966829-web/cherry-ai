@@ -994,6 +994,20 @@ def renew_agent_step_claim(
     task = _runtime_call(runtime.get_task, task_id)
     if task.get("owner_user_id") != device.get("user_id"):
         raise HTTPException(status_code=403, detail="This task belongs to another VOSI account.")
+    origin_device_id = task.get("origin_device_id")
+    if origin_device_id and task.get("state") not in {"completed", "failed", "cancelled", "skipped"}:
+        origin_records = devices.list_devices(user_id=device.get("user_id"))
+        origin_record = next(
+            (item for item in origin_records if item.get("device_id") == origin_device_id),
+            None,
+        )
+        if origin_record and origin_record.get("status") == "revoked":
+            cancelled_task = _runtime_call(runtime.cancel_task, task_id)
+            _invalidate_specialist_work(cancelled_task)
+            raise HTTPException(
+                status_code=409,
+                detail="The originating device was revoked; this task has been cancelled and cannot renew a claim.",
+            )
     renewed = _runtime_call(
         runtime.renew_step_claim, task_id, step_id, device["device_id"],
         request.claim_attempt,
