@@ -908,6 +908,73 @@ class AgentRuntime:
                     )
                 db.commit()
                 return None
+            # A stale claim for a non-idempotent action has an unknown external
+            # outcome. Never hand it to another worker: invalidate the task and
+            # fail closed. Only explicitly allowlisted idempotent operations may
+            # be reclaimed, and only while their bounded attempt budget remains.
+            stale_running = db.execute(
+                """SELECT step_id, capability, attempt_count, max_attempts, claimed_at
+                   FROM agent_steps WHERE task_id = ? AND state = 'running'""",
+                (task_id,),
+            ).fetchall()
+            uncertain_claim = next((
+                item for item in stale_running
+                if _claim_timestamp_is_stale(item["claimed_at"])
+                and (
+                    item["capability"] not in RETRYABLE_CAPABILITIES
+                    or item["attempt_count"] >= item["max_attempts"]
+                )
+            ), None)
+            if uncertain_claim:
+                failed_at = _now()
+                uncertain_error = (
+                    "Execution lease expired while an action was in progress; "
+                    "external outcome is unknown. Automatic replay is disabled."
+                )
+                db.execute(
+                    """UPDATE agent_steps SET state = 'failed', finished_at = ?, error = ?,
+                       claimed_by = NULL, claimed_at = NULL
+                       WHERE task_id = ? AND step_id = ? AND state = 'running'
+                         AND attempt_count = ?""",
+                    (failed_at, uncertain_error, task_id, uncertain_claim["step_id"],
+                     uncertain_claim["attempt_count"]),
+                )
+                db.execute(
+                    """UPDATE agent_steps SET state = 'failed', finished_at = ?,
+                       error = ?, claimed_by = NULL, claimed_at = NULL
+                       WHERE task_id = ? AND state = 'running' AND step_id <> ?""",
+                    (failed_at,
+                     "Task stopped after another action outcome became unknown; late results will be rejected.",
+                     task_id, uncertain_claim["step_id"]),
+                )
+                db.execute(
+                    """UPDATE agent_steps SET state = 'skipped', finished_at = ?, error = ?
+                       WHERE task_id = ? AND state IN
+                         ('pending', 'ready', 'awaiting_approval', 'awaiting_verification')""",
+                    (failed_at,
+                     "Task stopped because a previous action outcome is unknown.",
+                     task_id),
+                )
+                db.execute(
+                    "UPDATE agent_tasks SET state = 'failed', error = ?, updated_at = ? WHERE task_id = ?",
+                    (uncertain_error, failed_at, task_id),
+                )
+                self._record_task_state_change(
+                    db, task_id, task["state"], "failed", actor_device_id=device_id,
+                    outcome="stale_claim_outcome_unknown",
+                )
+                self._record_audit_event(
+                    db, task_id, "stale_claim_outcome_unknown",
+                    step_id=uncertain_claim["step_id"], actor_device_id=device_id,
+                    metadata={
+                        "capability": uncertain_claim["capability"],
+                        "attempt": uncertain_claim["attempt_count"],
+                        "state": "failed", "automatic_replay": False,
+                    },
+                )
+                db.commit()
+                return None
+
             candidates = db.execute(
                 """SELECT * FROM agent_steps
                    WHERE task_id = ? AND state NOT IN ('completed', 'failed', 'cancelled', 'skipped')
