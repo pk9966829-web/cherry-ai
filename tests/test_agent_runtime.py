@@ -570,3 +570,12 @@ def test_stale_failure_result_cannot_mutate_a_newer_execution_claim(tmp_path):
     saved = agent.get_task(task["task_id"])
     assert saved["steps"][0]["state"] == "running"
     assert saved["steps"][0]["claim_id"] == replacement_claim_id
+
+def test_task_creation_rejects_coerced_text_and_non_finite_arguments(tmp_path):
+    agent = runtime(tmp_path)
+    with pytest.raises(AgentRuntimeError, match="Goal must be text"):
+        agent.create_task(42, [step()])
+    with pytest.raises(AgentRuntimeError, match="title must be text"):
+        agent.create_task("Valid goal", [step(title=123)])
+    with pytest.raises(AgentRuntimeError, match="finite JSON-safe"):
+        agent.create_task("Valid goal", [step(arguments={"value": float("nan")})])
