@@ -16,6 +16,17 @@ class FakeRuntime:
         return {"task_id": "task-1", "state": "planned", **kwargs}
 
 
+def _record_step_result(runtime, task_id, step_id, device_id, *args, **kwargs):
+    """Supply the active claim generation for legacy behavior-focused test calls."""
+    if "claim_attempt" not in kwargs:
+        step = next(
+            item for item in runtime.get_task(task_id)["steps"]
+            if item["step_id"] == step_id
+        )
+        kwargs["claim_attempt"] = step["attempt_count"]
+    return runtime.record_step_result(task_id, step_id, device_id, *args, **kwargs)
+
+
 def test_volume_plan_requires_bounded_integer():
     assert _validate_plan_arguments("device.volume.set", {"volume": 70})
     assert not _validate_plan_arguments("device.volume.set", {"volume": 101})
@@ -230,7 +241,7 @@ def test_failed_step_error_is_visible_and_does_not_suggest_later_steps(tmp_path)
         ],
     )
     claimed = runtime.claim_next_step(task["task_id"], "phone-1", "android", {"device.volume.set"})
-    runtime.record_step_result(task["task_id"], claimed["step_id"], "phone-1",
+    _record_step_result(runtime,task["task_id"], claimed["step_id"], "phone-1",
                                 False, False, {}, "Android denied the volume change.")
     failed = runtime.get_task(task["task_id"])
     assert failed["state"] == "failed"
