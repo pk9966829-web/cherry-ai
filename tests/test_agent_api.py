@@ -1289,3 +1289,27 @@ def test_paired_device_can_renew_only_its_active_execution_claim(monkeypatch, tm
         headers=headers, json={"claim_attempt": attempt + 1},
     )
     assert stale.status_code == 422
+
+
+def test_device_step_result_request_rejects_coerced_boolean_and_attempt_types():
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        agent_api.DeviceStepResultRequest(
+            success="false", verified=False, claim_attempt=1,
+        )
+    with pytest.raises(ValidationError):
+        agent_api.DeviceStepResultRequest(
+            success=True, verified=False, claim_attempt=True,
+        )
+    with pytest.raises(ValidationError):
+        agent_api.DeviceStepResultRequest(
+            success=True, verified=0, claim_attempt=1,
+        )
+
+
+def test_device_claim_renew_request_rejects_boolean_attempt_generation():
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        agent_api.DeviceClaimRenewRequest(claim_attempt=True)
