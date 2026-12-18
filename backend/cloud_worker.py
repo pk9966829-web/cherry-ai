@@ -111,6 +111,7 @@ def _recover_expired_safe_claims(lease_seconds: int, user_id: str | None = None)
 
 
 class CloudWorkerResult(BaseModel):
+    claim_attempt: int = Field(ge=1)
     success: bool
     verified: bool
     receipt: dict[str, Any] = Field(default_factory=dict)
@@ -198,7 +199,7 @@ def submit_cloud_result(
     try:
         task = runtime.record_step_result(
             task_id, step_id, worker_id, request.success, request.verified,
-            request.receipt, request.error,
+            request.receipt, request.error, claim_attempt=request.claim_attempt,
         )
     except AgentRuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
