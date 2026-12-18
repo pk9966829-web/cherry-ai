@@ -733,6 +733,8 @@ class AgentRuntime:
             task = db.execute("SELECT state, scheduled_at FROM agent_tasks WHERE task_id = ?", (task_id,)).fetchone()
             if not task:
                 raise AgentRuntimeError("Task not found.")
+            if task["state"] in {"completed", "failed", "cancelled"}:
+                raise AgentRuntimeError("Terminal tasks cannot accept approval changes.")
             if task["state"] == "paused":
                 raise AgentRuntimeError("Task is paused at a checkpoint. Resume it before approving further steps.")
             if self._task_expired(task_id, db):
@@ -808,6 +810,8 @@ class AgentRuntime:
             task = db.execute("SELECT state FROM agent_tasks WHERE task_id = ?", (task_id,)).fetchone()
             if not task:
                 raise AgentRuntimeError("Task not found.")
+            if task["state"] in {"completed", "failed", "cancelled"}:
+                raise AgentRuntimeError("Terminal tasks cannot accept approval changes.")
             if self._task_expired(task_id, db):
                 now = _now()
                 db.execute("UPDATE agent_tasks SET state = 'failed', error = 'Task expired', updated_at = ? WHERE task_id = ?", (now, task_id))
@@ -1459,7 +1463,8 @@ class AgentRuntime:
             )
             db.execute(
                 """UPDATE agent_steps SET state = 'failed', finished_at = ?,
-                   error = 'Task expired while execution was in progress; the late result will be discarded.'
+                   error = 'Task expired while execution was in progress; the late result will be discarded.',
+                   claimed_by = NULL, claimed_at = NULL
                    WHERE task_id = ? AND state = 'running'""",
                 (now, task_id),
             )
