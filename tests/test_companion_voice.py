@@ -140,7 +140,13 @@ def test_voice_request_id_replays_cached_response_without_generating_twice(monke
     assert first.status_code == second.status_code == 200
     assert first.json() == second.json()
     assert len(calls) == 1
-    assert len(saved) == 1
+    # Replay-safe shared history is committed with the cached response rather
+    # than written through the separate legacy interaction database.
+    assert saved == []
+    turns = account_companion_store.get_recent_turns("__shared__")
+    assert len(turns) == 1
+    assert turns[0]["question"] == "Hello CHERRY AI"
+    assert turns[0]["answer"] == "One answer only."
 
 
 def test_voice_request_id_rejects_transcript_reuse_and_in_progress_duplicates(monkeypatch, tmp_path):
