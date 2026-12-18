@@ -257,3 +257,15 @@ def test_android_talking_to_cherry_ai_interrupts_current_tts_before_listening():
     assert "speakCompanionSpeech(answer," in activity
     assert "speakCompanionSpeech(message," in activity
     assert "textToSpeech?.speak(answer" not in activity
+
+
+def test_android_loopback_http_policy_parses_numeric_ipv4_instead_of_prefix_matching():
+    foundation = source("java/com/vosi/companion/AndroidDeviceFoundation.kt")
+    endpoint = foundation.split("internal object DeviceBackendEndpoint", 1)[1]
+    assert 'host.startsWith("127.")' not in endpoint
+    assert "octets.size != 4" in endpoint
+    assert "part.any { !it.isDigit() }" in endpoint
+    assert "values[0] == 127" in endpoint
+    assert "values[0] == 10" in endpoint
+    assert "values[0] == 192 && values[1] == 168" in endpoint
+    assert "values[0] == 172 && values[1] in 16..31" in endpoint
