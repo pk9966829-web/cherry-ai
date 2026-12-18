@@ -206,3 +206,11 @@ The profile writes sanitized evidence to `artifacts/selftest/android-adb.json`. 
 - Skipped parent tasks are terminal for claim/result handling. Android background notifications now surface skipped terminal outcomes.
 - Android backend URL configuration rejects query strings in addition to credentials/fragments, and private HTTP host validation uses numeric IPv4 parsing.
 - Regression tests cover stale same-device result rejection, signed claim-generation binding, desktop request propagation, Android source contracts, and skipped-task terminal behavior. Physical Android/Windows execution remains a separate acceptance requirement.
+
+
+## Device, browser, and Android recovery hardening
+- Device heartbeat and capability refresh now perform a conditional write under `BEGIN IMMEDIATE`, matching the device ID, token hash, and non-revoked state. A concurrent revoke therefore wins cleanly; a request that authenticated just before revocation cannot report a stale online state or refresh capabilities afterward.
+- Device-origin revocation and claim checks treat `skipped` as terminal, avoiding a second cancellation attempt against a task that has already reached its final state.
+- Android WorkManager background sync has a five-attempt retry budget. Repeated failures surface a reconnect/retry notification and stop that work request rather than retrying indefinitely.
+- Browser navigation planning accepts only exact `url` arguments and public HTTPS destinations. It rejects credentials, malformed hosts, local/internal hostnames, and non-global IP literals; product-search plans accept only a bounded, control-character-free `query`.
+- Regression coverage includes concurrent-revocation simulation, skipped-origin task claims, Android retry-budget source contracts, and public-host browser URL policy. DNS resolution and real browser navigation remain runtime/device acceptance tests; static policy checks do not prove DNS rebinding resistance.
