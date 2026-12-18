@@ -88,3 +88,13 @@ These endpoints require a paired-device token. Skill content is never executed a
 
 ## Memory retrieval precision
 CHERRY AI's account memory retrieval requires real content-token overlap before category hints may affect ranking. Exact multiword matches receive a stronger relevance score, while stored confidence is a bounded tie-breaker rather than a substitute for relevance. Missing or malformed confidence metadata remains compatible with older memory rows. Regression tests cover category-only false positives, exact phrase ranking, confidence ordering, and legacy metadata.
+
+
+## Prompt-boundary hardening
+
+Selected skill guidance is serialized as JSON data rather than delimiter-based
+`<skill>` markup. Skill files are untrusted content and may contain strings
+that resemble closing tags, role labels, or system instructions; serialization
+keeps these values within the data payload. This is a prompt-injection
+containment measure, not a trust grant: skill text remains advisory only and
+cannot authorize capabilities, approvals, or execution.
