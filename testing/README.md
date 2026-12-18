@@ -361,3 +361,8 @@ The supervisor reports recovered and exhausted leases separately from dispatcher
 - Before an Android task can perform a device-side action, the worker validates an exact per-capability argument schema: volume is an integer percentage, alarms accept an integer hour and optional integer minute, app launch accepts one exact app label, UI click accepts one exact element name, and screen observation accepts no arguments.
 - Fractional/coerced values and unexpected fields are rejected and reported against the active claim rather than being silently truncated by Android JSON accessors.
 - Screen-observation evidence is bounded to 7 KB before inclusion in a signed receipt so the signed payload remains within its reserved signing budget.
+
+
+## SelfTest evidence validation boundary (2026-12-19)
+
+Schema-v2 evidence is validated consistently by the Python writer and the browser-only dashboard importer. Run/profile identifiers and step names reject control characters and enforce their documented lengths; descriptions and limitations are bounded; command metadata is an argument array of bounded plain strings; step durations cannot exceed 24 hours; and step timestamps must remain inside the enclosing report timeline. The dashboard treats imported evidence as untrusted local data and renders it as text only. These checks improve evidence integrity but do not authenticate a report: always compare its commit SHA with the corresponding GitHub Actions run.
