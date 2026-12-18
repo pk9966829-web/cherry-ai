@@ -409,3 +409,35 @@ def test_skipped_task_summary_reports_skipped_outcome(tmp_path):
 
 def test_skipped_is_a_supported_terminal_task_state():
     assert "skipped" in agent_runtime.TASK_STATES
+
+
+def test_live_device_claim_can_be_renewed_without_changing_attempt(tmp_path):
+    agent = runtime(tmp_path)
+    task = agent.create_task("Set phone volume", [step("device.volume.set", "android")])
+    claimed = agent.claim_next_step(task["task_id"], "phone-1", "android", {"device.volume.set"})
+    renewed = agent.renew_step_claim(task["task_id"], "search", "phone-1", claimed["attempt_count"])
+    assert renewed["claim_attempt"] == claimed["attempt_count"] == 1
+    assert renewed["claimed_by"] == "phone-1"
+    assert renewed["lease_seconds"] == agent_runtime.CLAIM_LEASE_SECONDS
+
+
+@pytest.mark.parametrize("device_id,attempt", [("other-phone", 1), ("phone-1", 2)])
+def test_claim_renewal_rejects_wrong_device_or_replaced_attempt(tmp_path, device_id, attempt):
+    agent = runtime(tmp_path)
+    task = agent.create_task("Set phone volume", [step("device.volume.set", "android")])
+    agent.claim_next_step(task["task_id"], "phone-1", "android", {"device.volume.set"})
+    with pytest.raises(AgentRuntimeError, match="claim was replaced"):
+        agent.renew_step_claim(task["task_id"], "search", device_id, attempt)
+
+
+def test_expired_claim_cannot_be_revived_by_renewal(tmp_path):
+    agent = runtime(tmp_path)
+    task = agent.create_task("Set phone volume", [step("device.volume.set", "android")])
+    claimed = agent.claim_next_step(task["task_id"], "phone-1", "android", {"device.volume.set"})
+    with sqlite3.connect(agent.database_path) as db:
+        db.execute(
+            "UPDATE agent_steps SET claimed_at = ? WHERE task_id = ? AND step_id = ?",
+            ("2000-01-01T00:00:00+00:00", task["task_id"], "search"),
+        )
+    with pytest.raises(AgentRuntimeError, match="expired"):
+        agent.renew_step_claim(task["task_id"], "search", "phone-1", claimed["attempt_count"])
