@@ -239,3 +239,10 @@ The profile writes sanitized evidence to `artifacts/selftest/android-adb.json`. 
 - Windows browser process evidence now requires the exact requested URL as a complete command-line argument; a hostname substring such as `example.com.evil.test` cannot produce a false verification.
 - Android background HTTP response bodies are capped at 1 MiB before JSON parsing to avoid unbounded response allocation.
 - Added regression coverage for terminal-parent specialist recovery, exact browser destination evidence, and Android response-size bounds. CI must complete on the resulting commit; these source tests do not establish physical Windows/Android acceptance.
+
+
+## Authenticated transport and specialist-claim race follow-up
+- Android background HTTP calls explicitly disable automatic redirects and fail on 3xx responses before parsing a body. The paired-device bearer token is therefore not reused on an unexpected redirect.
+- Windows desktop API calls also disable automatic redirects for every authenticated request; redirect responses remain non-successful API errors.
+- Specialist work-order claim now re-reads the parent task's owner and state inside the same SQLite write transaction as the claim. Missing, cross-account, completed, failed, cancelled, or skipped parents cause the order to be cancelled before provider work can start, even if the dispatcher passed an earlier live snapshot.
+- Regression coverage checks Android source contracts, desktop redirect behavior, and specialist parent-state/account races. CI must validate this batch; source-contract tests do not replace physical Android/Windows network testing.
