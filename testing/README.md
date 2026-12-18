@@ -246,3 +246,10 @@ The profile writes sanitized evidence to `artifacts/selftest/android-adb.json`. 
 - Windows desktop API calls also disable automatic redirects for every authenticated request; redirect responses remain non-successful API errors.
 - Specialist work-order claim now re-reads the parent task's owner and state inside the same SQLite write transaction as the claim. Missing, cross-account, completed, failed, cancelled, or skipped parents cause the order to be cancelled before provider work can start, even if the dispatcher passed an earlier live snapshot.
 - Regression coverage checks Android source contracts, desktop redirect behavior, and specialist parent-state/account races. CI must validate this batch; source-contract tests do not replace physical Android/Windows network testing.
+
+
+## Terminal task-state consistency follow-up
+- Added `skipped` to the runtime's declared task-state set so persisted skipped tasks are recognized consistently by state validation and audit transitions.
+- Owner cancellation and expiry cleanup now preserve `skipped` as terminal rather than rewriting it to `cancelled` or `failed`.
+- Task summaries now report the explicit `skipped` outcome instead of incorrectly falling through to `in_progress`; progress remains terminal with no remaining work.
+- Regression tests cover cancellation, expiry, summary outcome and the declared state set. CI must validate these changes before merge.
