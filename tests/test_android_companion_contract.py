@@ -142,3 +142,31 @@ def test_android_companion_profile_is_in_machine_inventory():
     assert "android-companion" in profiles
     capability = next(item for item in inventory["capabilities"] if "android-companion" in item["profiles"])
     assert capability["manual_required"]
+
+
+def test_android_voice_session_is_single_flight_and_checks_recognition_availability():
+    activity = source("java/com/vosi/companion/MainActivity.kt")
+    assert "@Volatile private var voiceRecognitionPending = false" in activity
+    assert "@Volatile private var voiceTurnInProgress = false" in activity
+    assert "if (voiceRecognitionPending || voiceTurnInProgress)" in activity
+    assert "intent.resolveActivity(packageManager) == null" in activity
+    assert "voiceRecognitionPending = true" in activity
+    assert "voiceRecognitionPending = false" in activity
+    assert "if (voiceTurnInProgress) return" in activity
+
+
+def test_android_voice_permission_denial_restores_controls_and_explains_settings():
+    activity = source("java/com/vosi/companion/MainActivity.kt")
+    assert "voicePermission -> {" in activity
+    assert "voiceConversationButton.isEnabled = true" in activity
+    assert "shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)" in activity
+    assert "Allow it in Android Settings to use voice." in activity
+
+
+def test_android_voice_network_completion_cannot_update_destroyed_activity():
+    activity = source("java/com/vosi/companion/MainActivity.kt")
+    assert "val sessionGeneration = voiceSessionGeneration" in activity
+    assert "sessionGeneration != voiceSessionGeneration || isFinishing" in activity
+    assert "voiceSessionGeneration += 1" in activity
+    assert "Voice conversation failed. Check your connection and pairing, then try again." in activity
+    assert "Voice conversation failed: ${error.message" not in activity
