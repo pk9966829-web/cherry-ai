@@ -1890,7 +1890,7 @@
                 if (status) status.textContent = 'Saved on this device.';
             });
             document.getElementById('setting-voice-replies')?.addEventListener('change', event => {
-                if (!event.currentTarget.checked) window.speechSynthesis?.cancel();
+                if (!event.currentTarget.checked) stopCherryAISpeech();
             });
 
             function updateAwarenessPageState() {
@@ -2143,13 +2143,21 @@
             let wakePendingUntil = 0;
             let voiceAnswerResolver = null;
             let lastInputWasVoice = false;
+            let activeSpeechUtterance = null;
+            let speechGeneration = 0;
+            function stopCherryAISpeech() {
+                speechGeneration += 1;
+                activeSpeechUtterance = null;
+                if (window.speechSynthesis) window.speechSynthesis.cancel();
+            }
             function setVoiceStatus(text) {
                 if (voiceSettingStatus) voiceSettingStatus.textContent = text;
-                const listening = !!recognitionMode || /listening|speaking/i.test(text);
+                const speaking = !!window.speechSynthesis?.speaking || /speaking/i.test(text);
+                const listening = !!recognitionMode || /listening/i.test(text);
                 const dot = document.getElementById('voice-status-dot'); const label = document.getElementById('voice-status-label');
                 const pauseButton = document.getElementById('voice-pause-button');
-                dot?.classList.toggle('is-listening', listening);
-                if (label) label.textContent = listening ? 'Microphone listening' : (text.toLowerCase().includes('off') ? 'Voice is off' : 'Voice is ready');
+                dot?.classList.toggle('is-listening', listening || speaking);
+                if (label) label.textContent = speaking ? 'CHERRY AI speaking' : (listening ? 'Microphone listening' : (text.toLowerCase().includes('off') ? 'Voice is off' : 'Voice is ready'));
                 if (pauseButton) {
                     pauseButton.textContent = recognitionMode === 'handsfree' ? 'Pause wake listening' : (document.getElementById('setting-hands-free')?.checked ? 'Resume wake listening' : 'Enable wake listening');
                     pauseButton.disabled = !document.getElementById('setting-voice-input')?.checked;
@@ -2171,6 +2179,7 @@
             function startVoiceRecognition(mode) {
                 if (!vosiSettings.voiceInput) { setVoiceStatus('Turn on Voice input in the sidebar first.'); return false; }
                 if (!SpeechRecognitionAPI) { setVoiceStatus('Voice recognition needs Chrome or Edge.'); return false; }
+                if (window.speechSynthesis?.speaking || activeSpeechUtterance) stopCherryAISpeech();
                 stopVoiceRecognition();
                 const recognition = new SpeechRecognitionAPI();
                 voiceRecognition = recognition;
@@ -2304,20 +2313,31 @@
                 text = addSirToQuestion(text);
                 if (!vosiSettings.voiceReplies || !text || !window.speechSynthesis) return;
                 if (recognitionMode === 'handsfree') stopVoiceRecognition();
-                window.speechSynthesis.cancel();
+                stopCherryAISpeech();
+                const generation = speechGeneration;
                 const utterance = new SpeechSynthesisUtterance(spokenText(text));
+                activeSpeechUtterance = utterance;
                 const selectedVoice = chooseSpeechVoice();
                 utterance.lang = selectedVoice?.lang || recognitionLanguage();
                 if (selectedVoice) utterance.voice = selectedVoice;
                 utterance.rate = 0.94;
                 utterance.pitch = speechPersona() === 'female' ? 1.04 : 0.97;
                 utterance.volume = 1;
-                utterance.onstart = () => setVoiceStatus('Speaking with the ' + (speechPersona() === 'female' ? 'warm female' : 'warm male') + ' voice.');
+                utterance.onstart = () => {
+                    if (generation !== speechGeneration || activeSpeechUtterance !== utterance) return;
+                    setVoiceStatus('Speaking with the ' + (speechPersona() === 'female' ? 'warm female' : 'warm male') + ' voice.');
+                };
                 utterance.onend = () => {
-                    if (document.getElementById('setting-hands-free')?.checked) startVoiceRecognition('handsfree');
+                    if (generation !== speechGeneration || activeSpeechUtterance !== utterance) return;
+                    activeSpeechUtterance = null;
+                    if (document.getElementById('setting-hands-free')?.checked && vosiSettings.voiceInput) startVoiceRecognition('handsfree');
                     else refreshSpokenVoiceStatus();
                 };
-                utterance.onerror = () => refreshSpokenVoiceStatus();
+                utterance.onerror = () => {
+                    if (generation !== speechGeneration || activeSpeechUtterance !== utterance) return;
+                    activeSpeechUtterance = null;
+                    refreshSpokenVoiceStatus();
+                };
                 window.speechSynthesis.speak(utterance);
             }
             window.speechSynthesis?.addEventListener?.('voiceschanged', refreshSpokenVoiceStatus);
@@ -2328,6 +2348,7 @@
             micBtn?.setAttribute('aria-pressed', 'false');
             micBtn?.addEventListener('click', () => {
                 if (!vosiSettings.voiceInput) { setVoiceStatus('Turn on Voice input in the sidebar first.'); return; }
+                if (window.speechSynthesis?.speaking || activeSpeechUtterance) stopCherryAISpeech();
                 if (isListening && recognitionMode === 'push') stopVoiceRecognition();
                 else startVoiceRecognition('push');
             });
@@ -2371,7 +2392,7 @@
                     setVoiceStatus('Hands-free is enabled. Allow microphone access to start wake listening.');
                 }
             }, 0);
-            window.addEventListener('vosi-settings-reset', () => { stopVoiceRecognition(); window.speechSynthesis?.cancel(); setVoiceStatus('Settings restored to defaults.'); });
+            window.addEventListener('vosi-settings-reset', () => { stopVoiceRecognition(); stopCherryAISpeech(); setVoiceStatus('Settings restored to defaults.'); });
             window.addEventListener('vosi-settings-reset', () => { if (window.notifyCompanionObserving) void window.notifyCompanionObserving(!!screenStream); });
 
             const responseBox = document.getElementById('response-box');
