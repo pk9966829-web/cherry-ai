@@ -48,6 +48,28 @@ class TaskStatusPresentationTest {
         assertEquals(true, TaskStatusPresentation.trustSummary(summary).contains("Integrity check failed"))
     }
 
+    @Test fun missingOrMalformedTrustFieldsFailClosedWithoutCrashing() {
+        val summary = JSONObject("""{"ledger_integrity":{"valid":"yes","event_count":-9},"approval_history":"invalid"}""")
+        val rendered = TaskStatusPresentation.trustSummary(summary)
+        assertEquals(true, rendered.contains("Integrity check failed"))
+        assertEquals(true, rendered.contains("Recorded events: 0"))
+        assertEquals(true, rendered.contains("Approval decisions: 0"))
+    }
+
+    @Test fun eventTimelineStripsMarkupAndBoundsUntrustedFields() {
+        val events = org.json.JSONArray().put(JSONObject().apply {
+            put("event_type", "<script>step_started</script>")
+            put("step_id", "safe-step<script>alert(1)</script>")
+            put("occurred_at", "2026-12-18T10:20:30Z<script>")
+            put("metadata", JSONObject().put("private", "never render"))
+        })
+        val label = TaskStatusPresentation.eventLabels(events).single()
+        assertEquals(false, label.contains("<"))
+        assertEquals(false, label.contains(">"))
+        assertEquals(false, label.contains("never render"))
+        assertEquals(true, label.contains("safe-stepscriptalert1script"))
+    }
+
     @Test fun eventTimelineOmitsRawMetadataAndSanitizesLabels() {
         val events = org.json.JSONArray().put(JSONObject("""{
             "event_type":"step_approved",
