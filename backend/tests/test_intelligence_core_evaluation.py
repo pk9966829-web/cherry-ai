@@ -413,3 +413,24 @@ def test_dependency_evidence_requires_explicit_empty_lists_for_root_steps():
     assert result["state"] == "needs_attention"
     assert result["success_claim_allowed"] is False
     assert "missing_dependency_definitions" in {issue["code"] for issue in result["issues"]}
+
+def test_mission_outcome_does_not_claim_success_for_weak_plan_outcomes():
+    from autonomous_task_intelligence import evaluate_mission_outcome
+    plan = _plan(
+        SimpleNamespace(step_id="a", title="Research topic",
+                        expected_outcome="done", capability="browser.research_public_web",
+                        target_platform="browser", depends_on=()),
+    )
+    result = evaluate_mission_outcome(
+        plan, "Research topic",
+        [{"step_id": "a", "status": "completed", "verified": True}],
+    )
+    assert result["state"] == "needs_attention"
+    assert result["success_claim_allowed"] is False
+
+
+def test_capability_assessment_rejects_missing_plan_step_collection():
+    result = assess_plan(SimpleNamespace(steps=None), {})
+    assert result["decision"] == "blocked"
+    assert result["execution_authorized"] is False
+
