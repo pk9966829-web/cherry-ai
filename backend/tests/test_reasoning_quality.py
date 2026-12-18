@@ -45,7 +45,7 @@ def test_goal_coverage_identifies_uncovered_requirements():
     assert len(result["covered"]) == 2
     assert len(result["uncovered"]) == 1
     assert "uncovered_goal_requirements" in result["issues"]
-    assert result["success_claim_allowed"] is False
+    assert result["coverage_complete"] is False
 
 
 def test_goal_coverage_reports_full_coverage_without_authorizing_execution():
@@ -160,4 +160,16 @@ def test_plan_diagnostics_bound_oversized_collections_and_reject_bad_dependency_
         {"step_id": "bad", "title": "Build component", "depends_on": "not-a-list"},
     ])
     assert any(item["code"] == "invalid_dependencies" for item in ambiguous["ambiguities"])
+
+def test_reasoning_confidence_rejects_non_finite_coverage_without_crashing():
+    result = assess_reasoning_confidence(
+        goal_coverage={"coverage_ratio": float("nan")},
+        plan_coherence={"coherent": True},
+        ambiguities={"count": 0},
+        instruction_conflicts={"count": 0},
+        evidence_count=1,
+    )
+    assert result["diagnostic_score"] == 0.55
+    assert result["confidence_band"] == "moderate"
+    assert result["is_calibrated_probability"] is False
 
