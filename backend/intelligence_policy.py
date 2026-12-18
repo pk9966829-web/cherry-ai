@@ -96,11 +96,19 @@ def _provider_env_prefix(provider: Mapping[str, object]) -> str:
     return f"VOSI_{safe_name}" if safe_name else ""
 
 
-def _csv_setting(environ: Mapping[str, str], key: str) -> set[str]:
-    return {part.strip().lower() for part in environ.get(key, "").split(",") if part.strip()}
+def _env_text(environ: Mapping[str, object], key: str, default: str = "") -> str:
+    value = environ.get(key, default)
+    return value.strip() if isinstance(value, str) else default
+
+
+def _csv_setting(environ: Mapping[str, object], key: str) -> set[str]:
+    value = _env_text(environ, key)
+    return {part.strip().lower() for part in value.split(",") if part.strip()}
 
 
 def _tier(value: str) -> int:
+    if not isinstance(value, str):
+        return 1
     return {"low": 0, "basic": 0, "standard": 1, "balanced": 1,
             "medium": 1, "high": 2, "advanced": 2, "fast": 2,
             "slow": 0}.get(value.strip().lower(), 1)
@@ -205,21 +213,22 @@ def _provider_score(provider: Mapping[str, object], profile: TaskProfile,
         score += 15 * len(required.intersection(supported_modalities))
         score -= 30 * len(required.difference(supported_modalities))
 
-    reasoning = environ.get(prefix + "_REASONING_TIER", "").strip().lower()
+    reasoning = _env_text(environ, prefix + "_REASONING_TIER").lower()
     if reasoning:
         score -= 12 * abs(_tier(reasoning) - _tier(profile.reasoning_tier))
 
-    latency = environ.get(prefix + "_LATENCY_TIER", "").strip().lower()
+    latency = _env_text(environ, prefix + "_LATENCY_TIER").lower()
     if latency and profile.latency_tier == "fast":
         score += 8 * (_tier(latency) - 1)
 
-    cost = environ.get(prefix + "_COST_TIER", "").strip().lower()
+    cost = _env_text(environ, prefix + "_COST_TIER").lower()
     if cost in {"low", "medium", "high"} and profile.reasoning_tier != "high":
         score += {"low": 4, "medium": 0, "high": -4}[cost]
 
     try:
-        priority = int(environ.get(prefix + "_PRIORITY", "0"))
-    except (TypeError, ValueError):
+        raw_priority = _env_text(environ, prefix + "_PRIORITY", "0")
+        priority = int(raw_priority) if re.fullmatch(r"[+-]?\\d+", raw_priority) else 0
+    except (TypeError, ValueError, OverflowError):
         priority = 0
     score += max(-20, min(priority, 20))
     score += _provider_performance_score(provider, profile, performance, max_cost_per_1k_tokens)
@@ -363,7 +372,7 @@ def _memory_quality_adjustment(
             parsed = datetime.fromisoformat(updated_at.strip().replace("Z", "+00:00"))
             if parsed.tzinfo is None:
                 parsed = parsed.replace(tzinfo=timezone.utc)
-            reference = now or datetime.now(timezone.utc)
+            reference = now if isinstance(now, datetime) else datetime.now(timezone.utc)
             if reference.tzinfo is None:
                 reference = reference.replace(tzinfo=timezone.utc)
             age_days = (reference.astimezone(timezone.utc) - parsed.astimezone(timezone.utc)).total_seconds() / 86400
@@ -389,14 +398,13 @@ def select_relevant_memories(
     It only ranks the already-authorized memory records supplied by the caller.
     A memory with no query-term overlap is not injected into a specific request.
     """
-    try:
-        requested_limit = int(limit)
-    except (TypeError, ValueError, OverflowError):
-        requested_limit = 12
+    requested_limit = limit if isinstance(limit, int) and not isinstance(limit, bool) else 0
     safe_limit = max(0, min(requested_limit, 20))
     if safe_limit == 0:
         return []
-    bounded = [item for item in list(memories)[:50] if isinstance(item, Mapping)]
+    if not isinstance(memories, Sequence) or isinstance(memories, (str, bytes)):
+        return []
+    bounded = [item for item in memories[:50] if isinstance(item, Mapping)]
     if not bounded:
         return []
     # Keep lexical retrieval bounded even for oversized prompts.
