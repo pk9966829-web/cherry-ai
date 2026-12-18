@@ -321,14 +321,36 @@ class SpecialistWorkOrderStore:
                 raise WorkOrderValidationError("Only the active worker holding this claim may submit a result.")
             if not row['lease_until'] or _timestamp(row['lease_until'], 'lease_until') <= current:
                 raise WorkOrderValidationError("Specialist work-order claim lease has expired.")
+            # The task runtime and specialist queue share this SQLite database.
+            # Read parent state inside the same IMMEDIATE transaction as result
+            # persistence: cancellation/completion and this commit are serialized.
+            task_table = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='agent_tasks'"
+            ).fetchone()
+            if task_table:
+                parent = db.execute(
+                    "SELECT state, owner_user_id FROM agent_tasks WHERE task_id=?",
+                    (row["task_id"],),
+                ).fetchone()
+                if (parent is None or parent["owner_user_id"] != row["account_id"]
+                        or parent["state"] in {"completed", "failed", "cancelled", "skipped"}):
+                    raise WorkOrderValidationError(
+                        "Parent task is missing, belongs to another account, or is terminal; result rejected."
+                    )
             order = json.loads(row['order_json'])
             order['status'] = 'claimed'
             validated = validate_work_result(result, order=order, task=task, now=current)
             if result.get('attempt') != row['attempts']:
                 raise WorkOrderValidationError("Specialist result attempt does not match the active claim generation.")
             status = result['status']
-            db.execute("UPDATE specialist_work_orders SET status=?, result_json=?, updated_at=? WHERE work_order_id=? AND status='claimed' AND claimed_by=?",
-                (status, json.dumps(validated, ensure_ascii=False, sort_keys=True), current.isoformat(), work_order_id, worker_id))
+            cursor = db.execute(
+                "UPDATE specialist_work_orders SET status=?, result_json=?, updated_at=? "
+                "WHERE work_order_id=? AND status='claimed' AND claimed_by=? AND attempts=?",
+                (status, json.dumps(validated, ensure_ascii=False, sort_keys=True),
+                 current.isoformat(), work_order_id, worker_id, row["attempts"]),
+            )
+            if cursor.rowcount != 1:
+                raise WorkOrderValidationError("Specialist claim changed before result persistence.")
             db.commit()
         return {'work_order_id':work_order_id, 'status':status, 'result':validated}
 
