@@ -547,3 +547,23 @@ def test_task_state_projection_rejects_malformed_values():
     from intelligence_policy import sanitize_task_state
     assert sanitize_task_state(["not", "a", "mapping"]) == {}
     assert sanitize_task_state({"state": "running"}, max_chars=True) == {}
+
+
+def test_context_budget_measures_exact_json_escaping_and_delimiters():
+    import json
+    from intelligence_policy import assemble_context_bundle
+    bundle = assemble_context_bundle(
+        "topic", interactions=[{"role": "user", "content": 'quote " slash \\ ' * 30}],
+        max_chars=100,
+    )
+    serialized = json.dumps(bundle["entries"], ensure_ascii=False, separators=(",", ":"))
+    assert len(serialized) == bundle["chars_used"]
+    assert len(serialized) <= bundle["char_budget"]
+
+
+def test_research_context_rejects_boolean_source_limit():
+    from intelligence_policy import sanitize_research_context
+    result = sanitize_research_context({
+        "sources": [{"source_id": "a", "title": "A", "url": "https://example.org"}],
+    }, max_sources=True)
+    assert len(result["sources"]) == 1

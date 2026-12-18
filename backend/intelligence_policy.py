@@ -490,7 +490,7 @@ def sanitize_recent_interactions(
     except (TypeError, ValueError, OverflowError):
         return []
     safe: list[dict[str, str]] = []
-    for item in list(interactions)[-100:]:
+    for item in interactions[-100:]:
         if not isinstance(item, Mapping):
             continue
         role = item.get("role")
@@ -535,10 +535,10 @@ def sanitize_research_context(context: object, *, max_sources: int = 4) -> dict[
             if isinstance(value, str) and value.strip()
         ]
     sources = context.get("sources")
-    try:
-        source_limit = max(0, min(int(max_sources), 8))
-    except (TypeError, ValueError, OverflowError):
+    if type(max_sources) is not int:
         source_limit = 4
+    else:
+        source_limit = max(0, min(max_sources, 8))
     if source_limit and isinstance(sources, Sequence) and not isinstance(sources, (str, bytes)):
         seen_urls: set[str] = set()
         for source in sources[:20]:
@@ -622,24 +622,40 @@ def assemble_context_bundle(
             entries.append({"kind": "memory", "content": content.strip()[:2000]})
 
     packed: list[dict[str, str]] = []
-    used = 0
+    # Measure the exact JSON representation sent to the model, including escaping,
+    # object keys, list delimiters and commas.
+    used = 2  # [] delimiters
     truncated = False
     for entry in entries:
-        # Account for the JSON keys, quotes and separators that accompany each item.
-        overhead = len(entry["kind"]) + 16
-        remaining = budget - used - overhead
+        separator = 1 if packed else 0
+        remaining = budget - used - separator
         if remaining <= 0:
             truncated = True
             break
-        content = entry["content"]
-        if len(content) > remaining:
-            if remaining > 0:
-                packed.append({"kind": entry["kind"], "content": content[:remaining]})
-                used += overhead + remaining
-            truncated = True
-            break
-        packed.append(entry)
-        used += overhead + len(content)
+        serialized = json.dumps(entry, ensure_ascii=False, separators=(",", ":"))
+        if len(serialized) <= remaining:
+            packed.append(entry)
+            used += separator + len(serialized)
+            continue
+
+        # Keep the longest safe prefix that fits the remaining serialized budget.
+        low, high = 0, len(entry["content"])
+        best: dict[str, str] | None = None
+        best_size = 0
+        while low <= high:
+            middle = (low + high) // 2
+            candidate = {"kind": entry["kind"], "content": entry["content"][:middle]}
+            size = len(json.dumps(candidate, ensure_ascii=False, separators=(",", ":")))
+            if size <= remaining:
+                best, best_size = candidate, size
+                low = middle + 1
+            else:
+                high = middle - 1
+        if best is not None and best["content"]:
+            packed.append(best)
+            used += separator + best_size
+        truncated = True
+        break
     counts: dict[str, int] = {}
     for entry in packed:
         counts[entry["kind"]] = counts.get(entry["kind"], 0) + 1
