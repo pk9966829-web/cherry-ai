@@ -106,7 +106,8 @@ def evaluate_plan_quality(plan: DecomposedPlan, user_goal: str) -> dict[str, Any
             issues.append({"code": "invalid_dependencies", "step_id": str(step_id or ""),
                            "message": "Dependencies must be a list of step IDs."})
             dependencies = ()
-        if len(set(dep for dep in dependencies if isinstance(dep, str))) != len(dependencies):
+        valid_dependency_ids = [dep for dep in dependencies if isinstance(dep, str)]
+        if len(set(valid_dependency_ids)) != len(valid_dependency_ids):
             issues.append({"code": "duplicate_dependencies", "step_id": str(step_id or ""),
                            "message": "A step contains duplicate dependencies."})
         for dependency in dependencies:
