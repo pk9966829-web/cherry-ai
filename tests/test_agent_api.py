@@ -1252,3 +1252,40 @@ def test_skipped_task_with_revoked_origin_is_not_cancelled_again_on_device_claim
     assert response.status_code == 200
     assert response.json()["step"] is None
     assert agent_api.runtime.get_task(task["task_id"])["state"] == "skipped"
+
+
+def test_paired_device_can_renew_only_its_active_execution_claim(monkeypatch, tmp_path):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "admin-secret")
+    db_path = tmp_path / "claim-renewal.sqlite3"
+    agent_api.devices = DeviceRegistry(db_path)
+    agent_api.runtime = AgentRuntime(db_path)
+    client = make_client()
+    admin = {"Authorization": "Bearer admin-secret"}
+    pairing = client.post(
+        "/agent/devices/pairing", headers=admin,
+        json={"platform": "android", "label": "CHERRY phone"},
+    ).json()["pairing"]
+    device = client.post(
+        "/agent/devices/pair",
+        json={"pairing_code": pairing["pairing_code"], "capabilities": ["device.volume.set"]},
+    ).json()["device"]
+    headers = {"Authorization": f"Bearer {device['device_token']}"}
+    task = agent_api.runtime.create_task("Set phone volume", [{
+        "step_id": "volume", "capability": "device.volume.set",
+        "target_platform": "android", "title": "Set volume",
+        "arguments": {"volume": 40},
+    }])
+    claimed = client.post(f"/agent/tasks/{task['task_id']}/claim", headers=headers)
+    assert claimed.status_code == 200
+    attempt = claimed.json()["step"]["attempt_count"]
+    renewed = client.post(
+        f"/agent/tasks/{task['task_id']}/steps/volume/renew",
+        headers=headers, json={"claim_attempt": attempt},
+    )
+    assert renewed.status_code == 200
+    assert renewed.json()["claim"]["claim_attempt"] == attempt
+    stale = client.post(
+        f"/agent/tasks/{task['task_id']}/steps/volume/renew",
+        headers=headers, json={"claim_attempt": attempt + 1},
+    )
+    assert stale.status_code == 422
