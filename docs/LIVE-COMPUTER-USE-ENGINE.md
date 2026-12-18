@@ -64,8 +64,7 @@ Deliver a native Windows computer-use loop that can observe the desktop, reason 
 - [x] Authenticate one-shot screen upload with the paired desktop credential and resolve the owning account server-side.
 - [x] Show live task state, current step and pending-approval status in the existing companion UI; allow the originating paired desktop to request task cancellation.
 - [x] Show task progress, target application, expected outcome and verification evidence; provide an explicit origin-owner confirmation control for persistently inconclusive machine verification.
-- [ ] Validate stop behavior against in-flight native actions and the complete flow on real Windows hardware.
-- [ ] Validate the complete flow on a real Windows desktop with multiple apps and display configurations.
+- [ ] Validate stop behavior against in-flight native actions and the complete flow on a real Windows desktop with multiple apps and display configurations.
 - Preserve the existing CHERRY AI product name, visual design, and Android pairing behavior.
 
 ## Acceptance tests
@@ -77,6 +76,7 @@ Deliver a native Windows computer-use loop that can observe the desktop, reason 
 - A target-window/focus change cancels the pending action.
 - A declined approval sends no input.
 - A successful OS input is reported as dispatched, not as task success, until a fresh observation verifies the expected result.
+- Persistent machine-verification failure blocks later steps; only the authenticated origin owner/account owner can record a separate manual confirmation.
 - Cancel prevents all later queued actions.
 - Consequential actions require explicit per-action confirmation.
 - Logs and receipts contain no screenshot bytes, passwords, or typed secret content.
