@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Header, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool, StrictInt
 
 from agent_runtime import AgentRuntime, AgentRuntimeError
 from device_registry import DeviceRegistry
@@ -112,18 +112,18 @@ class DeviceCapabilitiesUpdateRequest(BaseModel):
 
 
 class DeviceClaimRenewRequest(BaseModel):
-    claim_attempt: int = Field(ge=1)
+    claim_attempt: StrictInt = Field(ge=1)
 
 
 class DeviceStepResultRequest(BaseModel):
-    success: bool
-    verified: bool
-    claim_attempt: int = Field(ge=1)
+    success: StrictBool
+    verified: StrictBool
+    claim_attempt: StrictInt = Field(ge=1)
     receipt: dict[str, Any] = Field(default_factory=dict)
     error: str | None = Field(default=None, max_length=2000)
     # Executors may request one bounded retry only for server-allowlisted,
     # idempotent low-risk capabilities. False remains the safe default.
-    retryable: bool = False
+    retryable: StrictBool = False
 
 
 class DeviceTaskRequest(BaseModel):
