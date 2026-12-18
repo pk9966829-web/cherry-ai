@@ -1,31 +1,40 @@
 """Phase 3.4 controlled browser actions: explicit per-action approval, no form submission."""
 from __future__ import annotations
-import os, secrets, time
+import os, secrets, time, threading
 from browser_agent_approval import consume as consume_approval_ticket
 from browser_agent_core import BrowserAgentError, validate_public_https_url, _browser, _blocked_route
 
 _SESSIONS = {}
 SESSION_TTL = 600
 MAX_SESSIONS = 5
+_SESSION_LOCK = threading.RLock()
 
 def _approval(token):
     expected=os.getenv("CHERRY_BROWSER_ACTION_APPROVAL_TOKEN","").strip()
     if not expected or not token or not secrets.compare_digest(token, expected):
         raise BrowserAgentError("Browser action approval token is missing or invalid.")
 def _cleanup():
-    now=time.monotonic()
-    for sid, s in list(_SESSIONS.items()):
-        if now-s["created"]>SESSION_TTL:
-            try: s["context"].close(); s["browser"].close(); s["manager"].stop()
-            except Exception: pass
-            _SESSIONS.pop(sid,None)
+    with _SESSION_LOCK:
+        now=time.monotonic()
+        for sid, session in list(_SESSIONS.items()):
+            if now-session["created"]>SESSION_TTL:
+                try: session["context"].close(); session["browser"].close(); session["manager"].stop()
+                except Exception: pass
+                _SESSIONS.pop(sid,None)
 def _get(sid):
-    _cleanup()
-    s=_SESSIONS.get(sid)
-    if not s: raise BrowserAgentError("Browser session expired or not found.")
-    return s
+    with _SESSION_LOCK:
+        _cleanup()
+        session=_SESSIONS.get(sid)
+        if not session: raise BrowserAgentError("Browser session expired or not found.")
+        return session
 
 def start_session(url, approval_token):
+    # Hold the re-entrant lock across capacity check and browser creation so
+    # simultaneous requests cannot exceed MAX_SESSIONS.
+    with _SESSION_LOCK:
+        return _start_session_locked(url, approval_token)
+
+def _start_session_locked(url, approval_token):
     _approval(approval_token)
     safe=validate_public_https_url(url)
     _cleanup()
@@ -48,6 +57,10 @@ def start_session(url, approval_token):
     _SESSIONS[sid]={"manager":manager,"browser":browser,"context":context,"page":page,"created":time.monotonic()}
     return {"session_id":sid,"url":page.url,"title":page.title()[:300],"visible_text":page.locator("body").inner_text(timeout=5000)[:4000]}
 def act(session_id, action, approval_token, target=None, text=None):
+    with _SESSION_LOCK:
+        return _act_locked(session_id, action, approval_token, target, text)
+
+def _act_locked(session_id, action, approval_token, target=None, text=None):
     if action in {"navigate", "click_text", "fill_field"}:
         if not consume_approval_ticket(approval_token, action, session_id, target, text):
             raise BrowserAgentError("Missing, expired, mismatched, or already-used contextual approval ticket.")
