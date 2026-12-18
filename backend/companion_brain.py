@@ -26,6 +26,11 @@ from reasoning_quality import (
     assess_reasoning_confidence, detect_instruction_conflicts,
     detect_plan_ambiguities, evaluate_goal_coverage, evaluate_plan_coherence,
 )
+from reasoning_assessment import (
+    adaptive_reasoning_budget, decide_clarification,
+    detect_memory_instruction_conflicts, evaluate_evidence_quality,
+    evaluate_semantic_requirement_matching,
+)
 
 BACKEND_DIR = Path(__file__).resolve().parent
 MEMORY_DB = Path(os.getenv("VOSI_COMPANION_DB_PATH", str(BACKEND_DIR / "vosi_companion.sqlite3")))
@@ -815,12 +820,32 @@ Do not put markdown fences around JSON."""
                     coherence = evaluate_plan_coherence(safe_steps)
                     ambiguities = detect_plan_ambiguities(safe_steps)
                     conflicts = detect_instruction_conflicts(message)
-                    evidence_count = len(research_context.get("sources", [])) if isinstance(research_context, dict) else 0
+                    evidence_sources = research_context.get("sources", []) if isinstance(research_context, dict) else []
+                    evidence_count = len(evidence_sources) if isinstance(evidence_sources, list) else 0
+                    requirements = coverage.get("covered", []) + coverage.get("uncovered", [])
+                    semantic_coverage = evaluate_semantic_requirement_matching(requirements, safe_steps)
+                    memory_conflicts = detect_memory_instruction_conflicts(message, memories)
+                    evidence_quality = evaluate_evidence_quality(evidence_sources)
+                    clarification = decide_clarification(
+                        conflict_count=conflicts.get("count", 0) + memory_conflicts.get("count", 0),
+                        ambiguity_count=ambiguities.get("count", 0),
+                    )
+                    task_profile = classify_task(message)
+                    adaptive_budget = adaptive_reasoning_budget(
+                        complexity_score=task_profile.complexity_score,
+                        uncertainty=1.0 - semantic_coverage.get("coverage_ratio", 0.0),
+                        latency_sensitive=task_profile.latency_tier == "fast",
+                    )
                     reasoning_quality = {
                         "goal_coverage": coverage,
+                        "semantic_requirement_matching": semantic_coverage,
                         "plan_coherence": coherence,
                         "ambiguities": ambiguities,
                         "instruction_conflicts": conflicts,
+                        "memory_instruction_conflicts": memory_conflicts,
+                        "clarification": clarification,
+                        "adaptive_reasoning_budget": adaptive_budget,
+                        "evidence_quality": evidence_quality,
                         "confidence": assess_reasoning_confidence(
                             goal_coverage=coverage, plan_coherence=coherence,
                             ambiguities=ambiguities, instruction_conflicts=conflicts,
