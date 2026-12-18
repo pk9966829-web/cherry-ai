@@ -17,6 +17,19 @@ class ScreenContextError(RuntimeError):
     """Raised when no safe foreground-screen observation can be collected."""
 
 
+def _contains_sensitive_metadata(value: Any) -> bool:
+    """Detect high-confidence secrets anywhere in screen metadata before composition."""
+    from desktop.screen_vision import contains_sensitive_ocr_content
+
+    if isinstance(value, str):
+        return contains_sensitive_ocr_content(value)
+    if isinstance(value, dict):
+        return any(_contains_sensitive_metadata(item) for item in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(_contains_sensitive_metadata(item) for item in value)
+    return False
+
+
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -116,12 +129,22 @@ def compose_screen_context(
     if ui_observation is not None and not isinstance(ui_observation, dict):
         raise ValueError("UI Automation observation must be an object.")
 
+    # Defense in depth: adapters already filter OCR/UIA, but composition is also
+    # a trust boundary for injected, stale, or future observation providers.
+    if ocr_observation is not None and _contains_sensitive_metadata(ocr_observation):
+        ocr_observation = None
+    if ui_observation is not None and _contains_sensitive_metadata(ui_observation):
+        ui_observation = None
+    safe_foreground = dict(foreground_window) if isinstance(foreground_window, dict) else {}
+    if _contains_sensitive_metadata(safe_foreground.get("window_title")):
+        safe_foreground["window_title"] = None
+
     ocr_title = str(ocr_observation.get("window_title") or "") if ocr_observation else ""
     ui_title = str(ui_observation.get("window_title") or "") if ui_observation else ""
     both_sources = bool(ocr_observation and ui_observation)
     consistent: bool | None = (ocr_title == ui_title and bool(ocr_title)) if both_sources else None
     available_title = ocr_title or ui_title
-    foreground_title = str((foreground_window or {}).get("window_title") or "")
+    foreground_title = str(safe_foreground.get("window_title") or "")
     if foreground_title and available_title and foreground_title != available_title:
         consistent = False
     if window_identity_consistent is False:
@@ -142,8 +165,8 @@ def compose_screen_context(
         "observation": {
             "schema_version": 1,
             "window_title": available_title if may_compose else None,
-            "application_name": (foreground_window or {}).get("application_name"),
-            "foreground_window": foreground_window,
+            "application_name": safe_foreground.get("application_name"),
+            "foreground_window": safe_foreground or None,
             "window_consistent": consistent,
             "window_identity_consistent": window_identity_consistent,
             "consistency_rule": "exact_window_title_match_only_when_both_sources_exist",
