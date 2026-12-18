@@ -67,7 +67,24 @@ def create_voice_turn(
         if os.getenv("VOSI_MULTI_TENANT", "").strip().lower() in {"1", "true", "yes"}:
             raise HTTPException(status_code=401, detail="Sign in to your VOSI account before using shared voice chat.")
         device = _authenticate_voice_device(authorization)
-        recent = get_recent_interactions(limit=8)
+        # Merge legacy non-idempotent turns with durable replay-safe turns.
+        # The durable shared-mode rows are written in the same transaction as
+        # the idempotency response, so retries cannot create duplicate context.
+        legacy_recent = get_recent_interactions(limit=8)
+        shared_recent = get_recent_turns("__shared__", limit=8)
+        recent = sorted(
+            legacy_recent + [
+                {
+                    "timestamp": turn.get("timestamp"),
+                    "question": turn.get("question", ""),
+                    "answer": turn.get("answer", ""),
+                    "screens_considered": 0,
+                    "task": {},
+                }
+                for turn in shared_recent
+            ],
+            key=lambda turn: str(turn.get("timestamp") or ""),
+        )[-8:]
         task_state = get_active_task() or {}
         paired_devices = agent_api.devices.list_devices()
 
@@ -142,8 +159,8 @@ def create_voice_turn(
     }
     if request_id and result.get("success"):
         try:
-            if not user_id:
-                save_interaction(transcript, response_text, screens_considered=0, task={}, user_id=None)
+            # complete_voice_request persists the response and conversation
+            # history together for both account and shared single-tenant mode.
             complete_voice_request(
                 device.get("device_id", ""), request_id, transcript, response_payload, user_id=user_id
             )
