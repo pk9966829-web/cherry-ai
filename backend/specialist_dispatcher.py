@@ -73,7 +73,11 @@ def dispatch_specialist_work_orders(
     queued = store.list_for_task(task_id, account_id=account_id)
     if not isinstance(queued, list):
         raise ValueError("Specialist queue returned an invalid work-order list.")
-    assigned = [item for item in queued if isinstance(item, Mapping) and item.get("status") == "assigned"]
+    if any(not isinstance(item, Mapping) for item in queued):
+        raise ValueError("Specialist queue contains a malformed work-order row.")
+    if any(item.get("status") not in {"assigned", "claimed", "completed", "blocked", "failed"} for item in queued):
+        raise ValueError("Specialist queue contains an unsupported work-order state.")
+    assigned = [item for item in queued if item.get("status") == "assigned"]
     order_ids = [item.get("work_order_id") for item in assigned]
     if any(not isinstance(value, str) or not value or len(value) > 100 for value in order_ids):
         raise ValueError("Specialist queue contains an invalid work-order ID.")
