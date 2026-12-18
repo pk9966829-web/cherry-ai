@@ -132,3 +132,12 @@ def test_runtime_verified_signed_receipt_can_train_without_separate_observation(
     result = store.record_task("account-a", task, _ledger())
     assert result["outcome_state"] == "verified_success"
     assert store.list_strategies("account-a")["strategies"][0]["verified_successes"] == 1
+
+
+
+def test_failure_only_signature_is_not_presented_as_a_learned_candidate(tmp_path):
+    store = MissionLearningStore(tmp_path / "learning.sqlite3")
+    store.record_task("account-a", _task(state="failed"), _ledger())
+    strategy = store.list_strategies("account-a")["strategies"][0]
+    assert strategy["verified_successes"] == 0
+    assert strategy["status"] == "insufficient_evidence"

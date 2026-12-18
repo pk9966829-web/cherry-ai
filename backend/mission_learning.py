@@ -266,7 +266,8 @@ class MissionLearningStore:
             successes, failures = row["success_count"], row["failure_count"]
             confidence = round((successes + 1) / (successes + failures + 2), 3)
             status = ("usable" if successes >= 2 and confidence >= 0.60 else
-                      "suppressed" if failures >= 2 and failures > successes else "candidate")
+                      "suppressed" if failures >= 2 and failures > successes else
+                      "candidate" if successes >= 1 else "insufficient_evidence")
             strategies.append({
                 "strategy_key": row["strategy_key"],
                 "strategy": json.loads(row["descriptor_json"]),
