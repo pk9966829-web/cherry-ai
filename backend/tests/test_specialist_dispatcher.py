@@ -29,7 +29,7 @@ def test_dispatcher_runs_assigned_orders_and_preserves_queue_order():
         return {"work_order_id": work_order["work_order_id"], "worker_id": worker_id}
 
     result = dispatch_specialist_work_orders(
-        store=store, task={"task_id": "task-1"}, account_id="acct-1",
+        store=store, task={"task_id": "task-1", "owner_user_id": "acct-1"}, account_id="acct-1",
         worker_runner=runner, max_concurrency=2,
     )
     assert result["dispatched_count"] == 2
@@ -74,4 +74,58 @@ def test_dispatcher_rejects_unsafe_concurrency(value):
         dispatch_specialist_work_orders(
             store=FakeStore([]), task={"task_id": "task-1"}, account_id="acct-1",
             worker_runner=lambda **kwargs: None, max_concurrency=value,
+        )
+
+
+def test_dispatcher_obeys_shared_worker_gate_and_rejects_bad_queue_rows():
+    from threading import BoundedSemaphore
+
+    rows = [
+        {"work_order_id": str(index), "specialist": "researcher", "status": "assigned", "result": None}
+        for index in range(5)
+    ]
+    store = FakeStore(rows)
+    gate = BoundedSemaphore(2)
+    lock = Lock()
+    active = 0
+    maximum = 0
+
+    def runner(*, task, work_order, worker_id):
+        nonlocal active, maximum
+        with lock:
+            active += 1
+            maximum = max(maximum, active)
+        time.sleep(0.02)
+        with lock:
+            active -= 1
+        return {"ok": True}
+
+    result = dispatch_specialist_work_orders(
+        store=store,
+        task={"task_id": "task-1", "owner_user_id": "acct-1"},
+        account_id="acct-1", worker_runner=runner, max_concurrency=3,
+        worker_gate=gate,
+    )
+    assert result["dispatched_count"] == 5
+    assert maximum <= 2
+
+
+def test_dispatcher_rejects_duplicate_and_invalid_work_order_ids():
+    import pytest
+
+    task = {"task_id": "task-1", "owner_user_id": "acct-1"}
+    duplicate = FakeStore([
+        {"work_order_id": "same", "status": "assigned"},
+        {"work_order_id": "same", "status": "assigned"},
+    ])
+    with pytest.raises(ValueError, match="duplicate"):
+        dispatch_specialist_work_orders(
+            store=duplicate, task=task, account_id="acct-1",
+            worker_runner=lambda **kwargs: None,
+        )
+    invalid = FakeStore([{"work_order_id": "", "status": "assigned"}])
+    with pytest.raises(ValueError, match="invalid work-order ID"):
+        dispatch_specialist_work_orders(
+            store=invalid, task=task, account_id="acct-1",
+            worker_runner=lambda **kwargs: None,
         )
