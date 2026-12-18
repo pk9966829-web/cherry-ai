@@ -105,13 +105,17 @@ internal object DeviceBackendEndpoint {
 
     private fun isLocalOrPrivateHost(host: String): Boolean {
         if (host == "localhost" || host == "::1" || host == "0:0:0:0:0:0:0:1") return true
-        if (host.startsWith("127.")) return true
-
         val octets = host.split('.')
         if (octets.size != 4) return false
-        val values = octets.map { it.toIntOrNull() ?: return false }
+        // Do not trust a textual prefix such as "127.": hosts like
+        // 127.attacker.example are DNS names, not loopback addresses.
+        if (octets.any { it.isEmpty() || it.length > 3 || (it.length > 1 && it.startsWith('0')) }) return false
+        val values = octets.map { part ->
+            if (part.any { !it.isDigit() }) return false
+            part.toIntOrNull() ?: return false
+        }
         if (values.any { it !in 0..255 }) return false
-        return values[0] == 10 ||
+        return values[0] == 127 || values[0] == 10 ||
             (values[0] == 192 && values[1] == 168) ||
             (values[0] == 172 && values[1] in 16..31)
     }
