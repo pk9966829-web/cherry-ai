@@ -557,3 +557,40 @@ def test_all_terminal_parent_states_reject_new_and_existing_work_orders(parent_t
         validate_work_order(active_order, task=terminal_task, now=NOW)
     with pytest.raises(WorkOrderValidationError, match="Terminal parent"):
         make_order(terminal_task)
+
+
+def test_concurrent_independent_stores_allow_exactly_one_claim(parent_task, tmp_path):
+    """SQLite must arbitrate claims across separate store instances/threads."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from specialist_work_orders import SpecialistWorkOrderStore, WorkOrderValidationError
+
+    database = str(tmp_path / "concurrent-claims.sqlite3")
+    setup_store = SpecialistWorkOrderStore(database)
+    order = make_order(parent_task, max_attempts=2)
+    setup_store.assign(order, task=parent_task, now=NOW)
+    stores = [SpecialistWorkOrderStore(database), SpecialistWorkOrderStore(database)]
+    gate = threading.Barrier(2)
+
+    def attempt(index):
+        gate.wait(timeout=5)
+        try:
+            return stores[index].claim(
+                order["work_order_id"], specialist="software_engineer",
+                worker_id=f"concurrent-worker-{index}", task=parent_task,
+                lease_seconds=60, now=NOW,
+            )
+        except WorkOrderValidationError:
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(attempt, range(2)))
+
+    winners = [item for item in outcomes if item is not None]
+    assert len(winners) == 1
+    assert winners[0]["attempts"] == 1
+    saved = setup_store.list_for_task(
+        parent_task["task_id"], account_id=parent_task["owner_user_id"],
+    )[0]
+    assert saved["status"] == "claimed"
+    assert saved["attempts"] == 1
