@@ -118,7 +118,7 @@ def test_verification_method_must_support_the_target_platform(tmp_path):
         "Set Android volume",
         [step("device.volume.set", "android", verification_required=True, expected_outcome="Android volume reflects the requested level")],
     )
-    agent.claim_next_step(task["task_id"], "phone-1", "android", {"device.volume.set"})
+    claimed = agent.claim_next_step(task["task_id"], "phone-1", "android", {"device.volume.set"})
     agent.record_step_result(
         task["task_id"], "search", "phone-1",
         success=True, verified=False,
@@ -127,7 +127,7 @@ def test_verification_method_must_support_the_target_platform(tmp_path):
 
     with pytest.raises(AgentRuntimeError, match="not supported for the step target platform"):
         agent.record_step_verification(
-            task["task_id"], "search", "phone-1",
+            task["task_id"], "search", "phone-1", claimed["claim_id"],
             {
                 "method": "screen.verify_text",
                 "evidence": "Observed expected text",
@@ -141,7 +141,7 @@ def test_expired_claim_cannot_submit_outcome_verification(tmp_path):
         "Verify desktop app state",
         [step("device.volume.action", "desktop", verification_required=True, expected_outcome="Desktop volume reflects the requested setting")],
     )
-    agent.claim_next_step(task["task_id"], "desktop-1", "desktop", {"device.volume.action"})
+    claimed = agent.claim_next_step(task["task_id"], "desktop-1", "desktop", {"device.volume.action"})
     agent.record_step_result(
         task["task_id"], "search", "desktop-1",
         success=True, verified=False, receipt={"status": "command accepted"},
@@ -154,7 +154,7 @@ def test_expired_claim_cannot_submit_outcome_verification(tmp_path):
 
     with pytest.raises(AgentRuntimeError, match="verification claim has expired"):
         agent.record_step_verification(
-            task["task_id"], "search", "desktop-1",
+            task["task_id"], "search", "desktop-1", claimed["claim_id"],
             {
                 "method": "screen.verify_text",
                 "evidence": "Fresh OCR observed the expected desktop volume state",
@@ -173,7 +173,7 @@ def test_supported_desktop_verification_method_completes_verification_step(tmp_p
         "Verify desktop app state",
         [step("device.volume.action", "desktop", verification_required=True, expected_outcome="Desktop volume reflects the requested setting")],
     )
-    agent.claim_next_step(task["task_id"], "desktop-1", "desktop", {"device.volume.action"})
+    claimed = agent.claim_next_step(task["task_id"], "desktop-1", "desktop", {"device.volume.action"})
     agent.record_step_result(
         task["task_id"], "search", "desktop-1",
         success=True, verified=False,
@@ -181,7 +181,7 @@ def test_supported_desktop_verification_method_completes_verification_step(tmp_p
     )
 
     result = agent.record_step_verification(
-        task["task_id"], "search", "desktop-1",
+        task["task_id"], "search", "desktop-1", claimed["claim_id"],
         {
             "method": "screen.verify_text",
             "evidence": "Fresh OCR observed the expected desktop volume state",
