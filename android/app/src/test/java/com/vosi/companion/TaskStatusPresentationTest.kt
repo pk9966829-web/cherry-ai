@@ -47,4 +47,25 @@ class TaskStatusPresentationTest {
         val task = JSONObject("""{"can_owner_confirm":true,"waiting_for_verification":true,"steps":[{"state":"awaiting_verification"}]}""")
         assertEquals(null, TaskStatusPresentation.ownerConfirmationStepId(task))
     }
+
+    @Test fun originCancellationRequiresBackendEligibility() {
+        val task = JSONObject("""{"can_cancel_origin":true,"state":"running"}""")
+        assertEquals(true, TaskStatusPresentation.canCancelOriginTask(task))
+        assertEquals(false, TaskStatusPresentation.canCancelOriginTask(
+            JSONObject("""{"can_cancel_origin":false,"state":"running"}""")
+        ))
+    }
+
+    @Test fun originCancellationIsHiddenForTerminalTasks() {
+        for (state in listOf("completed", "failed", "cancelled", "canceled")) {
+            assertEquals(false, TaskStatusPresentation.canCancelOriginTask(
+                JSONObject("""{"can_cancel_origin":true,"state":"$state"}""")
+            ))
+        }
+    }
+
+    @Test fun originCancellationFailsClosedForMissingStateOrPermission() {
+        assertEquals(false, TaskStatusPresentation.canCancelOriginTask(JSONObject("""{"state":"running"}""")))
+        assertEquals(false, TaskStatusPresentation.canCancelOriginTask(JSONObject("""{"can_cancel_origin":true}""")))
+    }
 }
