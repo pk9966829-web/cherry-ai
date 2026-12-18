@@ -343,22 +343,15 @@ def test_real_agent_api_pair_claim_and_result_contract(tmp_path, monkeypatch):
                 json={"confirmation_digest": observation_approval["confirmation_digest"]},
             )
             assert observation_approved.status_code == 200
-            click_approval = next(
-                item for item in mouse_approvals.json()["approvals"]
-                if item["task_id"] == mouse_task["task_id"] and item["step_id"] == "step-click"
-            )
-            mouse_approved = client.post(
-                f"/agent/tasks/{mouse_task['task_id']}/steps/step-click/approve-origin",
-                headers=phone_headers,
-                json={"confirmation_digest": click_approval["confirmation_digest"]},
-            )
-            assert mouse_approved.status_code == 200
-            assert mouse_approved.json()["task"]["steps"][0]["state"] == "ready"
+            # The click remains blocked until the desktop actually completes
+            # the approved observation step and produces a fresh screen receipt.
             mouse_available = client.get("/agent/tasks/available", headers=desktop_headers)
-            assert any(
-                item["task_id"] == mouse_task["task_id"] and item["step_id"] == "observe-screen"
-                for item in mouse_available.json()["tasks"]
-            )
+            available_mouse_steps = [
+                item for item in mouse_available.json()["tasks"]
+                if item["task_id"] == mouse_task["task_id"]
+            ]
+            assert any(item["step_id"] == "observe-screen" for item in available_mouse_steps)
+            assert not any(item["step_id"] == "step-click" for item in available_mouse_steps)
 
             # The originating phone can also reject a pending mouse action;
             # rejection must prevent it from becoming available to desktop.
