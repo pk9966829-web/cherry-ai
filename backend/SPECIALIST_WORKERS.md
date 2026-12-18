@@ -187,3 +187,7 @@ If provider generation fails after a lease expires, a parent task becomes termin
 
 ### Supervisor lifecycle and multi-process dispatch
 Within one API process, supervisor start/stop transitions are serialized so concurrent startup hooks cannot create duplicate polling threads. Across API processes, the shared SQLite work-order claim remains the authority that prevents two workers from owning the same order. The multi-supervisor regression test synchronizes queue snapshots before racing the actual database claim; it does not block inside provider execution or depend on thread scheduling order.
+
+
+### Parent completion and conflicting deliverables
+When an agent step result or independent verification moves the parent task into a terminal state, the API immediately invalidates its still-pending specialist assignments and claims; it does not rely solely on the background supervisor polling interval. Specialist review packets also report `conflicts_require_resolution` when two specialists return different content for the same deliverable. Such packets remain proposal-only and require an explicit parent decision before any result is used.
