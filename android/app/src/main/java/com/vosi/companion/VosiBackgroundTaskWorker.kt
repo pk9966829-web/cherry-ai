@@ -92,7 +92,7 @@ class VosiBackgroundTaskWorker(
             val step = JSONObject(claimBody).optJSONObject("step") ?: continue
             val stepId = step.optString("step_id")
             val capability = step.optString("capability")
-            val claimAttempt = claimAttempt
+            val claimAttempt = step.optInt("attempt_count", 0)
             // The queue listing is only a snapshot. Validate the server's actual
             // claim response before dispatching any Android-side effect. If the
             // claimed step is for a foreground-only capability, leave its claim
@@ -128,7 +128,7 @@ class VosiBackgroundTaskWorker(
                     .put("account_id", step.optJSONObject("receipt_context")?.optString("account_id", "") ?: "")
                     .put("device_id", storedCredential.optString("device_id"))
                     .put("task_id", taskId).put("step_id", stepId)
-                    .put("claim_attempt", step.optInt("attempt_count", 0))
+                    .put("claim_attempt", claimAttempt)
                     .put("capability", step.optString("capability"))
                     .put("args_sha256", DeviceCredentialStore.argumentsSha256(arguments))
                     .put("success", true).put("verified", true)
@@ -139,11 +139,11 @@ class VosiBackgroundTaskWorker(
                         })
                 receipt.put("signature", DeviceCredentialStore.signReceipt(receipt))
                 JSONObject().put("success", true).put("verified", true)
-                    .put("claim_attempt", step.optInt("attempt_count", 0))
+                    .put("claim_attempt", claimAttempt)
                     .put("receipt", receipt)
             } catch (error: Exception) {
                 JSONObject().put("success", false).put("verified", false)
-                    .put("claim_attempt", step.optInt("attempt_count", 0))
+                    .put("claim_attempt", claimAttempt)
                     .put("receipt", JSONObject())
                     .put("error", (error.message ?: "Android background task failed").take(1500))
             }
