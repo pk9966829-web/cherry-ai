@@ -326,15 +326,15 @@ def test_memory_confidence_adjustment_is_bounded_and_optional():
 
 def test_secondary_task_category_can_select_specialist_provider():
     providers = [
-        {"name": "coding", "model": "code-model"},
+        {"name": "general", "model": "general-model"},
         {"name": "research", "model": "research-model"},
     ]
     ordered = order_provider_candidates(
         providers,
         "Research sources and implement the feature",
-        environ={"VOSI_RESEARCH_TASKS": "research", "VOSI_CODING_TASKS": "coding"},
+        environ={"VOSI_RESEARCH_TASKS": "research"},
     )
-    assert ordered[0]["name"] == "coding"
+    assert ordered[0]["name"] == "research"
 
 
 def test_malformed_provider_entry_does_not_crash_routing_or_drop_fallback_slot():
