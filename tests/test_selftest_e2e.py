@@ -249,6 +249,7 @@ def test_agent_http_api_to_paired_browser_worker_and_account_scoped_trust_summar
                 "title": "Search the inert catalogue fixture",
                 "arguments": {"query": "acceptance fixture"},
                 "verification_required": True,
+                "expected_outcome": "Two synthetic catalogue entries are returned.",
             }],
         },
     )
