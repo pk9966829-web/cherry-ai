@@ -123,7 +123,9 @@ internal object CrossDeviceTaskDashboard {
         } else null
         val dialog = AlertDialog.Builder(activity).setTitle("Task details")
             .setMessage(text.toString().take(6000))
-            .setPositiveButton("OK", null)
+            .setPositiveButton("Trust & history") { _, _ ->
+                showTaskTrust(activity, credential, taskId)
+            }
         val canCancel = TaskStatusPresentation.canCancelOriginTask(task)
         if (confirmationStep != null) dialog.setNeutralButton("I confirmed the result", null)
         if (canCancel) dialog.setNegativeButton("Stop task", null)
@@ -269,6 +271,79 @@ internal object CrossDeviceTaskDashboard {
                     )
                 }
             }
+        }
+    }
+
+    /** Loads the account-scoped ledger summary without exposing raw receipt metadata. */
+    private fun showTaskTrust(activity: Activity, credential: JSONObject, taskId: String) {
+        if (!taskId.matches(Regex("[A-Za-z0-9_-]{1,128}"))) {
+            showMessage(activity, "Trust details unavailable", "The task identifier is invalid.")
+            return
+        }
+        thread {
+            try {
+                val summary = fetchDeviceJson(credential, "/agent/tasks/" + taskId + "/trust-summary")
+                val message = TaskStatusPresentation.trustSummary(summary)
+                activity.runOnUiThread {
+                    if (activity.isFinishing) return@runOnUiThread
+                    AlertDialog.Builder(activity).setTitle("Task trust & evidence")
+                        .setMessage(message)
+                        .setPositiveButton("Recent activity") { _, _ ->
+                            showTaskEvents(activity, credential, taskId)
+                        }
+                        .setNegativeButton("Close", null).show()
+                }
+            } catch (error: Exception) {
+                showMessage(activity, "Trust details unavailable",
+                    (error.message ?: "Could not verify the task ledger.").take(500))
+            }
+        }
+    }
+
+    /** Shows a bounded recent event page; event metadata and raw execution payloads stay hidden. */
+    private fun showTaskEvents(activity: Activity, credential: JSONObject, taskId: String) {
+        thread {
+            try {
+                val response = fetchDeviceJson(credential, "/agent/tasks/" + taskId + "/events?limit=20")
+                val labels = TaskStatusPresentation.eventLabels(response.optJSONArray("events") ?: JSONArray())
+                val message = if (labels.isEmpty()) "No task history is available." else
+                    labels.joinToString("\n\n").take(6000)
+                activity.runOnUiThread {
+                    if (activity.isFinishing) return@runOnUiThread
+                    AlertDialog.Builder(activity).setTitle("Recent task activity")
+                        .setMessage(message)
+                        .setPositiveButton("Close", null).show()
+                }
+            } catch (error: Exception) {
+                showMessage(activity, "Task history unavailable",
+                    (error.message ?: "Could not load task history.").take(500))
+            }
+        }
+    }
+
+    /** Shared bounded GET path for account-scoped task trust endpoints. */
+    private fun fetchDeviceJson(credential: JSONObject, path: String): JSONObject {
+        val baseUrl = CompanionEndpointGuard.checkedBaseUrl(credential.optString("backend_url"))
+        val token = credential.optString("device_token")
+        if (baseUrl.isBlank() || token.isBlank()) {
+            throw IllegalStateException("Paired-device credentials are unavailable. Pair again.")
+        }
+        val connection = URL(baseUrl.trimEnd('/') + path).openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = "GET"
+            connection.connectTimeout = 10000
+            connection.readTimeout = 15000
+            connection.setRequestProperty("Authorization", "Bearer $token")
+            val code = connection.responseCode
+            val body = CompanionEndpointGuard.readBounded(connection)
+            if (code !in 200..299) {
+                val detail = runCatching { JSONObject(body).optString("detail") }.getOrNull()
+                throw IllegalStateException(detail?.takeIf { it.isNotBlank() }
+                    ?: "Task trust request failed (HTTP $code).")
+            }
+            return JSONObject(body)
+        } finally {
+            connection.disconnect()
         }
     }
 
