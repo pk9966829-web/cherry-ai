@@ -75,6 +75,7 @@ def test_successful_executor_action_completes_even_when_outcome_unverified(tmp_p
         task["task_id"], "search", "desktop-1",
         success=True, verified=False,
         receipt={"confirmation": "Windows accepted the volume command", "verification_scope": "Adapter acceptance only"},
+        claim_attempt=1,
     )
     assert result["state"] == "completed"
     assert result["steps"][0]["state"] == "completed"
@@ -91,7 +92,7 @@ def test_only_claiming_device_can_submit_execution_receipt(tmp_path):
     with pytest.raises(AgentRuntimeError, match="active execution claim"):
         agent.record_step_result(
             task["task_id"], "search", "android-1",
-            success=True, verified=True, receipt={"status": "done"},
+            success=True, verified=True, receipt={"status": "done"}, claim_attempt=1,
         )
 
 
@@ -120,6 +121,7 @@ def test_verified_receipt_completes_task(tmp_path):
         task["task_id"], "search", "chrome-1",
         success=True, verified=True,
         receipt={"status": "completed", "observed_result_count": 8},
+        claim_attempt=1,
     )
     assert result["state"] == "completed"
     assert result["steps"][0]["receipt"]["status"] == "completed"
@@ -158,7 +160,7 @@ def test_explicit_retry_is_bounded_for_allowlisted_idempotent_actions(tmp_path, 
     retry = agent.record_step_result(
         task["task_id"], "search", "phone-1",
         success=False, verified=False, error="Temporary device service error.",
-        receipt={"error_code": "device_busy"}, retryable=True,
+        receipt={"error_code": "device_busy"}, retryable=True, claim_attempt=1,
     )
     assert retry["state"] == "ready"
     assert retry["steps"][0]["state"] == "pending"
@@ -169,7 +171,7 @@ def test_explicit_retry_is_bounded_for_allowlisted_idempotent_actions(tmp_path, 
     final_failure = agent.record_step_result(
         task["task_id"], "search", "phone-1",
         success=False, verified=False, error="All bounded attempts failed.",
-        receipt={"error_code": "device_busy"}, retryable=True,
+        receipt={"error_code": "device_busy"}, retryable=True, claim_attempt=2,
     )
     assert final_failure["state"] == "failed"
     assert final_failure["steps"][0]["state"] == "failed"
@@ -190,7 +192,7 @@ def test_retry_signal_cannot_repeat_non_idempotent_alarm_creation(tmp_path):
     result = agent.record_step_result(
         task["task_id"], "alarm", "phone-1",
         success=False, verified=False, error="Uncertain whether alarm was created.",
-        retryable=True,
+        retryable=True, claim_attempt=1,
     )
     assert result["state"] == "failed"
     assert result["steps"][0]["attempt_count"] == 1
@@ -204,13 +206,13 @@ def test_retryable_failure_can_finish_on_verified_second_attempt(tmp_path, monke
     pending = agent.record_step_result(
         task["task_id"], "search", "chrome-1",
         success=False, verified=False, error="Temporary network error.",
-        receipt={"error_code": "network_timeout"}, retryable=True,
+        receipt={"error_code": "network_timeout"}, retryable=True, claim_attempt=1,
     )
     assert pending["state"] == "ready"
     agent.claim_next_step(task["task_id"], "chrome-1", "browser", {"browser.search_products"})
     done = agent.record_step_result(
         task["task_id"], "search", "chrome-1",
-        success=True, verified=True, receipt={"status": "completed", "result_count": 5},
+        success=True, verified=True, receipt={"status": "completed", "result_count": 5}, claim_attempt=2,
     )
     assert done["state"] == "completed"
     assert done["steps"][0]["attempt_count"] == 2
