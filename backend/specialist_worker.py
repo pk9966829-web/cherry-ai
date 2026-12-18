@@ -50,20 +50,40 @@ def run_specialist_work_order(
     model: str,
     lease_seconds: int = 120,
     now: datetime | None = None,
+    task_loader: Any | None = None,
 ) -> dict[str, Any]:
-    """Claim one order, produce a bounded proposal, validate it, and persist it."""
-    order = validate_work_order(work_order, task=task, now=now)
+    """Claim one order, produce a bounded proposal, validate it, and persist it.
+
+    When task_loader is supplied, parent state is refreshed before claiming and
+    again before result persistence so a stale supervisor snapshot cannot
+    authorize work after the parent task becomes terminal.
+    """
+    def current_parent() -> Mapping[str, Any]:
+        latest = task_loader() if callable(task_loader) else task
+        if (not isinstance(latest, Mapping)
+                or latest.get("task_id") != work_order.get("task_id")
+                or latest.get("owner_user_id") != work_order.get("account_id")):
+            raise WorkOrderValidationError("Live parent task no longer matches the specialist assignment.")
+        if latest.get("state") in {"completed", "failed", "cancelled"}:
+            store.cancel_pending_for_task(
+                str(work_order.get("task_id")), account_id=str(work_order.get("account_id")), now=now,
+            )
+            raise WorkOrderValidationError("Parent task became terminal; specialist work was cancelled.")
+        return latest
+
+    live_task = current_parent()
+    order = validate_work_order(work_order, task=live_task, now=now)
     role = order["specialist"]
     if role not in _ROLE_GUIDANCE:
         raise WorkOrderValidationError("No worker implementation exists for this specialist role.")
 
     claim = store.claim(
         order["work_order_id"], specialist=role, worker_id=worker_id,
-        task=task, lease_seconds=lease_seconds, now=now,
+        task=live_task, lease_seconds=lease_seconds, now=now,
     )
     attempt = claim["attempts"]
     prompt = {
-        "task_goal": str(task.get("goal", ""))[:2000],
+        "task_goal": str(live_task.get("goal", ""))[:2000],
         "specialist_role": role,
         "role_guidance": _ROLE_GUIDANCE[role],
         "deliverables": order["deliverables"],
@@ -103,7 +123,7 @@ def run_specialist_work_order(
             "attempt": attempt,
             **generated,
         }
-        validate_work_result(result, order=order, task=task, now=now)
+        validate_work_result(result, order=order, task=live_task, now=now)
     except Exception as exc:
         # Fail closed and persist a bounded failure receipt. Do not leak provider
         # messages, prompts, credentials, or exception text into the result.
@@ -118,9 +138,13 @@ def run_specialist_work_order(
             "proposed_actions": [],
         }
 
+    # Re-read immediately before persistence. A cancelled/completed parent must
+    # never receive a late specialist result from an older dispatch snapshot.
+    latest_task = current_parent()
+    validate_work_result(result, order=order, task=latest_task, now=now)
     submitted = store.submit_result(
         order["work_order_id"], worker_id=worker_id, result=result,
-        task=task, now=now,
+        task=latest_task, now=now,
     )
     # Expose the persisted, safety-enriched result as the worker's return value;
     # the queue wrapper is an internal storage/API detail.
