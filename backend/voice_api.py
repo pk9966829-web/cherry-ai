@@ -4,6 +4,7 @@ Each platform performs speech recognition and speech playback locally; only the 
 transcript is sent to this API. Raw microphone audio is not uploaded by this module.
 """
 import os
+import uuid
 from typing import Any
 
 from fastapi import APIRouter, Header, HTTPException
@@ -13,7 +14,7 @@ import agent_api
 from agent_runtime import AgentRuntimeError
 from companion_brain import answer_companion
 from database import get_active_task, get_recent_interactions, save_interaction
-from account_companion_store import get_recent_turns, save_turn
+from account_companion_store import claim_voice_request, complete_voice_request, get_recent_turns, release_voice_request, save_turn
 from companion_core_api import _paired_account_device
 
 router = APIRouter(prefix="/companion", tags=["VOSI Companion Voice"])
@@ -21,6 +22,7 @@ router = APIRouter(prefix="/companion", tags=["VOSI Companion Voice"])
 
 class VoiceTurnRequest(BaseModel):
     transcript: str = Field(min_length=1, max_length=4000)
+    request_id: str | None = Field(default=None, min_length=36, max_length=36)
 
 
 def _authenticate_voice_device(authorization: str | None) -> dict[str, Any]:
@@ -69,6 +71,27 @@ def create_voice_turn(
         task_state = get_active_task() or {}
         paired_devices = agent_api.devices.list_devices()
 
+    request_id = None
+    if request.request_id:
+        try:
+            request_id = str(uuid.UUID(request.request_id))
+        except (ValueError, AttributeError) as exc:
+            raise HTTPException(status_code=422, detail="Voice request ID must be a valid UUID.") from exc
+        try:
+            reservation, cached_response = claim_voice_request(
+                device.get("device_id", ""), request_id, transcript, user_id=user_id
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        if reservation == "completed" and cached_response is not None:
+            return cached_response
+        if reservation == "processing":
+            raise HTTPException(
+                status_code=409,
+                detail="This voice request is still processing. Retry with the same request ID.",
+                headers={"Retry-After": "2"},
+            )
+
     try:
         result = answer_companion(
             transcript,
@@ -80,6 +103,8 @@ def create_voice_turn(
             user_id=user_id,
         )
     except Exception as exc:
+        if request_id:
+            release_voice_request(device.get("device_id", ""), request_id, user_id=user_id)
         # Keep provider/database implementation details out of the companion API.
         # A failed generation must never be recorded as a successful voice turn.
         raise HTTPException(
@@ -88,18 +113,23 @@ def create_voice_turn(
         ) from exc
 
     if not isinstance(result, dict):
+        if request_id:
+            release_voice_request(device.get("device_id", ""), request_id, user_id=user_id)
         raise HTTPException(
             status_code=503,
             detail="Voice service returned an invalid response. Please try again.",
         )
     response_text = str(result.get("understanding") or "I couldn't prepare a response. Please try again.")
-    if result.get("success"):
+    if not result.get("success"):
+        if request_id:
+            release_voice_request(device.get("device_id", ""), request_id, user_id=user_id)
+    elif not request_id:
         if user_id:
             save_turn(user_id, transcript, response_text)
         else:
             save_interaction(transcript, response_text, screens_considered=0, task={}, user_id=None)
 
-    return {
+    response_payload = {
         "success": bool(result.get("success")),
         "device_id": device.get("device_id"),
         "transcript": transcript,
@@ -109,3 +139,16 @@ def create_voice_turn(
         "memory_count": result.get("memory_count", 0),
         "voice_mode": "tap_to_talk",
     }
+    if request_id and result.get("success"):
+        try:
+            if not user_id:
+                save_interaction(transcript, response_text, screens_considered=0, task={}, user_id=None)
+            complete_voice_request(
+                device.get("device_id", ""), request_id, transcript, response_payload, user_id=user_id
+            )
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="Voice response could not be safely saved. Retry the same request.",
+            ) from exc
+    return response_payload
