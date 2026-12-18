@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 from autonomous_task_intelligence import (
+    assess_plan,
     recovery_guidance,
     evaluate_execution_evidence,
     evaluate_plan_quality,
@@ -47,15 +48,15 @@ def test_empty_plan_is_flagged():
 
 def test_execution_evidence_requires_verified_completion():
     result = evaluate_execution_evidence([
-        {"status": "completed", "verified": True},
-        {"status": "completed", "verified": False},
+        {"step_id": "a", "status": "completed", "verified": True},
+        {"step_id": "b", "status": "completed", "verified": False},
     ])
     assert result["state"] == "incomplete_or_unverified"
     assert result["success_claim_allowed"] is False
 
 
 def test_execution_evidence_detects_failure_and_no_evidence():
-    failed = evaluate_execution_evidence([{"status": "failed", "verified": False}])
+    failed = evaluate_execution_evidence([{"step_id": "a", "status": "failed", "verified": False}])
     empty = evaluate_execution_evidence([])
     assert failed["state"] == "needs_attention"
     assert failed["success_claim_allowed"] is False
@@ -65,8 +66,8 @@ def test_execution_evidence_detects_failure_and_no_evidence():
 
 def test_all_steps_must_have_verified_receipts_before_success_claim():
     result = evaluate_execution_evidence([
-        {"status": "completed", "verified": True},
-        {"status": "completed", "verified": True},
+        {"step_id": "a", "status": "completed", "verified": True},
+        {"step_id": "b", "status": "completed", "verified": True},
     ])
     assert result["state"] == "verified_complete"
     assert result["success_claim_allowed"] is True
@@ -188,7 +189,7 @@ def test_dependency_receipt_requires_verified_predecessor():
             {"step_id": "publish", "status": "completed", "verified": True},
         ],
         expected_step_ids=["prepare", "publish"],
-        expected_dependencies={"publish": ["prepare"]},
+        expected_dependencies={"prepare": [], "publish": ["prepare"]},
     )
     assert result["verified_steps"] == 0
     assert result["state"] == "needs_attention"
@@ -241,7 +242,7 @@ def test_dependency_evidence_propagates_transitively():
             {"step_id": "c", "status": "completed", "verified": True},
         ],
         expected_step_ids=["a", "b", "c"],
-        expected_dependencies={"b": ["a"], "c": ["b"]},
+        expected_dependencies={"a": [], "b": ["a"], "c": ["b"]},
     )
     assert result["verified_steps"] == 0
     assert result["success_claim_allowed"] is False
@@ -289,8 +290,8 @@ def test_dependency_cycle_detection_handles_deep_plans_without_recursion():
         for step_id in ids
     ]
     dependencies = {
-        ids[index]: [ids[index - 1]]
-        for index in range(1, len(ids))
+        ids[0]: [],
+        **{ids[index]: [ids[index - 1]] for index in range(1, len(ids))},
     }
     result = evaluate_execution_evidence(
         receipts, expected_step_ids=ids, expected_dependencies=dependencies,
@@ -344,3 +345,71 @@ def test_mission_outcome_blocks_claim_when_dependency_receipt_is_unverified():
     ])
     assert result["success_claim_allowed"] is False
     assert result["execution_evidence"]["verified_steps"] == 0
+
+ 
+def test_capability_assessment_fails_closed_on_malformed_step_and_approval_policy():
+    malformed = SimpleNamespace(step_id="s1", capability="browser.search",
+                                target_platform="browser")
+    plan = _plan(malformed)
+    result = assess_plan(plan, {
+        "browser.search": {
+            "platforms": ["browser"],
+            "requires_permission": True,
+            "requires_approval": "false",
+        }
+    })
+    assert result["decision"] == "blocked"
+    assert result["blocked_steps"][0]["reason"] == "approval_policy_missing"
+    assert result["execution_authorized"] is False
+
+
+def test_capability_assessment_rejects_malformed_policy_platforms():
+    result = assess_plan(
+        _plan(_step()),
+        {"browser.research_public_web": {
+            "platforms": ["browser", None],
+            "requires_permission": True,
+            "requires_approval": False,
+        }},
+    )
+    assert result["decision"] == "blocked"
+    assert result["blocked_steps"][0]["reason"] == "platform_not_supported"
+
+
+def test_plan_quality_bounds_extremely_large_step_lists():
+    result = evaluate_plan_quality(_plan(*[_step(f"s{i}") for i in range(1001)]),
+                                   "Research topic")
+    assert result["step_count"] == 1000
+    assert "step_count_exceeds_evaluation_limit" in {issue["code"] for issue in result["issues"]}
+    assert result["recommendation"] == "review"
+
+
+def test_evidence_without_receipt_ids_cannot_claim_success():
+    result = evaluate_execution_evidence([
+        {"status": "completed", "verified": True},
+        {"status": "completed", "verified": True},
+    ])
+    assert result["state"] == "needs_attention"
+    assert result["success_claim_allowed"] is False
+    assert "missing_step_id" in {issue["code"] for issue in result["issues"]}
+
+
+def test_evidence_rejects_non_sequence_receipt_collection():
+    result = evaluate_execution_evidence(None)  # type: ignore[arg-type]
+    assert result["state"] == "needs_attention"
+    assert result["success_claim_allowed"] is False
+    assert "invalid_step_results" in {issue["code"] for issue in result["issues"]}
+
+
+def test_dependency_evidence_requires_explicit_empty_lists_for_root_steps():
+    result = evaluate_execution_evidence(
+        [
+            {"step_id": "root", "status": "completed", "verified": True},
+            {"step_id": "child", "status": "completed", "verified": True},
+        ],
+        expected_step_ids=["root", "child"],
+        expected_dependencies={"child": ["root"]},
+    )
+    assert result["state"] == "needs_attention"
+    assert result["success_claim_allowed"] is False
+    assert "missing_dependency_definitions" in {issue["code"] for issue in result["issues"]}
