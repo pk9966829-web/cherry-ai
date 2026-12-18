@@ -270,7 +270,7 @@ class VosiBackgroundTaskWorker(
         for (index in 0 until updates.length()) {
             val task = updates.optJSONObject(index) ?: continue
             val state = task.optString("state")
-            if (state !in setOf("completed", "failed", "cancelled")) continue
+            if (state !in setOf("completed", "failed", "cancelled", "skipped")) continue
             val taskId = task.optString("task_id")
             if (preferences.getString(taskId, null) == state) continue
             val steps = task.optJSONArray("steps") ?: JSONArray()
