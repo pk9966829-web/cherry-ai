@@ -21,6 +21,13 @@ internal object TaskStatusPresentation {
             else -> "Status unavailable"
         }
     }
+    /** True only when the backend authorizes this origin device to stop non-terminal work. */
+    fun canCancelOriginTask(task: org.json.JSONObject): Boolean {
+        if (!task.optBoolean("can_cancel_origin", false)) return false
+        val state = task.optString("state").trim().lowercase()
+        return state !in setOf("completed", "failed", "cancelled", "canceled")
+    }
+
     /** Returns a step ID only when the authenticated device may manually confirm a pending result. */
     fun ownerConfirmationStepId(task: org.json.JSONObject): String? {
         if (!task.optBoolean("can_owner_confirm", false) ||
