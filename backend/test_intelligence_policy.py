@@ -567,3 +567,109 @@ def test_research_context_rejects_boolean_source_limit():
         "sources": [{"source_id": "a", "title": "A", "url": "https://example.org"}],
     }, max_sources=True)
     assert len(result["sources"]) == 1
+
+def test_research_context_rejects_unsafe_https_authorities_and_non_string_metadata():
+    from intelligence_policy import sanitize_research_context
+    result = sanitize_research_context({
+        "sources": [
+            {"url": "https://user:pass@example.com/private", "title": "credential URL"},
+            {"url": "https://localhost/admin", "title": "local host"},
+            {"url": "https://service.local/private", "title": "local domain"},
+            {"url": "https://example.com:444/path", "title": "unexpected port"},
+            {"url": "https://example.com/path", "source_id": 42,
+             "title": object(), "snippet": ["not", "text"]},
+        ],
+    })
+    assert result is not None
+    assert len(result["sources"]) == 1
+    assert result["sources"][0] == {
+        "source_id": "", "title": "", "url": "https://example.com/path", "snippet": "",
+    }
+
+
+def test_research_context_rejects_control_characters_and_boolean_source_limits():
+    from intelligence_policy import sanitize_research_context
+    context = {"sources": [
+        {"url": "https://example.com/ok"},
+        {"url": "https://example.com/\nunsafe"},
+    ]}
+    result = sanitize_research_context(context, max_sources=True)
+    assert result is not None
+    assert len(result["sources"]) == 1
+
+
+def test_context_bundle_budget_counts_json_escaping_and_metadata_exactly():
+    import json
+    from intelligence_policy import assemble_context_bundle
+    bundle = assemble_context_bundle(
+        "project", interactions=[{"role": "user", "content": 'quotes " and newline\n'}],
+        max_chars=120,
+    )
+    serialized_payload_chars = len(json.dumps(
+        bundle["entries"], ensure_ascii=False, separators=(",", ":")
+    )) - 2
+    assert bundle["chars_used"] == serialized_payload_chars
+    assert bundle["chars_used"] <= bundle["char_budget"]
+
+
+def test_context_bundle_zero_budget_returns_no_entries():
+    from intelligence_policy import assemble_context_bundle
+    bundle = assemble_context_bundle(
+        "project", interactions=[{"role": "user", "content": "context"}],
+        max_chars=0,
+    )
+    assert bundle["entries"] == []
+    assert bundle["chars_used"] == 0
+    assert bundle["char_budget"] == 0
+    assert bundle["truncated"] is True
+
+
+def test_provider_telemetry_rejects_invalid_clock_and_non_integer_limits():
+    from datetime import datetime, timezone
+    from intelligence_policy import normalize_provider_telemetry
+    events = [{
+        "provider": "test", "success": True,
+        "measured_at": datetime.now(timezone.utc).isoformat(),
+    }]
+    assert normalize_provider_telemetry(events, now="not-a-clock") == {}
+    assert normalize_provider_telemetry(events, max_events=True) == {}
+    assert normalize_provider_telemetry(events, max_events=1.5) == {}
+
+
+def test_provider_telemetry_accepts_zero_limit_without_returning_empty_provider_records():
+    from datetime import datetime, timezone
+    from intelligence_policy import normalize_provider_telemetry
+    events = [{
+        "provider": "test", "success": True,
+        "measured_at": datetime.now(timezone.utc).isoformat(),
+    }]
+    assert normalize_provider_telemetry(events, max_events=0) == {}
+
+
+def test_task_state_projection_enforces_field_types_and_progress_range():
+    from intelligence_policy import sanitize_task_state
+    safe = sanitize_task_state({
+        "task_id": 123,
+        "state": "running",
+        "status": ["completed"],
+        "summary": "safe summary",
+        "progress": 101,
+        "completed_steps": ["step-a", 7, object()],
+        "failed_steps": "not-a-list",
+        "pending_steps": ["step-b"],
+        "api_key": "never include",
+    })
+    assert safe == {
+        "state": "running",
+        "summary": "safe summary",
+        "pending_steps": ["step-b"],
+    }
+    assert "api_key" not in safe
+
+
+def test_task_state_projection_counts_json_escaping_within_budget():
+    import json
+    from intelligence_policy import sanitize_task_state
+    safe = sanitize_task_state({"summary": 'quotes " and newline\n'}, max_chars=80)
+    assert len(json.dumps(safe, ensure_ascii=False, separators=(",", ":"))) <= 80
+
