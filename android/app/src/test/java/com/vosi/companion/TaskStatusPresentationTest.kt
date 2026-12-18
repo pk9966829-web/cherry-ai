@@ -43,4 +43,8 @@ class TaskStatusPresentationTest {
         val task = JSONObject("""{"can_owner_confirm":true,"waiting_for_verification":true,"steps":[{"step_id":"done","state":"completed"},{"step_id":"pending","state":"awaiting_verification"}]}""")
         assertEquals("pending", TaskStatusPresentation.ownerConfirmationStepId(task))
     }
+    @Test fun ownerConfirmationRejectsMissingStepId() {
+        val task = JSONObject("""{"can_owner_confirm":true,"waiting_for_verification":true,"steps":[{"state":"awaiting_verification"}]}""")
+        assertEquals(null, TaskStatusPresentation.ownerConfirmationStepId(task))
+    }
 }
