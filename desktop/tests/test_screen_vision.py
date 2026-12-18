@@ -46,3 +46,22 @@ def test_ocr_parser_rejects_invalid_output_bounds():
         parse_ocr_data({}, scale=0)
     with pytest.raises(ValueError):
         parse_ocr_data({}, max_regions=0)
+
+def test_sensitive_ocr_detector_blocks_high_confidence_secret_patterns():
+    from desktop.screen_vision import contains_sensitive_ocr_content
+
+    assert contains_sensitive_ocr_content("Your verification code: 482913")
+    assert contains_sensitive_ocr_content("API token sk-abcdefghijklmnopqrstuvwxyz123456")
+    assert contains_sensitive_ocr_content("Authorization eyJabcdefghijk.abcdefghijk.abcdefghijk")
+    assert contains_sensitive_ocr_content("Private key")
+    assert contains_sensitive_ocr_content("Card 4111 1111 1111 1111")
+    assert not contains_sensitive_ocr_content("Open Settings and choose Display")
+    assert not contains_sensitive_ocr_content("Order reference 1234567890123456")
+
+
+def test_sensitive_ocr_detector_handles_invalid_input_safely():
+    from desktop.screen_vision import contains_sensitive_ocr_content
+
+    assert contains_sensitive_ocr_content("") is False
+    assert contains_sensitive_ocr_content("ordinary text") is False
+    assert contains_sensitive_ocr_content(None) is False
