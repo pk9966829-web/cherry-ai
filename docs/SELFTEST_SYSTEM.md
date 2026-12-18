@@ -83,3 +83,10 @@ These checks are static integration contracts, not runtime proof. The Android Gr
 The `voice` profile includes browser-side source regression checks for explicit speech cancellation, stale utterance callback invalidation, microphone-button barge-in, recognition startup cancelling playback, hands-free restart only after the active utterance completes, and accurate speaking/listening status. Backend paired-device transcript tests remain part of the same profile.
 
 These checks validate control-flow contracts, not actual acoustic performance. Microphone quality, speech recognition accuracy, echo, barge-in latency, speakers, Bluetooth/output routing and noisy-room behavior remain physical-device checks.
+
+
+## Voice backend failure recovery
+
+The voice endpoint returns a generic HTTP 503 response when the companion brain raises unexpectedly or returns an invalid result. Provider/database exception text is not returned to the caller, and an unsuccessful provider result is not persisted as a successful conversation turn. The focused `voice` SelfTest profile includes regression coverage for these behaviors alongside account scoping and browser interruption controls.
+
+The automated checks do not establish provider uptime or real-world speech recognition quality; those remain staging and physical-device checks.
