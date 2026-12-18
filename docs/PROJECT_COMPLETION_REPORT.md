@@ -68,6 +68,8 @@ This is a time-specific snapshot; check live PR checks before making release dec
 
 ### P0 — Release-blocking
 
+- The Android companion contract profile now checks source-level permission, privacy, credential, endpoint and background-recovery safeguards. Its CI result must pass on the latest branch head; this does not replace physical phone acceptance.
+
 1. Complete all required CI jobs for PR #102 and #103; repair failures and rerun affected jobs.
 2. Install and test the exact candidate on the target Windows PC and supported Android phone.
 3. Verify six-digit pairing, QR owner approval, device identity, expiry and revocation physically.
