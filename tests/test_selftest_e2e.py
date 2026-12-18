@@ -529,6 +529,7 @@ def test_specialist_delegation_is_authenticated_bounded_and_never_executes_propo
 
 def test_specialist_expired_lease_recovery_rejects_stale_worker_generation(tmp_path):
     """Reclaim a timed-out proposal once, reject its old worker, then accept the new generation."""
+    import pytest
     from datetime import timedelta
 
     from specialist_work_orders import (
