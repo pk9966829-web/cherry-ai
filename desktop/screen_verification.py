@@ -232,8 +232,9 @@ def verify_expected_screen_text(
     app_name = observation.get("application_name")
     if expected_application_name is not None:
         if (not isinstance(expected_application_name, str) or not 1 <= len(expected_application_name.strip()) <= 128
-                or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in expected_application_name)):
-            raise ValueError("Expected application name must contain 1 to 128 characters without control characters.")
+                or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in expected_application_name)
+                or _contains_sensitive_text(expected_application_name)):
+            raise ValueError("Expected application name must contain 1 to 128 non-sensitive characters without control characters.")
         app_matches = isinstance(app_name, str) and app_name.casefold() == expected_application_name.strip().casefold()
         if not app_matches:
             return {
