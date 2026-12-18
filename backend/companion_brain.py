@@ -695,7 +695,8 @@ def answer_companion(
     """Generate a conversational answer, update safe memories, and optionally queue a validated plan."""
     initialize_companion_memory()
     memory_enabled = bool(user_id and get_memory_settings(user_id).get("enabled"))
-    memories = select_relevant_memories(get_companion_memories(user_id=user_id), message) if memory_enabled else []
+    memory_records = get_companion_memories(user_id=user_id) if memory_enabled else []
+    memories = select_relevant_memories(memory_records, message)
     providers = order_provider_candidates(_provider_candidates(), message)
     if not providers:
         return {
@@ -704,7 +705,7 @@ def answer_companion(
             "error": "No configured VOSI AI provider.",
             "action": "configure_ai",
             "confidence": 0.0,
-            "memory_count": len(memories),
+            "memory_count": len(memory_records),
             "task_plan": None,
         }
 
