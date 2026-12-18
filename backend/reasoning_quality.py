@@ -49,17 +49,20 @@ def _step_fields(step: object, index: int) -> tuple[str, str, tuple[str, ...], s
         return str(index), step[:2000], (), ""
     if not isinstance(step, Mapping):
         return str(index), "", (), "invalid_step"
-    raw_id = step.get("step_id", step.get("id", index))
+    raw_id = step.get("step_id", step.get("id"))
     raw_title = step.get("title", step.get("description", step.get("action", "")))
     raw_deps = step.get("depends_on", ())
     step_id = raw_id.strip()[:100] if isinstance(raw_id, str) and raw_id.strip() else str(index)
     title = raw_title.strip()[:2000] if isinstance(raw_title, str) else ""
+    issue = "" if isinstance(raw_id, str) and raw_id.strip() else "missing_step_id"
     if not isinstance(raw_deps, Sequence) or isinstance(raw_deps, (str, bytes)):
         return step_id, title, (), "invalid_dependencies"
     deps = tuple(item.strip()[:100] for item in raw_deps if isinstance(item, str) and item.strip())
     if len(deps) != len(raw_deps):
         return step_id, title, deps, "invalid_dependencies"
-    return step_id, title, deps, ""
+    if len(set(deps)) != len(deps):
+        return step_id, title, deps, "duplicate_dependencies"
+    return step_id, title, deps, issue
 
 
 def extract_goal_requirements(goal: str, *, max_requirements: int = 30) -> dict[str, Any]:
@@ -108,7 +111,13 @@ def evaluate_goal_coverage(
     covered: list[dict[str, str]] = []
     uncovered: list[dict[str, str]] = []
     threshold = minimum_overlap if isinstance(minimum_overlap, (int, float)) and not isinstance(minimum_overlap, bool) else 0.34
-    threshold = max(0.1, min(float(threshold), 1.0))
+    try:
+        threshold = float(threshold)
+    except (TypeError, ValueError, OverflowError):
+        threshold = 0.34
+    if not (0.0 < threshold < float("inf")):
+        threshold = 0.34
+    threshold = max(0.1, min(threshold, 1.0))
     for requirement in extracted["requirements"]:
         terms = _tokens(requirement["text"])
         best: tuple[float, str, str] | None = None
@@ -240,6 +249,10 @@ def assess_reasoning_confidence(
     evidence_count: int = 0,
 ) -> dict[str, Any]:
     """Return an explainable confidence band, never a calibrated probability."""
+    goal_coverage = goal_coverage if isinstance(goal_coverage, Mapping) else {}
+    plan_coherence = plan_coherence if isinstance(plan_coherence, Mapping) else {}
+    ambiguities = ambiguities if isinstance(ambiguities, Mapping) else {}
+    instruction_conflicts = instruction_conflicts if isinstance(instruction_conflicts, Mapping) else {}
     coverage = goal_coverage.get("coverage_ratio", 0.0)
     coverage = float(coverage) if isinstance(coverage, (int, float)) and not isinstance(coverage, bool) else 0.0
     coverage = max(0.0, min(coverage, 1.0))
