@@ -175,3 +175,8 @@ may receive no specialist assignment.
 ## Active provider lease heartbeat
 
 The provider-backed worker renews its active claim while a provider request is in flight. The heartbeat is stopped and joined when generation returns. Renewal is atomic and fenced by the work-order ID, worker ID, and attempt generation; it cannot revive an expired lease, renew a replacement worker's claim, outlive the work-order expiry, or continue after a terminal parent task is detected. If renewal fails, the provider output is not persisted as a successful result. Heartbeat interval configuration is validated before the worker claims the order.
+
+
+## Expired work-order recovery
+
+The supervisor recovery pass examines both assigned and claimed work. If a work order's own deadline has passed, it is terminalized with a sanitized `WORK_ORDER_EXPIRED` failure receipt even when attempts remain or a claim lease would otherwise still be active. Only unexpired orders with an expired worker lease are eligible for bounded requeue. This prevents expired assignments from remaining in the supervisor's pending polling set indefinitely.
