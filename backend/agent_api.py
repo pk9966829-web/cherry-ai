@@ -1029,6 +1029,10 @@ def record_agent_step_result(
         request.retryable,
         receipt_id=receipt_id,
     )
+    # Completion/failure can happen through this result path as well as
+    # explicit cancellation. Invalidate queued specialist work immediately;
+    # the helper is a no-op while the parent task remains non-terminal.
+    _invalidate_specialist_work(task)
     return {"success": True, "task": task}
 
 @router.post("/tasks/{task_id}/steps/{step_id}/verify")
@@ -1053,6 +1057,8 @@ def verify_agent_step_outcome(
         raise HTTPException(status_code=403, detail="This paired device has not been granted the requested verification capability.")
     evidence = {"method": capability, "evidence": request.evidence, "observed_at": request.observed_at}
     verified = _runtime_call(runtime.record_step_verification, task_id, step_id, device["device_id"], evidence)
+    # Independent verification may be the transition that completes the parent.
+    _invalidate_specialist_work(verified)
     return {"success": True, "task": verified}
 
 
