@@ -54,7 +54,7 @@ def test_policy_assessment_requires_approval_for_consequential_capability():
     ("running", "network_timeout", False, "bounded_backoff"),
     ("running", "outcome_unknown", True, "stop_and_verify"),
     ("awaiting_approval", None, False, "wait_for_user_or_evidence"),
-    ("completed", "rate_limited", False, "bounded_backoff"),
+    ("completed", "rate_limited", False, "surface_failure"),
     ("failed", "bad_arguments", False, "surface_failure"),
 ])
 def test_recovery_guidance_is_deterministic_and_does_not_replay_ambiguous_actions(state,error,started,expected):
