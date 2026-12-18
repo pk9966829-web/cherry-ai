@@ -34,7 +34,14 @@ def create_task(owner_id: str, goal: str):
     with _db() as db:
         db.execute("INSERT INTO browser_tasks(task_id,owner_id,status,goal,created_at,updated_at,steps_json) VALUES(?,?,?,?,?,?,?)",
             (task_id,owner_id,"queued",goal,now,now,"[]"))
-        db.execute("DELETE FROM browser_tasks WHERE task_id IN (SELECT task_id FROM browser_tasks ORDER BY updated_at ASC LIMIT MAX(0,(SELECT COUNT(*) FROM browser_tasks)-?))",(MAX_TASKS,))
+        # Retention is per account: one noisy account must never evict
+        # another account's browser-task history.
+        db.execute(
+            "DELETE FROM browser_tasks WHERE owner_id=? AND task_id IN ("
+            "SELECT task_id FROM browser_tasks WHERE owner_id=? ORDER BY updated_at ASC "
+            "LIMIT MAX(0,(SELECT COUNT(*) FROM browser_tasks WHERE owner_id=?)-?))",
+            (owner_id, owner_id, owner_id, MAX_TASKS),
+        )
     return get_task(owner_id,task_id)
 
 def get_task(owner_id: str, task_id: str):
@@ -87,6 +94,17 @@ def recoverable_tasks(owner_id: str):
     for row in rows:
         task=get_task(owner_id,row["task_id"])
         if task["status"]=="running":
-            task=update_task(owner_id,task["task_id"],status="queued",result={"recovery":"interrupted; resume only after checking the last receipt"})
+            try:
+                # Do not overwrite a concurrent update made after the recovery
+                # snapshot; a version conflict means another worker won.
+                task=update_task(
+                    owner_id, task["task_id"], status="queued",
+                    result={"recovery":"interrupted; resume only after checking the last receipt"},
+                    expected_version=task["version"],
+                )
+            except ValueError:
+                task=get_task(owner_id, row["task_id"])
+                if task is None or task["status"] in {"completed", "failed", "cancelled"}:
+                    continue
         recovered.append(task)
     return recovered
