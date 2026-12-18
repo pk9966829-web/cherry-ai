@@ -73,6 +73,7 @@ def test_background_worker_rejects_missing_or_oversized_task_queue():
 def test_background_worker_rejects_malformed_queue_items_and_missing_identity():
     source = _source()
     assert "malformed task-queue item" in source
-    assert "taskId.isBlank() || queuedCapability.isBlank()" in source
+    assert "rawTaskId !is String || rawCapability !is String" in source
+    assert "rawTaskId.isBlank() || rawCapability.isBlank()" in source
     assert "required identity or capability" in source
     assert "optJSONObject(index) ?: continue" not in source
