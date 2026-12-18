@@ -1,21 +1,3 @@
-logo
-more
-question-ai-logo
-managemanage
-managemanage
-useruser
-fullfull
-closeclose
-Chat AI
-Hello! Is there any question I can help you with?
-Which city is known as the “Big Apple” in the United States?
-What is the national bird of the United States?
-
-Ask AI
-Caution
-Refresh this page to activate the extension on this page.
-Refresh
-Feedback
 """Permission-scoped Windows executor for CHERRY AI desktop tasks.
 
 Run from the repository root:
