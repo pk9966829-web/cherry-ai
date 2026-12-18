@@ -881,7 +881,7 @@ def test_desktop_mouse_tasks_are_bounded_and_approval_gated(monkeypatch, tmp_pat
             "capability": "device.mouse.scroll",
             "target_platform": "desktop",
             "title": "Scroll down",
-            "arguments": {"x": 640, "y": 360, "delta": -240, "observation_session_id": "a" * 32, "window_identity": "b" * 24},
+            "arguments": {"x": 640, "y": 360, "delta": -240, "observation_session_id": "a" * 32, "window_identity": "b" * 24, "coordinate_space": "absolute_screen_pixels"},
         }],
     })
     assert scroll.status_code == 200
@@ -894,7 +894,7 @@ def test_desktop_mouse_tasks_are_bounded_and_approval_gated(monkeypatch, tmp_pat
             "capability": "device.mouse.click",
             "target_platform": "desktop",
             "title": "Invalid click",
-            "arguments": {"x": -1, "y": 999999, "observation_session_id": "a" * 32, "window_identity": "b" * 24},
+            "arguments": {"x": -1, "y": 999999, "observation_session_id": "a" * 32, "window_identity": "b" * 24, "coordinate_space": "absolute_screen_pixels"},
         }],
     })
     assert invalid_click.status_code == 422
@@ -906,7 +906,7 @@ def test_desktop_mouse_tasks_are_bounded_and_approval_gated(monkeypatch, tmp_pat
             "capability": "device.mouse.scroll",
             "target_platform": "desktop",
             "title": "Invalid scroll",
-            "arguments": {"x": 640, "y": 360, "delta": -1320, "observation_session_id": "a" * 32, "window_identity": "b" * 24},
+            "arguments": {"x": 640, "y": 360, "delta": -1320, "observation_session_id": "a" * 32, "window_identity": "b" * 24, "coordinate_space": "absolute_screen_pixels"},
         }],
     })
     assert invalid_scroll.status_code == 422
