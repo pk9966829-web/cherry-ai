@@ -89,8 +89,15 @@ class VosiBackgroundTaskWorker(
             if (task.optString("capability") !in setOf("device.alarm.create", "device.volume.set", "device.android.app.launch", "screen.observe", "device.ui.click_named_element")) continue
             val taskId = task.optString("task_id")
             val (claimCode, claimBody) = request(baseUrl, "/agent/tasks/${segment(taskId)}/claim", "POST", token)
-            if (claimCode !in 200..299) continue
-            val step = JSONObject(claimBody).optJSONObject("step") ?: continue
+            // A stale queue snapshot is an expected race, not a worker failure.
+            // Transient server/rate-limit/auth failures must reach WorkManager's
+            // bounded retry path instead of being silently reported as success.
+            if (claimCode == 404 || claimCode == 409) continue
+            if (claimCode !in 200..299) {
+                throw IOException("CHERRY AI could not claim the queued task (HTTP $claimCode).")
+            }
+            val step = JSONObject(claimBody).optJSONObject("step")
+                ?: throw IOException("CHERRY AI returned an invalid task-claim response.")
             val stepId = step.optString("step_id")
             val capability = step.optString("capability")
             val claimAttempt = step.optInt("attempt_count", 0)
