@@ -24,6 +24,14 @@ Deliver a native Windows computer-use loop that can observe the desktop, reason 
 6. **Recovery:** task checkpoints exist. Screen verification retries one fresh observation only; it never repeats the native action. Persistent uncertainty requires explicit owner confirmation or task cancellation; no blind coordinate retry is acceptable.
 
 
+### Windows executor heartbeat integration
+
+- The Windows desktop executor now starts a bounded background lease-renewal loop while a claimed native step is running. Its default interval is at most 60 seconds, safely inside the five-minute server lease.
+- The renewal request uses the paired desktop token and exact task/step path. The HTTP session is serialized with a re-entrant lock so concurrent heartbeat and executor requests do not race a shared session.
+- A rejected renewal or authentication failure marks the local claim as untrusted. CHERRY AI does not submit a success receipt for that step and does not replay the native action; the external outcome remains unknown and requires owner review.
+- Transient network errors are retried at the next heartbeat interval. The backend remains authoritative and rejects late result submissions if the lease expired or ownership changed.
+- Unit coverage checks successful heartbeat renewal, rejected renewal, and suppression of success receipts after lease loss. Physical Windows testing is still required for long-running real applications, network interruptions, sleep/resume, and shutdown during an action.
+
 ### Worker lease renewal for long-running execution
 
 - A paired worker may renew a live task-step lease through the authenticated step lease endpoint while it is still executing a long operation.
