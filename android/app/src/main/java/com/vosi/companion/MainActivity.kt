@@ -15,10 +15,13 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Build
 import android.media.AudioManager
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.provider.ContactsContract
 import android.provider.Settings
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.text.InputType
 import android.view.Gravity
 import android.view.ViewGroup
@@ -59,6 +62,14 @@ class MainActivity : Activity() {
     @Volatile private var activityResumed = false
     @Volatile private var textToSpeechReady = false
     private var textToSpeech: TextToSpeech? = null
+    private var speechAudioFocusRequest: AudioFocusRequest? = null
+    private val speechAudioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        if (focusChange == AudioManager.AUDIOFOCUS_LOSS ||
+            focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
+        ) {
+            runOnUiThread { stopCompanionSpeech() }
+        }
+    }
     private val contactsPermission = 100
     private val callPermission = 101
     private val voicePermission = 103
@@ -365,9 +376,23 @@ class MainActivity : Activity() {
         setContentView(scroll)
         textToSpeech = TextToSpeech(this) { result ->
             if (result == TextToSpeech.SUCCESS) {
+                val speechAttributes = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+                textToSpeech?.setAudioAttributes(speechAttributes)
                 val languageResult = textToSpeech?.setLanguage(Locale.getDefault())
                 textToSpeechReady = languageResult != TextToSpeech.LANG_MISSING_DATA &&
                     languageResult != TextToSpeech.LANG_NOT_SUPPORTED
+                textToSpeech?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) = Unit
+                    override fun onDone(utteranceId: String?) {
+                        runOnUiThread { releaseSpeechAudioFocus() }
+                    }
+                    override fun onError(utteranceId: String?) {
+                        runOnUiThread { releaseSpeechAudioFocus() }
+                    }
+                })
             }
         }
         refreshPairedDeviceStatus()
@@ -401,7 +426,7 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         activityResumed = false
-        textToSpeech?.stop()
+        stopCompanionSpeech()
         devicePollHandler.removeCallbacks(devicePollRunnable)
         super.onPause()
     }
@@ -620,6 +645,7 @@ class MainActivity : Activity() {
     }
 
     private fun startVoiceConversation() {
+        stopCompanionSpeech()
         if (voiceRecognitionPending || voiceTurnInProgress) {
             deviceStatus.text = "A CHERRY AI voice session is already in progress."
             return
@@ -735,10 +761,7 @@ class MainActivity : Activity() {
                     voiceTurnInProgress = false
                     deviceStatus.text = "You: $transcript\nCHERRY AI: $answer"
                     voiceConversationButton.isEnabled = true
-                    if (activityResumed && textToSpeechReady) {
-                        textToSpeech?.speak(answer, TextToSpeech.QUEUE_FLUSH, null,
-                            "vosi-voice-${System.currentTimeMillis()}")
-                    }
+                    speakCompanionSpeech(answer, "vosi-voice-${System.currentTimeMillis()}")
                 }
             } catch (_: Exception) {
                 runOnUiThread {
@@ -1396,12 +1419,46 @@ class MainActivity : Activity() {
             lines.joinToString(". ", postfix = ".")
     }
 
+    private fun speakCompanionSpeech(text: String, utteranceId: String) {
+        if (!activityResumed || !textToSpeechReady || text.isBlank()) return
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            .setOnAudioFocusChangeListener(speechAudioFocusListener)
+            .setWillPauseWhenDucked(false)
+            .build()
+        if (audioManager.requestAudioFocus(request) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+            return
+        }
+        speechAudioFocusRequest = request
+        val result = textToSpeech?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+            ?: TextToSpeech.ERROR
+        if (result == TextToSpeech.ERROR) releaseSpeechAudioFocus()
+    }
+
+    private fun releaseSpeechAudioFocus() {
+        val request = speechAudioFocusRequest ?: return
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        audioManager.abandonAudioFocusRequest(request)
+        speechAudioFocusRequest = null
+    }
+
+    private fun stopCompanionSpeech() {
+        textToSpeech?.stop()
+        releaseSpeechAudioFocus()
+    }
+
     private fun speakBrowserRecommendation(message: String) {
         if (!activityResumed || !textToSpeechReady ||
             !getSharedPreferences("vosi_companion_settings", MODE_PRIVATE)
                 .getBoolean("spoken_browser_results", false)
         ) return
-        textToSpeech?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "vosi-browser-${System.currentTimeMillis()}")
+        speakCompanionSpeech(message, "vosi-browser-${System.currentTimeMillis()}")
     }
 
     private fun refreshOriginTaskUpdates(baseUrl: String, token: String) {
@@ -1509,7 +1566,7 @@ class MainActivity : Activity() {
         voiceSessionGeneration += 1
         voiceRecognitionPending = false
         voiceTurnInProgress = false
-        textToSpeech?.stop()
+        stopCompanionSpeech()
         textToSpeech?.shutdown()
         textToSpeech = null
         textToSpeechReady = false
