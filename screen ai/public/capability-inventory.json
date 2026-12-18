@@ -129,11 +129,13 @@
       "id": "desktop-execution",
       "name": "Windows desktop execution and screen observation",
       "profiles": [
-        "desktop"
+        "desktop",
+        "desktop-safety"
       ],
-      "evidence": "pytest",
+      "evidence": "pytest desktop execution suite plus focused desktop-safety regression profile",
       "manual_required": [
-        "Run approved non-destructive actions on a disposable Windows profile and verify before/after state."
+        "Run approved non-destructive actions on a disposable Windows profile and verify before/after state.",
+        "Verify actual foreground application identity, explicit approval denial, screen privacy exclusions and recovery after backend disconnect on a physical Windows machine."
       ]
     },
     {
