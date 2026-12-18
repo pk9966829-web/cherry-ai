@@ -910,6 +910,7 @@ def test_mouse_observation_validation_rejects_stale_wrong_task_and_out_of_bounds
     window_identity = "b" * 24
     observation = {"foreground_window": {
         "window_identity": window_identity,
+        "coordinate_space": "absolute_screen_pixels",
         "bounds": {"left": 100, "top": 100, "right": 900, "bottom": 700},
     }}
 
