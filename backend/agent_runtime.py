@@ -910,7 +910,7 @@ class AgentRuntime:
                 return None
             candidates = db.execute(
                 """SELECT * FROM agent_steps
-                   WHERE task_id = ? AND state NOT IN ('completed', 'failed', 'skipped')
+                   WHERE task_id = ? AND state NOT IN ('completed', 'failed', 'cancelled', 'skipped')
                    ORDER BY position""",
                 (task_id,),
             ).fetchall()
