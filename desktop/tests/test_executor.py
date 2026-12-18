@@ -870,3 +870,27 @@ def test_foreground_wait_rejects_unbounded_or_unapproved_apps():
                 "capability": "device.app.wait_foreground",
                 "arguments": arguments,
             })
+
+
+def test_poll_once_skips_claim_without_active_claim_id_before_local_execution(monkeypatch):
+    executor, session, _ = make_executor([
+        FakeResponse(200, {"success": True, "tasks": [{
+            "task_id": "task-claim-gap", "step_id": "step-claim-gap",
+            "capability": "device.app.launch",
+        }]}),
+        FakeResponse(200, {"success": True, "step": {
+            "step_id": "step-claim-gap",
+            "capability": "device.app.launch",
+            "arguments": {"app": "notepad"},
+            "target_platform": "desktop",
+            "receipt_context": {"account_id": "account-1", "claim_id": ""},
+        }}),
+    ])
+    monkeypatch.setattr(
+        "desktop.executor.route_local_command",
+        lambda _command: pytest.fail("An unbound execution claim must never reach the OS command router."),
+    )
+
+    assert executor.poll_once() == 0
+    assert len(session.calls) == 2
+    assert session.calls[-1]["url"].endswith("/agent/tasks/task-claim-gap/claim")
