@@ -246,3 +246,29 @@ def test_session_retention_scans_metadata_that_would_otherwise_be_copied():
     assert "cherry.user@example.com" not in repr(saved)
     assert saved["freshness"]["sources"]["ocr"]["status"] == "withheld_sensitive"
 
+def test_session_retention_redacts_sensitive_freshness_evaluation_metadata():
+    store = ScreenObservationSessionStore()
+    fixture = {"observation": {
+        "window_title": "Editor",
+        "application_name": "editor.exe",
+        "text": "Ordinary text",
+        "text_regions": [{"text": "Ordinary"}],
+        "interactive_elements": [{"name": "Save"}],
+        "source_status": {"ocr": "available", "ui_automation": "available"},
+        "freshness": {
+            "evaluated_at": "audit cherry.user@example.com",
+            "context_usable": True,
+            "sources": {
+                "ocr": {"status": "fresh", "age_seconds": 1},
+                "ui_automation": {"status": "fresh", "age_seconds": 1},
+            },
+        },
+    }}
+    lifecycle = store.begin("privacy-evaluation", fixture)
+    saved = store.get(lifecycle["session_id"])["observation"]
+    assert saved["freshness"]["evaluated_at"] is None
+    assert saved["window_title"] is None
+    assert saved["text"] == ""
+    assert saved["interactive_elements"] == []
+    assert "cherry.user@example.com" not in repr(saved)
+
