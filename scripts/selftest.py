@@ -278,7 +278,7 @@ PROFILES: dict[str, dict[str, Any]] = {
         }],
     },
     "e2e": {
-        "description": "End-to-end agent acceptance: persisted planning, approval gates, capability-scoped claims, independent verification, execution receipts and audit integrity using inert synthetic adapters.",
+        "description": "End-to-end agent acceptance: persisted planning, approval gates, capability-scoped claims, independent verification, execution receipts, audit integrity and bounded specialist delegation with inert synthetic adapters.",
         "steps": [{
             "name": "agent-end-to-end-acceptance",
             "command": [sys.executable, "-m", "pytest", "--import-mode=importlib", "-q", "tests/test_selftest_e2e.py"],
