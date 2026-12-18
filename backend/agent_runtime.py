@@ -860,7 +860,7 @@ class AgentRuntime:
             task = db.execute("SELECT state, expires_at, scheduled_at FROM agent_tasks WHERE task_id = ?", (task_id,)).fetchone()
             if not task:
                 raise AgentRuntimeError("Task not found.")
-            if task["state"] in {"completed", "failed", "cancelled", "paused"}:
+            if task["state"] in {"completed", "failed", "cancelled", "skipped", "paused"}:
                 db.commit()
                 return None
             if task["scheduled_at"] and task["scheduled_at"] > _now():
@@ -1005,7 +1005,7 @@ class AgentRuntime:
             task_row = db.execute("SELECT state FROM agent_tasks WHERE task_id = ?", (task_id,)).fetchone()
             if not task_row:
                 raise AgentRuntimeError("Task not found.")
-            if task_row["state"] in {"cancelled", "failed", "completed"}:
+            if task_row["state"] in {"cancelled", "failed", "completed", "skipped"}:
                 raise AgentRuntimeError("Terminal tasks cannot accept execution results.")
             step = db.execute(
                 "SELECT state, claimed_by, capability, attempt_count, max_attempts, verification_required FROM agent_steps WHERE task_id = ? AND step_id = ?",
@@ -1214,7 +1214,7 @@ class AgentRuntime:
             step = db.execute("SELECT state, claimed_by, receipt_json, verification_required, checkpoint_after FROM agent_steps WHERE task_id = ? AND step_id = ?", (task_id, step_id)).fetchone()
             if not task or not step:
                 raise AgentRuntimeError("Task or step not found.")
-            if task["state"] in {"failed", "cancelled", "completed"}:
+            if task["state"] in {"failed", "cancelled", "completed", "skipped"}:
                 raise AgentRuntimeError("Terminal tasks cannot accept verification evidence.")
             if step["state"] != "awaiting_verification" or not step["verification_required"]:
                 raise AgentRuntimeError("This step is not awaiting independent outcome verification.")
