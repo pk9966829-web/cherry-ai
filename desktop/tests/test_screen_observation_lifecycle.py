@@ -214,3 +214,33 @@ def test_session_retention_scans_raw_source_provenance_even_when_flattened_field
     assert saved["source_status"]["ocr"] == "withheld_sensitive"
     assert "cherry.user@example.com" not in repr(saved)
 
+def test_session_retention_scans_metadata_that_would_otherwise_be_copied():
+    store = ScreenObservationSessionStore()
+    fixture = {"observation": {
+        "window_title": "Editor",
+        "application_name": "editor.exe",
+        "text": "Ordinary text",
+        "text_regions": [{"text": "Ordinary"}],
+        "interactive_elements": [{"name": "Save"}],
+        "source_status": {"ocr": "available", "ui_automation": "available"},
+        "source_captured_at": {
+            "ocr": "capture cherry.user@example.com",
+            "ui_automation": "2026-12-18T12:00:00+00:00",
+        },
+        "freshness": {
+            "evaluated_at": "2026-12-18T12:00:00+00:00",
+            "sources": {
+                "ocr": {"status": "fresh", "age_seconds": 1},
+                "ui_automation": {"status": "fresh", "age_seconds": 1},
+            },
+        },
+    }}
+    lifecycle = store.begin("privacy-timestamp", fixture)
+    saved = store.get(lifecycle["session_id"])["observation"]
+    assert saved["text"] == ""
+    assert saved["text_regions"] == []
+    assert saved["interactive_elements"] == [{"name": "Save"}]
+    assert saved["source_status"]["ocr"] == "withheld_sensitive"
+    assert saved["source_captured_at"]["ocr"] == "capture cherry.user@example.com"[:80]
+    assert saved["freshness"]["sources"]["ocr"]["status"] == "withheld_sensitive"
+
