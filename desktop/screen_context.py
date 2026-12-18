@@ -85,9 +85,8 @@ def enforce_screen_context_freshness(
         # sensitive text, withhold the whole record rather than retaining a
         # partially scrubbed object that future consumers may reinterpret.
         sensitive_sources.update(("ocr", "ui_automation"))
-    if foreground_metadata_sensitive:
+    if foreground_metadata_sensitive or application_name_sensitive:
         observation["foreground_window"] = None
-    if application_name_sensitive:
         observation["application_name"] = None
     for source in ("ocr", "ui_automation"):
         timestamp = captured.get(source)
