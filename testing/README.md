@@ -289,3 +289,11 @@ Schema-v2 evidence is limited to 100 steps. Timestamp pairs must be timezone-awa
 ### Specialist supervisor and parent-review safeguards
 
 The supervisor reports recovered and exhausted leases separately from dispatcher-level worker failures and infrastructure errors. Malformed pending scopes are isolated so one bad queue row does not prevent later account scopes from being processed. Parent review rejects duplicate work-order IDs, oversized review batches, excessive proposed-action lists, and oversized deliverables. Specialist proposals remain untrusted and never receive execution authority from review.
+
+
+### Terminal verification and Android background-claim recovery
+- Cancellation and task expiry now terminalize steps that had already executed but were still awaiting independent outcome verification. These steps are recorded as failed/unknown rather than skipped or left pending, and an append-only audit event records why verification was abandoned.
+- Late verification evidence remains rejected after the parent task becomes terminal.
+- Execution receipts cannot claim an outcome was verified when the execution itself failed.
+- Android background sync treats stale-queue claim conflicts (404/409) as benign races, but sends other non-success claim responses through WorkManager's bounded retry path. Malformed successful claim responses fail closed.
+- Regression coverage is source/runtime-level. Android compilation, WorkManager scheduling and physical-device recovery still require their dedicated SelfTest/manual checks.
