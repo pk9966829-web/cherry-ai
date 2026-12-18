@@ -304,3 +304,17 @@ when a task plan has passed the existing runtime validation. They do not alter
 capability allow-lists, approvals, task dispatch, or execution receipts. A
 complete lexical coverage result is not proof that the task succeeded.
 
+
+
+## Expanded reasoning assessment
+
+The companion's validated-plan diagnostics now include a second, explicitly bounded assessment layer:
+
+- **Concept-assisted requirement matching** combines exact lexical overlap with a small, auditable synonym map (for example, build/create/implement). It is not an embedding model and does not claim general semantic understanding.
+- **Memory/instruction conflict detection** surfaces narrow lexical polarity conflicts between the current request and selected memory records. Current instructions are never silently overridden by stored memory; the signal requests clarification.
+- **Clarification policy** separates missing required facts and direct conflicts (ask the user) from ambiguity or irreversible-action review. It never supplies missing values.
+- **Adaptive reasoning budgets** choose bounded reasoning-pass, candidate-step and context-source ceilings from task complexity and uncertainty. These are advisory resource limits, not runtime permissions.
+- **Evidence quality assessment** checks typed metadata, HTTPS provenance, content completeness and domain diversity. Its score is heuristic and never guarantees that a source is true.
+- **Goal satisfaction evaluation** is available as a pure receipt evaluator: each expected step must have exactly one completed, verified receipt, with no missing, duplicate or unexpected receipts. It does not create receipts or authorize execution.
+
+The companion response attaches concept matching, memory conflicts, clarification, adaptive budgets and source-quality diagnostics to validated plans. Receipt-based goal satisfaction remains a callable policy boundary for the runtime integration that owns durable execution receipts. Every result remains advisory and explicitly non-authorizing.
