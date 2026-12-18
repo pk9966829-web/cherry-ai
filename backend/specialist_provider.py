@@ -42,6 +42,9 @@ def configured_specialist_runner(
     if not configured:
         raise RuntimeError("No specialist model provider could be initialized.")
 
+    # At most two 45-second requests fit safely inside the 120-second work-order
+    # lease, leaving time for validation and durable result submission.
+    configured = configured[:2]
     provider, client = configured[0]
     fallback_clients = [(candidate_client, candidate["model"])
                         for candidate, candidate_client in configured[1:]]
