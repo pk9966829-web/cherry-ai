@@ -48,11 +48,11 @@ class VosiBackgroundTaskWorker(
                 baseUrl, "/agent/devices/${segment(deviceId)}/heartbeat", "POST", token
             )
             if (heartbeatCode == 401 || heartbeatCode == 403) {
-                postStatus("CHERRY AI needs you to reconnect this phone", "Open VOSI and pair this phone again.")
+                postStatus("CHERRY AI needs you to reconnect this phone", "Open CHERRY AI and pair this phone again.")
                 return Result.success()
             }
             if (heartbeatCode !in 200..299 || !JSONObject(heartbeatBody).optBoolean("success")) {
-                throw IOException("VOSI backend heartbeat failed (HTTP $heartbeatCode).")
+                throw IOException("CHERRY AI backend heartbeat failed (HTTP $heartbeatCode).")
             }
             executeAvailableTasks(baseUrl, token)
             publishTaskUpdates(baseUrl, token)
@@ -91,9 +91,24 @@ class VosiBackgroundTaskWorker(
             if (claimCode !in 200..299) continue
             val step = JSONObject(claimBody).optJSONObject("step") ?: continue
             val stepId = step.optString("step_id")
+            val capability = step.optString("capability")
+            val claimAttempt = claimAttempt
+            // The queue listing is only a snapshot. Validate the server's actual
+            // claim response before dispatching any Android-side effect. If the
+            // claimed step is for a foreground-only capability, leave its claim
+            // untouched so it can expire and be picked up by the appropriate client.
+            if (stepId.isBlank() || claimAttempt < 1 ||
+                capability !in setOf("device.alarm.create", "device.volume.set",
+                    "device.android.app.launch", "screen.observe", "device.ui.click_named_element") ||
+                step.optString("target_platform") != "android") {
+                postStatus(
+                    "CHERRY AI task needs foreground execution",
+                    "A claimed task is not supported by background sync. Open CHERRY AI to continue."
+                )
+                continue
+            }
             val result = try {
                 val args = step.optJSONObject("arguments") ?: JSONObject()
-                val capability = step.optString("capability")
                 val screenObservation = if (capability == "screen.observe") observePhoneScreen() else null
                 val confirmation = when (capability) {
                     "device.android.app.launch" -> launchPhoneApp(args)
