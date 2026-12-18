@@ -69,28 +69,25 @@ def extract_goal_requirements(goal: str, *, max_requirements: int = 30) -> dict[
     """Split explicit goal clauses into bounded, typed requirements without inventing details."""
     text = _bounded_text(goal)
     limit = max(0, min(max_requirements, 50)) if type(max_requirements) is int else 30
-    clauses = re.split(r"[\n\r;]+|(?<=[.!?])\s+", text)
-    requirements: list[dict[str, str]] = []
+    clauses = re.split(r"[\\n\\r;]+|(?<=[.!?])\\s+", text)
+    all_requirements: list[dict[str, str]] = []
     seen: set[str] = set()
-    if limit == 0:
-        return {"requirements": [], "count": 0, "truncated": bool(text), "has_goal": bool(text)}
-    truncated = False
-    for clause_index, clause in enumerate(clauses):
-        normalized = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", clause).strip()
-        normalized = re.sub(r"\s+", " ", normalized)[:500]
+    for clause in clauses:
+        normalized = re.sub(r"^\\s*(?:[-*•]|\\d+[.)])\\s*", "", clause).strip()
+        normalized = re.sub(r"\\s+", " ", normalized)[:500]
         key = normalized.casefold().strip(" .!?")
         if len(_tokens(normalized)) < 2 or key in seen:
             continue
         seen.add(key)
         kind = next((name for name, pattern in _KIND_RULES if pattern.search(normalized)), "requirement")
-        requirements.append({"text": normalized, "kind": kind})
-        if len(requirements) >= limit:
-            truncated = any(part.strip() for part in clauses[clause_index + 1:])
+        all_requirements.append({"text": normalized, "kind": kind})
+        if len(all_requirements) >= 50:
             break
+    requirements = all_requirements[:limit]
     return {
         "requirements": requirements,
         "count": len(requirements),
-        "truncated": truncated,
+        "truncated": len(all_requirements) > limit,
         "has_goal": bool(text),
     }
 
