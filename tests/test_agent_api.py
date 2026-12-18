@@ -1217,3 +1217,38 @@ def test_capability_refresh_cannot_resurrect_a_concurrently_revoked_device(tmp_p
         registry.update_capabilities(
             paired["device_id"], paired["device_token"], ["device.volume.set"]
         )
+
+
+def test_skipped_task_with_revoked_origin_is_not_cancelled_again_on_device_claim(monkeypatch, tmp_path):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "admin-secret")
+    db_path = tmp_path / "skipped-origin-revoked.sqlite3"
+    agent_api.devices = DeviceRegistry(db_path)
+    agent_api.runtime = AgentRuntime(db_path)
+    task = agent_api.runtime.create_task(
+        goal="Set phone volume",
+        steps=[{
+            "step_id": "volume", "capability": "device.volume.set",
+            "target_platform": "android", "title": "Set volume",
+            "arguments": {"volume": 40},
+        }],
+        origin_device_id="origin-phone",
+        owner_user_id="account-a",
+    )
+    with sqlite3.connect(db_path) as db:
+        db.execute("UPDATE agent_tasks SET state = 'skipped' WHERE task_id = ?", (task["task_id"],))
+
+    monkeypatch.setattr(agent_api, "_authorize_device", lambda authorization: {
+        "device_id": "worker-phone", "platform": "android",
+        "capabilities": ["device.volume.set"], "user_id": "account-a",
+    })
+    monkeypatch.setattr(agent_api.devices, "list_devices", lambda user_id=None: [{
+        "device_id": "origin-phone", "status": "revoked", "user_id": "account-a",
+    }])
+
+    response = make_client().post(
+        f"/agent/tasks/{task['task_id']}/claim",
+        headers={"Authorization": "Bearer worker-token"},
+    )
+    assert response.status_code == 200
+    assert response.json()["step"] is None
+    assert agent_api.runtime.get_task(task["task_id"])["state"] == "skipped"
