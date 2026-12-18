@@ -239,6 +239,16 @@ PROFILES: dict[str, dict[str, Any]] = {
             }
         ],
     },
+    "android-companion": {
+        "description": "Android companion source contracts for manifest permissions, secure pairing credentials, screen privacy, semantic-click guards, backend URL policy and background recovery.",
+        "steps": [{
+            "name": "android-companion-contract-tests",
+            "command": [sys.executable, "-m", "pytest", "--import-mode=importlib", "-q",
+                "tests/test_android_companion_contract.py"],
+            "cwd": ".",
+            "timeout": 180,
+        }],
+    },
     "android-device": {
         "description": "Non-invasive ADB probe; passes only when exactly one authorized Android device is connected. Does not inspect or modify device data.",
         "steps": [{
@@ -308,6 +318,13 @@ PROFILES: dict[str, dict[str, Any]] = {
                 "command": ["npm.cmd" if os.name == "nt" else "npm", "run", "build"],
                 "cwd": "screen ai",
                 "timeout": 1200,
+            },
+            {
+                "name": "android-companion-contract-tests",
+                "command": [sys.executable, "-m", "pytest", "--import-mode=importlib", "-q",
+                    "tests/test_android_companion_contract.py"],
+                "cwd": ".",
+                "timeout": 180,
             },
             {
                 "name": "android-unit-tests-and-apk",
