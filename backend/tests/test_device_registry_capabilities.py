@@ -96,3 +96,26 @@ def test_legacy_registry_migrates_and_registers_device_signing_key(tmp_path):
 
     assert authenticated["device_id"] == paired["device_id"]
     assert authenticated["public_key_pem"] == public_key_pem
+
+
+def test_pairing_rejects_invalid_signing_key_without_consuming_pairing_code(tmp_path):
+    registry = DeviceRegistry(tmp_path / "devices.db")
+    pairing = registry.create_pairing("desktop", "CHERRY AI desktop")
+
+    with pytest.raises(AgentRuntimeError, match="public key|P-256|invalid"):
+        registry.complete_pairing(
+            pairing["pairing_code"], ["screen.observe"], "not-a-valid-pem-public-key"
+        )
+
+    # A malformed key must not consume the one-time code; the client can retry
+    # with a freshly generated valid key without requesting another code.
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    private_key = ec.generate_private_key(ec.SECP256R1())
+    public_key = private_key.public_key().public_bytes(
+        serialization.Encoding.PEM,
+        serialization.PublicFormat.SubjectPublicKeyInfo,
+    ).decode("ascii")
+    paired = registry.complete_pairing(pairing["pairing_code"], ["screen.observe"], public_key)
+    assert registry.authenticate(paired["device_token"])["public_key_pem"] == public_key
