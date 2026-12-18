@@ -1718,10 +1718,22 @@ class DesktopExecutor:
 
     def _execute_with_claim_heartbeat(self, task_id: str, step: dict[str, Any]) -> dict[str, Any]:
         """Keep a long-running desktop action leased; fail closed if renewal is lost."""
-        step_id = step.get("step_id")
-        attempt = step.get("attempt_count")
-        if not isinstance(step_id, str) or isinstance(attempt, bool) or not isinstance(attempt, int) or attempt < 1:
-            return self.execute_step(step)
+        step_id = step.get("step_id") if isinstance(step, dict) else None
+        attempt = step.get("attempt_count") if isinstance(step, dict) else None
+        if (
+            not isinstance(task_id, str) or not task_id.strip()
+            or not isinstance(step_id, str) or not step_id.strip()
+            or isinstance(attempt, bool) or not isinstance(attempt, int) or attempt < 1
+        ):
+            # Never execute a claimed action without a valid claim generation:
+            # bypassing the heartbeat here could let an expired worker act.
+            return {
+                "success": False,
+                "verified": False,
+                "retryable": False,
+                "error": "The execution claim context is invalid; the action was not started.",
+                "receipt": {"claim_context_invalid": True},
+            }
         stop_heartbeat = threading.Event()
         lease_lost = threading.Event()
 
