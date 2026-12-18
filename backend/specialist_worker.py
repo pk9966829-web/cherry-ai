@@ -48,6 +48,7 @@ def run_specialist_work_order(
     worker_id: str,
     client: Any,
     model: str,
+    fallback_clients: list[tuple[Any, str]] | None = None,
     lease_seconds: int = 120,
     now: datetime | None = None,
 ) -> dict[str, Any]:
@@ -84,18 +85,31 @@ def run_specialist_work_order(
     }
 
     try:
-        response = client.chat.completions.create(
-            model=model,
-            messages=[
-                {"role": "system", "content": (
-                    "You are a CHERRY AI specialist worker. Follow the narrow work order. "
-                    "Do not request or reveal credentials. Do not call tools. Do not claim "
-                    "external verification. Return one JSON object only."
-                )},
-                {"role": "user", "content": json.dumps(prompt, ensure_ascii=False)},
-            ],
-            response_format={"type": "json_object"},
-        )
+        messages = [
+            {"role": "system", "content": (
+                "You are a CHERRY AI specialist worker. Follow the narrow work order. "
+                "Do not request or reveal credentials. Do not call tools. Do not claim "
+                "external verification. Return one JSON object only."
+            )},
+            {"role": "user", "content": json.dumps(prompt, ensure_ascii=False)},
+        ]
+        candidates = [(client, model), *(fallback_clients or [])]
+        response = None
+        provider_error = None
+        for candidate_client, candidate_model in candidates:
+            try:
+                response = candidate_client.chat.completions.create(
+                    model=candidate_model,
+                    messages=messages,
+                    response_format={"type": "json_object"},
+                )
+                break
+            except Exception as exc:
+                # Reuse the same work-order claim; provider transport failure
+                # must not create another claim or persist a duplicate result.
+                provider_error = exc
+        if response is None:
+            raise provider_error or RuntimeError("No specialist provider completed the request.")
         generated = _decode_object(response.choices[0].message.content or "")
         if set(generated) != {"status", "summary", "deliverables", "proposed_actions"}:
             raise ValueError("Specialist output fields do not match the worker contract.")
