@@ -101,6 +101,7 @@ def create_voice_turn(
             paired_devices=paired_devices,
             origin_device_id=device.get("device_id"),
             user_id=user_id,
+            request_id=request_id,
         )
     except Exception as exc:
         if request_id:
