@@ -355,3 +355,49 @@ def test_origin_device_can_manually_confirm_a_persistently_unverified_step(tmp_p
     )
     assert completed["state"] == "completed"
     assert completed["steps"][0]["receipt"]["verification"]["method"] == "owner.manual_confirmation"
+
+def test_cancellation_invalidates_running_claim_and_rejects_late_receipt(tmp_path):
+    agent = runtime(tmp_path)
+    first = step()
+    second = {**step(), "step_id": "search-next", "title": "Continue search"}
+    task = agent.create_task("Run two searches", [first, second])
+    claimed = agent.claim_next_step(
+        task["task_id"], "chrome-1", "browser", {"browser.search_products"}
+    )
+    assert claimed["step_id"] == "search"
+
+    cancelled = agent.cancel_task(task["task_id"])
+    assert cancelled["state"] == "cancelled"
+    by_id = {item["step_id"]: item for item in cancelled["steps"]}
+    assert by_id["search"]["state"] == "failed"
+    assert by_id["search"]["claimed_by"] is None
+    assert "outcome may be unknown" in by_id["search"]["error"]
+    assert by_id["search-next"]["state"] == "skipped"
+    assert agent.claim_next_step(
+        task["task_id"], "chrome-1", "browser", {"browser.search_products"}
+    ) is None
+
+    with pytest.raises(AgentRuntimeError, match="Terminal tasks cannot accept execution results"):
+        agent.record_step_result(
+            task["task_id"], "search", "chrome-1",
+            success=True, verified=True, receipt={"confirmation": "Late worker result"},
+        )
+    assert agent.get_task(task["task_id"])["state"] == "cancelled"
+
+
+def test_cancelling_terminal_task_is_idempotent_and_preserves_completion(tmp_path):
+    agent = runtime(tmp_path)
+    task = agent.create_task("Complete a search", [step()])
+    agent.claim_next_step(
+        task["task_id"], "chrome-1", "browser", {"browser.search_products"}
+    )
+    completed = agent.record_step_result(
+        task["task_id"], "search", "chrome-1",
+        success=True, verified=True, receipt={"confirmation": "Search completed"},
+    )
+    assert completed["state"] == "completed"
+
+    repeated = agent.cancel_task(task["task_id"])
+    assert repeated["state"] == "completed"
+    assert repeated["steps"][0]["state"] == "completed"
+
