@@ -312,6 +312,14 @@ def test_android_background_worker_validates_actual_claim_before_side_effects():
 
 
 
+def test_android_background_authenticated_requests_never_follow_redirects():
+    worker = source("java/com/vosi/companion/VosiBackgroundTaskWorker.kt")
+    request = worker.split("private fun request(", 1)[1].split("private fun segment", 1)[0]
+    assert "connection.instanceFollowRedirects = false" in request
+    assert "if (code in 300..399) throw IOException" in request
+    assert "Authorization" in request
+
+
 def test_android_background_http_responses_are_size_bounded():
     worker = source("java/com/vosi/companion/VosiBackgroundTaskWorker.kt")
     request = worker.split("private fun request(", 1)[1].split("private fun segment", 1)[0]
