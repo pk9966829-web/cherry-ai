@@ -346,3 +346,38 @@ def verify_expected_control(
             "coordinate_space": matches[0].get("coordinate_space"),
         }
     return result
+
+def add_verification_guidance(result: dict[str, Any]) -> dict[str, Any]:
+    """Attach deterministic next-step guidance without changing verification truth."""
+    if not isinstance(result, dict):
+        raise ValueError("Verification result must be an object.")
+    enriched = dict(result)
+    if enriched.get("verified") is True:
+        enriched["diagnostic_code"] = None
+        enriched["recommended_action"] = None
+        return enriched
+
+    detail = str(enriched.get("detail") or "").casefold()
+    if "foreground" in detail or "window identity" in detail or "focus" in detail:
+        code = "foreground_changed"
+        action = "Return to the intended application and window, then run a new screen inspection. Do not repeat the previous action."
+    elif "baseline" in detail and ("missing" in detail or "older" in detail or "invalid" in detail):
+        code = "screen_baseline_unavailable"
+        action = "Inspect the intended window again to create a fresh baseline, then retry only the verification."
+    elif "truncated" in detail or "ambiguous" in detail or "exactly one" in detail:
+        code = "control_not_unique"
+        action = "Keep the intended window visible, close unrelated menus or panels, and inspect controls again. Do not click an ambiguous match."
+    elif "not found" in detail or "did not meet" in detail or "not verified" in detail:
+        code = "expected_result_not_visible"
+        action = "Check whether the application finished loading and whether the expected result is visible. Re-inspect; use manual confirmation only after personally checking the screen."
+    elif "ocr" in detail or "automation" in detail or "observation" in detail or "capture" in detail:
+        code = "screen_observation_unavailable"
+        action = "Restore the target window and check Windows accessibility permissions and Tesseract OCR installation/language data, then retry observation only."
+    else:
+        code = "verification_inconclusive"
+        action = "Keep the task paused. Inspect the target application manually and either correct the visible issue or explicitly confirm the result after checking it."
+
+    enriched["diagnostic_code"] = code
+    enriched["recommended_action"] = action
+    enriched["retry_safety"] = "observation_only_native_action_not_replayed"
+    return enriched
