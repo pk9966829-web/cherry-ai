@@ -84,6 +84,14 @@ def act(session_id, action, approval_token, target=None, text=None):
         return _act_locked(session_id, action, approval_token, target, text)
 
 def _act_locked(session_id, action, approval_token, target=None, text=None):
+    if (
+        not isinstance(session_id, str) or not 1 <= len(session_id) <= 100
+        or not isinstance(action, str)
+        or action not in {"navigate", "click_text", "fill_field", "verify_text", "inspect", "close"}
+        or (target is not None and (not isinstance(target, str) or len(target) > 2048))
+        or (text is not None and (not isinstance(text, str) or len(text) > 500))
+    ):
+        raise BrowserAgentError("Browser action request is invalid or exceeds its limits.")
     if action in {"navigate", "click_text", "fill_field"}:
         if not consume_approval_ticket(approval_token, action, session_id, target, text):
             raise BrowserAgentError("Missing, expired, mismatched, or already-used contextual approval ticket.")
