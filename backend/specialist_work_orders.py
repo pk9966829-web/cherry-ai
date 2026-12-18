@@ -83,7 +83,7 @@ def create_work_order(
     """Create a bounded proposal contract; permissions can only narrow the parent task."""
     if not isinstance(task, Mapping):
         raise WorkOrderValidationError("A validated parent task is required.")
-    if task.get("state") in {"completed", "failed", "cancelled"}:
+    if task.get("state") in {"completed", "failed", "cancelled", "skipped"}:
         raise WorkOrderValidationError("Terminal parent tasks cannot receive or run specialist work.")
     task_id = task.get("task_id")
     account_id = task.get("owner_user_id")
@@ -156,7 +156,7 @@ def validate_work_order(
         raise WorkOrderValidationError("Work order is not available for execution.")
     if not isinstance(order["work_order_id"], str) or not re.fullmatch(r"[a-f0-9]{32}", order["work_order_id"]):
         raise WorkOrderValidationError("Work order ID is invalid.")
-    if task.get("state") in {"completed", "failed", "cancelled"}:
+    if task.get("state") in {"completed", "failed", "cancelled", "skipped"}:
         raise WorkOrderValidationError("Terminal parent tasks cannot receive or run specialist work.")
     if order["task_id"] != task.get("task_id") or order["account_id"] != task.get("owner_user_id"):
         raise WorkOrderValidationError("Work order does not belong to this parent task and account.")
