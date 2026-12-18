@@ -1,4 +1,5 @@
 import sqlite3
+import pytest
 import sys
 import time
 import uuid
@@ -1184,3 +1185,35 @@ def test_specialist_dispatch_rejects_skipped_parent_before_provider_setup(monkey
 
     assert response.status_code == 409
     assert "Terminal tasks" in response.json()["detail"]
+
+
+def test_device_heartbeat_rechecks_revocation_inside_atomic_update(tmp_path, monkeypatch):
+    registry = DeviceRegistry(tmp_path / "device-heartbeat-race.sqlite3")
+    pairing = registry.create_pairing("android", "CHERRY phone")
+    paired = registry.complete_pairing(pairing["pairing_code"], ["device.volume.set"])
+
+    # Simulate a token authenticated just before a concurrent revoke wins.
+    monkeypatch.setattr(registry, "authenticate", lambda token: {
+        "device_id": paired["device_id"], "platform": "android",
+    })
+    registry.revoke_device(paired["device_id"])
+
+    with pytest.raises(Exception, match="not found or revoked"):
+        registry.heartbeat(paired["device_id"], paired["device_token"])
+
+
+def test_capability_refresh_cannot_resurrect_a_concurrently_revoked_device(tmp_path, monkeypatch):
+    registry = DeviceRegistry(tmp_path / "device-capability-race.sqlite3")
+    pairing = registry.create_pairing("android", "CHERRY phone")
+    paired = registry.complete_pairing(pairing["pairing_code"], ["device.volume.set"])
+
+    # Authentication can finish immediately before another request revokes the device.
+    monkeypatch.setattr(registry, "authenticate", lambda token: {
+        "device_id": paired["device_id"], "platform": "android",
+    })
+    registry.revoke_device(paired["device_id"])
+
+    with pytest.raises(Exception, match="not found or revoked"):
+        registry.update_capabilities(
+            paired["device_id"], paired["device_token"], ["device.volume.set"]
+        )
