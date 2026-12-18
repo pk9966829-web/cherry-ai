@@ -16,6 +16,7 @@ _SENSITIVE_OCR_PATTERNS = (
     re.compile(r"(?i)\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"),
     re.compile(r"(?i)\b(?:private key|seed phrase|recovery phrase|secret key)\b"),
     re.compile(r"(?i)\b(?:one[- ]time password|one[- ]time code|verification code|security code|otp)\s*[:#-]?\s*[0-9]{4,8}\b"),
+    re.compile(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b"),
 )
 
 
