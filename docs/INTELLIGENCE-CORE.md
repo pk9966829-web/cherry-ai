@@ -213,3 +213,26 @@ It allows a mission success claim only when every planned step has one verified
 completed receipt and the plan has no structural integrity issues. The result
 always states `execution_authorized: false`; runtime permissions and approvals
 remain mandatory.
+
+## Evidence and policy hardening
+
+Capability eligibility now fails closed when a proposed step has malformed
+identity/capability/platform fields, a malformed platform allow-list, or an
+approval policy that is absent or not an explicit boolean. This remains an
+eligibility report only; runtime permission and approval enforcement are still
+required.
+
+Mission quality evaluation is bounded to 1,000 steps and reports an explicit
+review issue when that cap is exceeded. Receipt evaluation rejects malformed
+receipt collections and records, and a receipt without a non-empty step ID
+cannot contribute to a success claim. When dependency evidence is supplied,
+every expected step must have an explicit dependency declaration (use an empty
+list for root steps); omitted declarations are not silently treated as having
+no dependencies.
+
+Provider environment metadata is type-checked before parsing. Malformed task,
+tier or priority settings are ignored rather than raising exceptions. Memory
+selection now accepts only bounded integer limits and sequence inputs, and an
+invalid optional reference clock cannot break recency ranking. These checks
+preserve deterministic fallback behavior and do not add execution authority.
+
