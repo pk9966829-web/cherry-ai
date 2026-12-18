@@ -63,6 +63,7 @@ class MainActivity : Activity() {
     @Volatile private var textToSpeechReady = false
     private var textToSpeech: TextToSpeech? = null
     private var speechAudioFocusRequest: AudioFocusRequest? = null
+    private var activeSpeechUtteranceId: String? = null
     private val speechAudioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         if (focusChange == AudioManager.AUDIOFOCUS_LOSS ||
             focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
@@ -387,10 +388,13 @@ class MainActivity : Activity() {
                 textToSpeech?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) = Unit
                     override fun onDone(utteranceId: String?) {
-                        runOnUiThread { releaseSpeechAudioFocus() }
+                        runOnUiThread { finishCompanionSpeech(utteranceId) }
                     }
                     override fun onError(utteranceId: String?) {
-                        runOnUiThread { releaseSpeechAudioFocus() }
+                        runOnUiThread { finishCompanionSpeech(utteranceId) }
+                    }
+                    override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                        runOnUiThread { finishCompanionSpeech(utteranceId) }
                     }
                 })
             }
@@ -1421,6 +1425,7 @@ class MainActivity : Activity() {
 
     private fun speakCompanionSpeech(text: String, utteranceId: String) {
         if (!activityResumed || !textToSpeechReady || text.isBlank()) return
+        stopCompanionSpeech()
         val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
             .setAudioAttributes(
@@ -1436,9 +1441,19 @@ class MainActivity : Activity() {
             return
         }
         speechAudioFocusRequest = request
+        activeSpeechUtteranceId = utteranceId
         val result = textToSpeech?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
             ?: TextToSpeech.ERROR
-        if (result == TextToSpeech.ERROR) releaseSpeechAudioFocus()
+        if (result == TextToSpeech.ERROR) {
+            activeSpeechUtteranceId = null
+            releaseSpeechAudioFocus()
+        }
+    }
+
+    private fun finishCompanionSpeech(utteranceId: String?) {
+        if (utteranceId.isNullOrBlank() || activeSpeechUtteranceId != utteranceId) return
+        activeSpeechUtteranceId = null
+        releaseSpeechAudioFocus()
     }
 
     private fun releaseSpeechAudioFocus() {
@@ -1449,6 +1464,7 @@ class MainActivity : Activity() {
     }
 
     private fun stopCompanionSpeech() {
+        activeSpeechUtteranceId = null
         textToSpeech?.stop()
         releaseSpeechAudioFocus()
     }
