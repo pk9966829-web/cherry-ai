@@ -227,6 +227,14 @@ def capture_foreground_ocr(app_metadata: dict[str, Any] | None = None) -> dict[s
         rows = list(csv.DictReader(
             io.StringIO(completed.stdout.decode("utf-8", errors="replace")), delimiter="\t"
         ))
+        # Inspect every OCR token before applying the UI transport limits. A secret
+        # near the end of a dense window must not be hidden by the 30-region cap.
+        complete_ocr_text = " ".join(str(row.get("text", "")) for row in rows)
+        if contains_sensitive_ocr_content(complete_ocr_text):
+            raise ScreenVisionError(
+                "Screen text appears to contain a credential, one-time code, private key or payment-card number. "
+                "OCR results were discarded; close or mask the sensitive content before trying again."
+            )
         data = {
             "text": [row.get("text", "") for row in rows],
             "conf": [row.get("conf", "-1") for row in rows],
