@@ -1646,6 +1646,43 @@ class DesktopExecutor:
             payload=payload,
         )
 
+    def submit_step_verification(
+        self, task_id: str, step_id: str, verification: dict[str, Any],
+        expected_outcome: str,
+    ) -> dict[str, Any]:
+        """Complete the server's independent-verification state only with fresh local evidence."""
+        token, _ = self._require_device_credentials()
+        prefix = expected_outcome.partition(":")[0].strip().casefold()
+        method = {
+            "text": "screen.verify_text",
+            "control": "screen.verify_control",
+            "change": "screen.verify_change",
+        }.get(prefix if prefix != "change" else "change")
+        observed_at = verification.get("observed_at")
+        detail = verification.get("detail")
+        if (method is None or verification.get("verified") is not True
+                or not isinstance(observed_at, str) or len(observed_at) < 20
+                or not isinstance(detail, str) or not detail.strip()):
+            raise ExecutorError("Fresh successful screen evidence is required to complete outcome verification.")
+        evidence = detail.strip()
+        metric = verification.get("minimum_observed_confidence")
+        if isinstance(metric, (int, float)) and not isinstance(metric, bool):
+            evidence += f" Minimum OCR confidence: {metric}."
+        score = verification.get("change_score")
+        if isinstance(score, (int, float)) and not isinstance(score, bool):
+            evidence += f" Screen change score: {score}."
+        payload = {
+            "method": method,
+            "evidence": evidence[:1000],
+            "observed_at": observed_at,
+        }
+        return self._request(
+            "POST",
+            f"/agent/tasks/{task_id}/steps/{step_id}/verify",
+            token=token,
+            payload=payload,
+        )
+
     def poll_once(self) -> int:
         tasks = self.list_available_tasks()
         processed = 0
@@ -1692,6 +1729,13 @@ class DesktopExecutor:
             finally:
                 self._active_task_id = None
             response = self.submit_result(task_id, step_id, outcome, step=step)
+            if step.get("verification_required") and outcome.get("success") and outcome.get("verified"):
+                receipt_evidence = outcome.get("receipt") if isinstance(outcome.get("receipt"), dict) else {}
+                verification = receipt_evidence.get("verification") if isinstance(receipt_evidence, dict) else None
+                if isinstance(verification, dict):
+                    response = self.submit_step_verification(
+                        task_id, step_id, verification, str(step.get("expected_outcome") or "")
+                    )
             task_result = response.get("task") if isinstance(response, dict) else None
             if isinstance(task_result, dict) and task_result.get("state") in {"completed", "failed", "cancelled"}:
                 self._screen_change_baselines.pop(task_id, None)
