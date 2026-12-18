@@ -594,3 +594,79 @@ def test_concurrent_independent_stores_allow_exactly_one_claim(parent_task, tmp_
     )[0]
     assert saved["status"] == "claimed"
     assert saved["attempts"] == 1
+
+
+def test_expired_worker_cannot_submit_or_fail_a_new_workers_claim(parent_task, tmp_path):
+    """A late provider response must not mutate a newer lease generation."""
+    store = SpecialistWorkOrderStore(str(tmp_path / "stale-worker.sqlite3"))
+    order = make_order(parent_task, max_attempts=2)
+    store.assign(order, task=parent_task, now=NOW)
+    first = store.claim(
+        order["work_order_id"], specialist="software_engineer",
+        worker_id="slow-worker", task=parent_task, lease_seconds=30, now=NOW,
+    )
+    second = store.claim(
+        order["work_order_id"], specialist="software_engineer",
+        worker_id="replacement-worker", task=parent_task, lease_seconds=60,
+        now=NOW + timedelta(seconds=31),
+    )
+    assert first["attempts"] == 1
+    assert second["attempts"] == 2
+
+    stale_result = valid_result(order)
+    stale_result["attempt"] = first["attempts"]
+    with pytest.raises(WorkOrderValidationError, match="active worker"):
+        store.submit_result(
+            order["work_order_id"], worker_id="slow-worker",
+            result=stale_result, task=parent_task,
+            now=NOW + timedelta(seconds=32),
+        )
+    with pytest.raises(WorkOrderValidationError, match="active claim generation"):
+        store.fail_claim(
+            order["work_order_id"], worker_id="slow-worker",
+            attempt=first["attempts"], now=NOW + timedelta(seconds=32),
+        )
+
+    current = store.list_for_task(
+        parent_task["task_id"], account_id=parent_task["owner_user_id"],
+    )[0]
+    assert current["status"] == "claimed"
+    assert current["claimed_by"] == "replacement-worker"
+    assert current["attempts"] == 2
+    assert current["result"] is None
+
+
+def test_expired_worker_cannot_overwrite_recovered_and_reclaimed_order(parent_task, tmp_path):
+    """Recovery followed by a new claim fences off the expired worker permanently."""
+    store = SpecialistWorkOrderStore(str(tmp_path / "recovered-stale-worker.sqlite3"))
+    order = make_order(parent_task, max_attempts=2)
+    store.assign(order, task=parent_task, now=NOW)
+    store.claim(
+        order["work_order_id"], specialist="software_engineer",
+        worker_id="original-worker", task=parent_task, lease_seconds=30, now=NOW,
+    )
+    recovered = store.recover_expired_claims(
+        parent_task["task_id"], account_id=parent_task["owner_user_id"],
+        now=NOW + timedelta(seconds=31),
+    )
+    assert recovered == {"requeued": 1, "exhausted": 0}
+    replacement = store.claim(
+        order["work_order_id"], specialist="software_engineer",
+        worker_id="replacement-worker", task=parent_task, lease_seconds=60,
+        now=NOW + timedelta(seconds=32),
+    )
+    assert replacement["attempts"] == 2
+
+    stale = valid_result(order)
+    stale["attempt"] = 1
+    with pytest.raises(WorkOrderValidationError, match="active worker"):
+        store.submit_result(
+            order["work_order_id"], worker_id="original-worker",
+            result=stale, task=parent_task, now=NOW + timedelta(seconds=33),
+        )
+    current = store.list_for_task(
+        parent_task["task_id"], account_id=parent_task["owner_user_id"],
+    )[0]
+    assert current["claimed_by"] == "replacement-worker"
+    assert current["attempts"] == replacement["attempts"]
+    assert current["result"] is None
