@@ -246,3 +246,47 @@ def test_worker_never_claims_or_calls_provider_for_any_terminal_parent(tmp_path,
     stored = store.list_for_task(task["task_id"], account_id=task["owner_user_id"])[0]
     assert stored["status"] == "cancelled"
     assert stored["attempts"] == 0
+
+
+def test_long_provider_call_renews_claim_before_persisting(tmp_path):
+    import json
+    import time
+    started = datetime.now(timezone.utc)
+    task = {**parent_task(), "goal": "Prepare implementation notes"}
+    order = make_order(
+        task, max_attempts=2,
+        expires_at=(started + timedelta(minutes=10)).isoformat(),
+        now=started,
+    )
+    store = SpecialistWorkOrderStore(str(tmp_path / "heartbeat.sqlite3"))
+    store.assign(order, task=task, now=started)
+    payload = {
+        "status": "completed",
+        "summary": "Finished after a deliberately delayed provider response.",
+        "deliverables": {
+            "implementation notes": "Lease heartbeat remained active.",
+            "test report": "Synthetic test only.",
+        },
+        "proposed_actions": [],
+    }
+
+    class SlowClient:
+        def __init__(self):
+            self.chat = SimpleNamespace(completions=SimpleNamespace(create=self.generate))
+
+        @staticmethod
+        def generate(**kwargs):
+            time.sleep(0.35)
+            return SimpleNamespace(choices=[
+                SimpleNamespace(message=SimpleNamespace(content=json.dumps(payload)))
+            ])
+
+    result = run_specialist_work_order(
+        store=store, task=task, work_order=order, worker_id="heartbeat-worker",
+        client=SlowClient(), model="test-model", lease_seconds=30,
+        now=started, heartbeat_interval_seconds=0.1,
+    )
+    assert result["status"] == "completed"
+    saved = store.list_for_task(task["task_id"], account_id=task["owner_user_id"])[0]
+    assert saved["status"] == "completed"
+    assert datetime.fromisoformat(saved["lease_until"]) > started + timedelta(seconds=30)
