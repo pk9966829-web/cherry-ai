@@ -53,23 +53,32 @@ def _start_session_locked(url, approval_token):
     safe=validate_public_https_url(url)
     _cleanup()
     if len(_SESSIONS)>=MAX_SESSIONS: raise BrowserAgentError("Browser session limit reached; close an existing session.")
-    manager=_browser()
-    p=manager.start()
-    browser=p.chromium.launch(headless=True)
-    context=browser.new_context(locale="en-US",java_script_enabled=True)
-    page=context.new_page()
-    page.set_default_timeout(8000)
-    page.route("**/*",_blocked_route)
+    resources={"manager":None,"browser":None,"context":None}
     try:
+        manager=_browser()
+        resources["manager"]=manager
+        p=manager.start()
+        browser=p.chromium.launch(headless=True)
+        resources["browser"]=browser
+        context=browser.new_context(locale="en-US",java_script_enabled=True)
+        resources["context"]=context
+        page=context.new_page()
+        page.set_default_timeout(8000)
+        page.route("**/*",_blocked_route)
         response=page.goto(safe,wait_until="domcontentloaded",timeout=15000)
         validate_public_https_url(page.url)
-        if response and response.status>=400: raise BrowserAgentError(f"Page returned HTTP {response.status}.")
-    except Exception:
-        context.close(); browser.close(); manager.stop()
-        raise BrowserAgentError("Navigation failed or was blocked.")
-    sid=secrets.token_urlsafe(24)
-    _SESSIONS[sid]={"manager":manager,"browser":browser,"context":context,"page":page,"created":time.monotonic()}
-    return {"session_id":sid,"url":page.url,"title":page.title()[:300],"visible_text":page.locator("body").inner_text(timeout=5000)[:4000]}
+        if response and response.status>=400:
+            raise BrowserAgentError(f"Page returned HTTP {response.status}.")
+        sid=secrets.token_urlsafe(24)
+        _SESSIONS[sid]={**resources,"page":page,"created":time.monotonic()}
+        return {"session_id":sid,"url":page.url,"title":page.title()[:300],"visible_text":page.locator("body").inner_text(timeout=5000)[:4000]}
+    except Exception as exc:
+        # Startup can fail at any stage (Playwright launch, context creation,
+        # routing, navigation, or page inspection). Always unwind what exists.
+        _dispose_session(resources)
+        if isinstance(exc, BrowserAgentError):
+            raise
+        raise BrowserAgentError("Browser startup or navigation failed; partial resources were closed.") from exc
 def act(session_id, action, approval_token, target=None, text=None):
     with _SESSION_LOCK:
         return _act_locked(session_id, action, approval_token, target, text)
