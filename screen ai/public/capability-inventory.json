@@ -86,9 +86,11 @@
       "profiles": [
         "voice"
       ],
-      "evidence": "pytest",
+      "evidence": "voice-api-account-scope-and-speech-interruption-recovery-contract-tests",
       "manual_required": [
-        "Record opt-in microphone capture, transcription quality, playback, latency and interruption outcomes."
+        "Record opt-in microphone capture, transcription quality, playback, latency and interruption outcomes on physical hardware.",
+        "Verify barge-in while speech is playing, cancel/stop behavior, voice-reply toggle, microphone denial and hands-free resume after playback.",
+        "Test noisy environments, language switching and output-device changes using non-sensitive phrases; do not retain private recordings."
       ]
     },
     {
