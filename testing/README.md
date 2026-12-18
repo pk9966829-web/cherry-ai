@@ -57,7 +57,10 @@ Use one profile to isolate a subsystem:
 | `android` | Android unit tests and debug APK |
 | `android-companion` | Android manifest, permission gates, screen privacy, credential storage, URL policy and background recovery source-contract regression checks |
 | `android-instrumentation` | Connected emulator/device instrumentation tests |
-| `full` | Backend, desktop, frontend and Android unit/build suites |
+| `android-device` | Non-invasive ADB preflight; passes only for exactly one authorized target |
+| `e2e` | Durable agent-runtime acceptance using inert synthetic executors |
+| `integration` | Local FastAPI, paired-device, browser-worker and desktop contract integration |
+| `full` | Backend, desktop, call contracts, agent end-to-end acceptance, frontend and Android unit/build suites |
 
 Example:
 
