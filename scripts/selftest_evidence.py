@@ -79,13 +79,13 @@ def validate_report(report: dict[str, Any]) -> None:
         raise ValueError("Evidence profile is required and must be bounded plain text")
     description = report.get("description")
     if description is not None and (not isinstance(description, str) or len(description) > 500
-                                    or any(ord(character) < 32 and character not in "\\t\\n\\r" for character in description)):
+                                    or any(ord(character) < 32 or ord(character) == 127 for character in description)):
         raise ValueError("Evidence description must be a bounded string")
     limitations = report.get("limitations")
     if limitations is not None and (
         not isinstance(limitations, list) or len(limitations) > 20
         or any(not isinstance(item, str) or len(item) > 500
-                   or any(ord(character) < 32 and character not in "\\t\\n\\r" for character in item)
+                   or any(ord(character) < 32 or ord(character) == 127 for character in item)
                    for item in limitations)
     ):
         raise ValueError("Evidence limitations must be a bounded list of strings")
