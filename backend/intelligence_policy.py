@@ -331,10 +331,42 @@ def _memory_terms(value: object) -> set[str]:
     return set(_memory_tokens(value))
 
 
+def _memory_quality_adjustment(
+    item: Mapping[str, object],
+    now: datetime | None = None,
+) -> float:
+    """Small bounded confidence/recency adjustment; lexical relevance stays primary."""
+    adjustment = 0.0
+    confidence = item.get("confidence")
+    if (isinstance(confidence, (int, float)) and not isinstance(confidence, bool)
+            and math.isfinite(float(confidence)) and 0.0 <= float(confidence) <= 1.0):
+        adjustment += (float(confidence) - 0.7) * 0.15
+
+    updated_at = item.get("updated_at")
+    if isinstance(updated_at, str):
+        try:
+            parsed = datetime.fromisoformat(updated_at.strip().replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=timezone.utc)
+            reference = now or datetime.now(timezone.utc)
+            if reference.tzinfo is None:
+                reference = reference.replace(tzinfo=timezone.utc)
+            age_days = (reference.astimezone(timezone.utc) - parsed.astimezone(timezone.utc)).total_seconds() / 86400
+            if -1 <= age_days <= 30:
+                adjustment += 0.12 * (1.0 - max(0.0, age_days) / 30.0)
+            elif age_days > 365:
+                adjustment -= 0.08
+        except (TypeError, ValueError, OverflowError):
+            pass
+    return max(-0.12, min(adjustment, 0.15))
+
+
 def select_relevant_memories(
     memories: Sequence[Mapping[str, object]],
     query: str,
     limit: int = 12,
+    *,
+    now: datetime | None = None,
 ) -> list[dict[str, object]]:
     """Select a small, deterministic lexical context window for a user request.
 
@@ -408,6 +440,7 @@ def select_relevant_memories(
         # synthesized from a set, which would produce false phrase matches.
         if len(query_tokens) > 1 and query_phrase in " ".join(_memory_tokens(contents[index])):
             score += 0.35
+        score = max(0.0, score + _memory_quality_adjustment(item, now))
         ranked.append((score, index, item))
 
     ranked.sort(key=lambda entry: (-entry[0], entry[1]))
