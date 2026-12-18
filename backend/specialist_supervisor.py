@@ -6,9 +6,13 @@ proposed actions; parent AgentRuntime approval and execution gates remain requir
 from __future__ import annotations
 
 import logging
+import math
 import os
 import threading
+import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from collections.abc import Mapping
 from typing import Any, Callable
 
 from specialist_dispatcher import dispatch_specialist_work_orders
@@ -24,6 +28,8 @@ class SpecialistSupervisor:
         interval_seconds: int = 15,
         scope_limit: int = 50,
         max_concurrency: int = 3,
+        backoff_base_seconds: int = 5,
+        backoff_max_seconds: int = 300,
     ):
         if not isinstance(interval_seconds, int) or isinstance(interval_seconds, bool) or not 5 <= interval_seconds <= 300:
             raise ValueError("Supervisor interval must be between 5 and 300 seconds.")
@@ -31,20 +37,53 @@ class SpecialistSupervisor:
             raise ValueError("Supervisor scope limit must be between 1 and 200.")
         if not isinstance(max_concurrency, int) or isinstance(max_concurrency, bool) or not 1 <= max_concurrency <= 3:
             raise ValueError("Supervisor concurrency must be between 1 and 3.")
+        if not isinstance(backoff_base_seconds, int) or isinstance(backoff_base_seconds, bool) or not 1 <= backoff_base_seconds <= 60:
+            raise ValueError("Supervisor retry backoff base must be between 1 and 60 seconds.")
+        if not isinstance(backoff_max_seconds, int) or isinstance(backoff_max_seconds, bool) or not backoff_base_seconds <= backoff_max_seconds <= 3600:
+            raise ValueError("Supervisor retry backoff maximum must be between its base and 3600 seconds.")
         self.store = store
         self.runtime = runtime
         self.runner_factory = runner_factory
         self.interval_seconds = interval_seconds
         self.scope_limit = scope_limit
         self.max_concurrency = max_concurrency
+        self.backoff_base_seconds = backoff_base_seconds
+        self.backoff_max_seconds = backoff_max_seconds
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._run_lock = threading.Lock()
+        self._lifecycle_lock = threading.Lock()
+        self._backoff_lock = threading.Lock()
+        self._scope_failures: dict[tuple[str, str], int] = {}
+        self._scope_retry_after: dict[tuple[str, str], float] = {}
         self._worker_prefix = "supervisor-" + uuid.uuid4().hex[:12]
 
     @property
     def running(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
+
+    def _scope_is_backed_off(self, key: tuple[str, str]) -> bool:
+        with self._backoff_lock:
+            retry_after = self._scope_retry_after.get(key, 0.0)
+            if retry_after <= time.monotonic():
+                self._scope_retry_after.pop(key, None)
+                return False
+            return True
+
+    def _record_scope_failure(self, key: tuple[str, str]) -> None:
+        with self._backoff_lock:
+            failures = self._scope_failures.get(key, 0) + 1
+            self._scope_failures[key] = failures
+            delay = min(
+                self.backoff_max_seconds,
+                self.backoff_base_seconds * (2 ** min(failures - 1, 10)),
+            )
+            self._scope_retry_after[key] = time.monotonic() + delay
+
+    def _record_scope_success(self, key: tuple[str, str]) -> None:
+        with self._backoff_lock:
+            self._scope_failures.pop(key, None)
+            self._scope_retry_after.pop(key, None)
 
     def run_once(self) -> dict[str, int]:
         if not self._run_lock.acquire(blocking=False):
@@ -52,25 +91,62 @@ class SpecialistSupervisor:
         counts = {"scopes_seen": 0, "dispatched": 0, "skipped": 0, "errors": 0}
         try:
             scopes = self.store.list_pending_task_scopes(limit=self.scope_limit)
-            for scope in scopes:
-                counts["scopes_seen"] += 1
-                task_id, account_id = scope["task_id"], scope["account_id"]
+            if not isinstance(scopes, list):
+                raise ValueError("Specialist queue returned an invalid scope list.")
+            counts["scopes_seen"] = len(scopes)
+            if not scopes:
+                return counts
+
+            # Scope scans can proceed concurrently, but this semaphore caps all
+            # provider calls across every task to max_concurrency for this process.
+            worker_gate = threading.BoundedSemaphore(self.max_concurrency)
+
+            def process_scope(scope: Any) -> dict[str, int]:
+                outcome = {"dispatched": 0, "skipped": 0, "errors": 0}
+                if not isinstance(scope, Mapping):
+                    outcome["errors"] = 1
+                    return outcome
+                task_id, account_id = scope.get("task_id"), scope.get("account_id")
+                if (not isinstance(task_id, str) or not task_id or len(task_id) > 100
+                        or not isinstance(account_id, str) or not account_id.strip() or len(account_id) > 128):
+                    outcome["errors"] = 1
+                    return outcome
+                key = (task_id, account_id)
+                if self._scope_is_backed_off(key):
+                    outcome["skipped"] = 1
+                    return outcome
                 try:
                     task = self.runtime.get_task(task_id)
-                    if task.get("owner_user_id") != account_id or task.get("state") in _TERMINAL_TASK_STATES:
-                        counts["skipped"] += 1
-                        continue
+                    if (not isinstance(task, Mapping) or task.get("task_id") != task_id
+                            or task.get("owner_user_id") != account_id
+                            or task.get("state") in _TERMINAL_TASK_STATES):
+                        self._record_scope_success(key)
+                        outcome["skipped"] = 1
+                        return outcome
                     runner, _provider_info = self.runner_factory(store=self.store, task=task)
                     result = dispatch_specialist_work_orders(
                         store=self.store, task=task, account_id=account_id,
                         worker_runner=runner, worker_id_prefix=self._worker_prefix,
-                        max_concurrency=self.max_concurrency,
+                        max_concurrency=self.max_concurrency, worker_gate=worker_gate,
                     )
-                    counts["dispatched"] += int(result.get("dispatched_count", 0))
-                except Exception:
-                    # Keep polling other accounts/tasks; never log provider errors or secrets.
-                    counts["errors"] += 1
-                    logger.warning("Specialist supervisor skipped a task after %s", type(__import__("sys").exc_info()[1]).__name__)
+                    outcome["dispatched"] = int(result.get("dispatched_count", 0))
+                    if any(item.get("status") == "dispatcher_error" for item in result.get("outcomes", [])):
+                        self._record_scope_failure(key)
+                    else:
+                        self._record_scope_success(key)
+                except Exception as exc:
+                    # Provider messages and credentials are deliberately excluded.
+                    self._record_scope_failure(key)
+                    outcome["errors"] = 1
+                    logger.warning("Specialist supervisor skipped a task after %s", type(exc).__name__)
+                return outcome
+
+            with ThreadPoolExecutor(max_workers=min(self.max_concurrency, len(scopes))) as pool:
+                futures = [pool.submit(process_scope, scope) for scope in scopes]
+                for future in as_completed(futures):
+                    result = future.result()
+                    for key in ("dispatched", "skipped", "errors"):
+                        counts[key] += result[key]
             return counts
         finally:
             self._run_lock.release()
@@ -84,22 +160,28 @@ class SpecialistSupervisor:
             self._stop.wait(self.interval_seconds)
 
     def start(self) -> bool:
-        if self.running:
-            return False
-        self._stop.clear()
-        self._thread = threading.Thread(
-            target=self._loop, name="cherry-specialist-supervisor", daemon=True,
-        )
-        self._thread.start()
-        return True
+        with self._lifecycle_lock:
+            if self.running:
+                return False
+            self._stop.clear()
+            self._thread = threading.Thread(
+                target=self._loop, name="cherry-specialist-supervisor", daemon=True,
+            )
+            self._thread.start()
+            return True
 
     def stop(self, timeout: float = 5.0) -> None:
+        if (not isinstance(timeout, (int, float)) or isinstance(timeout, bool)
+                or not math.isfinite(timeout) or not 0 <= timeout <= 30):
+            raise ValueError("Supervisor shutdown timeout must be between 0 and 30 seconds.")
         self._stop.set()
-        thread = self._thread
+        with self._lifecycle_lock:
+            thread = self._thread
         if thread and thread.is_alive():
-            thread.join(timeout=max(0.0, min(float(timeout), 30.0)))
-        if thread and not thread.is_alive():
-            self._thread = None
+            thread.join(timeout=timeout)
+        with self._lifecycle_lock:
+            if thread and not thread.is_alive() and self._thread is thread:
+                self._thread = None
 
 
 def build_configured_supervisor(*, store: Any, runtime: Any) -> SpecialistSupervisor | None:
