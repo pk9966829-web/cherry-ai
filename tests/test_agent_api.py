@@ -1134,3 +1134,47 @@ def test_account_owner_manual_confirmation_is_scoped_to_same_account(monkeypatch
     )
     assert accepted.status_code == 200, accepted.text
     assert accepted.json()["task"]["state"] == "completed"
+
+def test_manual_confirmation_requires_exact_owner_statement_and_pending_result(monkeypatch, tmp_path):
+    runtime = AgentRuntime(tmp_path / "manual-confirmation-contract.sqlite3")
+    agent_api.runtime = runtime
+    task = runtime.create_task(
+        "Open settings and verify the result",
+        origin_device_id="phone-origin",
+        steps=[{
+            "step_id": "open-settings",
+            "capability": "device.ui.click_named_element",
+            "target_platform": "desktop",
+            "title": "Open settings",
+            "arguments": {"name": "Settings", "control_type": "Button"},
+            "verification_required": True,
+            "expected_outcome": "text:Settings",
+        }],
+    )
+    runtime.approve_step(task["task_id"], "open-settings")
+    runtime.claim_next_step(
+        task["task_id"], "desktop-worker", "desktop", {"device.ui.click_named_element"}
+    )
+    runtime.record_step_result(
+        task["task_id"], "open-settings", "desktop-worker", True, True,
+        {"execution": "Delivered"},
+    )
+    monkeypatch.setattr(
+        agent_api, "_authorize_device",
+        lambda _authorization: {
+            "device_id": "phone-origin", "user_id": None, "capabilities": []
+        },
+    )
+    client = make_client()
+    response = client.post(
+        f"/agent/tasks/{task['task_id']}/steps/open-settings/verify",
+        headers={"Authorization": "Bearer phone-origin-token"},
+        json={
+            "method": "owner.manual_confirmation",
+            "evidence": "The task probably worked.",
+            "observed_at": datetime.now(timezone.utc).isoformat(),
+        },
+    )
+    assert response.status_code == 422
+    assert runtime.get_task(task["task_id"])["state"] == "awaiting_verification"
+
