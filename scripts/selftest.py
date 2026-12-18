@@ -221,6 +221,15 @@ PROFILES: dict[str, dict[str, Any]] = {
             }
         ],
     },
+    "android-device": {
+        "description": "Non-invasive ADB probe; passes only when exactly one authorized Android device is connected. Does not inspect or modify device data.",
+        "steps": [{
+            "name": "android-device-connectivity-probe",
+            "command": [sys.executable, "scripts/android_adb_probe.py", "--report", "artifacts/selftest/android-adb.json"],
+            "cwd": ".",
+            "timeout": 30,
+        }],
+    },
     "integration": {
         "description": "Local cross-component integration: FastAPI agent API, paired-device authorization, browser worker queue, companion API, approval policy and durable end-to-end acceptance. All external executors are inert fixtures.",
         "steps": [{
