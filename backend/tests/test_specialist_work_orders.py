@@ -795,3 +795,30 @@ def test_initial_claim_lease_never_exceeds_work_order_expiry(parent_task, tmp_pa
         worker_id="worker-one", task=parent_task, lease_seconds=300, now=NOW,
     )
     assert claim["lease_until"] == expiry.isoformat()
+
+
+def test_recovery_terminalizes_expired_assigned_and_claimed_orders(parent_task, tmp_path):
+    from specialist_work_orders import SpecialistWorkOrderStore
+
+    store = SpecialistWorkOrderStore(str(tmp_path / "expired-orders.sqlite3"))
+    expiry = NOW + timedelta(seconds=20)
+    assigned = make_order(parent_task, expires_at=expiry.isoformat(), max_attempts=2)
+    claimed = make_order(parent_task, expires_at=expiry.isoformat(), max_attempts=2)
+    store.assign(assigned, task=parent_task, now=NOW)
+    store.assign(claimed, task=parent_task, now=NOW)
+    store.claim(
+        claimed["work_order_id"], specialist="software_engineer",
+        worker_id="worker-expiring", task=parent_task, lease_seconds=120, now=NOW,
+    )
+
+    recovered = store.recover_expired_claims(
+        parent_task["task_id"], account_id=parent_task["owner_user_id"],
+        now=NOW + timedelta(seconds=21),
+    )
+
+    assert recovered == {"requeued": 0, "exhausted": 2}
+    rows = store.list_for_task(parent_task["task_id"], account_id=parent_task["owner_user_id"])
+    assert {item["status"] for item in rows} == {"failed"}
+    assert {item["result"]["failure_code"] for item in rows} == {"WORK_ORDER_EXPIRED"}
+    assert all(item["result"]["execution_authority"] == "none" for item in rows)
+    assert store.list_pending_task_scopes(limit=10) == []
