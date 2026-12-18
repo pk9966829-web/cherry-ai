@@ -320,10 +320,3 @@ def test_android_background_http_responses_are_size_bounded():
     assert "reader.read(buffer)" in request
 
 
-
-def test_android_background_http_responses_are_size_bounded():
-    worker = source("java/com/vosi/companion/VosiBackgroundTaskWorker.kt")
-    request = worker.split("private fun request(", 1)[1].split("private fun segment", 1)[0]
-    assert "output.length + count > 1_048_576" in request
-    assert "CHERRY AI backend response exceeded the 1 MiB safety limit." in request
-    assert "reader.read(buffer)" in request
