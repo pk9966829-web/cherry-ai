@@ -86,8 +86,9 @@ class DeviceRegistry:
     def create_pairing(self, platform: str, label: str) -> dict[str, Any]:
         platform = self._validate_platform(platform)
         label = str(label or "").strip()
-        if not label or len(label) > 80:
-            raise AgentRuntimeError("Device label must contain 1 to 80 characters.")
+        if (not label or len(label) > 80
+                or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in label)):
+            raise AgentRuntimeError("Device label must contain 1 to 80 printable characters.")
         code = secrets.token_urlsafe(24)
         now = _now()
         expires = now + timedelta(minutes=5)
@@ -179,8 +180,8 @@ class DeviceRegistry:
             return None
 
     def authenticate(self, token: str | None) -> dict[str, Any]:
-        if not isinstance(token, str) or not token:
-            raise AgentRuntimeError("A device bearer token is required.")
+        if not isinstance(token, str) or not 20 <= len(token) <= 512:
+            raise AgentRuntimeError("A valid device bearer token is required.")
         with self._connect() as db:
             rows = db.execute(
                 """SELECT * FROM paired_devices
