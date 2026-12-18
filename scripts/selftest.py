@@ -62,7 +62,7 @@ PROFILES: dict[str, dict[str, Any]] = {
         ],
     },
     "voice": {
-        "description": "Voice API authentication/account isolation, persistent request-ID deduplication for Android retries, replay-safe responses, provider failure handling, transcript persistence, browser speech interruption, Windows microphone disconnect/permission recovery and bounded hands-free retry backoff; does not test physical microphone or speakers.",
+        "description": "Voice API authentication/account isolation, persistent request-ID deduplication for Android retries, replay-safe responses, provider failure handling, transcript persistence, browser speech interruption, Windows microphone disconnect/permission recovery, bounded hands-free retry backoff, Android TTS interruption and audio-focus lifecycle; does not test physical microphones or speakers.",
         "steps": [
             {
                 "name": "voice-contract-tests",
