@@ -1592,6 +1592,10 @@ class DesktopExecutor:
         step: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         token, device_id = self._require_device_credentials()
+        context = step.get("receipt_context") if isinstance(step, dict) else None
+        claim_id = context.get("claim_id") if isinstance(context, dict) else None
+        if not isinstance(claim_id, str) or not claim_id.strip():
+            raise ExecutorError("The active execution claim ID is required to submit a task result.")
         success = bool(outcome.get("success"))
         verified = bool(outcome.get("verified"))
         evidence = outcome.get("receipt") if isinstance(outcome.get("receipt"), dict) else {}
@@ -1614,6 +1618,7 @@ class DesktopExecutor:
             }
             receipt = sign_receipt(receipt_payload, self.signing_private_key_pem)
         payload = {
+            "claim_id": claim_id,
             "success": success,
             "verified": verified,
             "receipt": receipt if success else evidence,
