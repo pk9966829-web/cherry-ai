@@ -58,7 +58,7 @@ def test_dispatcher_bounds_concurrency_and_isolates_worker_errors():
         return {"ok": True}
 
     result = dispatch_specialist_work_orders(
-        store=store, task={"task_id": "task-1"}, account_id="acct-1",
+        store=store, task={"task_id": "task-1", "owner_user_id": "acct-1"}, account_id="acct-1",
         worker_runner=runner, max_concurrency=2,
     )
     assert maximum <= 2
