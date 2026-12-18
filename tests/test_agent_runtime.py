@@ -333,3 +333,26 @@ def test_cancelled_step_is_not_reported_as_remaining_work(tmp_path):
     assert snapshot["steps"][0]["state"] == "cancelled"
     assert snapshot["progress"]["remaining"] == 0
     assert snapshot["summary"]["remaining"] == 0
+
+ 
+def test_cancelled_step_is_never_selected_when_later_step_is_runnable(tmp_path):
+    agent = runtime(tmp_path)
+    first = step()
+    second = step()
+    second["step_id"] = "second"
+    second["title"] = "Run the next search"
+    task = agent.create_task("Run two independent steps", [first, second])
+    with sqlite3.connect(agent.database_path) as db:
+        db.execute(
+            "UPDATE agent_steps SET state = 'cancelled' WHERE task_id = ? AND step_id = ?",
+            (task["task_id"], "search"),
+        )
+        db.execute(
+            "UPDATE agent_steps SET state = 'ready' WHERE task_id = ? AND step_id = ?",
+            (task["task_id"], "second"),
+        )
+    claimed = agent.claim_next_step(
+        task["task_id"], "chrome-1", "browser", {"browser.search_products"},
+    )
+    assert claimed["step_id"] == "second"
+    assert claimed["attempt_count"] == 1
