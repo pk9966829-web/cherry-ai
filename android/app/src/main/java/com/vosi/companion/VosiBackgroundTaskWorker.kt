@@ -74,34 +74,68 @@ class VosiBackgroundTaskWorker(
             if (claimCode !in 200..299) continue
             val step = JSONObject(claimBody).optJSONObject("step") ?: continue
             val stepId = step.optString("step_id")
-            val result = try {
-                val args = step.optJSONObject("arguments") ?: JSONObject()
-                val confirmation = when (step.optString("capability")) {
-                    "device.volume.set" -> setPhoneVolume(args)
-                    "device.alarm.create" -> schedulePhoneAlarm(taskId, args)
-                    else -> throw IllegalArgumentException("This Android capability is not supported in background.")
+            val leaseHeartbeat = TaskLeaseHeartbeat {
+                val (leaseCode, leaseBody) = request(
+                    baseUrl,
+                    "/agent/tasks/${segment(taskId)}/steps/${segment(stepId)}/lease",
+                    "POST",
+                    token
+                )
+                if (leaseCode !in 200..299) {
+                    false
+                } else {
+                    val leaseResponse = JSONObject(leaseBody)
+                    leaseResponse.optBoolean("success") &&
+                        leaseResponse.optJSONObject("lease")?.optString("claimed_by") == deviceId
                 }
-                val issuedAt = System.currentTimeMillis() / 1000L
-                val arguments = step.optJSONObject("arguments") ?: JSONObject()
-                val storedCredential = DeviceCredentialStore.load(applicationContext)
-                    ?: throw IllegalStateException("Android device credential is unavailable.")
-                val receipt = JSONObject()
-                    .put("version", 1)
-                    .put("receipt_id", java.util.UUID.randomUUID().toString())
-                    .put("account_id", step.optJSONObject("receipt_context")?.optString("account_id", "") ?: "")
-                    .put("device_id", storedCredential.optString("device_id"))
-                    .put("task_id", taskId).put("step_id", stepId)
-                    .put("capability", step.optString("capability"))
-                    .put("args_sha256", DeviceCredentialStore.argumentsSha256(arguments))
-                    .put("success", true).put("verified", true)
-                    .put("issued_at", issuedAt).put("expires_at", issuedAt + 120L)
-                    .put("evidence", JSONObject().put("confirmation", confirmation))
-                receipt.put("signature", DeviceCredentialStore.signReceipt(receipt))
-                JSONObject().put("success", true).put("verified", true).put("receipt", receipt)
-            } catch (error: Exception) {
-                JSONObject().put("success", false).put("verified", false).put("receipt", JSONObject())
-                    .put("error", (error.message ?: "Android background task failed").take(1500))
             }
+            leaseHeartbeat.start()
+            val actionResult = try {
+                runCatching {
+                    val args = step.optJSONObject("arguments") ?: JSONObject()
+                    when (step.optString("capability")) {
+                        "device.volume.set" -> setPhoneVolume(args)
+                        "device.alarm.create" -> schedulePhoneAlarm(taskId, args)
+                        else -> throw IllegalArgumentException("This Android capability is not supported in background.")
+                    }
+                }
+            } finally {
+                leaseHeartbeat.close()
+            }
+            if (leaseHeartbeat.leaseLost) {
+                // The native operation may already have happened. Do not send a
+                // success or failure receipt from a worker whose claim was rejected.
+                postStatus(
+                    "CHERRY AI task needs review",
+                    "The phone lost its execution lease for step $stepId. The action outcome is unknown; review it before retrying."
+                )
+                continue
+            }
+            val result = actionResult.fold(
+                onSuccess = { confirmation ->
+                    val issuedAt = System.currentTimeMillis() / 1000L
+                    val arguments = step.optJSONObject("arguments") ?: JSONObject()
+                    val storedCredential = DeviceCredentialStore.load(applicationContext)
+                        ?: throw IllegalStateException("Android device credential is unavailable.")
+                    val receipt = JSONObject()
+                        .put("version", 1)
+                        .put("receipt_id", java.util.UUID.randomUUID().toString())
+                        .put("account_id", step.optJSONObject("receipt_context")?.optString("account_id", "") ?: "")
+                        .put("device_id", storedCredential.optString("device_id"))
+                        .put("task_id", taskId).put("step_id", stepId)
+                        .put("capability", step.optString("capability"))
+                        .put("args_sha256", DeviceCredentialStore.argumentsSha256(arguments))
+                        .put("success", true).put("verified", true)
+                        .put("issued_at", issuedAt).put("expires_at", issuedAt + 120L)
+                        .put("evidence", JSONObject().put("confirmation", confirmation))
+                    receipt.put("signature", DeviceCredentialStore.signReceipt(receipt))
+                    JSONObject().put("success", true).put("verified", true).put("receipt", receipt)
+                },
+                onFailure = { error ->
+                    JSONObject().put("success", false).put("verified", false).put("receipt", JSONObject())
+                        .put("error", (error.message ?: "Android background task failed").take(1500))
+                }
+            )
             val (resultCode, _) = request(
                 baseUrl, "/agent/tasks/${segment(taskId)}/steps/${segment(stepId)}/result",
                 "POST", token, result
