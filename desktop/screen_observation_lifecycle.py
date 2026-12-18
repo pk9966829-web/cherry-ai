@@ -183,7 +183,10 @@ class ScreenObservationSessionStore:
                 for source in ("ocr", "ui_automation")
             },
             "freshness": {
-                "evaluated_at": str(freshness.get("evaluated_at") or "")[:80] or None,
+                "evaluated_at": (
+                    None if foreground_sensitive
+                    else str(freshness.get("evaluated_at") or "")[:80] or None
+                ),
                 "max_age_seconds": freshness.get("max_age_seconds") if isinstance(freshness.get("max_age_seconds"), int) else None,
                 "context_usable": freshness.get("context_usable") is True,
                 "sources": safe_freshness_sources,
