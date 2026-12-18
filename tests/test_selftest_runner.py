@@ -272,6 +272,28 @@ def test_evidence_rejects_unknown_failure_code():
         validate_report(report)
 
 
+def test_evidence_rejects_invalid_duration_values():
+    import pytest
+    from scripts.selftest_evidence import validate_report
+
+    base = {
+        "schema_version": 2, "run_id": "r-duration", "product": "CHERRY AI",
+        "profile": "backend", "status": "PASS",
+        "steps": [{"name": "check", "status": "PASS"}],
+    }
+    for invalid in (-0.1, float("nan"), float("inf"), True, "0.2", []):
+        report = {
+            **base,
+            "steps": [{"name": "check", "status": "PASS", "duration_seconds": invalid}],
+        }
+        with pytest.raises(ValueError, match="duration_seconds"):
+            validate_report(report)
+
+    validate_report({
+        **base,
+        "steps": [{"name": "check", "status": "PASS", "duration_seconds": 0}],
+    })
+
 def test_selftest_dashboard_documents_failure_diagnosis():
     from scripts.selftest import ROOT
 
