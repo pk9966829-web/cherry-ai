@@ -157,10 +157,21 @@ def run_specialist_work_order(
         # Release only this exact claim generation. A retry is picked up by the
         # durable supervisor on its next poll; no provider text or secrets persist.
         error_code = "INVALID_WORKER_OUTPUT" if isinstance(exc, (ValueError, json.JSONDecodeError)) else "WORKER_EXECUTION_FAILED"
-        return store.fail_claim(
-            order["work_order_id"], worker_id=worker_id, attempt=attempt,
-            error_code=error_code, now=now,
-        )
+        try:
+            return store.fail_claim(
+                order["work_order_id"], worker_id=worker_id, attempt=attempt,
+                error_code=error_code, now=now,
+            )
+        except WorkOrderValidationError:
+            # The lease may have expired, the parent may have been cancelled,
+            # or recovery may already have assigned a newer claim generation.
+            # Never mutate that newer state; report a fenced outcome instead.
+            return {
+                "work_order_id": order["work_order_id"],
+                "status": "lease_lost",
+                "error_code": "CLAIM_NO_LONGER_ACTIVE",
+                "execution_authority": "none",
+            }
     finally:
         heartbeat_stop.set()
         heartbeat_thread.join(timeout=max(1.0, float(interval) + 0.5))
