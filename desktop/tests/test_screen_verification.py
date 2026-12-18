@@ -303,3 +303,27 @@ def test_screen_change_baseline_is_withheld_for_sensitive_observation_values():
     observation = _change_observation()
     observation["interactive_elements"][0]["name"] = "Signed in as cherry.user@example.com"
     assert build_screen_change_baseline(observation) is None
+
+
+def test_screen_change_fingerprint_scans_all_observation_metadata_fields():
+    from desktop.screen_verification import build_screen_change_baseline
+
+    for field, value in [
+        ("text", "Account: cherry.user@example.com"),
+        ("window_title", "Inbox cherry.user@example.com"),
+        ("foreground_window", {"window_title": "Inbox cherry.user@example.com"}),
+        ("source_observations", {"ocr": {"debug": "Password: " + "x" * 12}}),
+    ]:
+        observation = _change_observation()
+        observation[field] = value
+        assert build_screen_change_baseline(observation) is None, field
+
+
+def test_screen_change_rejects_sensitive_expected_application_name():
+    from desktop.screen_verification import verify_screen_context_change
+
+    with pytest.raises(ValueError, match="Expected application name"):
+        verify_screen_context_change(
+            _change_observation(), _change_observation(),
+            expected_application_name="cherry.user@example.com",
+        )
