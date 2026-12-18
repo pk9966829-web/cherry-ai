@@ -143,6 +143,11 @@ def test_reasoning_confidence_drops_for_conflicts_and_invalid_signal_types():
 def test_requirement_extraction_reports_truncation_only_when_items_remain():
     exact = extract_goal_requirements("Build desktop assistant; Verify desktop assistant", max_requirements=2)
     assert exact["truncated"] is False
+    duplicate_tail = extract_goal_requirements(
+        "Build desktop assistant; Verify desktop assistant; Build desktop assistant",
+        max_requirements=2,
+    )
+    assert duplicate_tail["truncated"] is False
     limited = extract_goal_requirements(
         "Build desktop assistant; Verify desktop assistant; Document desktop assistant",
         max_requirements=2,
