@@ -681,15 +681,20 @@ def normalize_provider_telemetry(
     """Aggregate recent outcome-only events; discard stale, malformed and private fields."""
     if not isinstance(events, Sequence) or isinstance(events, (str, bytes)):
         return {}
-    reference = now or datetime.now(timezone.utc)
+    if now is not None and not isinstance(now, datetime):
+        return {}
+    reference = now if now is not None else datetime.now(timezone.utc)
     if reference.tzinfo is None:
         reference = reference.replace(tzinfo=timezone.utc)
+    if type(max_events) is not int:
+        return {}
+    limit = max(0, min(max_events, 500))
     try:
-        limit = max(0, min(int(max_events), 500))
+        recent_events = events[-500:]
     except (TypeError, ValueError, OverflowError):
         return {}
     grouped: dict[str, list[tuple[datetime, bool, float | None, float | None]]] = {}
-    for event in list(events)[-500:]:
+    for event in recent_events:
         if not isinstance(event, Mapping):
             continue
         name = event.get("provider")
