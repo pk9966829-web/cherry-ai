@@ -179,7 +179,7 @@
       "profiles": [
         "full"
       ],
-      "evidence": "all-configured-automated-profiles",
+      "evidence": "backend-and-root-pytest-desktop-pytest-call-and-e2e-acceptance-frontend-production-build-android-companion-contracts-and-android-unit-build",
       "manual_required": [
         "Review every individual job; a full-suite result does not replace hardware or provider checks."
       ]
