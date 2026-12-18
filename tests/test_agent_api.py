@@ -1037,3 +1037,73 @@ def test_skills_catalog_requires_paired_device_authentication(monkeypatch):
     monkeypatch.setenv("VOSI_AGENT_TOKEN", "admin-secret")
     response = make_client().get("/agent/skills")
     assert response.status_code == 401
+
+
+def test_terminal_step_result_invalidates_pending_specialist_work(monkeypatch):
+    class RuntimeStub:
+        def get_task(self, task_id):
+            return {"task_id": task_id, "owner_user_id": "account-a", "steps": []}
+
+        def record_step_result(self, *args, **kwargs):
+            return {
+                "task_id": "task-a", "owner_user_id": "account-a",
+                "state": "failed", "steps": [],
+            }
+
+    monkeypatch.setattr(agent_api, "runtime", RuntimeStub())
+    monkeypatch.setattr(agent_api, "_authorize_device", lambda _auth: {
+        "device_id": "desktop-a", "user_id": "account-a",
+        "platform": "desktop", "capabilities": [],
+    })
+    invalidated = []
+    monkeypatch.setattr(
+        agent_api, "_invalidate_specialist_work",
+        lambda task: invalidated.append((task["task_id"], task["state"])),
+    )
+
+    response = agent_api.record_agent_step_result(
+        "task-a", "step-a",
+        agent_api.DeviceStepResultRequest(success=False, verified=False),
+        "Bearer paired-device-token",
+    )
+
+    assert response["task"]["state"] == "failed"
+    assert invalidated == [("task-a", "failed")]
+
+
+def test_final_step_verification_invalidates_pending_specialist_work(monkeypatch):
+    from datetime import datetime, timezone
+
+    class RuntimeStub:
+        def get_task(self, task_id):
+            return {"task_id": task_id, "owner_user_id": "account-a", "steps": []}
+
+        def record_step_verification(self, *args):
+            return {
+                "task_id": "task-a", "owner_user_id": "account-a",
+                "state": "completed", "steps": [],
+            }
+
+    monkeypatch.setattr(agent_api, "runtime", RuntimeStub())
+    monkeypatch.setattr(agent_api, "_authorize_device", lambda _auth: {
+        "device_id": "desktop-a", "user_id": "account-a",
+        "platform": "desktop", "capabilities": ["screen.verify_text"],
+    })
+    invalidated = []
+    monkeypatch.setattr(
+        agent_api, "_invalidate_specialist_work",
+        lambda task: invalidated.append((task["task_id"], task["state"])),
+    )
+
+    response = agent_api.verify_agent_step_outcome(
+        "task-a", "step-a",
+        agent_api.StepOutcomeVerificationRequest(
+            method="screen.verify_text",
+            evidence="The expected confirmation text is visible.",
+            observed_at=datetime.now(timezone.utc).isoformat(),
+        ),
+        "Bearer paired-device-token",
+    )
+
+    assert response["task"]["state"] == "completed"
+    assert invalidated == [("task-a", "completed")]
