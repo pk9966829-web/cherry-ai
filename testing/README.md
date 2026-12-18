@@ -168,3 +168,14 @@ py -3.12 scripts/android_adb_probe.py --report artifacts/selftest/android-adb.js
 The probe runs only `adb devices -l`. It does not install or launch the app, read personal files, capture screenshots, or change device settings. It reports **PASS** only when exactly one authorized target is visible; missing ADB, no device, unauthorized/offline devices, and multiple targets are reported as **BLOCKED** with distinct failure codes. Device serials and raw ADB output are never stored.
 
 A passing probe proves ADB connectivity only—not CHERRY AI installation, pairing, microphone, LAN, background execution or OEM behavior. Continue with `android-instrumentation` and the physical-device checklist separately.
+
+
+## Non-invasive Android device connection probe
+
+Check that ADB can see exactly one authorized Android target without installing, launching, inspecting or changing anything on the phone:
+
+```powershell
+py -3.12 scripts/selftest.py --profile android-device
+```
+
+The profile writes sanitized evidence to `artifacts/selftest/android-adb.json`. `PASS` means only that one authorized ADB target is visible; no claim is made about CHERRY AI installation, pairing, permissions, network access or background behavior. Missing, unauthorized, offline or ambiguous devices are reported as `BLOCKED`.
