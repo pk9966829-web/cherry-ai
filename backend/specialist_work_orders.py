@@ -535,7 +535,7 @@ class SpecialistWorkOrderStore:
                 "SELECT * FROM specialist_work_orders WHERE task_id=? AND account_id=? AND status IN ('assigned','claimed')",
                 (task_id, account_id),
             ).fetchall()
-            for row:
+            for row in rows:
                 order = json.loads(row["order_json"])
                 attempts = int(row["attempts"])
                 order_expired = _timestamp(order["expires_at"], "expires_at") <= current
