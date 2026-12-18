@@ -53,6 +53,8 @@ def test_tauri_never_returns_private_signing_key_to_webview():
     assert "signing_key.is_some()" in body
     assert '"signing_key": signing_key' not in body
     assert "get_password()" in body
+    assert "LEGACY_CREDENTIAL_ACCOUNT" in body
+    assert "legacy_credential" in body
 
 
 def test_tauri_disconnect_clears_all_executor_credential_entries():
@@ -62,3 +64,5 @@ def test_tauri_disconnect_clears_all_executor_credential_entries():
     for name in ("DESKTOP_TOKEN_ACCOUNT", "DESKTOP_DEVICE_ID_ACCOUNT", "DESKTOP_SIGNING_KEY_ACCOUNT"):
         assert name in body
     assert "delete_credential()" in body
+    assert "LEGACY_CREDENTIAL_SERVICE" in body
+    assert "LEGACY_CREDENTIAL_ACCOUNT" in body

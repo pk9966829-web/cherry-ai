@@ -718,6 +718,8 @@ const DESKTOP_CREDENTIAL_SERVICE: &str = "CHERRY_AI_DESKTOP_EXECUTOR";
 const DESKTOP_TOKEN_ACCOUNT: &str = "device_token";
 const DESKTOP_DEVICE_ID_ACCOUNT: &str = "device_id";
 const DESKTOP_SIGNING_KEY_ACCOUNT: &str = "device_signing_private_key";
+const LEGACY_CREDENTIAL_SERVICE: &str = "com.pb7.vosi";
+const LEGACY_CREDENTIAL_ACCOUNT: &str = "agent-device-credential";
 
 /// Read credential metadata only. The private key is never returned to JavaScript.
 #[cfg(target_os = "windows")]
@@ -736,7 +738,25 @@ fn load_agent_device_credential() -> Result<Option<String>, String> {
     let device_id = read(DESKTOP_DEVICE_ID_ACCOUNT)?;
     let signing_key = read(DESKTOP_SIGNING_KEY_ACCOUNT)?;
     if token.is_none() && device_id.is_none() && signing_key.is_none() {
-        return Ok(None);
+        // Read the former WebView-only credential so an owner can revoke it
+        // during migration. It is never treated as secure executor pairing.
+        let legacy = keyring::Entry::new(LEGACY_CREDENTIAL_SERVICE, LEGACY_CREDENTIAL_ACCOUNT)
+            .map_err(|error| format!("Windows Credential Manager is unavailable: {error}"))?;
+        match legacy.get_password() {
+            Ok(raw) => {
+                let parsed: serde_json::Value = serde_json::from_str(&raw)
+                    .map_err(|_| "Legacy desktop credential is malformed; clear it from Windows Credential Manager.".to_string())?;
+                let value = serde_json::json!({
+                    "device_token": parsed.get("device_token").and_then(|v| v.as_str()),
+                    "device_id": parsed.get("device_id").and_then(|v| v.as_str()),
+                    "signing_key_ready": false,
+                    "legacy_credential": true
+                });
+                return Ok(Some(value.to_string()));
+            }
+            Err(keyring::Error::NoEntry) => return Ok(None),
+            Err(error) => return Err(format!("Could not read legacy desktop credentials: {error}")),
+        }
     }
     let value = serde_json::json!({
         "device_token": token,
@@ -756,8 +776,13 @@ fn load_agent_device_credential() -> Result<Option<String>, String> {
 #[cfg(target_os = "windows")]
 #[tauri::command]
 fn clear_agent_device_credential() -> Result<(), String> {
-    for account in [DESKTOP_TOKEN_ACCOUNT, DESKTOP_DEVICE_ID_ACCOUNT, DESKTOP_SIGNING_KEY_ACCOUNT] {
-        let entry = keyring::Entry::new(DESKTOP_CREDENTIAL_SERVICE, account)
+    for (service, account) in [
+        (DESKTOP_CREDENTIAL_SERVICE, DESKTOP_TOKEN_ACCOUNT),
+        (DESKTOP_CREDENTIAL_SERVICE, DESKTOP_DEVICE_ID_ACCOUNT),
+        (DESKTOP_CREDENTIAL_SERVICE, DESKTOP_SIGNING_KEY_ACCOUNT),
+        (LEGACY_CREDENTIAL_SERVICE, LEGACY_CREDENTIAL_ACCOUNT),
+    ] {
+        let entry = keyring::Entry::new(service, account)
             .map_err(|error| format!("Windows Credential Manager is unavailable: {error}"))?;
         match entry.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => {}
