@@ -733,7 +733,7 @@ class AgentRuntime:
             task = db.execute("SELECT state, scheduled_at FROM agent_tasks WHERE task_id = ?", (task_id,)).fetchone()
             if not task:
                 raise AgentRuntimeError("Task not found.")
-            if task["state"] in {"completed", "failed", "cancelled"}:
+            if task["state"] in {"completed", "failed", "cancelled", "skipped"}:
                 raise AgentRuntimeError("Terminal tasks cannot accept approval changes.")
             if task["state"] == "paused":
                 raise AgentRuntimeError("Task is paused at a checkpoint. Resume it before approving further steps.")
@@ -810,7 +810,7 @@ class AgentRuntime:
             task = db.execute("SELECT state FROM agent_tasks WHERE task_id = ?", (task_id,)).fetchone()
             if not task:
                 raise AgentRuntimeError("Task not found.")
-            if task["state"] in {"completed", "failed", "cancelled"}:
+            if task["state"] in {"completed", "failed", "cancelled", "skipped"}:
                 raise AgentRuntimeError("Terminal tasks cannot accept approval changes.")
             if self._task_expired(task_id, db):
                 now = _now()
@@ -1452,7 +1452,7 @@ class AgentRuntime:
             if not task:
                 db.commit()
                 return False
-            if task["state"] in {"completed", "failed", "cancelled"} or not task["expires_at"] or task["expires_at"] > now:
+            if task["state"] in {"completed", "failed", "cancelled", "skipped"} or not task["expires_at"] or task["expires_at"] > now:
                 db.commit()
                 return False
             db.execute(
@@ -1604,7 +1604,7 @@ class AgentRuntime:
             if item["dependencies_satisfied"]
             and item["state"] in {"pending", "ready"}
         ]
-        terminal_task = task["state"] in {"completed", "failed", "cancelled"}
+        terminal_task = task["state"] in {"completed", "failed", "cancelled", "skipped"}
         next_item = None if terminal_task else (active or (runnable[0] if runnable else (remaining[0] if remaining else None)))
         task_error = task["error"] or next((
             item["error"] for item in step_items
