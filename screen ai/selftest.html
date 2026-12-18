@@ -156,7 +156,7 @@
       for (const value of Object.values(report.environment)) if (typeof value !== "string" || !value.trim() || value.length > 200) throw new Error("The report environment contains an invalid field.");
       if (report.environment.commit_sha != null && !/^[0-9a-f]{40}$/i.test(report.environment.commit_sha)) throw new Error("The report commit SHA is invalid.");
     }
-    const parseTimestamp = (value, field) => { if (typeof value !== "string" || value.length > 64 || !/(Z|[+-]\\d{2}:\\d{2})$/i.test(value) || !Number.isFinite(Date.parse(value))) throw new Error(field + " must be a timezone-aware ISO timestamp."); return Date.parse(value); };
+    const parseTimestamp = (value, field) => { if (typeof value !== "string" || value.length > 64 || !/(Z|[+-]\d{2}:\d{2})$/i.test(value) || !Number.isFinite(Date.parse(value))) throw new Error(field + " must be a timezone-aware ISO timestamp."); return Date.parse(value); };
     if ((report.started_at == null) !== (report.finished_at == null)) throw new Error("The report must include both start and finish timestamps.");
     if (report.started_at != null && parseTimestamp(report.finished_at,"finished_at") < parseTimestamp(report.started_at,"started_at")) throw new Error("Report finish time cannot precede its start time.");
     const names = new Set();
