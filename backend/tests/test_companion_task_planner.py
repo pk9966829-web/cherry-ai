@@ -26,9 +26,19 @@ def test_volume_plan_requires_bounded_integer():
 def test_browser_plan_rejects_non_https_or_embedded_credentials():
     assert _validate_plan_arguments("browser.search_products", {"query": "body spray under 1000"})
     assert not _validate_plan_arguments("browser.search_products", {"query": ""})
-    assert not _validate_plan_arguments("browser.open_tab", {"url": "https://example.com"})
-    assert not _validate_plan_arguments("browser.open_tab", {"url": "http://example.com"})
-    assert not _validate_plan_arguments("browser.open_tab", {"url": "https://user:pass@example.com"})
+    assert not _validate_plan_arguments("browser.search_products", {"query": "headphones", "url": "https://example.com"})
+    assert not _validate_plan_arguments("browser.search_products", {"query": "headphones\\n"})
+    assert _validate_plan_arguments("device.browser.open_url", {"url": "https://example.com/path?q=1"})
+    assert not _validate_plan_arguments("device.browser.open_url", {"url": "http://example.com"})
+    assert not _validate_plan_arguments("device.browser.open_url", {"url": "https://user:pass@example.com"})
+    assert not _validate_plan_arguments("device.browser.open_url", {"url": "https://localhost/admin"})
+    assert not _validate_plan_arguments("device.browser.open_url", {"url": "https://printer.local/"})
+    assert not _validate_plan_arguments("device.browser.open_url", {"url": "https://service.internal/"})
+    assert not _validate_plan_arguments("device.browser.open_url", {"url": "https://127.0.0.1/admin"})
+    assert not _validate_plan_arguments("device.browser.open_url", {"url": "https://192.168.1.10/"})
+    assert not _validate_plan_arguments("device.browser.open_url", {"url": "https://10.0.0.1/"})
+    assert not _validate_plan_arguments("device.browser.open_url", {"url": "https://example.com\\n@attacker.test/"})
+    assert not _validate_plan_arguments("device.browser.open_url", {"url": "https://example.com", "command": "shutdown"})
 
 
 def test_alarm_plan_requires_valid_24_hour_time():
