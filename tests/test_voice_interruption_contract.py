@@ -125,3 +125,12 @@ def test_hands_free_start_failure_uses_the_same_bounded_recovery_path():
     body = HTML[start:HTML.index("function speechPersona()", start)]
     assert "if (mode === 'handsfree'" in body
     assert "scheduleHandsFreeRetry(sessionGeneration);" in body
+
+
+def test_speech_playback_error_restores_hands_free_listening():
+    speak = HTML.index("function speakCherryAI(text)")
+    body = HTML[speak:speak + 3200]
+    error = body[body.index("utterance.onerror"):body.index("window.speechSynthesis.speak", body.index("utterance.onerror"))]
+    assert "activeSpeechUtterance = null;" in error
+    assert "setting-hands-free" in error
+    assert "startVoiceRecognition('handsfree')" in error
