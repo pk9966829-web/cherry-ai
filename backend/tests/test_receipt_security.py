@@ -56,7 +56,7 @@ def test_valid_device_receipt_is_accepted():
     receipt = valid_receipt(private, 1000)
     verify_receipt(receipt, public, {
         "account_id": "account-a", "device_id": "device-a",
-        "task_id": "task-a", "step_id": "step-a",
+        "task_id": "task-a", "step_id": "step-a", "claim_id": "claim-unique-0001",
         "capability": "device.app.launch",
         "args_sha256": arguments_sha256({"app": "notepad"}),
     }, now=1050)
@@ -122,6 +122,7 @@ def test_receipt_rejects_wrong_device_task_step_capability_and_arguments():
     }
     for field, wrong_value in (
         ("device_id", "device-b"),
+        ("claim_id", "claim-other-attempt"),
         ("task_id", "task-b"),
         ("step_id", "step-b"),
         ("capability", "device.browser.open_url"),
