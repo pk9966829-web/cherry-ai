@@ -329,7 +329,7 @@ def request_agent_task(
             if (not isinstance(arguments, dict) or set(arguments) - {"expected_name", "control_type", "expected_application_name"}
                     or not isinstance(expected, str) or not 1 <= len(expected.strip()) <= 160
                     or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in expected)
-                    or (control_type is not None and control_type not in allowed_control_types)
+                    or (control_type is not None and (not isinstance(control_type, str) or control_type not in allowed_control_types))
                     or (app_name is not None and (not isinstance(app_name, str) or not 1 <= len(app_name.strip()) <= 128
                         or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in app_name)))):
                 raise HTTPException(status_code=422, detail="UI control verification requires an exact label and optional supported control type and executable name.")
