@@ -2316,7 +2316,17 @@
                     recognition.start(); isListening = true;
                     return true;
                 }
-                catch (error) { voiceRecognition = null; recognitionMode = null; setVoiceStatus('Could not start voice input. Try again.'); return false; }
+                catch (_) {
+                    if (voiceRecognition === recognition) {
+                        voiceRecognition = null;
+                        recognitionMode = null;
+                    }
+                    isListening = false;
+                    if (micBtn) { micBtn.classList.remove('text-rose-400', 'animate-pulse'); micBtn.setAttribute('aria-pressed', 'false'); }
+                    if (userInput) userInput.placeholder = 'Ask CHERRY AI anything...';
+                    setVoiceStatus('Could not start voice input. Check browser microphone permissions and reconnect your microphone.');
+                    return false;
+                }
             }
             function speechPersona() { return document.getElementById('setting-voice-persona')?.value || vosiSettings.voicePersona || 'female'; }
             function chooseSpeechVoice() {
