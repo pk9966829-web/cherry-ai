@@ -261,3 +261,11 @@ Device execution claims expire after the runtime's fixed five-minute lease. A pa
 
 
 Lease renewal is also refused after the task's originating paired device has been revoked; the API cancels the still-active parent task and invalidates its specialist work before returning a conflict. The desktop waits for any in-flight bounded renewal request to finish before submitting the step result, avoiding a renewal/result race at the end of a long action.
+
+
+### Device claim renewal coverage follow-up
+
+- Fixed a Python syntax error in specialist work-order expiry recovery (`for row in rows`) that prevented 18 backend test modules from being collected.
+- Android WorkManager now renews a live device claim every 60 seconds during long background actions, using the exact step ID and claim-attempt generation. It stops and joins the heartbeat thread before reporting a result; a lost/mismatched renewal produces an uncertain unsuccessful result.
+- Desktop heartbeat shutdown now has a bounded join matching the HTTP request timeout, so shutdown cannot wait forever on a stuck renewal request.
+- Added Android source-contract assertions and a terminal-task renewal rejection regression test. CI must verify compilation and runtime behavior; source-contract tests are not physical Android acceptance.
