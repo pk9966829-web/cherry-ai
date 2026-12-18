@@ -1761,3 +1761,68 @@ def test_verification_api_requires_active_claim_id(monkeypatch, tmp_path):
     assert any(error["loc"][-1] == "claim_id" for error in response.json()["detail"])
 
 
+def test_verification_api_accepts_only_the_current_claim_id(monkeypatch, tmp_path):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "admin-secret")
+    db_path = tmp_path / "verification-claim-binding.sqlite3"
+    agent_api.devices = DeviceRegistry(db_path)
+    agent_api.runtime = AgentRuntime(db_path)
+    client = make_client()
+    admin = {"Authorization": "Bearer admin-secret"}
+    pairing = client.post(
+        "/agent/devices/pairing",
+        headers=admin,
+        json={"platform": "desktop", "label": "Verification PC"},
+    ).json()["pairing"]
+    device = client.post(
+        "/agent/devices/pair",
+        json={
+            "pairing_code": pairing["pairing_code"],
+            "capabilities": ["device.volume.action", "screen.verify_text"],
+        },
+    ).json()["device"]
+    device_headers = {"Authorization": f"Bearer {device['device_token']}"}
+    task = client.post(
+        "/agent/tasks",
+        headers=admin,
+        json={
+            "goal": "Set and verify desktop volume",
+            "origin_device_id": device["device_id"],
+            "steps": [{
+                "step_id": "volume",
+                "capability": "device.volume.action",
+                "target_platform": "desktop",
+                "title": "Set desktop volume",
+                "arguments": {"volume": 40},
+                "verification_required": True,
+                "expected_outcome": "Desktop volume is set to 40 percent",
+            }],
+        },
+    ).json()["task"]
+    claim = client.post(f"/agent/tasks/{task['task_id']}/claim", headers=device_headers)
+    assert claim.status_code == 200
+    claim_id = claim.json()["step"]["claim_id"]
+    agent_api.runtime.record_step_result(
+        task["task_id"], "volume", device["device_id"],
+        success=True, verified=False, receipt={"status": "command accepted"},
+    )
+
+    payload = {
+        "method": "screen.verify_text",
+        "evidence": "Fresh observation confirms desktop volume is 40 percent",
+        "observed_at": agent_api.runtime.get_task(task["task_id"])["updated_at"],
+    }
+    stale = client.post(
+        f"/agent/tasks/{task['task_id']}/steps/volume/verify",
+        headers=device_headers,
+        json={**payload, "claim_id": "a" * 32},
+    )
+    assert stale.status_code == 422
+    accepted = client.post(
+        f"/agent/tasks/{task['task_id']}/steps/volume/verify",
+        headers=device_headers,
+        json={**payload, "claim_id": claim_id},
+    )
+    assert accepted.status_code == 200
+    assert accepted.json()["task"]["steps"][0]["receipt"]["verification"]["claim_id"] == claim_id
+
+
