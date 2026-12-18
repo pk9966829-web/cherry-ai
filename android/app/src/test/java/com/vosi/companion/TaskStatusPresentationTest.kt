@@ -24,6 +24,44 @@ class TaskStatusPresentationTest {
     @Test fun unknownStateFailsClosed() {
         assertEquals("Status unavailable", TaskStatusPresentation.label(JSONObject("""{"state":"new_state"}""")))
     }
+    @Test fun trustSummaryReportsIntegrityAndVerificationSeparately() {
+        val summary = JSONObject("""{
+            "ledger_integrity":{"valid":true,"event_count":7},
+            "evidence_summary":[
+                {"execution_success":true,"outcome_verified":true},
+                {"execution_success":true,"outcome_verified":false}
+            ],
+            "approval_history":[{},{}],
+            "events_page":{"has_more":true}
+        }""")
+        val rendered = TaskStatusPresentation.trustSummary(summary)
+        org.junit.Assert.assertTrue(rendered.contains("Integrity verified"))
+        org.junit.Assert.assertTrue(rendered.contains("Recorded events: 7"))
+        org.junit.Assert.assertTrue(rendered.contains("Steps executed: 2"))
+        org.junit.Assert.assertTrue(rendered.contains("Outcomes verified: 1"))
+        org.junit.Assert.assertTrue(rendered.contains("Approval decisions: 2"))
+        org.junit.Assert.assertTrue(rendered.contains("Additional history"))
+    }
+
+    @Test fun invalidLedgerIsNeverPresentedAsVerified() {
+        val summary = JSONObject("""{"ledger_integrity":{"valid":false,"event_count":3}}""")
+        assertEquals(true, TaskStatusPresentation.trustSummary(summary).contains("Integrity check failed"))
+    }
+
+    @Test fun eventTimelineOmitsRawMetadataAndSanitizesLabels() {
+        val events = org.json.JSONArray().put(JSONObject("""{
+            "event_type":"step_approved",
+            "step_id":"step-1",
+            "occurred_at":"2026-12-18T10:20:30+00:00",
+            "metadata":{"secret":"must-not-be-rendered"}
+        }"""))
+        val labels = TaskStatusPresentation.eventLabels(events)
+        assertEquals(1, labels.size)
+        org.junit.Assert.assertTrue(labels[0].contains("step approved"))
+        org.junit.Assert.assertTrue(labels[0].contains("step-1"))
+        org.junit.Assert.assertEquals(false, labels[0].contains("must-not-be-rendered"))
+    }
+
     @Test fun ownerConfirmationRequiresPermissionAndPendingVerification() {
         val task = JSONObject("""{"can_owner_confirm":true,"waiting_for_verification":true,"steps":[{"step_id":"s1","state":"awaiting_verification"}]}""")
         assertEquals("s1", TaskStatusPresentation.ownerConfirmationStepId(task))
