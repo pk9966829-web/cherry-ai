@@ -90,12 +90,48 @@ def evaluate_plan_quality(plan: DecomposedPlan, user_goal: str) -> dict[str, Any
         issues.append({"code": "empty_goal_terms", "message": "Goal has no searchable terms for coverage assessment."})
     if len({step.title.casefold() for step in plan.steps}) != len(plan.steps):
         issues.append({"code": "duplicate_steps", "message": "Plan contains duplicate step titles."})
-    for step in plan.steps:
-        if len(step.expected_outcome.strip()) < 8:
-            issues.append({"code": "weak_outcome", "step_id": step.step_id,
+    seen_step_ids: set[str] = set()
+    known_step_ids: set[str] = set()
+    for index, step in enumerate(plan.steps):
+        step_id = getattr(step, "step_id", None)
+        if not isinstance(step_id, str) or not step_id.strip():
+            issues.append({"code": "missing_step_id", "message": "A plan step has no valid ID."})
+        elif step_id in seen_step_ids:
+            issues.append({"code": "duplicate_step_id", "step_id": step_id,
+                           "message": "Plan step IDs must be unique."})
+        seen_step_ids.add(step_id) if isinstance(step_id, str) else None
+
+        dependencies = getattr(step, "depends_on", ())
+        if not isinstance(dependencies, (list, tuple)):
+            issues.append({"code": "invalid_dependencies", "step_id": str(step_id or ""),
+                           "message": "Dependencies must be a list of step IDs."})
+            dependencies = ()
+        if len(set(dep for dep in dependencies if isinstance(dep, str))) != len(dependencies):
+            issues.append({"code": "duplicate_dependencies", "step_id": str(step_id or ""),
+                           "message": "A step contains duplicate dependencies."})
+        for dependency in dependencies:
+            if not isinstance(dependency, str) or not dependency.strip():
+                issues.append({"code": "invalid_dependency_id", "step_id": str(step_id or ""),
+                               "message": "A dependency ID is invalid."})
+            elif dependency == step_id:
+                issues.append({"code": "self_dependency", "step_id": str(step_id),
+                               "message": "A step cannot depend on itself."})
+            elif dependency not in known_step_ids:
+                issues.append({"code": "unknown_or_forward_dependency", "step_id": str(step_id),
+                               "dependency_id": dependency,
+                               "message": "Dependencies must reference earlier plan steps."})
+        if isinstance(step_id, str):
+            known_step_ids.add(step_id)
+
+        title = getattr(step, "title", "")
+        outcome = getattr(step, "expected_outcome", "")
+        capability = getattr(step, "capability", "")
+        platform = getattr(step, "target_platform", "")
+        if not isinstance(outcome, str) or len(outcome.strip()) < 8:
+            issues.append({"code": "weak_outcome", "step_id": str(step_id or ""),
                            "message": "Expected outcome is not sufficiently observable."})
-        if not step.capability.strip() or not step.target_platform.strip():
-            issues.append({"code": "missing_execution_contract", "step_id": step.step_id,
+        if not isinstance(capability, str) or not capability.strip() or not isinstance(platform, str) or not platform.strip():
+            issues.append({"code": "missing_execution_contract", "step_id": str(step_id or ""),
                            "message": "Step is missing capability or target platform."})
 
     completeness = 1.0 if plan.steps and all(
