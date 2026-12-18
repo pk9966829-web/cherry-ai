@@ -152,15 +152,15 @@ def test_phone_cannot_clear_desktop_screen_cache(monkeypatch):
     assert response.status_code == 403
 
 def test_screen_upload_image_signature_validation_rejects_mime_spoofing():
-    assert main._screen_image_payload_matches("image/jpeg", b"\\xff\\xd8\\xff\\x01\\xff\\xd9")
+    assert main._screen_image_payload_matches("image/jpeg", b"\xff\xd8\xff\x01\xff\xd9")
     assert not main._screen_image_payload_matches("image/jpeg", b"<html>not an image</html>")
     assert not main._screen_image_payload_matches("image/jpeg", b"")
-    assert not main._screen_image_payload_matches("image/png", b"\\xff\\xd8\\xff\\xd9")
+    assert not main._screen_image_payload_matches("image/png", b"\xff\xd8\xff\xd9")
 
 
 def test_screen_upload_image_signature_validation_accepts_supported_formats():
-    png = b"\\x89PNG\\r\\n\\x1a\\n" + (1).to_bytes(4, "big") + b"IHDR" + b"\\x00\\x00\\x00\\x00" + b"IEND" + b"\\x00\\x00\\x00\\x00"
-    webp = b"RIFF" + (12).to_bytes(4, "little") + b"WEBP" + b"VP8 " + b"\\x00\\x00\\x00\\x00"
+    png = b"\x89PNG\r\n\x1a\n" + (1).to_bytes(4, "big") + b"IHDR" + b"\x00\x00\x00\x00" + b"IEND" + b"\x00\x00\x00\x00"
+    webp = b"RIFF" + (12).to_bytes(4, "little") + b"WEBP" + b"VP8 " + b"\x00\x00\x00\x00"
     assert main._screen_image_payload_matches("image/png", png)
     assert main._screen_image_payload_matches("image/webp", webp)
 
