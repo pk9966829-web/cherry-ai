@@ -78,12 +78,22 @@ def mcp_json_rpc(
 ):
     """Handle initialize, ping, tools/list and tools/call using JSON-RPC 2.0."""
     request_id = body.get("id")
-    if body.get("jsonrpc") != "2.0" or not isinstance(body.get("method"), str):
+    if (
+        body.get("jsonrpc") != "2.0"
+        or not isinstance(body.get("method"), str)
+        or ("id" in body and request_id is not None and type(request_id) not in {str, int})
+        or (isinstance(request_id, str) and len(request_id) > 128)
+    ):
         return _rpc_error(request_id, -32600, "Invalid JSON-RPC 2.0 request.")
     method = body["method"]
-    params = body.get("params") or {}
+    params = body.get("params", {})
     if not isinstance(params, dict):
         return _rpc_error(request_id, -32602, "params must be an object.")
+    try:
+        if len(json.dumps(body, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")) > 16_384:
+            return _rpc_error(request_id, -32600, "JSON-RPC request exceeds the 16 KB limit.")
+    except (TypeError, ValueError, OverflowError):
+        return _rpc_error(request_id, -32600, "JSON-RPC request must contain finite JSON values.")
 
     if method in {"initialize", "ping", "notifications/initialized"}:
         if method == "notifications/initialized" or "id" not in body:
@@ -156,7 +166,14 @@ def mcp_json_rpc(
         return _rpc_error(request_id, -32602, "Tool arguments failed validation.")
 
     # MCP tool content is text-encoded JSON; connector receipts remain server-side.
-    serialized = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+    try:
+        serialized = json.dumps(
+            result, ensure_ascii=False, separators=(",", ":"), allow_nan=False,
+        )
+    except (TypeError, ValueError, OverflowError):
+        return _rpc_error(request_id, -32603, "Connector returned a non-JSON result.")
+    if len(serialized.encode("utf-8")) > 64_000:
+        return _rpc_error(request_id, -32603, "Connector result exceeds the 64 KB response limit.")
     return {
         "jsonrpc": "2.0", "id": request_id,
         "result": {
