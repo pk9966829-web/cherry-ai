@@ -46,7 +46,7 @@ def element_identity(window_handle: int, control_type: str, name: str, automatio
 
 def _contains_private_account_identifier(value: str) -> bool:
     """Keep account email addresses out of remote task context and evidence."""
-    return bool(re.search(r"(?i)\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b", value))
+    return bool(re.search(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", value))
 
 
 def _control_snapshot(wrapper: Any, hwnd: int) -> dict[str, Any] | None:
