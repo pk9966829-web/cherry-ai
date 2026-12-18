@@ -279,7 +279,7 @@ def test_real_agent_api_pair_claim_and_result_contract(tmp_path, monkeypatch):
                 "/agent/devices/pair",
                 json={
                     "pairing_code": desktop_pairing.json()["pairing"]["pairing_code"],
-                    "capabilities": ["device.app.launch", "device.keyboard.shortcut", "device.mouse.click", "device.mouse.scroll", "device.files.list", "device.files.preview", "device.files.create_text", "screen.observe"],
+                    "capabilities": ["device.app.launch", "device.keyboard.shortcut", "device.mouse.click", "device.mouse.scroll", "device.files.list", "device.files.preview", "device.files.create_text", "screen.observe", "screen.inspect_context"],
                 },
             )
             assert desktop_complete.status_code == 200
@@ -306,12 +306,26 @@ def test_real_agent_api_pair_claim_and_result_contract(tmp_path, monkeypatch):
                 headers=phone_headers,
                 json={
                     "goal": "Click the requested control",
-                    "steps": [{
+                    "steps": [
+                    {
+                        "step_id": "observe-screen",
+                        "title": "Inspect the screen before clicking",
+                        "capability": "screen.inspect_context",
+                        "target_platform": "desktop",
+                        "arguments": {},
+                    },
+                    {
                         "step_id": "step-click",
                         "title": "Click at the reviewed screen point",
                         "capability": "device.mouse.click",
                         "target_platform": "desktop",
-                        "arguments": {"x": 640, "y": 480, "button": "left"},
+                        "depends_on": ["observe-screen"],
+                        "arguments": {
+                            "x": 640, "y": 480, "button": "left",
+                            "observation_session_id": "latest",
+                            "window_identity": "latest",
+                            "coordinate_space": "absolute_screen_pixels",
+                        },
                     }],
                 },
             )
@@ -319,19 +333,32 @@ def test_real_agent_api_pair_claim_and_result_contract(tmp_path, monkeypatch):
             mouse_task = mouse_task_response.json()["task"]
             assert mouse_task["steps"][0]["state"] == "awaiting_approval"
             mouse_approvals = client.get("/agent/tasks/pending-approvals", headers=phone_headers)
-            mouse_approval = next(
+            observation_approval = next(
                 item for item in mouse_approvals.json()["approvals"]
-                if item["task_id"] == mouse_task["task_id"]
+                if item["task_id"] == mouse_task["task_id"] and item["step_id"] == "observe-screen"
+            )
+            observation_approved = client.post(
+                f"/agent/tasks/{mouse_task['task_id']}/steps/observe-screen/approve-origin",
+                headers=phone_headers,
+                json={"confirmation_digest": observation_approval["confirmation_digest"]},
+            )
+            assert observation_approved.status_code == 200
+            click_approval = next(
+                item for item in mouse_approvals.json()["approvals"]
+                if item["task_id"] == mouse_task["task_id"] and item["step_id"] == "step-click"
             )
             mouse_approved = client.post(
                 f"/agent/tasks/{mouse_task['task_id']}/steps/step-click/approve-origin",
                 headers=phone_headers,
-                json={"confirmation_digest": mouse_approval["confirmation_digest"]},
+                json={"confirmation_digest": click_approval["confirmation_digest"]},
             )
             assert mouse_approved.status_code == 200
             assert mouse_approved.json()["task"]["steps"][0]["state"] == "ready"
             mouse_available = client.get("/agent/tasks/available", headers=desktop_headers)
-            assert any(item["task_id"] == mouse_task["task_id"] for item in mouse_available.json()["tasks"])
+            assert any(
+                item["task_id"] == mouse_task["task_id"] and item["step_id"] == "observe-screen"
+                for item in mouse_available.json()["tasks"]
+            )
 
             # The originating phone can also reject a pending mouse action;
             # rejection must prevent it from becoming available to desktop.
@@ -340,12 +367,26 @@ def test_real_agent_api_pair_claim_and_result_contract(tmp_path, monkeypatch):
                 headers=phone_headers,
                 json={
                     "goal": "Reject an untrusted click request",
-                    "steps": [{
+                    "steps": [
+                    {
+                        "step_id": "observe-screen",
+                        "title": "Inspect the screen before clicking",
+                        "capability": "screen.inspect_context",
+                        "target_platform": "desktop",
+                        "arguments": {},
+                    },
+                    {
                         "step_id": "step-reject-click",
                         "title": "Potentially unsafe click",
                         "capability": "device.mouse.click",
                         "target_platform": "desktop",
-                        "arguments": {"x": 640, "y": 480, "button": "right"},
+                        "depends_on": ["observe-screen"],
+                        "arguments": {
+                            "x": 640, "y": 480, "button": "right",
+                            "observation_session_id": "latest",
+                            "window_identity": "latest",
+                            "coordinate_space": "absolute_screen_pixels",
+                        },
                     }],
                 },
             )
