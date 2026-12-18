@@ -203,7 +203,7 @@ def test_dependency_receipt_accepts_verified_predecessor():
             {"step_id": "publish", "status": "completed", "verified": True},
         ],
         expected_step_ids=["prepare", "publish"],
-        expected_dependencies={"publish": ["prepare"]},
+        expected_dependencies={"prepare": [], "publish": ["prepare"]},
     )
     assert result["verified_steps"] == 2
     assert result["state"] == "verified_complete"
