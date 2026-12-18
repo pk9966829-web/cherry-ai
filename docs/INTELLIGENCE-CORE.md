@@ -53,6 +53,20 @@ capabilities.
 - Invalid model output is never converted into an executable task.
 - No provider key, prompt content or user memory is logged by this module.
 
+## Consent-aware memory retrieval
+
+The companion brain first checks the existing per-account memory consent setting.
+When consent is disabled, no stored memory content is loaded into the model context
+and the reported available-memory count is zero.
+
+When consent is enabled, the existing account-scoped memory store is queried and
+the new selector ranks those records against the current request using bounded,
+deterministic lexical relevance. At most 12 relevant records are included in the
+prompt; unrelated records are not injected merely because they are recent. This
+first version does not call an external embedding service or create a cross-account
+index. Existing sensitive-data filtering, per-account partitioning, expiry and
+manual-memory protection remain in force.
+
 ## Cross-part integration contract
 
 - Part 1 owns request profiling, reasoning policy, model routing and memory/plan
