@@ -440,24 +440,38 @@ def evaluate_execution_evidence(
 
 def evaluate_mission_outcome(plan: DecomposedPlan, user_goal: str,
                              step_results: list[Mapping[str, Any]]) -> dict[str, Any]:
-    """Combine plan-quality and receipt evidence without granting execution authority."""
-    step_ids = [getattr(step, "step_id", None) for step in plan.steps]
+    """Combine bounded plan quality and receipt evidence without granting authority."""
+    raw_steps = getattr(plan, "steps", None)
+    valid_steps = isinstance(raw_steps, (list, tuple))
+    steps = tuple(raw_steps[:1001]) if valid_steps else ()
+    raw_goal = getattr(plan, "goal", "")
+    safe_plan = DecomposedPlan(
+        goal=raw_goal if isinstance(raw_goal, str) else "",
+        steps=steps,
+    )
+    step_ids = [getattr(step, "step_id", None) for step in steps]
     dependencies = {
-        getattr(step, "step_id", ""): getattr(step, "depends_on", ())
-        for step in plan.steps
+        getattr(step, "step_id"): getattr(step, "depends_on", ())
+        for step in steps
         if isinstance(getattr(step, "step_id", None), str)
+        and getattr(step, "step_id", "").strip()
     }
-    plan_quality = evaluate_plan_quality(plan, user_goal)
+    plan_quality = evaluate_plan_quality(safe_plan, user_goal)
+    if not valid_steps:
+        plan_quality["issues"].append({
+            "code": "invalid_plan_steps",
+            "message": "Mission plan has no valid step collection.",
+        })
     evidence = evaluate_execution_evidence(
         step_results, expected_step_ids=step_ids,
         expected_dependencies=dependencies,
     )
     structural_issues = {
-        "empty_plan", "empty_goal_terms", "invalid_step_title", "duplicate_steps",
-        "step_count_exceeds_evaluation_limit", "missing_step_id", "duplicate_step_id",
-        "invalid_dependencies", "invalid_dependency_id", "duplicate_dependencies",
-        "self_dependency", "unknown_or_forward_dependency", "missing_execution_contract",
-        "weak_outcome",
+        "empty_plan", "empty_goal_terms", "invalid_plan_steps",
+        "invalid_step_title", "duplicate_steps", "step_count_exceeds_evaluation_limit",
+        "missing_step_id", "duplicate_step_id", "invalid_dependencies",
+        "invalid_dependency_id", "duplicate_dependencies", "self_dependency",
+        "unknown_or_forward_dependency", "missing_execution_contract", "weak_outcome",
     }
     blocking_plan_issues = [
         issue for issue in plan_quality["issues"]
