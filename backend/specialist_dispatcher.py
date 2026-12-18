@@ -6,6 +6,7 @@ assigned work. It never executes proposed device or browser actions.
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import re
 from typing import Any, Callable, Mapping
 
 from specialist_review import build_specialist_review
@@ -13,6 +14,7 @@ from specialist_work_orders import SpecialistWorkOrderStore
 
 
 MAX_SPECIALIST_CONCURRENCY = 3
+_WORKER_PREFIX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$")
 
 
 def dispatch_specialist_work_orders(
@@ -23,6 +25,7 @@ def dispatch_specialist_work_orders(
     worker_runner: Callable[..., Any],
     worker_id_prefix: str = "parent-dispatch",
     max_concurrency: int = MAX_SPECIALIST_CONCURRENCY,
+    worker_gate: Any | None = None,
 ) -> dict[str, Any]:
     """Run currently assigned orders concurrently and return a stable parent review.
 
@@ -31,13 +34,20 @@ def dispatch_specialist_work_orders(
     not thread completion order. Leases and max-attempt policy remain enforced by
     SpecialistWorkOrderStore.claim/submit_result inside the worker implementation.
     """
-    if not isinstance(account_id, str) or not account_id.strip():
-        raise ValueError("An account scope is required for specialist dispatch.")
-    task_owner = task.get("owner_user_id") if isinstance(task, Mapping) else None
+    if not isinstance(task, Mapping):
+        raise ValueError("A parent task object is required.")
+    if not isinstance(account_id, str) or not account_id.strip() or len(account_id) > 128:
+        raise ValueError("A bounded account scope is required.")
+    task_owner = task.get("owner_user_id")
     if not isinstance(task_owner, str) or not task_owner.strip() or task_owner != account_id:
         raise ValueError("Specialist dispatch account must match the parent task owner.")
-    if not isinstance(worker_id_prefix, str) or not worker_id_prefix.strip():
-        raise ValueError("A worker ID prefix is required.")
+    if not isinstance(worker_id_prefix, str) or not _WORKER_PREFIX.fullmatch(worker_id_prefix):
+        raise ValueError("A bounded worker ID prefix is required.")
+    if worker_gate is not None and not (
+        callable(getattr(worker_gate, "acquire", None))
+        and callable(getattr(worker_gate, "release", None))
+    ):
+        raise ValueError("The global worker gate is invalid.")
     if (not isinstance(max_concurrency, int) or isinstance(max_concurrency, bool)
             or not 1 <= max_concurrency <= MAX_SPECIALIST_CONCURRENCY):
         raise ValueError("Specialist concurrency must be between 1 and 3.")
@@ -45,26 +55,47 @@ def dispatch_specialist_work_orders(
         raise ValueError("A specialist worker runner is required.")
 
     task_id = task.get("task_id") or task.get("id")
-    if not isinstance(task_id, str) or not task_id:
-        raise ValueError("Parent task ID is required.")
+    if not isinstance(task_id, str) or not task_id or len(task_id) > 100:
+        raise ValueError("A bounded parent task ID is required.")
 
     recovery = {"requeued": 0, "exhausted": 0}
     recover = getattr(store, "recover_expired_claims", None)
     if callable(recover):
-        recovery = recover(task_id, account_id=account_id)
+        recovery_value = recover(task_id, account_id=account_id)
+        if not isinstance(recovery_value, Mapping) or any(
+            not isinstance(recovery_value.get(key), int)
+            or isinstance(recovery_value.get(key), bool)
+            or recovery_value[key] < 0
+            for key in ("requeued", "exhausted")
+        ):
+            raise ValueError("Specialist lease recovery returned invalid counters.")
+        recovery = {"requeued": recovery_value["requeued"], "exhausted": recovery_value["exhausted"]}
     queued = store.list_for_task(task_id, account_id=account_id)
-    assigned = [item for item in queued if item.get("status") == "assigned"]
+    if not isinstance(queued, list):
+        raise ValueError("Specialist queue returned an invalid work-order list.")
+    assigned = [item for item in queued if isinstance(item, Mapping) and item.get("status") == "assigned"]
+    order_ids = [item.get("work_order_id") for item in assigned]
+    if any(not isinstance(value, str) or not value or len(value) > 100 for value in order_ids):
+        raise ValueError("Specialist queue contains an invalid work-order ID.")
+    if len(order_ids) != len(set(order_ids)):
+        raise ValueError("Specialist queue contains duplicate work-order IDs.")
     outcomes: dict[str, dict[str, Any]] = {}
 
     def run_one(index: int, item: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
         order_id = str(item.get("work_order_id") or "")
         worker_id = f"{worker_id_prefix}-{index + 1}"
         try:
-            value = worker_runner(
-                task=task,
-                work_order=store.get_order(order_id),
-                worker_id=worker_id,
-            )
+            if worker_gate is not None:
+                worker_gate.acquire()
+            try:
+                value = worker_runner(
+                    task=task,
+                    work_order=store.get_order(order_id),
+                    worker_id=worker_id,
+                )
+            finally:
+                if worker_gate is not None:
+                    worker_gate.release()
             return order_id, {"status": "dispatched", "worker_id": worker_id, "result": value}
         except Exception as exc:
             # Keep diagnostics bounded and avoid exposing provider messages/secrets.
