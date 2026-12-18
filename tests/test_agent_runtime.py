@@ -179,6 +179,25 @@ def test_stale_non_idempotent_claim_is_failed_without_replaying_action(tmp_path)
     )
 
 
+def test_unrelated_device_cannot_fail_task_by_probing_stale_claim(tmp_path):
+    agent = runtime(tmp_path)
+    task = agent.create_task(
+        "Click a button",
+        [step("device.ui.click_named_element", "desktop")],
+    )
+    agent.claim_next_step(
+        task["task_id"], "desktop-1", "desktop", {"device.ui.click_named_element"}
+    )
+    with sqlite3.connect(agent.database_path) as db:
+        db.execute(
+            "UPDATE agent_steps SET claimed_at = ? WHERE task_id = ? AND step_id = ?",
+            ("2000-01-01T00:00:00+00:00", task["task_id"], "search"),
+        )
+
+    assert agent.claim_next_step(task["task_id"], "phone-1", "android", {"device.volume.set"}) is None
+    assert agent.get_task(task["task_id"])["state"] == "running"
+
+
 def test_stale_retryable_claim_respects_attempt_budget(tmp_path):
     agent = runtime(tmp_path)
     task = agent.create_task("Set phone volume", [step("device.volume.set", "android")])
