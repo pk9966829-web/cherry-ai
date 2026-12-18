@@ -111,6 +111,10 @@ class DeviceCapabilitiesUpdateRequest(BaseModel):
     capabilities: list[str] = Field(default_factory=list, max_length=50)
 
 
+class DeviceClaimRenewRequest(BaseModel):
+    claim_attempt: int = Field(ge=1)
+
+
 class DeviceStepResultRequest(BaseModel):
     success: bool
     verified: bool
@@ -976,6 +980,25 @@ def claim_agent_task_step(
             "receipt_context": {"account_id": task.get("owner_user_id") or ""},
         }
     return {"success": True, "step": step}
+
+
+@router.post("/tasks/{task_id}/steps/{step_id}/renew")
+def renew_agent_step_claim(
+    task_id: str,
+    step_id: str,
+    request: DeviceClaimRenewRequest,
+    authorization: str | None = Header(default=None),
+):
+    """Renew only the active claim held by this authenticated paired device."""
+    device = _authorize_device(authorization)
+    task = _runtime_call(runtime.get_task, task_id)
+    if task.get("owner_user_id") != device.get("user_id"):
+        raise HTTPException(status_code=403, detail="This task belongs to another VOSI account.")
+    renewed = _runtime_call(
+        runtime.renew_step_claim, task_id, step_id, device["device_id"],
+        request.claim_attempt,
+    )
+    return {"success": True, "claim": renewed}
 
 
 @router.post("/tasks/{task_id}/steps/{step_id}/result")
