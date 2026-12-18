@@ -243,6 +243,9 @@ def test_android_voice_tts_uses_audio_focus_and_releases_it_on_completion_or_int
     assert "audioManager.abandonAudioFocusRequest(request)" in activity
     assert "override fun onDone(utteranceId: String?)" in activity
     assert "override fun onError(utteranceId: String?)" in activity
+    assert "override fun onStop(utteranceId: String?, interrupted: Boolean)" in activity
+    assert "activeSpeechUtteranceId != utteranceId" in activity
+    assert "activeSpeechUtteranceId = null" in activity
     assert "focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT" in activity
     assert "runOnUiThread { stopCompanionSpeech() }" in activity
 
