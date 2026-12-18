@@ -779,3 +779,19 @@ def test_terminal_parent_cannot_renew_active_specialist_claim(parent_task, tmp_p
     saved = store.list_for_task(parent_task["task_id"], account_id=parent_task["owner_user_id"])[0]
     assert saved["status"] == "claimed"
     assert saved["claimed_by"] == "worker-one"
+
+
+def test_initial_claim_lease_never_exceeds_work_order_expiry(parent_task, tmp_path):
+    from specialist_work_orders import SpecialistWorkOrderStore
+
+    store = SpecialistWorkOrderStore(str(tmp_path / "initial-lease-cap.sqlite3"))
+    expiry = NOW + timedelta(minutes=2)
+    order = make_order(
+        parent_task, max_attempts=2, expires_at=expiry.isoformat(),
+    )
+    store.assign(order, task=parent_task, now=NOW)
+    claim = store.claim(
+        order["work_order_id"], specialist="software_engineer",
+        worker_id="worker-one", task=parent_task, lease_seconds=300, now=NOW,
+    )
+    assert claim["lease_until"] == expiry.isoformat()
