@@ -79,7 +79,7 @@ def _invalidate_specialist_work(task: dict[str, Any]) -> int:
     """Cancel queued and leased specialist work after a parent task becomes terminal."""
     task_id = task.get("task_id")
     account_id = task.get("owner_user_id")
-    if not task_id or not account_id or task.get("state") not in {"completed", "failed", "cancelled"}:
+    if not task_id or not account_id or task.get("state") not in {"completed", "failed", "cancelled", "skipped"}:
         return 0
     try:
         return specialist_work_orders.cancel_pending_for_task(task_id, account_id=account_id)
