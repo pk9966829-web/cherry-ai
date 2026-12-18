@@ -58,15 +58,22 @@ def validate_public_key_pem(public_key_pem: str) -> str:
 
 def sign_receipt(payload: Mapping[str, Any], private_key_pem: str) -> dict[str, Any]:
     """Sign a receipt payload with a device-held P-256 private key."""
+    if not isinstance(payload, Mapping):
+        raise ReceiptVerificationError("Receipt payload must be an object.")
     if "signature" in payload:
         raise ReceiptVerificationError("Receipt payload must not contain a signature yet.")
+    if not isinstance(private_key_pem, str) or not 100 <= len(private_key_pem) <= 4096:
+        raise ReceiptVerificationError("The device signing key is invalid.")
+    payload_bytes = canonical_json(payload)
+    if len(payload_bytes) > 9000:
+        raise ReceiptVerificationError("Receipt signing payload exceeds the 9 KB limit.")
     try:
         key = serialization.load_pem_private_key(private_key_pem.encode("ascii"), password=None)
     except (ValueError, TypeError, UnicodeError) as exc:
         raise ReceiptVerificationError("The device signing key is invalid.") from exc
     if not isinstance(key, ec.EllipticCurvePrivateKey) or not isinstance(key.curve, ec.SECP256R1):
         raise ReceiptVerificationError("Only ECDSA P-256 device keys are accepted.")
-    signature = key.sign(canonical_json(payload), ec.ECDSA(hashes.SHA256()))
+    signature = key.sign(payload_bytes, ec.ECDSA(hashes.SHA256()))
     return {**dict(payload), "signature": base64.b64encode(signature).decode("ascii")}
 
 
@@ -135,7 +142,7 @@ def verify_receipt(
     if current - issued_at > max_age_seconds:
         raise ReceiptVerificationError("Execution receipt is too old.")
     signature_text = receipt.get("signature")
-    if not isinstance(signature_text, str) or not signature_text:
+    if not isinstance(signature_text, str) or not signature_text or len(signature_text) > 512:
         raise ReceiptVerificationError("Execution receipt signature is missing.")
     try:
         signature = base64.b64decode(signature_text, validate=True)
