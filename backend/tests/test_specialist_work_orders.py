@@ -727,7 +727,10 @@ def test_expired_or_replaced_claim_cannot_be_renewed(parent_task, tmp_path):
 def test_renewal_never_extends_beyond_work_order_expiry(parent_task, tmp_path):
     from specialist_work_orders import SpecialistWorkOrderStore
     store = SpecialistWorkOrderStore(str(tmp_path / "renew-order-expiry.sqlite3"))
-    order = make_order(parent_task, max_attempts=2)
+    order = make_order(
+        parent_task, max_attempts=2,
+        expires_at=(NOW + timedelta(minutes=2)).isoformat(),
+    )
     store.assign(order, task=parent_task, now=NOW)
     claim = store.claim(
         order["work_order_id"], specialist="software_engineer",
@@ -736,7 +739,7 @@ def test_renewal_never_extends_beyond_work_order_expiry(parent_task, tmp_path):
     expiry = datetime.fromisoformat(order["expires_at"])
     renewed = store.renew_claim(
         order["work_order_id"], worker_id="worker-one",
-        attempt=claim["attempts"], lease_seconds=300, now=expiry - timedelta(seconds=10),
+        attempt=claim["attempts"], lease_seconds=300, now=NOW + timedelta(seconds=10),
     )
     assert renewed["lease_until"] == expiry.isoformat()
     with pytest.raises(WorkOrderValidationError, match="Expired work orders"):
