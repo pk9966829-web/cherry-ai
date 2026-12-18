@@ -462,7 +462,7 @@ class SpecialistWorkOrderStore:
     def recover_expired_claims(
         self, task_id: str, *, account_id: str, now: datetime | None = None,
     ) -> dict[str, int]:
-        """Requeue expired leases within the attempt budget; terminalize exhausted work."""
+        """Requeue live orders with expired leases; terminalize expired/exhausted work."""
         import sqlite3
         current = _now(now)
         requeued = exhausted = 0
@@ -470,41 +470,57 @@ class SpecialistWorkOrderStore:
             db.row_factory = sqlite3.Row
             db.execute("BEGIN IMMEDIATE")
             rows = db.execute(
-                "SELECT * FROM specialist_work_orders WHERE task_id=? AND account_id=? AND status='claimed'",
+                "SELECT * FROM specialist_work_orders WHERE task_id=? AND account_id=? AND status IN ('assigned','claimed')",
                 (task_id, account_id),
             ).fetchall()
             for row in rows:
-                if not row["lease_until"] or _timestamp(row["lease_until"], "lease_until") > current:
-                    continue
                 order = json.loads(row["order_json"])
                 attempts = int(row["attempts"])
-                if attempts < int(order["max_attempts"]):
+                order_expired = _timestamp(order["expires_at"], "expires_at") <= current
+                lease_expired = (
+                    row["status"] == "claimed"
+                    and (not row["lease_until"] or _timestamp(row["lease_until"], "lease_until") <= current)
+                )
+                if not order_expired and not lease_expired:
+                    continue
+                if not order_expired and attempts < int(order["max_attempts"]):
                     db.execute(
                         "UPDATE specialist_work_orders SET status='assigned', claimed_by=NULL, "
-                        "claimed_at=NULL, lease_until=NULL, updated_at=? WHERE work_order_id=? AND status='claimed'",
-                        (current.isoformat(), row["work_order_id"]),
+                        "claimed_at=NULL, lease_until=NULL, updated_at=? "
+                        "WHERE work_order_id=? AND status='claimed' AND claimed_by=? AND attempts=?",
+                        (current.isoformat(), row["work_order_id"], row["claimed_by"], attempts),
                     )
                     requeued += 1
                     continue
+                failure_reason = "WORK_ORDER_EXPIRED" if order_expired else "LEASE_ATTEMPTS_EXHAUSTED"
+                summary = (
+                    "Specialist work order expired before completion."
+                    if order_expired else
+                    "Specialist lease expired after the allowed attempts were used."
+                )
                 failure = {
                     "work_order_id": row["work_order_id"],
                     "task_id": row["task_id"],
                     "account_id": row["account_id"],
                     "attempt": attempts,
                     "status": "failed",
-                    "summary": "Specialist lease expired after the allowed attempts were used.",
+                    "failure_code": failure_reason,
+                    "summary": summary,
                     "deliverables": {},
                     "proposed_actions": [],
                     "proposed_actions_untrusted": True,
                     "execution_authority": "none",
                     "requires_parent_runtime_revalidation": True,
                 }
-                db.execute(
+                cursor = db.execute(
                     "UPDATE specialist_work_orders SET status='failed', result_json=?, "
-                    "claimed_by=NULL, lease_until=NULL, updated_at=? WHERE work_order_id=? AND status='claimed'",
-                    (json.dumps(failure, ensure_ascii=False, sort_keys=True), current.isoformat(), row["work_order_id"]),
+                    "claimed_by=NULL, claimed_at=NULL, lease_until=NULL, updated_at=? "
+                    "WHERE work_order_id=? AND status=? AND attempts=?",
+                    (json.dumps(failure, ensure_ascii=False, sort_keys=True), current.isoformat(),
+                     row["work_order_id"], row["status"], attempts),
                 )
-                exhausted += 1
+                if cursor.rowcount == 1:
+                    exhausted += 1
             db.commit()
         return {"requeued": requeued, "exhausted": exhausted}
 
