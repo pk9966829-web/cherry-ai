@@ -883,6 +883,28 @@ async def receive_screen(
     return active_pipeline.process_image(str(file_path))
 
 
+@app.delete("/screen/recent")
+def clear_recent_screen_images(
+    x_vosi_account_token: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
+):
+    """Clear only the authenticated account's local screenshot cache."""
+    if authorization:
+        from agent_api import _authorize_device
+        device = _authorize_device(authorization)
+        if device.get("platform") != "desktop":
+            raise HTTPException(status_code=403, detail="Only a paired desktop can clear its local screen cache.")
+        user_id = device.get("user_id")
+        if os.getenv("VOSI_MULTI_TENANT", "").strip().lower() in {"1", "true", "yes"} and not user_id:
+            raise HTTPException(status_code=403, detail="This desktop must be linked to a signed-in account.")
+    else:
+        user_id = _account_user_id(x_vosi_account_token)
+        if os.getenv("VOSI_MULTI_TENANT", "").strip().lower() in {"1", "true", "yes"} and not user_id:
+            raise HTTPException(status_code=401, detail="Sign in or use a paired account-linked desktop to clear screen images.")
+    result = _pipeline_for_user(user_id).clear_recent_screen_frames()
+    return {"success": result["failed_files"] == 0, **result}
+
+
 
 
 
