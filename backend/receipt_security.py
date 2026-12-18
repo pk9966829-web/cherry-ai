@@ -81,8 +81,8 @@ def verify_receipt(
 ) -> None:
     """Verify signature, freshness, and exact server-known execution context.
 
-    expected should include account_id, device_id, task_id, step_id, capability,
-    and args_sha256. Raises ReceiptVerificationError on any failure.
+    expected should include account_id, device_id, task_id, step_id, claim_attempt,
+    capability, and args_sha256. Raises ReceiptVerificationError on any failure.
     """
     if not isinstance(receipt, Mapping) or len(canonical_json(receipt)) > 10_000:
         raise ReceiptVerificationError("Execution receipt must be an object under 10 KB.")
