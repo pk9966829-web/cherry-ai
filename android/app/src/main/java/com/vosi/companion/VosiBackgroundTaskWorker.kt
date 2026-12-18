@@ -301,20 +301,26 @@ class VosiBackgroundTaskWorker(
         val updates = AndroidClaimProtocol.parseUpdates(body)
         val preferences = applicationContext.getSharedPreferences("vosi_task_notifications", Context.MODE_PRIVATE)
         for (index in 0 until updates.length()) {
-            val task = updates.optJSONObject(index) ?: continue
-            val state = task.optString("state")
+            // parseUpdates has validated every nested field; use strict getters here
+            // so a future parser regression cannot silently turn malformed data into
+            // an empty notification or a fabricated fallback title.
+            val task = updates.getJSONObject(index)
+            val state = task.getString("state")
             if (state !in setOf("completed", "failed", "cancelled", "skipped")) continue
-            val taskId = task.optString("task_id")
+            val taskId = task.getString("task_id")
             if (preferences.getString(taskId, null) == state) continue
-            val steps = task.optJSONArray("steps") ?: JSONArray()
+            val steps = task.getJSONArray("steps")
             var detail = if (state == "completed") "Task completed successfully." else "Task $state."
             for (stepIndex in 0 until steps.length()) {
-                val step = steps.optJSONObject(stepIndex) ?: continue
+                val step = steps.getJSONObject(stepIndex)
                 val receipt = step.optJSONObject("receipt")
-                if (receipt != null && receipt.optString("confirmation").isNotBlank()) detail = receipt.optString("confirmation")
-                if (step.optString("error").isNotBlank()) detail = step.optString("error")
+                val confirmation = receipt?.optString("confirmation").orEmpty()
+                if (confirmation.isNotBlank()) detail = confirmation
+                val error = step.optString("error").takeUnless { it == "null" }.orEmpty()
+                if (error.isNotBlank()) detail = error
             }
-            postStatus(task.optString("goal", "VOSI task"), detail, state == "completed")
+            val title = task.getString("goal")
+            postStatus(title, detail, state == "completed")
             preferences.edit().putString(taskId, state).apply()
         }
     }
