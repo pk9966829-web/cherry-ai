@@ -32,13 +32,21 @@ Deliver a native Windows computer-use loop that can observe the desktop, reason 
 - Transient network errors are retried at the next heartbeat interval. The backend remains authoritative and rejects late result submissions if the lease expired or ownership changed.
 - Unit coverage checks successful heartbeat renewal, rejected renewal, and suppression of success receipts after lease loss. Physical Windows testing is still required for long-running real applications, network interruptions, sleep/resume, and shutdown during an action.
 
+
+### Android executor heartbeat integration
+
+- The persistent Android WorkManager executor starts a per-step lease heartbeat immediately after a successful claim and stops it in a guaranteed cleanup path after the local action returns or throws.
+- The heartbeat uses the paired device token and exact task/step endpoint, and accepts renewal only when the response confirms the same device ID.
+- Transient I/O failures are retried on the next scheduled interval. Explicit backend rejection or an invalid response marks the claim as lost; the worker sends no result receipt because the native action may already have happened and its external outcome is unknown.
+- Unit tests cover repeated renewals, explicit rejection, transient network recovery, and cleanup. The WorkManager worker currently supports only the bounded local alarm and volume capabilities; this does not imply general long-running Android UI automation is implemented.
+
 ### Worker lease renewal for long-running execution
 
 - A paired worker may renew a live task-step lease through the authenticated step lease endpoint while it is still executing a long operation.
 - Renewal is scoped to the owning account, the paired device's platform/capabilities, and the exact device holding the active claim. Another device cannot extend or take over that claim.
 - An expired lease cannot be revived. Once stale, the existing recovery policy still applies: only explicitly idempotent low-risk work within its attempt budget may be retried; consequential work is marked outcome-unknown and is never blindly replayed.
 - Lease refreshes update the claim timestamp atomically without adding noisy heartbeat events to the immutable audit ledger. Backend runtime and API regression tests cover owner/device isolation, renewal success, and stale-lease rejection.
-- The native desktop and Android executors still need to call this endpoint periodically during any operation that can exceed the five-minute lease. Until client heartbeat integration and physical-device tests are complete, this endpoint is a backend capability, not proof that long-running client actions are protected from expiry.
+- The Windows desktop executor and Android WorkManager executor now call this endpoint periodically while a claimed native step is active (default interval at most 60 seconds). Both stop renewal when the action finishes; an explicit rejection prevents a success receipt and does not trigger automatic action replay. Transient transport errors are retried while the backend remains authoritative. This client integration is unit-tested but still requires physical Windows/Android validation, especially for process death, sleep/resume, force-stop, and network loss.
 
 ### Stale worker claims and unknown external outcomes
 
