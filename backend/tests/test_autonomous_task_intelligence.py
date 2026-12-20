@@ -196,7 +196,7 @@ def test_mission_resume_context_only_marks_receipt_backed_completion():
     task = {
         "task_id": "mission-1", "goal": "Prepare and verify the report", "state": "paused",
         "steps": [
-            _mission_step("verified", "completed", receipt={"execution_success": True}),
+            _mission_step("verified", "completed", receipt={"execution_success": True, "outcome_verified": True}),
             _mission_step("unverified", "completed", receipt={"execution_success": False}),
             _mission_step("pending", "pending"),
         ],
@@ -215,7 +215,7 @@ def test_mission_resume_context_requires_independent_verification_when_required(
         "task_id": "mission-2", "goal": "Verify the result", "state": "running",
         "steps": [
             _mission_step("check", "completed", receipt={
-                "execution_success": True, "verification": {"verified": False},
+                "execution_success": True, "outcome_verified": False, "verification": {"verified": False},
             }, verification_required=True),
             _mission_step("next", "pending"),
         ],
