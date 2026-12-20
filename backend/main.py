@@ -65,7 +65,9 @@ from connectors_gmail_api import router as connectors_gmail_router
 from connectors_calendar_api import router as connectors_calendar_router
 from connectors_drive_api import router as connectors_drive_router
 from connectors_dispatch_api import router as connectors_dispatch_router
+from orchestration_api import router as orchestration_router
 app.include_router(agent_router)
+app.include_router(orchestration_router)
 app.include_router(voice_router)
 app.include_router(call_receptionist_router)
 app.include_router(call_summary_router)
