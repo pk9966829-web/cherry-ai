@@ -55,7 +55,7 @@ def _client_major(executable: str) -> int:
         )
     except (OSError, subprocess.SubprocessError) as exc:
         raise PostgresBackupError(f"Could not determine the {executable} client version.") from exc
-    match = re.search(r"PostgreSQL\\)\\s+(\\d+)", completed.stdout)
+    match = re.search(r"PostgreSQL\)\s+(\d+)", completed.stdout)
     if not match:
         raise PostgresBackupError(f"Could not parse the {executable} client version.")
     return int(match.group(1))
