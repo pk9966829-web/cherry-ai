@@ -186,3 +186,20 @@ def test_failed_outbox_dispatch_remains_pending_for_retry(tmp_path, postgres_dsn
     retried = dispatch_pending_outbox(store, SuccessfulQueue())
     assert retried == {"examined": 1, "published": 1, "failed": 0}
     assert store.list_pending_outbox_events() == []
+
+
+
+def test_incompatible_existing_target_schema_is_rejected(tmp_path, postgres_dsn):
+    sqlite_path = tmp_path / "part3-schema-mismatch.db"
+    _source_database(sqlite_path)
+    with psycopg.connect(postgres_dsn) as pg:
+        with pg.cursor() as cur:
+            cur.execute("CREATE TABLE p3_missions (mission_id TEXT PRIMARY KEY)")
+    with pytest.raises(MissionMigrationError, match="Target schema mismatch"):
+        migrate_sqlite_missions_to_postgres(sqlite_path, postgres_dsn)
+    with psycopg.connect(postgres_dsn) as pg:
+        with pg.cursor() as cur:
+            cur.execute("SELECT column_name FROM information_schema.columns WHERE table_name='p3_missions'")
+            assert [row[0] for row in cur.fetchall()] == ["mission_id"]
+            cur.execute("SELECT to_regclass('public.p3_outbox_events')")
+            assert cur.fetchone()[0] is None
