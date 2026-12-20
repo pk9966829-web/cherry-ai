@@ -233,7 +233,7 @@ def assess_answer_grounding(
             continue
         supported += 1
     ratio = supported / len(claims)
-    band = "high" if ratio == 1 and not issues else "moderate" if ratio >= 0.6 else "low"
+    band = "high" if ratio == 1 and not issues else "moderate" if ratio >= 0.5 else "low"
     return {"band": band, "supported_claims": supported, "claim_count": len(claims),
             "support_ratio": round(ratio, 4), "review_required": bool(issues),
             "issues": sorted(set(issues)), "calibrated_probability": False,
