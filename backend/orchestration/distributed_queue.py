@@ -9,10 +9,9 @@ from __future__ import annotations
 import json
 import os
 import re
-import time
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any, Callable, Mapping
 
 _NAME = re.compile(r"^[a-z][a-z0-9_.-]{0,62}$")
@@ -179,8 +178,7 @@ class PostgresJobQueue:
                        priority, run_at, max_attempts)
                     VALUES (%s, %s, %s, %s, %s::jsonb, %s, %s,
                             NOW() + (%s * INTERVAL '1 second'), %s)
-                    ON CONFLICT (tenant_id, queue_name, idempotency_key)
-                    DO UPDATE SET updated_at = cherry_distributed_jobs.updated_at
+                    ON CONFLICT (tenant_id, queue_name, idempotency_key) DO NOTHING
                     RETURNING job_id, tenant_id, queue_name, job_type, status, attempts,
                               max_attempts, run_at, created_at
                     """,
@@ -188,6 +186,20 @@ class PostgresJobQueue:
                      idempotency_key, priority, float(delay_seconds), max_attempts),
                 )
                 row = cur.fetchone()
+                if row is None and idempotency_key is not None:
+                    cur.execute(
+                        """
+                        SELECT job_id, tenant_id, queue_name, job_type, status, attempts,
+                               max_attempts, run_at, created_at, payload
+                        FROM cherry_distributed_jobs
+                        WHERE tenant_id = %s AND queue_name = %s AND idempotency_key = %s
+                        """,
+                        (tenant_id.strip(), queue_name, idempotency_key),
+                    )
+                    existing = cur.fetchone()
+                    if not existing or existing[3] != job_type or dict(existing[9]) != dict(payload):
+                        raise InvalidJob("idempotency_key was already used for a different job payload or type.")
+                    row = existing[:9]
         return self._row_dict(row)
 
     def claim(self, *, queue_name: str, worker_id: str, lease_seconds: int = 120) -> JobLease | None:
@@ -243,8 +255,8 @@ class PostgresJobQueue:
         )
 
     def heartbeat(self, *, job_id: str, lease_token: str, lease_seconds: int = 120) -> str:
-        if not 15 <= lease_seconds <= 3600:
-            raise InvalidJob("lease_seconds must be between 15 and 3600.")
+        if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int) or not 15 <= lease_seconds <= 3600:
+            raise InvalidJob("lease_seconds must be an integer between 15 and 3600.")
         with self._connect(self.dsn) as conn:
             with conn.cursor() as cur:
                 cur.execute(
@@ -289,6 +301,11 @@ class PostgresJobQueue:
         retry_delay_seconds: float | None = None,
     ) -> str:
         message = str(error or "worker failed").strip()[:2000] or "worker failed"
+        if retry_delay_seconds is not None:
+            if isinstance(retry_delay_seconds, bool) or not isinstance(retry_delay_seconds, (int, float)):
+                raise InvalidJob("retry_delay_seconds must be a finite number.")
+            if not 0 < float(retry_delay_seconds) <= 3600:
+                raise InvalidJob("retry_delay_seconds must be greater than 0 and at most 3600.")
         with self._connect(self.dsn) as conn:
             with conn.cursor() as cur:
                 cur.execute(
@@ -321,7 +338,7 @@ class PostgresJobQueue:
                     SET status = 'cancelled', updated_at = NOW(), completed_at = NOW(),
                         lease_owner = NULL, lease_token = NULL, lease_until = NULL
                     WHERE tenant_id = %s AND job_id = %s::uuid
-                      AND status IN ('pending','leased')
+                      AND status = 'pending'
                     """,
                     (tenant_id, job_id),
                 )
