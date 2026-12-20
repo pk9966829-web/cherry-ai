@@ -28,8 +28,17 @@ internal object DeviceSyncProjection {
             val eventCursor = exactLong(event.opt("cursor"))
                 ?: throw IllegalArgumentException("Synchronization event cursor is invalid.")
             require(eventCursor > cursor) { "Synchronization events must have strictly increasing cursors." }
-            val eventType = event.optString("event_type")
-            val entityId = event.optString("entity_id")
+            require(keys(event) == setOf("cursor", "event_id", "event_type", "entity_id", "payload", "created_at")) {
+                "Synchronization event schema is invalid."
+            }
+            val eventId = event.opt("event_id") as? String
+            val createdAt = event.opt("created_at") as? String
+            require(!eventId.isNullOrBlank() && eventId.length <= 64) { "Synchronization event ID is invalid." }
+            require(!createdAt.isNullOrBlank() && createdAt.length <= 40) { "Synchronization event timestamp is invalid." }
+            val eventType = event.opt("event_type") as? String
+                ?: throw IllegalArgumentException("Synchronization event type is invalid.")
+            val entityId = event.opt("entity_id") as? String
+                ?: throw IllegalArgumentException("Synchronization entity ID is invalid.")
             require(entityId.isNotBlank() && entityId.length <= 128) { "Synchronization entity ID is invalid." }
             val payload = event.optJSONObject("payload")
                 ?: throw IllegalArgumentException("Synchronization event payload is missing.")
