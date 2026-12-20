@@ -1,0 +1,70 @@
+# Distributed infrastructure overlay.
+# Usage:
+#   docker compose --env-file .env -f docker-compose.yml -f docker-compose.distributed.yml up -d api proxy
+#   docker compose --env-file .env -f docker-compose.yml -f docker-compose.distributed.yml --profile distributed-worker up -d
+#
+# Configure VOSI_DISTRIBUTED_DATABASE_URL and VOSI_POSTGRES_PASSWORD in the
+# deployment secret store. The existing SQLite mission store remains the
+# single-instance source of truth until its explicit PostgreSQL migration is
+# completed; this overlay enables the durable distributed queue foundation.
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: ${VOSI_POSTGRES_DB:-cherry_ai}
+      POSTGRES_USER: ${VOSI_POSTGRES_USER:-cherry_ai}
+      POSTGRES_PASSWORD: ${VOSI_POSTGRES_PASSWORD:?Set VOSI_POSTGRES_PASSWORD in the deployment environment}
+    volumes:
+      - cherry_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+    networks:
+      - private
+
+  api:
+    environment:
+      VOSI_DISTRIBUTED_DATABASE_URL: ${VOSI_DISTRIBUTED_DATABASE_URL:?Set VOSI_DISTRIBUTED_DATABASE_URL}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  distributed-worker:
+    profiles: ["distributed-worker"]
+    image: ${VOSI_API_IMAGE:-cherry-ai-api:local}
+    build:
+      context: ..
+      dockerfile: backend/Dockerfile
+    command: ["python", "-m", "orchestration.distributed_worker"]
+    env_file:
+      - .env
+    environment:
+      VOSI_DISTRIBUTED_DATABASE_URL: ${VOSI_DISTRIBUTED_DATABASE_URL:?Set VOSI_DISTRIBUTED_DATABASE_URL}
+      VOSI_DISTRIBUTED_QUEUE_NAME: ${VOSI_DISTRIBUTED_QUEUE_NAME:-missions}
+      VOSI_DISTRIBUTED_WORKER_ID: ${VOSI_DISTRIBUTED_WORKER_ID:-worker-1}
+      VOSI_DISTRIBUTED_JOB_HANDLER: ${VOSI_DISTRIBUTED_JOB_HANDLER:?Set an explicit trusted handler module:callable}
+      VOSI_DISTRIBUTED_LEASE_SECONDS: ${VOSI_DISTRIBUTED_LEASE_SECONDS:-120}
+      VOSI_DISTRIBUTED_POLL_SECONDS: ${VOSI_DISTRIBUTED_POLL_SECONDS:-2}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    pids_limit: 128
+    mem_limit: 1g
+    cpus: "1.0"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - private
+
+volumes:
+  cherry_postgres_data:
