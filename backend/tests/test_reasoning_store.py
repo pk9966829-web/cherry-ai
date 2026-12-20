@@ -67,7 +67,9 @@ def test_evidence_store_rejects_non_finite_json_and_oversized_artifacts(tmp_path
     with pytest.raises(ValueError):
         store.append_plan_revision("acct", "mission", 1, {"bad": float("nan")})
     with pytest.raises(ValueError):
-        store.save_clarification("acct", "session", {"turns": [{"question": "x" * 20000, "answer": "ok"}]})
+        store.append_plan_revision("acct", "mission", 1, {"payload": "x" * 1_000_001})
+    saved = store.save_clarification("acct", "session", {"turns": [{"question": "x" * 20000, "answer": "ok"}]})
+    assert len(saved["turns"][0]["question"]) == 500
 
 
 def test_sqlite_clarification_repository_implements_platform_contract(tmp_path):
