@@ -1117,7 +1117,14 @@ def record_agent_step_result(
                 and stored_receipt.get("execution_success") is True
                 and stored_receipt.get("receipt_id") == receipt.get("receipt_id")
                 and stored_receipt.get("signature") == receipt.get("signature")
-                and claimed_step.get("claimed_by") == device["device_id"]
+                # Completed steps deliberately clear claimed_by in the runtime.
+                # Bind the replay to the immutable signed receipt context instead
+                # of requiring an active claim pointer that no longer exists.
+                and stored_receipt.get("account_id") == expected["account_id"]
+                and stored_receipt.get("device_id") == device["device_id"]
+                and stored_receipt.get("task_id") == task_id
+                and stored_receipt.get("step_id") == step_id
+                and stored_receipt.get("claim_attempt") == request.claim_attempt
                 and claimed_step.get("attempt_count") == request.claim_attempt
             )
             try:

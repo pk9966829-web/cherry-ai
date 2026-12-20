@@ -365,6 +365,14 @@ def test_phone_can_request_supported_android_tasks_and_read_its_task_updates(mon
         },
     )
     assert result.status_code == 200
+    with agent_api.runtime._connect() as db:
+        settled_step = db.execute(
+            "SELECT state, claimed_by FROM agent_steps WHERE task_id = ? AND step_id = ?",
+            (task_id, "phone-volume"),
+        ).fetchone()
+    assert settled_step["state"] == "completed"
+    # The runtime clears claimed_by on completion; exact replay must still work.
+    assert settled_step["claimed_by"] is None
 
     # The server may commit successfully but lose the response in transit.
     # Replaying the exact signed receipt must return an acknowledgement without

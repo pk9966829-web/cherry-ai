@@ -458,3 +458,5 @@ Schema-v2 evidence is validated consistently by the Python writer and the browse
 
 
 - Android Keystore instrumentation coverage: `DeviceCredentialStoreRecoveryTest` exercises encrypted persistence/reload, pairing-identity mismatch cleanup, exact receipt-ID acknowledgement clearing, and authenticated-decryption failure after ciphertext tampering. These run through `:app:connectedDebugAndroidTest` on the Android emulator; a source-contract test alone is not a substitute for this runtime coverage.
+
+- Late acknowledgement replay binds to the immutable, server-stored signed receipt context rather than the active `claimed_by` pointer. The runtime clears that pointer when a step completes, so requiring it would reject the exact delayed retry this recovery path is intended to acknowledge. The backend regression now asserts the completed step has no active claimant before replaying the exact receipt.
