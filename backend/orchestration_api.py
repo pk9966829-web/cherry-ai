@@ -26,6 +26,8 @@ from orchestration.contracts import OrchestrationError, PermissionDeniedError
 from orchestration.orchestrator import MissionOrchestrator
 from orchestration.store import MissionStore
 from orchestration.workflows import build_workflow_packages, list_workflows
+from security_audit import SecurityAudit
+
 from orchestration.security import (
     SecurityPolicyError,
     constant_time_secret_matches,
@@ -40,6 +42,7 @@ _db_path = Path(os.getenv("VOSI_AGENT_DB_PATH", str(Path(__file__).with_name("vo
 store = MissionStore(_db_path)
 registry = create_default_registry()
 _provider_candidates, _provider_worker = build_provider_workers(registry)
+security_audit = SecurityAudit(_db_path)
 orchestrator = MissionOrchestrator(
     store=store,
     registry=registry,
@@ -100,8 +103,11 @@ def _authorize_admin(authorization: str | None, admin_token: str | None) -> None
     try:
         validate_admin_secret(service_token, admin_secret)
     except SecurityPolicyError as exc:
+        # Record a fixed event name only; never persist credentials or request metadata.
+        security_audit.record("orchestration.admin_access_denied", outcome="denied")
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     if not constant_time_secret_matches(admin_token, admin_secret):
+        security_audit.record("orchestration.admin_access_denied", outcome="denied")
         raise HTTPException(status_code=403, detail="Orchestration administrator authorization is required.")
 
 
@@ -201,6 +207,12 @@ def register_specialist(
             verification_policy=request.verification_policy,
         )
         registry.register(profile)
+        # Store only the specialist role as a bounded subject identifier.
+        security_audit.record(
+            "orchestration.specialist_registered",
+            subject_id=profile.role,
+            outcome="success",
+        )
         return {"success": True, "specialist": profile.to_dict()}
     except Exception as exc:
         raise _handle_error(exc) from exc
