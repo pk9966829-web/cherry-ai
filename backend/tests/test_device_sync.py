@@ -89,3 +89,50 @@ def test_identity_mutations_publish_only_metadata_events(tmp_path):
     tombstone = sync.changes(account["user_id"], after=profile["next_cursor"])
     assert tombstone["events"][0]["event_type"] == "device.unlinked"
     assert tombstone["events"][0]["entity_id"] == paired["device_id"]
+
+
+def test_device_token_authenticates_sync_pull_and_ack_without_account_session(tmp_path, monkeypatch):
+    import device_sync_api
+
+    database = tmp_path / "sync-api.db"
+    identity = IdentityStore(database)
+    registry = DeviceRegistry(database)
+    store = DeviceSyncStore(database)
+    account, _ = identity.create_account("sync@example.com", "correct-horse-battery", "x" * 32)
+    pairing = registry.create_pairing("android", "Android phone")
+    paired = registry.complete_pairing(pairing["pairing_code"], [])
+    identity.link_device(account["user_id"], paired["device_id"])
+    store.publish(account["user_id"], "profile.updated", "profile", "profile:1", {"revision": 1})
+    monkeypatch.setattr(device_sync_api, "devices", registry)
+    monkeypatch.setattr(device_sync_api, "sync_store", store)
+
+    page = device_sync_api.get_sync_changes(after=0, limit=10, x_vosi_device_token=paired["device_token"])
+    assert page["success"] is True
+    assert page["events"][0]["payload"] == {"revision": 1}
+    ack = device_sync_api.acknowledge_sync(
+        device_sync_api.SyncAcknowledgeRequest(cursor=page["next_cursor"]),
+        x_vosi_device_token=paired["device_token"],
+    )
+    assert ack["acknowledged_cursor"] == page["next_cursor"]
+
+
+def test_unlinked_or_invalid_device_cannot_read_sync_feed(tmp_path, monkeypatch):
+    import device_sync_api
+    from fastapi import HTTPException
+
+    database = tmp_path / "sync-api-deny.db"
+    identity = IdentityStore(database)
+    registry = DeviceRegistry(database)
+    store = DeviceSyncStore(database)
+    account, _ = identity.create_account("unlinked@example.com", "correct-horse-battery", "x" * 32)
+    pairing = registry.create_pairing("desktop", "Unlinked desktop")
+    paired = registry.complete_pairing(pairing["pairing_code"], [])
+    monkeypatch.setattr(device_sync_api, "devices", registry)
+    monkeypatch.setattr(device_sync_api, "sync_store", store)
+
+    with pytest.raises(HTTPException) as unlinked:
+        device_sync_api.get_sync_changes(after=0, limit=10, x_vosi_device_token=paired["device_token"])
+    assert unlinked.value.status_code == 403
+    with pytest.raises(HTTPException) as invalid:
+        device_sync_api.get_sync_changes(after=0, limit=10, x_vosi_device_token="invalid")
+    assert invalid.value.status_code == 401
