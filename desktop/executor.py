@@ -230,9 +230,12 @@ class WindowsCredentialStore:
             except Exception:
                 pass
             raise
-        if self._keyring.get_password(self.service_name, TOKEN_ACCOUNT) != token:
+        if (
+            self._keyring.get_password(self.service_name, TOKEN_ACCOUNT) != token
+            or self._keyring.get_password(self.service_name, DEVICE_ID_ACCOUNT) != device_id
+        ):
             self.clear()
-            raise ExecutorError("Windows Credential Manager did not verify the stored token.")
+            raise ExecutorError("Windows Credential Manager did not verify the stored device credentials.")
 
     def clear(self) -> None:
         for account in (TOKEN_ACCOUNT, DEVICE_ID_ACCOUNT, SIGNING_KEY_ACCOUNT):
@@ -357,6 +360,8 @@ class DesktopExecutor:
                 "label": (label or f"CHERRY AI Windows ({os.getenv('COMPUTERNAME', 'PC')})")[:80],
             },
         )
+        if pairing_response.get("success") is not True:
+            raise ApiError("The pairing endpoint did not explicitly confirm pairing-code creation.")
         pairing = pairing_response.get("pairing")
         code = pairing.get("pairing_code") if isinstance(pairing, dict) else None
         if not isinstance(code, str) or len(code) < 20:
@@ -382,20 +387,41 @@ class DesktopExecutor:
                 "POST", "/agent/devices/pair",
                 payload={"pairing_code": code, "capabilities": list(SUPPORTED_CAPABILITIES), "public_key_pem": public_key_pem},
             )
+            if completed.get("success") is not True:
+                raise ApiError("The pairing endpoint did not explicitly confirm device registration.")
             device = completed.get("device")
             if not isinstance(device, dict):
                 raise ApiError("The pairing endpoint did not return a device object.")
             token = device.get("device_token")
             device_id = device.get("device_id")
-            self.credentials.save(str(token or ""), str(device_id or ""))
-            if self.credentials.load() != (str(token or ""), str(device_id or "")):
+            platform = device.get("platform")
+            capabilities = device.get("capabilities")
+            if not isinstance(device_id, str) or re.fullmatch(r"[0-9a-f]{32}", device_id) is None:
+                raise ApiError("The pairing endpoint returned an invalid desktop device ID.")
+            if (
+                not isinstance(token, str)
+                or not 32 <= len(token) <= 128
+                or re.fullmatch(r"[A-Za-z0-9_-]+", token) is None
+            ):
+                raise ApiError("The pairing endpoint returned an invalid device token.")
+            if platform != "desktop":
+                raise ApiError("The pairing endpoint returned a device for the wrong platform.")
+            if (
+                not isinstance(capabilities, list)
+                or any(not isinstance(item, str) for item in capabilities)
+                or len(capabilities) != len(set(capabilities))
+                or set(capabilities) != set(SUPPORTED_CAPABILITIES)
+            ):
+                raise ApiError("The pairing endpoint returned an unexpected desktop capability set.")
+            self.credentials.save(token, device_id)
+            if self.credentials.load() != (token, device_id):
                 raise ExecutorError("Credential store did not verify the paired device credentials.")
         except Exception:
             self.credentials.clear()
             raise
         self.signing_private_key_pem = private_key_pem
-        self.device_token = str(token)
-        self.device_id = str(device_id)
+        self.device_token = token
+        self.device_id = device_id
         LOGGER.info("Desktop device paired; device credentials saved to Windows Credential Manager.")
         return {
             "device_id": self.device_id,

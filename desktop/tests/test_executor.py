@@ -97,8 +97,8 @@ def test_pairing_uses_admin_only_for_pairing_code_and_saves_device_token():
     session = FakeSession([
         FakeResponse(200, {"success": True, "pairing": {"pairing_code": "p" * 32}}),
         FakeResponse(200, {"success": True, "device": {
-            "device_id": "desktop-123",
-            "device_token": "device-secret",
+            "device_id": "a" * 32,
+            "device_token": "d" * 43,
             "platform": "desktop",
             "capabilities": list(SUPPORTED_CAPABILITIES),
         }}),
@@ -111,9 +111,9 @@ def test_pairing_uses_admin_only_for_pairing_code_and_saves_device_token():
 
     device = executor.pair_device("admin-secret")
 
-    assert device["device_id"] == "desktop-123"
-    assert credentials.token == "device-secret"
-    assert credentials.device_id == "desktop-123"
+    assert device["device_id"] == "a" * 32
+    assert credentials.token == "d" * 43
+    assert credentials.device_id == "a" * 32
     assert credentials.signing_key
     assert session.calls[1]["json"]["public_key_pem"].startswith("-----BEGIN PUBLIC KEY-----")
     assert session.calls[0]["headers"]["Authorization"] == "Bearer admin-secret"
@@ -121,6 +121,79 @@ def test_pairing_uses_admin_only_for_pairing_code_and_saves_device_token():
     assert session.calls[1]["json"]["pairing_code"] == "p" * 32
     assert session.calls[1]["json"]["capabilities"] == list(SUPPORTED_CAPABILITIES)
 
+
+
+@pytest.mark.parametrize(
+    "device_overrides",
+    [
+        pytest.param({"device_id": None}, id="missing-device-id"),
+        pytest.param({"device_id": "desktop-123"}, id="non-uuid-device-id"),
+        pytest.param({"device_id": "A" * 32}, id="uppercase-device-id"),
+        pytest.param({"device_token": None}, id="missing-token"),
+        pytest.param({"device_token": 123}, id="non-string-token"),
+        pytest.param({"device_token": "short-token"}, id="short-token"),
+        pytest.param({"device_token": "x" * 42 + "!"}, id="non-url-safe-token"),
+        pytest.param({"platform": "android"}, id="wrong-platform"),
+        pytest.param({"capabilities": list(SUPPORTED_CAPABILITIES) + [SUPPORTED_CAPABILITIES[0]]}, id="duplicate-capability"),
+        pytest.param({"capabilities": list(SUPPORTED_CAPABILITIES) + ["device.unknown"]}, id="unexpected-capability"),
+        pytest.param({"capabilities": list(SUPPORTED_CAPABILITIES)[1:]}, id="missing-capability"),
+        pytest.param({"capabilities": "not-a-list"}, id="malformed-capability-list"),
+    ],
+)
+def test_pairing_rejects_malformed_device_credentials_and_cleans_up(device_overrides):
+    device = {
+        "device_id": "a" * 32,
+        "device_token": "d" * 43,
+        "platform": "desktop",
+        "capabilities": list(SUPPORTED_CAPABILITIES),
+    }
+    device.update(device_overrides)
+    credentials = MemoryCredentials()
+    session = FakeSession([
+        FakeResponse(200, {"success": True, "pairing": {"pairing_code": "p" * 32}}),
+        FakeResponse(200, {"success": True, "device": device}),
+    ])
+    executor = DesktopExecutor(
+        base_url="http://127.0.0.1:8000",
+        session=session,
+        credential_store=credentials,
+    )
+
+    with pytest.raises(ApiError):
+        executor.pair_device("admin-secret")
+
+    assert credentials.token is None
+    assert credentials.device_id is None
+    assert credentials.signing_key is None
+    assert executor.device_token is None
+    assert executor.device_id is None
+
+
+def test_pairing_rejects_missing_success_envelopes_before_saving_credentials():
+    for response in (
+        {"pairing": {"pairing_code": "p" * 32}},
+        {"device": {
+            "device_id": "a" * 32,
+            "device_token": "d" * 43,
+            "platform": "desktop",
+            "capabilities": list(SUPPORTED_CAPABILITIES),
+        }},
+    ):
+        credentials = MemoryCredentials()
+        session = FakeSession([
+            FakeResponse(200, {"success": True, "pairing": {"pairing_code": "p" * 32}}),
+            FakeResponse(200, response),
+        ])
+        executor = DesktopExecutor(
+            base_url="http://127.0.0.1:8000",
+            session=session,
+            credential_store=credentials,
+        )
+        with pytest.raises(ApiError):
+            executor.pair_device("admin-secret")
+        assert credentials.token is None
+        assert credentials.device_id is None
+        assert credentials.signing_key is None
 
 
 def test_pairing_preflights_key_store_before_consuming_pairing_code():

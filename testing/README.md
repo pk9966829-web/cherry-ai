@@ -303,7 +303,9 @@ The supervisor reports recovered and exhausted leases separately from dispatcher
 - Desktop pairing verifies that the credential store can persist and read back a P-256 private signing key before consuming the one-time pairing code. If exchange or credential commit fails, the local token/key set is cleared rather than leaving a partial credential.
 - A paired desktop cannot silently overwrite its existing credential set; revoke/disconnect first, then start a fresh pairing flow.
 - Startup rejects incomplete token/device/key triples and malformed or non-P-256 private keys. Successful result submission requires a non-empty account-bound receipt context, exact claimed step ID, valid attempt generation, capability and argument mapping before signing.
-- Regression tests cover key-store preflight, failure cleanup, re-pair refusal and malformed claim context. They require CI confirmation and do not prove Windows Credential Manager behavior on a physical PC.
+- Pairing responses are validated before persistence: the server must explicitly confirm both exchanges, return a 32-character lowercase UUID-hex device ID, a bounded URL-safe bearer token, the exact desktop platform and the exact unique desktop capability set. No malformed values are string-coerced into credentials.
+- Credential Manager read-back verifies both token and device ID. Any malformed response or partial credential commit clears the staged signing key and all device credentials.
+- Regression tests cover key-store preflight, malformed/missing response fields, unexpected/duplicate capabilities, wrong platform, failure cleanup, re-pair refusal and malformed claim context. They require CI confirmation and do not prove Windows Credential Manager behavior on a physical PC.
 
 
 ### Claim expiry, device revocation and malformed-client recovery
