@@ -455,3 +455,6 @@ Schema-v2 evidence is validated consistently by the Python writer and the browse
 - Expired receipts that were never committed still fail normal freshness verification; they cannot settle a stale/replaced claim or trigger an action.
 - Android restart recovery resubmits the exact persisted body. A successful normal or duplicate acknowledgement is validated before the matching local record is cleared.
 - Regression coverage simulates a receipt arriving after its freshness window and a correctly signed altered payload reusing the receipt ID. These tests are added but have not yet been executed in this environment.
+
+
+- Android Keystore instrumentation coverage: `DeviceCredentialStoreRecoveryTest` exercises encrypted persistence/reload, pairing-identity mismatch cleanup, exact receipt-ID acknowledgement clearing, and authenticated-decryption failure after ciphertext tampering. These run through `:app:connectedDebugAndroidTest` on the Android emulator; a source-contract test alone is not a substitute for this runtime coverage.
