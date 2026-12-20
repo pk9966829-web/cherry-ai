@@ -5,6 +5,7 @@ import importlib
 import logging
 import os
 import signal
+import socket
 import threading
 import time
 from typing import Any, Callable, Mapping
@@ -100,7 +101,7 @@ def main() -> None:
         queue=queue,
         handler=_load_handler(handler_spec),
         queue_name=os.getenv("VOSI_DISTRIBUTED_QUEUE_NAME", "missions"),
-        worker_id=os.getenv("VOSI_DISTRIBUTED_WORKER_ID", f"worker-{os.getpid()}"),
+        worker_id=os.getenv("VOSI_DISTRIBUTED_WORKER_ID", "").strip() or f"worker-{socket.gethostname()}",
         lease_seconds=int(os.getenv("VOSI_DISTRIBUTED_LEASE_SECONDS", "120")),
         poll_seconds=float(os.getenv("VOSI_DISTRIBUTED_POLL_SECONDS", "2")),
         max_jobs=int(os.getenv("VOSI_DISTRIBUTED_MAX_JOBS", "0")),
