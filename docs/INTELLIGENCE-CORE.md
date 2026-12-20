@@ -481,3 +481,50 @@ identifiers and bounded excerpts instead of silently discarding research
 records because their field names differed. The excerpts remain untrusted
 reference data, and persisted records are always marked unverified. Citation
 presence is not source verification or proof of claim truth.
+
+
+## Evidence-based mission learning
+
+The runtime now has a separate, account-scoped mission-learning ledger. A paired
+device can request that a completed task be evaluated for learning; the server
+loads the task itself and verifies the append-only event hash chain. Client
+claims are not accepted as evidence.
+
+- **Outcome classification:** a mission is a verified success only when its
+  durable task state is completed, its full audit chain is valid, and every
+  unique planned step has a successful execution receipt plus an explicit
+  outcome-verification record. Failed/rejected work is recorded as failure;
+  incomplete, cancelled, malformed or unverifiable work is marked unverified.
+- **Verified-only strategy extraction:** reusable strategy candidates are
+  derived only from verified successes. They contain capability/platform
+  sequences and hashed intent fingerprints, never raw prompts, arguments,
+  screen data, receipt bodies or user memory. They are advisory templates and
+  cannot dispatch or authorize actions.
+- **Failure feedback:** failures update the matching strategy's evidence counts.
+  Repeated failures can suppress a strategy; ambiguous outcomes never count as
+  successes or failures.
+- **Confidence and eligibility:** a conservative Beta(1,1) posterior is exposed
+  as a confidence estimate, with explicit sample counts. A strategy is usable
+  only after at least two verified successes and a posterior of at least 0.60.
+  It is suppressed after at least two failures when failures outnumber successes.
+  These are heuristic evidence thresholds, not calibrated probabilities.
+- **Retention and isolation:** outcomes and strategies are stored per account,
+  pruned to bounded age/count limits, and never touch explicit personal-memory
+  records. Idempotent mission IDs prevent duplicate learning from repeated API
+  calls.
+- **Auditability:** the strategy listing includes evidence counts, state,
+  timestamps, and bounded outcome history. The API requires an account-linked
+  paired device and checks task ownership before recording or reading learning.
+
+Learning is never automatic execution. Strategy candidates do not bypass
+planning validation, device capability grants, approvals, live permissions,
+or verified execution receipts.
+
+
+Mission learning additionally cross-checks each current receipt's canonical SHA-256
+against the per-step digest committed in the runtime's `task_completed` audit
+event. A valid hash chain by itself is not enough: the receipt set, step IDs,
+execution-success flags and outcome-verification flags must match the completion
+event exactly. Failed missions affect strategy feedback only when a matching
+audited failed-step event exists. This prevents later receipt mutation or a
+client-only completion claim from training a strategy.
