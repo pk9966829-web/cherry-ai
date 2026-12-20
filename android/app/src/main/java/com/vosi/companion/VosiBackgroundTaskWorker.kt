@@ -52,7 +52,7 @@ class VosiBackgroundTaskWorker(
             if (heartbeatCode !in 200..299 || !JSONObject(heartbeatBody).optBoolean("success")) {
                 throw IOException("VOSI backend heartbeat failed (HTTP $heartbeatCode).")
             }
-            if (!syncDeviceMetadata(baseUrl, token, deviceId)) {
+            if (!syncDeviceMetadata(baseUrl, token)) {
                 postStatus("CHERRY AI device needs attention", "This phone is no longer linked to the account. Reconnect it before background synchronization or task execution.")
                 return Result.success()
             }
@@ -66,38 +66,39 @@ class VosiBackgroundTaskWorker(
         }
     }
 
-    private fun syncDeviceMetadata(baseUrl: String, token: String, deviceId: String): Boolean {
+    private fun syncDeviceMetadata(baseUrl: String, token: String): Boolean {
         val preferences = applicationContext.getSharedPreferences("cherry_device_sync_state", Context.MODE_PRIVATE)
-        var cursor = preferences.getLong("cursor", 0L)
-        var profileRevision = preferences.getInt("profile_revision", 0)
-        var linkedDevices = try {
-            JSONObject(preferences.getString("linked_devices", "{}") ?: "{}")
-        } catch (_: Exception) {
-            throw IOException("Local device synchronization state is corrupt.")
-        }
-
-        val (pullCode, pullBody) = request(
-            baseUrl, "/identity/sync/changes?after=$cursor&limit=50", "GET", token
-        )
-        if (pullCode == 401 || pullCode == 403) return false
-        if (pullCode == 409 && pullBody.contains("ahead", ignoreCase = true)) {
-            // A re-linked device may be carrying a cursor from its previous account.
-            // Rebuild the metadata projection from the new account's retained feed.
-            val reset = preferences.edit().remove("cursor").remove("profile_revision")
-                .remove("linked_devices").commit()
-            if (!reset) throw IOException("Could not reset stale synchronization state.")
-            cursor = 0L
-            profileRevision = 0
-            linkedDevices = JSONObject()
-            val (retryCode, retryBody) = request(
-                baseUrl, "/identity/sync/changes?after=0&limit=50", "GET", token
+        var resetAttempted = false
+        // Drain a bounded number of pages per WorkManager run; the durable cursor
+        // lets the next run safely continue if an account has a large event history.
+        for (pageIndex in 0 until 10) {
+            val cursor = preferences.getLong("cursor", 0L)
+            val profileRevision = preferences.getInt("profile_revision", 0)
+            val linkedDevices = try {
+                JSONObject(preferences.getString("linked_devices", "{}") ?: "{}")
+            } catch (_: Exception) {
+                throw IOException("Local device synchronization state is corrupt.")
+            }
+            val (pullCode, pullBody) = request(
+                baseUrl, "/identity/sync/changes?after=$cursor&limit=50", "GET", token
             )
-            if (retryCode == 401 || retryCode == 403) return false
-            if (retryCode !in 200..299) throw IOException("Device synchronization failed (HTTP $retryCode).")
-            return applyAndAcknowledgeSyncPage(preferences, token, baseUrl, retryBody, cursor, profileRevision, linkedDevices)
+            if (pullCode == 401 || pullCode == 403) return false
+            if (pullCode == 409 && pullBody.contains("ahead", ignoreCase = true) && !resetAttempted) {
+                // A re-linked device may carry a cursor from its previous account.
+                // Rebuild from the new account's retained event history.
+                val reset = preferences.edit().remove("cursor").remove("profile_revision")
+                    .remove("linked_devices").commit()
+                if (!reset) throw IOException("Could not reset stale synchronization state.")
+                resetAttempted = true
+                continue
+            }
+            if (pullCode !in 200..299) throw IOException("Device synchronization failed (HTTP $pullCode).")
+            if (!applyAndAcknowledgeSyncPage(
+                    preferences, token, baseUrl, pullBody, cursor, profileRevision, linkedDevices
+                )) return false
+            if (!JSONObject(pullBody).optBoolean("has_more")) return true
         }
-        if (pullCode !in 200..299) throw IOException("Device synchronization failed (HTTP $pullCode).")
-        return applyAndAcknowledgeSyncPage(preferences, token, baseUrl, pullBody, cursor, profileRevision, linkedDevices)
+        return true
     }
 
     private fun applyAndAcknowledgeSyncPage(
