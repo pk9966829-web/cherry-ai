@@ -322,6 +322,27 @@ def test_phone_can_request_supported_android_tasks_and_read_its_task_updates(mon
         "evidence": {"confirmation": "Phone volume set to 70%."},
     }
     signed_receipt = sign_receipt(receipt_payload, private_key_pem)
+
+    # An expired receipt that was never committed must not settle an active claim.
+    expired_uncommitted_payload = {
+        **receipt_payload,
+        "receipt_id": uuid.uuid4().hex,
+        "issued_at": issued_at - 301,
+        "expires_at": issued_at - 181,
+    }
+    expired_uncommitted = client.post(
+        f"/agent/tasks/{task_id}/steps/phone-volume/result",
+        headers=headers,
+        json={
+            "success": True,
+            "verified": True,
+            "claim_attempt": claimed_step["attempt_count"],
+            "receipt": sign_receipt(expired_uncommitted_payload, private_key_pem),
+        },
+    )
+    assert expired_uncommitted.status_code == 422
+    assert "expired" in expired_uncommitted.json()["detail"].lower()
+
     stale_replay = client.post(
         f"/agent/tasks/{task_id}/steps/phone-volume/result",
         headers=headers,
@@ -344,10 +365,23 @@ def test_phone_can_request_supported_android_tasks_and_read_its_task_updates(mon
         },
     )
     assert result.status_code == 200
+    with agent_api.runtime._connect() as db:
+        settled_step = db.execute(
+            "SELECT state, claimed_by FROM agent_steps WHERE task_id = ? AND step_id = ?",
+            (task_id, "phone-volume"),
+        ).fetchone()
+    assert settled_step["state"] == "completed"
+    # The runtime clears claimed_by on completion; exact replay must still work.
+    assert settled_step["claimed_by"] is None
 
     # The server may commit successfully but lose the response in transit.
     # Replaying the exact signed receipt must return an acknowledgement without
     # attempting a second runtime transition or consuming the receipt again.
+    # Simulate a delayed worker restart after the original receipt's
+    # five-minute freshness window. Only an exact committed replay may pass.
+    import backend.receipt_security as receipt_security
+    original_clock = receipt_security.time.time
+    monkeypatch.setattr(receipt_security.time, "time", lambda: issued_at + 301)
     duplicate = client.post(
         f"/agent/tasks/{task_id}/steps/phone-volume/result",
         headers=headers,
@@ -358,9 +392,27 @@ def test_phone_can_request_supported_android_tasks_and_read_its_task_updates(mon
             "receipt": signed_receipt,
         },
     )
+    monkeypatch.setattr(receipt_security.time, "time", original_clock)
     assert duplicate.status_code == 200
     assert duplicate.json()["duplicate"] is True
     assert duplicate.json()["task"]["state"] == "completed"
+
+    # A validly signed payload reusing the receipt ID but changing evidence is
+    # not the same durable receipt and must not receive a replay acknowledgement.
+    changed_payload = {**receipt_payload, "evidence": {"confirmation": "Different action"}}
+    changed_same_id = sign_receipt(changed_payload, private_key_pem)
+    forged_replay = client.post(
+        f"/agent/tasks/{task_id}/steps/phone-volume/result",
+        headers=headers,
+        json={
+            "success": True,
+            "verified": True,
+            "claim_attempt": claimed_step["attempt_count"],
+            "receipt": changed_same_id,
+        },
+    )
+    assert forged_replay.status_code == 409
+
     with agent_api.runtime._connect() as db:
         consumed_count = db.execute(
             "SELECT COUNT(*) AS count FROM consumed_execution_receipts WHERE receipt_id = ?",

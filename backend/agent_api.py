@@ -1106,24 +1106,37 @@ def record_agent_step_result(
                 "args_sha256": arguments_sha256(claimed_step.get("arguments") or {}),
                 "verified": request.verified,
             }
-            try:
-                verify_receipt(receipt, public_key, expected)
-            except ReceiptVerificationError as exc:
-                raise HTTPException(status_code=422, detail=str(exc)) from exc
-            receipt_id = receipt["receipt_id"]
-
-            # The server may commit a receipt while its HTTP response is lost.
-            # A retry is an acknowledgement replay only when the same signed
-            # receipt already settled this exact step/claim on this device.
+            # A late retry may bypass freshness only when the exact same signed
+            # receipt was already committed. Receipt ID alone is not sufficient:
+            # the signature must match the server-stored receipt as well.
             stored_receipt = claimed_step.get("receipt")
-            if (
+            exact_committed_replay = (
                 request.success is True
                 and claimed_step.get("state") in {"completed", "awaiting_verification"}
                 and isinstance(stored_receipt, dict)
                 and stored_receipt.get("execution_success") is True
-                and stored_receipt.get("receipt_id") == receipt_id
+                and stored_receipt.get("receipt_id") == receipt.get("receipt_id")
+                and stored_receipt.get("signature") == receipt.get("signature")
+                # Completed steps deliberately clear claimed_by in the runtime.
+                # Bind the replay to the immutable signed receipt context instead
+                # of requiring an active claim pointer that no longer exists.
+                and stored_receipt.get("account_id") == expected["account_id"]
+                and stored_receipt.get("device_id") == device["device_id"]
+                and stored_receipt.get("task_id") == task_id
+                and stored_receipt.get("step_id") == step_id
+                and stored_receipt.get("claim_attempt") == request.claim_attempt
                 and claimed_step.get("attempt_count") == request.claim_attempt
-            ):
+            )
+            try:
+                verify_receipt(
+                    receipt, public_key, expected,
+                    allow_expired=exact_committed_replay,
+                )
+            except ReceiptVerificationError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            receipt_id = receipt["receipt_id"]
+
+            if exact_committed_replay:
                 return {"success": True, "task": existing_task, "duplicate": True}
 
             if (

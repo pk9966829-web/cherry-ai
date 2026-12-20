@@ -191,3 +191,58 @@ def test_android_worker_validates_success_after_retryable_receipt_acknowledgemen
     acknowledgement = source.index("validateSuccessEnvelope(resultBody)", submission)
     assert submission < acknowledgement
     assert "Could not save the task receipt" in source
+
+
+def test_android_signed_receipt_is_encrypted_and_committed_before_submission():
+    store = _read(ANDROID / "DeviceCredentialStore.kt")
+    worker = _read(WORKER)
+    assert 'PENDING_AAD = "cherry-ai-pending-receipt-v1"' in store
+    assert 'Cipher.getInstance("AES/GCM/NoPadding")' in store
+    assert "cipher.updateAAD(PENDING_AAD.toByteArray(Charsets.UTF_8))" in store
+    assert ".putString(PENDING_CIPHERTEXT" in store and ".commit()" in store
+    assert worker.index("DeviceCredentialStore.savePendingReceipt(") < worker.index("submitPendingReceipt(baseUrl, token, storedCredential)")
+
+
+def test_android_worker_recovers_pending_receipt_before_claiming_new_tasks():
+    worker = _read(WORKER)
+    assert worker.index("submitPendingReceipt(baseUrl, token, credential)") < worker.index("executeAvailableTasks(baseUrl, token)")
+
+
+def test_android_pending_receipt_is_bound_to_pairing_and_exact_claim():
+    store = _read(ANDROID / "DeviceCredentialStore.kt")
+    assert 'record.optString("account_id") != accountId' in store
+    assert 'record.optString("device_id") != deviceId' in store
+    assert 'record.getString("path") == "/agent/tasks/$taskId/steps/$stepId/result"' in store
+    assert 'body.optInt("claim_attempt", -1) == record.getInt("claim_attempt")' in store
+
+
+def test_android_pending_receipt_is_cleared_only_after_valid_acknowledgement():
+    worker = _read(WORKER)
+    store = _read(ANDROID / "DeviceCredentialStore.kt")
+    ack = worker.index("AndroidClaimProtocol.validateSuccessEnvelope(response)", worker.index("private fun submitPendingReceipt"))
+    clear = worker.index("DeviceCredentialStore.clearPendingReceipt", ack)
+    assert ack < clear
+    assert 'if (pending.optString("receipt_id") != receiptId) return' in store
+
+
+def test_android_pending_receipt_storage_is_bounded_and_authenticated():
+    store = _read(ANDROID / "DeviceCredentialStore.kt")
+    assert "16_384" in store
+    assert "Pending Android receipt failed authenticated decryption" in store
+    assert "PENDING_AAD" in store
+
+
+def test_android_worker_persists_server_claim_account_before_receipt_recovery():
+    worker = _read(WORKER)
+    bind = worker.index('storedCredential.put("account_id", claimed.accountId)')
+    credential_write = worker.index("DeviceCredentialStore.save(applicationContext, storedCredential.toString())", bind)
+    receipt_write = worker.index("DeviceCredentialStore.savePendingReceipt(", credential_write)
+    assert bind < credential_write < receipt_write
+    assert 'credential.optString("user_id", credential.optString("account_id", ""))' in worker
+
+
+def test_android_worker_reconciles_late_committed_receipts_through_exact_signed_replay():
+    worker = _read(WORKER)
+    assert "submitPendingReceipt(baseUrl, token, credential)" in worker
+    assert "DeviceCredentialStore.clearPendingReceipt(applicationContext, pending.getString(\"receipt_id\"))" in worker
+    assert "AndroidClaimProtocol.validateSuccessEnvelope(response)" in worker

@@ -137,8 +137,9 @@ def verify_receipt(
     now: int | None = None,
     max_age_seconds: int = 300,
     clock_skew_seconds: int = 30,
+    allow_expired: bool = False,
 ) -> None:
-    """Verify signature, freshness, and exact server-known execution context."""
+    """Verify signature and context; expiry bypass is reserved for exact committed replays."""
     required = {
         "version", "receipt_id", "account_id", "device_id", "task_id", "step_id",
         "claim_attempt", "capability", "args_sha256", "success", "verified", "issued_at",
@@ -206,14 +207,18 @@ def verify_receipt(
         raise ReceiptVerificationError("Receipt maximum age configuration is invalid.")
     if type(clock_skew_seconds) is not int or not 0 <= clock_skew_seconds <= 300:
         raise ReceiptVerificationError("Receipt clock-skew configuration is invalid.")
+    if type(allow_expired) is not bool:
+        raise ReceiptVerificationError("Receipt expiry override must be boolean.")
     if now is not None and type(now) is not int:
         raise ReceiptVerificationError("Receipt verification time must be an integer.")
     current = int(time.time()) if now is None else now
     if issued_at > current + clock_skew_seconds:
         raise ReceiptVerificationError("Execution receipt issue time is in the future.")
-    if expires_at <= current or expires_at <= issued_at or expires_at - issued_at > max_age_seconds:
+    if expires_at <= issued_at or expires_at - issued_at > max_age_seconds:
+        raise ReceiptVerificationError("Execution receipt has an invalid lifetime.")
+    if not allow_expired and expires_at <= current:
         raise ReceiptVerificationError("Execution receipt has expired or has an invalid lifetime.")
-    if current - issued_at > max_age_seconds:
+    if not allow_expired and current - issued_at > max_age_seconds:
         raise ReceiptVerificationError("Execution receipt is too old.")
 
     signature_text = receipt.get("signature")

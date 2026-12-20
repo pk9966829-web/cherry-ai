@@ -66,6 +66,80 @@ object DeviceCredentialStore {
     }
 
 
+    private const val PENDING_IV = "pending_receipt_iv"
+    private const val PENDING_CIPHERTEXT = "pending_receipt_ciphertext"
+    private const val PENDING_AAD = "cherry-ai-pending-receipt-v1"
+
+    /** Persist the exact signed result before network submission using Android Keystore AES-GCM. */
+    fun savePendingReceipt(context: Context, path: String, body: JSONObject, accountId: String,
+        deviceId: String, taskId: String, stepId: String, claimAttempt: Int, receiptId: String) {
+        require(path == "/agent/tasks/$taskId/steps/$stepId/result")
+        require(accountId.length <= 128 && deviceId.isNotBlank() && deviceId.length <= 128)
+        require(taskId.isNotBlank() && taskId.length <= 128 && stepId.isNotBlank() && stepId.length <= 128)
+        require(claimAttempt in 1..2_147_483_647 && receiptId.length in 16..128)
+        require(body.toString().toByteArray(Charsets.UTF_8).size <= 16_384)
+        val record = JSONObject().put("version", 1).put("path", path).put("body", body)
+            .put("account_id", accountId).put("device_id", deviceId).put("task_id", taskId)
+            .put("step_id", stepId).put("claim_attempt", claimAttempt).put("receipt_id", receiptId)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+        cipher.updateAAD(PENDING_AAD.toByteArray(Charsets.UTF_8))
+        val encrypted = cipher.doFinal(record.toString().toByteArray(Charsets.UTF_8))
+        check(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(PENDING_IV, Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
+            .putString(PENDING_CIPHERTEXT, Base64.encodeToString(encrypted, Base64.NO_WRAP))
+            .commit()) { "Could not durably store the pending Android receipt." }
+    }
+
+    /** Return only a record bound to this exact pairing identity. */
+    fun loadPendingReceipt(context: Context, accountId: String, deviceId: String): JSONObject? {
+        val preferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val ivText = preferences.getString(PENDING_IV, null) ?: return null
+        val encryptedText = preferences.getString(PENDING_CIPHERTEXT, null) ?: return null
+        val record = try {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, Base64.decode(ivText, Base64.NO_WRAP)))
+            cipher.updateAAD(PENDING_AAD.toByteArray(Charsets.UTF_8))
+            JSONObject(String(cipher.doFinal(Base64.decode(encryptedText, Base64.NO_WRAP)), Charsets.UTF_8))
+        } catch (error: Exception) {
+            throw IllegalStateException("Pending Android receipt failed authenticated decryption.", error)
+        }
+        require(record.optInt("version", -1) == 1)
+        val body = record.optJSONObject("body") ?: throw IllegalStateException("Pending Android receipt body is malformed.")
+        require(body.toString().toByteArray(Charsets.UTF_8).size <= 16_384)
+        if (record.optString("account_id") != accountId || record.optString("device_id") != deviceId) {
+            clearPendingReceipt(context, record.optString("receipt_id"))
+            return null
+        }
+        val taskId = record.getString("task_id")
+        val stepId = record.getString("step_id")
+        require(record.getString("path") == "/agent/tasks/$taskId/steps/$stepId/result")
+        require(record.getInt("claim_attempt") in 1..2_147_483_647)
+        require(body.optInt("claim_attempt", -1) == record.getInt("claim_attempt"))
+        require(body.optJSONObject("receipt")?.optString("receipt_id") == record.getString("receipt_id"))
+        return record
+    }
+
+    /** Clear only the exact receipt that received a valid backend acknowledgement. */
+    fun clearPendingReceipt(context: Context, receiptId: String) {
+        val pending = loadPendingReceiptWithoutIdentity(context) ?: return
+        if (pending.optString("receipt_id") != receiptId) return
+        check(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .remove(PENDING_IV).remove(PENDING_CIPHERTEXT).commit()) {
+            "Could not clear the acknowledged Android receipt."
+        }
+    }
+
+    private fun loadPendingReceiptWithoutIdentity(context: Context): JSONObject? {
+        val preferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val ivText = preferences.getString(PENDING_IV, null) ?: return null
+        val encryptedText = preferences.getString(PENDING_CIPHERTEXT, null) ?: return null
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, Base64.decode(ivText, Base64.NO_WRAP)))
+        cipher.updateAAD(PENDING_AAD.toByteArray(Charsets.UTF_8))
+        return JSONObject(String(cipher.doFinal(Base64.decode(encryptedText, Base64.NO_WRAP)), Charsets.UTF_8))
+    }
+
     fun signingPublicKeyPem(): String {
         val body = Base64.encodeToString(getOrCreateSigningKeyPair().public.encoded, Base64.NO_WRAP)
         return "-----BEGIN PUBLIC KEY-----\n$body\n-----END PUBLIC KEY-----\n"
