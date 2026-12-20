@@ -817,3 +817,51 @@ def test_invalid_quota_configuration_disables_usage_without_leaking_values(tmp_p
     )
     assert response.status_code == 503
     assert "not-a-number" not in response.text
+
+
+def test_rolling_mission_count_quota_is_enforced(tmp_path: Path):
+    from orchestration.quotas import MissionQuotaPolicy, MissionQuotaExceededError
+
+    store = MissionStore(tmp_path / "mission_count_quota.db")
+    policy = MissionQuotaPolicy(max_active_missions=5, max_daily_missions=1,
+                                 max_daily_token_budget=10000, max_daily_cost_budget_usd=5.0)
+    package = TaskPackage(package_id="count_job", title="Count job",
+                          description="A rolling count quota test.", specialist_role="writer")
+    store.create_mission(account_id="tenant", goal="First", packages=[package],
+                         token_budget=1000, cost_budget_usd=0.1, quota_policy=policy)
+    with pytest.raises(MissionQuotaExceededError, match="mission creation quota"):
+        store.create_mission(account_id="tenant", goal="Second", packages=[package],
+                             token_budget=1000, cost_budget_usd=0.1, quota_policy=policy)
+
+
+def test_quota_admission_is_atomic_across_independent_store_instances(tmp_path: Path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from orchestration.quotas import MissionQuotaPolicy, MissionQuotaExceededError
+
+    db_path = tmp_path / "concurrent_quota.db"
+    stores = [MissionStore(db_path), MissionStore(db_path)]
+    policy = MissionQuotaPolicy(max_active_missions=1, max_daily_missions=10,
+                                 max_daily_token_budget=10000, max_daily_cost_budget_usd=5.0)
+    package = TaskPackage(package_id="concurrent_job", title="Concurrent job",
+                          description="Concurrent quota admission.", specialist_role="writer")
+    barrier = Barrier(2)
+
+    def attempt(index: int):
+        barrier.wait(timeout=5)
+        try:
+            return stores[index].create_mission(
+                account_id="same_tenant", goal=f"Concurrent mission {index}",
+                packages=[package], token_budget=1000, cost_budget_usd=0.1,
+                quota_policy=policy,
+            )
+        except MissionQuotaExceededError:
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(attempt, range(2)))
+    assert sum(outcome is not None for outcome in outcomes) == 1
+    assert sum(outcome is None for outcome in outcomes) == 1
+    usage = stores[0].get_account_usage(account_id="same_tenant", policy=policy)
+    assert usage["active_missions"] == 1
+    assert usage["missions_in_window"] == 1
