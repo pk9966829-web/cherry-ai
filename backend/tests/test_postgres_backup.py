@@ -79,11 +79,11 @@ def test_postgres_backup_restore_round_trip(tmp_path):
             options=f"-c search_path={schema}",
         )
         with psycopg.connect(target_dsn) as conn:
-            conn.execute("CREATE TABLE restore_guard (id INTEGER PRIMARY KEY)")
+            conn.execute("CREATE TABLE public.restore_guard (id INTEGER PRIMARY KEY)")
         with pytest.raises(PostgresBackupError, match="not empty"):
             restore_postgres_backup(archive, target_dsn)
         with psycopg.connect(target_dsn) as conn:
-            conn.execute("DROP TABLE restore_guard")
+            conn.execute("DROP TABLE public.restore_guard")
         restored = restore_postgres_backup(archive, target_dsn)
         assert restored["success"] is True
         assert restored["missions_restored"] >= 1
