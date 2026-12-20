@@ -339,10 +339,29 @@ class IntelligentAllocator:
             ))
 
         scored.sort(key=lambda item: item.score, reverse=True)
-        selected = next((item for item in scored if item.provider_name not in excluded and "unavailable" not in item.reasons), None)
-        if selected is None and scored:
-            selected = scored[0]
-        fallbacks = tuple(item.provider_name for item in scored if selected and item.provider_name != selected.provider_name)
+
+        # Selection is a hard policy gate, not merely a ranking preference.
+        # Never fall back to a provider that is unavailable, excluded after a
+        # failure, over budget, incompatible, cooling down, or at capacity.
+        eligible_names = {
+            cand.name
+            for cand in candidates
+            if cand.available
+            and cand.name not in excluded
+            and ("all" in cand.tasks or category in cand.tasks)
+            and needed_modalities.issubset(set(cand.modalities))
+            and _REASONING_RANK.get(cand.reasoning_tier, 2) >= needed_reasoning
+            and cand.cost_usd_per_1k_tokens <= cost_ceiling
+            and perf_copy.get(cand.name, WorkerPerformance()).is_healthy(now)
+            and perf_copy.get(cand.name, WorkerPerformance()).active_tasks < cand.max_concurrent
+        }
+        selected = next((item for item in scored if item.provider_name in eligible_names), None)
+        fallbacks = tuple(
+            item.provider_name for item in scored
+            if item.provider_name in eligible_names
+            and selected is not None
+            and item.provider_name != selected.provider_name
+        )
 
         return AllocationDecision(
             package_id=package.package_id,

@@ -600,3 +600,47 @@ def test_orchestration_api_surface(tmp_path: Path, monkeypatch):
     audit = client.get(f"/orchestration/missions/{mid}/audit", headers=headers)
     assert audit.status_code == 200
     assert audit.json()["integrity"]["valid"] is True
+
+
+def test_allocator_fails_closed_when_no_provider_meets_hard_constraints():
+    registry = create_default_registry()
+    profile = registry.get("writer")
+    package = TaskPackage(
+        package_id="writer_job",
+        title="Write report",
+        description="Prepare a concise report.",
+        specialist_role="writer",
+    )
+    allocator = IntelligentAllocator(providers=[
+        ProviderCandidate(name="too_expensive", model="m1", cost_usd_per_1k_tokens=0.5, priority=100),
+        ProviderCandidate(name="wrong_task", model="m2", tasks=("coding",), priority=90),
+        ProviderCandidate(name="unavailable", model="m3", available=False, priority=80),
+        ProviderCandidate(name="wrong_modality", model="m4", modalities=("vision",), priority=70),
+        ProviderCandidate(name="too_weak", model="m5", reasoning_tier="low", priority=60),
+    ])
+    decision = allocator.allocate(package, profile)
+    assert decision.selected_provider is None
+    assert decision.selected_model is None
+    assert decision.fallback_providers == ()
+
+
+def test_allocator_never_reselects_excluded_or_at_capacity_provider():
+    registry = create_default_registry()
+    profile = registry.get("writer")
+    package = TaskPackage(
+        package_id="writer_job",
+        title="Write report",
+        description="Prepare a concise report.",
+        specialist_role="writer",
+    )
+    allocator = IntelligentAllocator(providers=[
+        ProviderCandidate(name="primary", model="m1", max_concurrent=1, priority=10),
+        ProviderCandidate(name="backup", model="m2", max_concurrent=2, priority=5),
+    ])
+    allocator.record_start("primary", "writer")
+    decision = allocator.allocate(package, profile, exclude_providers=("backup",))
+    assert decision.selected_provider is None
+    decision = allocator.allocate(package, profile, exclude_providers=("primary",))
+    assert decision.selected_provider == "backup"
+    assert decision.fallback_providers == ()
+
