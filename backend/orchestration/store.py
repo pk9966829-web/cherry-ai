@@ -297,6 +297,13 @@ class MissionStore:
             raise OrchestrationError("Mission not found.")
         return row
 
+    def _enforce_quota(self, conn, *, account_id, now, token_budget, cost_budget_usd, policy, terminal_states):
+        """Backend-specific quota admission; subclasses may provide atomic SQL locking."""
+        enforce_mission_quota(
+            conn, account_id=account_id, now=now, token_budget=token_budget,
+            cost_budget_usd=cost_budget_usd, policy=policy, terminal_states=terminal_states,
+        )
+
     def create_mission(
         self,
         *,
@@ -338,7 +345,7 @@ class MissionStore:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 if quota_policy is not None:
-                    enforce_mission_quota(
+                    self._enforce_quota(
                         conn, account_id=account_id, now=now, token_budget=token_budget,
                         cost_budget_usd=cost_budget_usd, policy=quota_policy,
                         terminal_states=tuple(sorted(TERMINAL_MISSION_STATES)),
