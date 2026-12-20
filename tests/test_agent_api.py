@@ -322,6 +322,27 @@ def test_phone_can_request_supported_android_tasks_and_read_its_task_updates(mon
         "evidence": {"confirmation": "Phone volume set to 70%."},
     }
     signed_receipt = sign_receipt(receipt_payload, private_key_pem)
+
+    # An expired receipt that was never committed must not settle an active claim.
+    expired_uncommitted_payload = {
+        **receipt_payload,
+        "receipt_id": uuid.uuid4().hex,
+        "issued_at": issued_at - 301,
+        "expires_at": issued_at - 181,
+    }
+    expired_uncommitted = client.post(
+        f"/agent/tasks/{task_id}/steps/phone-volume/result",
+        headers=headers,
+        json={
+            "success": True,
+            "verified": True,
+            "claim_attempt": claimed_step["attempt_count"],
+            "receipt": sign_receipt(expired_uncommitted_payload, private_key_pem),
+        },
+    )
+    assert expired_uncommitted.status_code == 422
+    assert "expired" in expired_uncommitted.json()["detail"].lower()
+
     stale_replay = client.post(
         f"/agent/tasks/{task_id}/steps/phone-volume/result",
         headers=headers,
@@ -351,6 +372,7 @@ def test_phone_can_request_supported_android_tasks_and_read_its_task_updates(mon
     # Simulate a delayed worker restart after the original receipt's
     # five-minute freshness window. Only an exact committed replay may pass.
     import backend.receipt_security as receipt_security
+    original_clock = receipt_security.time.time
     monkeypatch.setattr(receipt_security.time, "time", lambda: issued_at + 301)
     duplicate = client.post(
         f"/agent/tasks/{task_id}/steps/phone-volume/result",
@@ -362,7 +384,7 @@ def test_phone_can_request_supported_android_tasks_and_read_its_task_updates(mon
             "receipt": signed_receipt,
         },
     )
-    monkeypatch.undo()
+    monkeypatch.setattr(receipt_security.time, "time", original_clock)
     assert duplicate.status_code == 200
     assert duplicate.json()["duplicate"] is True
     assert duplicate.json()["task"]["state"] == "completed"
