@@ -213,6 +213,7 @@ class MissionStore:
                     published_at TEXT,
                     queue_job_id TEXT,
                     attempts INTEGER NOT NULL DEFAULT 0,
+                    next_attempt_at TEXT,
                     last_error TEXT,
                     FOREIGN KEY (mission_id) REFERENCES p3_missions(mission_id) ON DELETE CASCADE
                 );
@@ -441,10 +442,11 @@ class MissionStore:
                        created_at, attempts
                 FROM p3_outbox_events
                 WHERE published_at IS NULL
+                  AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
                 ORDER BY created_at ASC, event_id ASC
                 LIMIT ?
                 """,
-                (safe_limit,),
+                (utc_now_iso(), safe_limit),
             ).fetchall()
         return [
             {
@@ -481,7 +483,7 @@ class MissionStore:
                 conn.execute(
                     """
                     UPDATE p3_outbox_events
-                    SET published_at = ?, queue_job_id = ?, last_error = NULL
+                    SET published_at = ?, queue_job_id = ?, last_error = NULL, next_attempt_at = NULL
                     WHERE event_id = ? AND published_at IS NULL
                     """,
                     (now, queue_job_id, event_id),
@@ -503,13 +505,21 @@ class MissionStore:
         """Record a bounded dispatch error without losing the original outbox event."""
         message = str(error or "queue publication failed").strip()[:1000] or "queue publication failed"
         with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT attempts FROM p3_outbox_events WHERE event_id = ? AND published_at IS NULL",
+                (event_id,),
+            ).fetchone()
+            if row is None:
+                return False
+            delay = min(3600, 2 ** min(int(row["attempts"]) + 1, 12))
+            retry_at = (datetime.now(timezone.utc) + timedelta(seconds=delay)).isoformat()
             cursor = conn.execute(
                 """
                 UPDATE p3_outbox_events
-                SET attempts = attempts + 1, last_error = ?
+                SET attempts = attempts + 1, last_error = ?, next_attempt_at = ?
                 WHERE event_id = ? AND published_at IS NULL
                 """,
-                (message, event_id),
+                (message, retry_at, event_id),
             )
             return cursor.rowcount == 1
 
