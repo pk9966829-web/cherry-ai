@@ -374,3 +374,5 @@ Schema-v2 evidence is validated consistently by the Python writer and the browse
 - Environment metadata and displayed step text reject control characters. Environment keys remain allowlisted and must not contain credentials or raw process environment data.
 - A `NONZERO_EXIT` failure cannot be paired with a successful zero exit code.
 - These constraints protect the integrity and privacy of imported reports; they do not cryptographically authenticate a report or prove that its claimed test process ran. Verify the report commit SHA against the actual CI run.
+
+- An empty command array is accepted only for a `BLOCKED` step carrying `INVALID_TEST_CONFIGURATION`, matching the runner's intentional representation when it refuses malformed local configuration. Empty commands remain invalid for all other evidence.
