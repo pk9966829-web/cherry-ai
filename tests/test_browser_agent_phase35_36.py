@@ -1,0 +1,102 @@
+import sys
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"backend"))
+
+import browser_agent_task_store as store
+import browser_agent_policy as policy
+
+def test_task_store_create_update_and_idempotent_step(monkeypatch,tmp_path):
+    monkeypatch.setattr(store,"DB_PATH",tmp_path/"tasks.sqlite")
+    task=store.create_task("owner1","Research a topic")
+    assert task["status"]=="queued"
+    task=store.update_task("owner1",task["task_id"],status="running",step={"step_id":"s1","action":"inspect","status":"done"})
+    assert task["version"]==1 and len(task["steps"])==1
+    task=store.update_task("owner1",task["task_id"],step={"step_id":"s1","action":"inspect","status":"verified"})
+    assert len(task["steps"])==1 and task["steps"][0]["status"]=="verified"
+
+def test_task_owner_isolation_and_recovery(monkeypatch,tmp_path):
+    monkeypatch.setattr(store,"DB_PATH",tmp_path/"tasks.sqlite")
+    a=store.create_task("userA","Task A")
+    assert store.get_task("userB",a["task_id"]) is None
+    store.update_task("userA",a["task_id"],status="running")
+    recover=store.recoverable_tasks("userA")
+    assert recover[0]["status"]=="queued"
+    assert recover[0]["result"]["recovery"].startswith("interrupted")
+
+def test_task_terminal_state_and_version_conflict(monkeypatch,tmp_path):
+    monkeypatch.setattr(store,"DB_PATH",tmp_path/"tasks.sqlite")
+    task=store.create_task("owner","Goal")
+    done=store.update_task("owner",task["task_id"],status="completed",expected_version=0)
+    assert done["status"]=="completed"
+    try: store.update_task("owner",task["task_id"],status="running")
+    except ValueError: pass
+    else: raise AssertionError("Terminal state reopened")
+    try: store.update_task("owner",task["task_id"],expected_version=0)
+    except ValueError: pass
+    else: raise AssertionError("Stale version accepted")
+
+def test_policy_preview_requires_approval_for_click_and_fill():
+    assert policy.preview("click_text","Read article")["approval_required"]
+    assert policy.preview("fill_field","Search","term")["approval_required"]
+
+def test_policy_denies_unsafe_and_private_navigation():
+    assert not policy.preview("purchase","Buy now")["allowed"]
+    assert not policy.preview("navigate","http://127.0.0.1")["allowed"]
+
+def test_policy_cross_host_navigation_approval():
+    result=policy.preview("navigate","https://example.net","", "https://example.com/")
+    assert result["approval_required"] and result["risk"]=="medium"
+
+def test_policy_preview_api_auth_and_no_execution(monkeypatch):
+    import browser_agent_api as api
+    monkeypatch.setenv("CHERRY_BROWSER_AGENT_TOKEN","secret")
+    req=api.BrowserPolicyPreviewRequest(action="fill_field",target="Search",text="cats")
+    response=api.browser_action_preview(req,"secret")
+    assert response["data"]["approval_required"] is True
+    try: api.browser_action_preview(req,"bad")
+    except Exception as exc: assert getattr(exc,"status_code",None)==401
+    else: raise AssertionError("Invalid token accepted")
+
+def test_legacy_task_api_is_disabled_until_account_and_origin_device_binding(monkeypatch,tmp_path):
+    import browser_agent_api as api
+    monkeypatch.setenv("CHERRY_BROWSER_AGENT_TOKEN","auth")
+    try: api.browser_task_create(api.BrowserTaskCreate(goal="Search for public info"),"auth")
+    except Exception as exc: assert getattr(exc,"status_code",None)==410
+    else: raise AssertionError("Shared-token browser task creation must remain disabled")
+
+def test_companion_web_research_intent_and_query_normalization():
+    import companion_brain as brain
+    assert brain._companion_research_query("Research the best AI laptops in 2026") == "the best AI laptops in 2026"
+    assert brain._companion_research_query("What is a laptop?") is None
+    assert brain._companion_research_query("Please look up climate news") == "climate news"
+
+def test_companion_research_collection_calls_bounded_pipeline(monkeypatch):
+    import companion_brain as brain
+    calls=[]
+    monkeypatch.setattr("browser_agent_core.research_public_web",lambda query,max_sources: calls.append((query,max_sources)) or {"query":query,"sources":[]})
+    monkeypatch.setattr("browser_agent_core.synthesize_research",lambda raw: {"query":raw["query"],"synthesis_status":"evidence_only","sources":[]})
+    result=brain._collect_companion_research("Search the web for public information about Mars")
+    assert calls==[("public information about Mars",4)]
+    assert result["synthesis_status"]=="evidence_only"
+    assert brain._collect_companion_research("Tell me a joke") is None
+
+def test_companion_chat_passes_research_context_to_ai_provider(monkeypatch,tmp_path):
+    import json
+    import companion_brain as brain
+    monkeypatch.setattr(brain,"MEMORY_DB",tmp_path/"companion.sqlite")
+    monkeypatch.setattr(brain,"_provider_candidates",lambda:[{"name":"test","api_key":"key","base_url":"http://mock","model":"test-model"}])
+    research={"query":"test topic","summary":"Grounded summary","summary_source_ids":["S1"],"sources":[{"id":"S1","title":"Source","url":"https://example.com"}],"synthesis_status":"ai_synthesized"}
+    monkeypatch.setattr(brain,"_collect_companion_research",lambda message: research)
+    captured={}
+    class FakeOpenAI:
+        def __init__(self,**kwargs): self.chat=self; self.completions=self
+        def create(self,**kwargs):
+            captured["payload"]=json.loads(kwargs["messages"][1]["content"])
+            class Choice:
+                message=type("Message",(),{"content":json.dumps({"answer":"Summary [S1] https://example.com","memory_candidates":[],"task_plan":None})})()
+            return type("Response",(),{"choices":[Choice()]})()
+    monkeypatch.setattr(brain,"OpenAI",FakeOpenAI)
+    result=brain.answer_companion("Research test topic",user_id="test-account")
+    assert result["success"]
+    assert captured["payload"]["web_research_context"]==research
+    assert "web_research_context" in captured["payload"]

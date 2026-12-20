@@ -1,0 +1,95 @@
+name: CHERRY AI Full Repository Validation
+
+on:
+  pull_request:
+  push:
+    branches:
+      - "**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cherry-ai-full-ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python-tests:
+    name: Windows / Python 3.12 / Backend + Desktop tests
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            desktop/requirements.txt
+            desktop/requirements-test.txt
+
+      - name: Install all Python runtime and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r backend/requirements.txt -r desktop/requirements.txt -r desktop/requirements-test.txt pytest
+
+      - name: Run complete backend and desktop Python test suites
+        shell: pwsh
+        env:
+          PYTHONPATH: ${{ github.workspace }};${{ github.workspace }}\backend
+        run: python -m pytest backend/tests desktop/tests -q
+
+      - name: Compile all Python application modules
+        run: |
+          python -m compileall -q backend desktop
+
+  web-build:
+    name: Windows / Node.js / Web + Tauri frontend build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: screen ai
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: screen ai/package-lock.json
+
+      - name: Install locked web dependencies
+        run: npm ci
+
+      - name: Type-check and build web frontend
+        run: npm run build
+
+  android-build:
+    name: Windows / Android / Debug APK build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle 8.11.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Build Android debug APK
+        run: gradle -p android assembleDebug --no-daemon

@@ -1,0 +1,59 @@
+name: Windows Desktop Executor Tests
+
+on:
+  push:
+    branches:
+      - feature/desktop-executor-v1
+    paths:
+      - "desktop/**"
+      - "backend/agent_api.py"
+      - "backend/agent_runtime.py"
+      - "backend/device_registry.py"
+      - "backend/local_command.py"
+      - ".github/workflows/desktop-executor-tests.yml"
+  pull_request:
+    branches:
+      - feature/cherry-execution-agent-native-bridge
+    paths:
+      - "desktop/**"
+      - "backend/agent_api.py"
+      - "backend/agent_runtime.py"
+      - "backend/device_registry.py"
+      - "backend/local_command.py"
+      - ".github/workflows/desktop-executor-tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop-executor:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            desktop/requirements.txt
+            desktop/requirements-test.txt
+
+      - name: Install executor and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r desktop/requirements.txt -r desktop/requirements-test.txt
+
+      - name: Run executor and real API contract tests
+        shell: pwsh
+        run: |
+          $env:PYTHONPATH = (Resolve-Path .).Path
+          $env:PYTHONPATH = "$env:PYTHONPATH;$((Resolve-Path .\backend).Path)"
+          python -m pytest desktop/tests -v
+
+      - name: Compile executor modules
+        run: python -m compileall -q desktop

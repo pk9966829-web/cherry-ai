@@ -1,0 +1,35 @@
+name: CHERRY call-management tests
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches:
+      - integration/cherry-call-management
+  push:
+    branches:
+      - integration/cherry-call-management
+
+permissions:
+  contents: read
+
+jobs:
+  backend-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install backend dependencies and test runner
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r backend/requirements.txt pytest
+      - name: Run repository tests
+        env:
+          PYTHONPATH: backend
+        run: pytest -q

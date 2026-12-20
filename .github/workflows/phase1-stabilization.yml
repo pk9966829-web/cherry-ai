@@ -1,0 +1,122 @@
+name: Phase 1 stabilization checks
+
+on:
+  push:
+    branches:
+      - phase1/codebase-stabilization-current
+      - feature/cherry-execution-agent-native-bridge
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phase1-${{ github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  backend-tests:
+    name: Backend tests (Python 3.12)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements-test-lock.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r backend/requirements-test-lock.txt
+      - name: Run all backend tests
+        env:
+          PYTHONPATH: backend
+        run: python -m pytest -q
+
+  frontend-build:
+    name: Frontend build (Node 22)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: screen ai/package-lock.json
+      - name: Install locked dependencies
+        working-directory: screen ai
+        run: npm ci
+      - name: Build frontend
+        working-directory: screen ai
+        run: npm run build
+
+  android-build:
+    name: Android debug build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+      - name: Install Android SDK components
+        run: |
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort | tail -n 1)"
+          if [ ! -x "$SDKMANAGER" ]; then
+            echo "Android SDK command-line tools were not found."
+            exit 1
+          fi
+          yes | "$SDKMANAGER" --licenses
+          "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0"
+      - name: Assemble debug APK
+        run: gradle -p android :app:assembleDebug
+
+  desktop-build:
+    name: Windows Tauri desktop build
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: screen ai/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install locked frontend dependencies
+        working-directory: screen ai
+        run: npm.cmd ci
+      - name: Build Tauri desktop application
+        working-directory: screen ai
+        run: npm.cmd run tauri build -- --no-bundle
+
+  backend-docker-build:
+    name: Backend Docker image build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build backend container
+        run: docker build -f backend/Dockerfile -t cherry-ai-backend:phase1 .
+
+  secret-scan:
+    name: Secret content scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

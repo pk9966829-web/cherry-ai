@@ -1,0 +1,3 @@
+<resources>
+    <string name="cherry_screen_understanding_service_description">Read visible non-editable UI labels for CHERRY AI screen understanding. Screen observation is opt-in, local-only, and excludes password and editable fields.</string>
+</resources>

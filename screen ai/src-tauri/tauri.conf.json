@@ -1,0 +1,98 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "CHERRY AI",
+  "version": "0.1.0",
+  "identifier": "com.pb7.vosi",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "CHERRY AI",
+        "width": 1100,
+        "height": 720,
+        "resizable": true,
+        "fullscreen": false
+      },
+      {
+        "label": "companion",
+        "title": "CHERRY AI Companion",
+        "url": "companion.html",
+        "width": 360,
+        "height": 220,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "visible": false,
+        "focus": false,
+        "center": false,
+        "x": 40,
+        "y": 80,
+        "maximizable": false,
+        "minimizable": false,
+        "closable": false
+      },
+      {
+        "label": "guide",
+        "title": "CHERRY AI Click Guide",
+        "url": "screen-guide.html",
+        "width": 1280,
+        "height": 720,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "visible": false,
+        "focus": false,
+        "center": false,
+        "x": 0,
+        "y": 0,
+        "maximizable": false,
+        "minimizable": false,
+        "closable": false
+      },
+      {
+        "label": "voice",
+        "title": "CHERRY AI Voice Companion",
+        "url": "voice-companion.html",
+        "width": 440,
+        "height": 620,
+        "resizable": true,
+        "decorations": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": false,
+        "visible": false,
+        "focus": false,
+        "center": true,
+        "maximizable": false,
+        "minimizable": true,
+        "closable": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
+  }
+}

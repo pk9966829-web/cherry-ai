@@ -1,0 +1,12 @@
+fastapi
+uvicorn
+python-multipart
+pillow
+openai
+python-dotenv
+python-docx
+google-api-python-client
+google-auth-httplib2
+google-auth-oauthlib
+websockets>=14.2,<16
+cryptography>=42.0.0,<47.0.0

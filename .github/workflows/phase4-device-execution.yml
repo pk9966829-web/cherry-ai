@@ -1,0 +1,123 @@
+name: CHERRY AI Phase 4 Device Execution
+
+on:
+  push:
+    branches:
+      - feature/cherry-phase4-device-execution
+    paths:
+      - "backend/**"
+      - "desktop/**"
+      - "android/**"
+      - "screen ai/**"
+      - ".github/workflows/phase4-device-execution.yml"
+  pull_request:
+    branches:
+      - feature/cherry-phase4-device-execution
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: phase4-device-execution-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements-test-lock.txt
+      - name: Install backend test dependencies
+        run: python -m pip install -r backend/requirements-test-lock.txt
+      - name: Run backend regression suite
+        env:
+          PYTHONPATH: backend
+        run: python -m pytest -q backend/tests
+
+  desktop-executor:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            desktop/requirements.txt
+            desktop/requirements-test.txt
+      - name: Install desktop executor dependencies
+        run: python -m pip install -r desktop/requirements.txt -r desktop/requirements-test.txt
+      - name: Run desktop executor and API contract tests
+        shell: pwsh
+        run: |
+          $env:PYTHONPATH = (Resolve-Path .).Path
+          $env:PYTHONPATH = "$env:PYTHONPATH;$((Resolve-Path .\backend).Path)"
+          python -m pytest desktop/tests -q
+      - name: Compile desktop executor
+        run: python -m compileall -q desktop
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: screen ai/package-lock.json
+      - name: Install frontend dependencies
+        working-directory: screen ai
+        run: npm ci
+      - name: Build frontend
+        working-directory: screen ai
+        run: npm run build
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+      - name: Install Android SDK components
+        run: |
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort | tail -n 1)"
+          if [ ! -x "$SDKMANAGER" ]; then
+            echo "Android SDK command-line tools were not found."
+            exit 1
+          fi
+          yes | "$SDKMANAGER" --licenses
+          "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0"
+      - name: Assemble Android debug APK
+        run: gradle -p android :app:assembleDebug
+
+  windows-tauri:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: screen ai/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install frontend dependencies
+        working-directory: screen ai
+        run: npm.cmd ci
+      - name: Compile Tauri desktop application
+        working-directory: screen ai
+        run: npm.cmd run tauri build -- --no-bundle

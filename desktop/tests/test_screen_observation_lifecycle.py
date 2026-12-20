@@ -1,0 +1,90 @@
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from desktop.screen_observation_lifecycle import ScreenObservationSessionStore
+
+
+def _context():
+    return {"observation": {
+        "window_title": "Editor", "application_name": "code.exe",
+        "text": "x" * 5000, "text_regions": [{"text": str(i)} for i in range(40)],
+        "interactive_elements": [{"name": str(i)} for i in range(70)],
+        "source_status": {"ocr": "available"},
+        "source_captured_at": {"ocr": "2026-12-11T12:00:00+00:00"},
+        "freshness": {"context_usable": True},
+        "source_observations": {"ocr": {"text": "do not retain raw payload"}},
+        "screenshot_retained": False,
+    }}
+
+
+def test_session_is_task_scoped_ephemeral_and_content_bounded():
+    now = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
+    store = ScreenObservationSessionStore(ttl_seconds=30)
+    lifecycle = store.begin("task-1", _context(), now=now)
+    current = store.get(lifecycle["session_id"], now=now)
+    assert lifecycle["state"] == "active"
+    assert lifecycle["storage"] == "ephemeral_process_memory"
+    assert lifecycle["screenshot_retained"] is False
+    assert len(current["observation"]["text"]) == 4000
+    assert len(current["observation"]["text_regions"]) == 30
+    assert len(current["observation"]["interactive_elements"]) == 60
+    assert "source_observations" not in current["observation"]
+
+
+def test_session_expires_at_ttl_boundary():
+    now = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
+    store = ScreenObservationSessionStore(ttl_seconds=30)
+    lifecycle = store.begin("task-1", _context(), now=now)
+    assert store.get(lifecycle["session_id"], now=now + timedelta(seconds=29)) is not None
+    assert store.get(lifecycle["session_id"], now=now + timedelta(seconds=30)) is None
+
+
+def test_new_session_for_task_replaces_previous_and_task_clear_is_explicit():
+    now = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
+    store = ScreenObservationSessionStore()
+    first = store.begin("task-1", _context(), now=now)
+    second = store.begin("task-1", _context(), now=now + timedelta(seconds=1))
+    assert store.get(first["session_id"], now=now + timedelta(seconds=1)) is None
+    assert store.get(second["session_id"], now=now + timedelta(seconds=1)) is not None
+    assert store.clear_task("task-1") == 1
+    assert store.get(second["session_id"], now=now + timedelta(seconds=1)) is None
+
+
+def test_store_capacity_evicts_oldest_session():
+    now = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
+    store = ScreenObservationSessionStore(max_sessions=2)
+    first = store.begin("task-1", _context(), now=now)
+    second = store.begin("task-2", _context(), now=now + timedelta(seconds=1))
+    third = store.begin("task-3", _context(), now=now + timedelta(seconds=2))
+    assert store.get(first["session_id"], now=now + timedelta(seconds=2)) is None
+    assert store.get(second["session_id"], now=now + timedelta(seconds=2)) is not None
+    assert store.get(third["session_id"], now=now + timedelta(seconds=2)) is not None
+
+
+@pytest.mark.parametrize("task_id", ["", " ", "x" * 129, None])
+def test_task_id_validation(task_id):
+    with pytest.raises(ValueError):
+        ScreenObservationSessionStore().begin(task_id, _context())
+
+
+def test_each_retained_region_and_control_field_is_individually_bounded():
+    store = ScreenObservationSessionStore()
+    fixture = {"observation": {
+        "text": "safe",
+        "text_regions": [{"text": "r" * 1000, "confidence": 140, "bounds": {"left": 999999}}],
+        "interactive_elements": [{"name": "n" * 1000, "element_id": "i" * 500, "untrusted_extra": "z" * 10000}],
+        "source_status": {"ocr": "available", "unexpected": "x" * 1000},
+        "source_captured_at": {"ocr": "t" * 1000},
+        "freshness": {"evaluated_at": "e" * 1000, "context_usable": True},
+    }}
+    lifecycle = store.begin("bounded", fixture)
+    saved = store.get(lifecycle["session_id"])["observation"]
+    assert len(saved["text_regions"][0]["text"]) == 128
+    assert saved["text_regions"][0]["confidence"] == 100.0
+    assert saved["text_regions"][0]["bounds"]["left"] == 100000
+    assert len(saved["interactive_elements"][0]["name"]) == 160
+    assert len(saved["interactive_elements"][0]["element_id"]) == 128
+    assert "untrusted_extra" not in saved["interactive_elements"][0]
+    assert len(saved["source_captured_at"]["ocr"]) == 80
+    assert len(saved["freshness"]["evaluated_at"]) == 80
