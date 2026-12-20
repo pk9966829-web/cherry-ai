@@ -525,16 +525,30 @@ def sanitize_research_context(context: object, *, max_sources: int = 4) -> dict[
     }
     findings = context.get("key_findings")
     if isinstance(findings, Sequence) and not isinstance(findings, (str, bytes)):
-        safe["key_findings"] = [
-            value.strip()[:800] for value in findings[:8]
-            if isinstance(value, str) and value.strip()
-        ]
+        for value in findings[:8]:
+            if isinstance(value, str) and value.strip():
+                safe["key_findings"].append(value.strip()[:800])
+            elif isinstance(value, Mapping) and isinstance(value.get("claim"), str) and value["claim"].strip():
+                refs = value.get("source_ids", [])
+                safe_refs = [ref[:40] for ref in refs[:4]
+                             if isinstance(ref, str) and ref.strip()] if isinstance(refs, list) else []
+                claim = value["claim"].strip()[:650]
+                if safe_refs:
+                    claim += " [sources: " + ", ".join(safe_refs) + "]"
+                safe["key_findings"].append(claim[:800])
     conflicts = context.get("conflicts")
     if isinstance(conflicts, Sequence) and not isinstance(conflicts, (str, bytes)):
-        safe["conflicts"] = [
-            value.strip()[:500] for value in conflicts[:6]
-            if isinstance(value, str) and value.strip()
-        ]
+        for value in conflicts[:6]:
+            if isinstance(value, str) and value.strip():
+                safe["conflicts"].append(value.strip()[:500])
+            elif isinstance(value, Mapping) and isinstance(value.get("description"), str) and value["description"].strip():
+                refs = value.get("source_ids", [])
+                safe_refs = [ref[:40] for ref in refs[:4]
+                             if isinstance(ref, str) and ref.strip()] if isinstance(refs, list) else []
+                description = value["description"].strip()[:400]
+                if safe_refs:
+                    description += " [sources: " + ", ".join(safe_refs) + "]"
+                safe["conflicts"].append(description[:500])
     sources = context.get("sources")
     if type(max_sources) is not int:
         source_limit = 0
@@ -571,9 +585,9 @@ def sanitize_research_context(context: object, *, max_sources: int = 4) -> dict[
             if normalized_url in seen_urls:
                 continue
             seen_urls.add(normalized_url)
-            source_id = source.get("source_id")
+            source_id = source.get("source_id", source.get("id"))
             title = source.get("title")
-            snippet = source.get("snippet")
+            snippet = source.get("snippet", source.get("evidence"))
             safe["sources"].append({
                 "source_id": source_id[:40] if isinstance(source_id, str) else "",
                 "title": title[:300] if isinstance(title, str) else "",
