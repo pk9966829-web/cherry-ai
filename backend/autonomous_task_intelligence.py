@@ -74,6 +74,76 @@ def recovery_guidance(state: str, error_code: str | None, *, action_started: boo
 
 
 
+
+def build_mission_resume_context(task: Mapping[str, Any], *, max_steps: int = 20) -> dict[str, Any]:
+    """Build a bounded, evidence-aware continuation brief from a task snapshot.
+
+    Only receipt-backed completed steps are described as done. Arguments, raw
+    receipts, audit metadata and free-form errors are deliberately excluded.
+    This helper never resumes or dispatches work.
+    """
+    import re
+    if not isinstance(task, Mapping):
+        raise ValueError("task snapshot must be a mapping")
+    if isinstance(max_steps, bool) or not isinstance(max_steps, int) or not 1 <= max_steps <= 30:
+        raise ValueError("max_steps must be an integer from 1 to 30")
+    task_id, goal, state, steps = (task.get("task_id"), task.get("goal"), task.get("state"), task.get("steps"))
+    if (not isinstance(task_id, str) or not task_id or len(task_id) > 100
+            or not isinstance(goal, str) or not goal.strip() or len(goal) > 2000
+            or not isinstance(state, str) or not isinstance(steps, list) or len(steps) > 100):
+        raise ValueError("task snapshot is malformed or exceeds mission bounds")
+    terminal = state in {"completed", "failed", "cancelled", "skipped"}
+    completed, outstanding, blocked = [], [], []
+    active_uncertain = False
+    for step in steps[:max_steps]:
+        if not isinstance(step, Mapping):
+            continue
+        step_id, title, step_state = step.get("step_id"), step.get("title"), step.get("state")
+        if (not isinstance(step_id, str) or not step_id or len(step_id) > 100
+                or not isinstance(title, str) or len(title) > 200 or not isinstance(step_state, str)):
+            continue
+        expected = step.get("expected_outcome")
+        expected = expected[:300] if isinstance(expected, str) else ""
+        receipt = step.get("receipt")
+        verified = isinstance(receipt, Mapping) and receipt.get("execution_success") is True
+        if step.get("verification_required") is True:
+            verification = receipt.get("verification") if isinstance(receipt, Mapping) else None
+            verified = verified and isinstance(verification, Mapping) and verification.get("verified") is True
+        if step_state == "completed" and verified:
+            item = {"step_id": step_id, "title": title, "expected_outcome": expected}
+            receipt_hash = receipt.get("receipt_sha256") if isinstance(receipt, Mapping) else None
+            if isinstance(receipt_hash, str) and re.fullmatch(r"[a-f0-9]{64}", receipt_hash):
+                item["evidence_sha256"] = receipt_hash
+            completed.append(item)
+        elif step_state in {"running", "awaiting_verification"}:
+            active_uncertain = True
+            outstanding.append({"step_id": step_id, "title": title, "state": step_state})
+        elif step_state in {"pending", "ready", "awaiting_approval", "failed", "completed"}:
+            outstanding.append({"step_id": step_id, "title": title, "state": step_state})
+        elif step_state == "skipped":
+            blocked.append({"step_id": step_id, "reason": "skipped"})
+        if len(completed) + len(outstanding) + len(blocked) >= max_steps:
+            break
+    if terminal:
+        mode = "terminal_no_resume"
+    elif active_uncertain or state == "awaiting_verification":
+        mode = "verify_before_continuing"
+    elif state == "awaiting_approval" or any(x["state"] == "awaiting_approval" for x in outstanding):
+        mode = "wait_for_approval"
+    elif state == "paused":
+        mode = "resume_after_checkpoint_review"
+    elif any(x["state"] == "failed" for x in outstanding):
+        mode = "recover_after_failure_review"
+    else:
+        mode = "continue_from_first_eligible_step"
+    return {
+        "task_id": task_id, "goal": goal.strip()[:500], "task_state": state, "mode": mode,
+        "verified_completed": completed, "outstanding": outstanding, "blocked": blocked,
+        "execution_authorized": False, "automatic_resume": False,
+        "truncated": len(steps) > max_steps,
+        "note": "Continuation context only. Recheck live task state, device grants and approvals before any action; ambiguous outcomes must be independently verified.",
+    }
+
 def evaluate_plan_quality(
     plan: DecomposedPlan,
     capability_policy: Mapping[str, Mapping[str, Any]] | None = None,
