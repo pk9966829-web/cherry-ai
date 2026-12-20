@@ -52,6 +52,10 @@ class VosiBackgroundTaskWorker(
             if (heartbeatCode !in 200..299 || !JSONObject(heartbeatBody).optBoolean("success")) {
                 throw IOException("VOSI backend heartbeat failed (HTTP $heartbeatCode).")
             }
+            if (!syncDeviceMetadata(baseUrl, token, deviceId)) {
+                postStatus("CHERRY AI device needs attention", "This phone is no longer linked to the account. Reconnect it before background synchronization or task execution.")
+                return Result.success()
+            }
             executeAvailableTasks(baseUrl, token)
             publishTaskUpdates(baseUrl, token)
             Result.success()
@@ -60,6 +64,89 @@ class VosiBackgroundTaskWorker(
         } catch (_: Exception) {
             Result.retry()
         }
+    }
+
+    private fun syncDeviceMetadata(baseUrl: String, token: String, deviceId: String): Boolean {
+        val preferences = applicationContext.getSharedPreferences("cherry_device_sync_state", Context.MODE_PRIVATE)
+        var cursor = preferences.getLong("cursor", 0L)
+        var profileRevision = preferences.getInt("profile_revision", 0)
+        var linkedDevices = try {
+            JSONObject(preferences.getString("linked_devices", "{}") ?: "{}")
+        } catch (_: Exception) {
+            throw IOException("Local device synchronization state is corrupt.")
+        }
+
+        val (pullCode, pullBody) = request(
+            baseUrl, "/identity/sync/changes?after=$cursor&limit=50", "GET", token
+        )
+        if (pullCode == 401 || pullCode == 403) return false
+        if (pullCode == 409 && pullBody.contains("ahead", ignoreCase = true)) {
+            // A re-linked device may be carrying a cursor from its previous account.
+            // Rebuild the metadata projection from the new account's retained feed.
+            val reset = preferences.edit().remove("cursor").remove("profile_revision")
+                .remove("linked_devices").commit()
+            if (!reset) throw IOException("Could not reset stale synchronization state.")
+            cursor = 0L
+            profileRevision = 0
+            linkedDevices = JSONObject()
+            val (retryCode, retryBody) = request(
+                baseUrl, "/identity/sync/changes?after=0&limit=50", "GET", token
+            )
+            if (retryCode == 401 || retryCode == 403) return false
+            if (retryCode !in 200..299) throw IOException("Device synchronization failed (HTTP $retryCode).")
+            return applyAndAcknowledgeSyncPage(preferences, token, baseUrl, retryBody, cursor, profileRevision, linkedDevices)
+        }
+        if (pullCode !in 200..299) throw IOException("Device synchronization failed (HTTP $pullCode).")
+        return applyAndAcknowledgeSyncPage(preferences, token, baseUrl, pullBody, cursor, profileRevision, linkedDevices)
+    }
+
+    private fun applyAndAcknowledgeSyncPage(
+        preferences: android.content.SharedPreferences,
+        token: String,
+        baseUrl: String,
+        body: String,
+        cursor: Long,
+        profileRevision: Int,
+        linkedDevices: JSONObject
+    ): Boolean {
+        val response = JSONObject(body)
+        if (!response.optBoolean("success")) throw IOException("Device synchronization response was invalid.")
+        val events = response.optJSONArray("events") ?: throw IOException("Device synchronization events are missing.")
+        val nextCursor = response.get("next_cursor") as? Number
+            ?: throw IOException("Device synchronization cursor is invalid.")
+        val acknowledgedCursor = response.get("acknowledged_cursor") as? Number
+            ?: throw IOException("Device acknowledgement checkpoint is invalid.")
+        val snapshot = try {
+            DeviceSyncProjection.applyPage(events, cursor, profileRevision, linkedDevices)
+        } catch (error: IllegalArgumentException) {
+            throw IOException("Device synchronization event validation failed.", error)
+        }
+        if (snapshot.cursor != nextCursor.toLong() || acknowledgedCursor.toLong() < 0L) {
+            throw IOException("Device synchronization cursor did not match its events.")
+        }
+        if (events.length() == 0 && nextCursor.toLong() != cursor) {
+            throw IOException("An empty synchronization page advanced its cursor.")
+        }
+        val saved = preferences.edit()
+            .putLong("cursor", snapshot.cursor)
+            .putInt("profile_revision", snapshot.profileRevision)
+            .putString("linked_devices", snapshot.linkedDevices.toString())
+            .commit()
+        if (!saved) throw IOException("Could not persist device synchronization state.")
+
+        // If local state was lost, rebuild through the server's previous ack point
+        // before attempting a monotonic acknowledgement.
+        if (snapshot.cursor >= acknowledgedCursor.toLong()) {
+            val ackBody = JSONObject().put("cursor", snapshot.cursor)
+            val (ackCode, ackResponse) = request(baseUrl, "/identity/sync/ack", "POST", token, ackBody)
+            if (ackCode == 401 || ackCode == 403) return false
+            if (ackCode !in 200..299 || JSONObject(ackResponse).optLong("acknowledged_cursor", -1L) != snapshot.cursor) {
+                throw IOException("Could not acknowledge the synchronized device metadata.")
+            }
+        } else if (events.length() == 0) {
+            throw IOException("Device synchronization cannot reach its previous acknowledgement checkpoint.")
+        }
+        return true
     }
 
     private fun executeAvailableTasks(baseUrl: String, token: String) {
@@ -201,6 +288,7 @@ class VosiBackgroundTaskWorker(
             connection.connectTimeout = 10000
             connection.readTimeout = 20000
             connection.setRequestProperty("Authorization", "Bearer $token")
+            connection.setRequestProperty("X-Vosi-Device-Token", token)
             if (body != null) {
                 connection.doOutput = true
                 connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
