@@ -219,8 +219,9 @@ class PostgresJobQueue:
                         last_error = COALESCE(last_error, 'worker lease expired'),
                         completed_at = CASE WHEN attempts >= max_attempts THEN NOW() ELSE NULL END,
                         updated_at = NOW()
-                    WHERE status = 'leased' AND lease_until < NOW()
-                    """
+                    WHERE status = 'leased' AND lease_until < NOW() AND queue_name = %s
+                    """,
+                    (queue_name,),
                 )
                 cur.execute(
                     """
