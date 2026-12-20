@@ -118,33 +118,30 @@ def _quote_pragma_name(name: str) -> str:
 
 
 def _create_indexes(source: sqlite3.Connection, pg: psycopg.Connection[Any], table: str) -> None:
+    """Rebuild simple indexes from SQLite metadata; never execute source-stored SQL."""
     indexes = source.execute(
-        "SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name=? AND sql IS NOT NULL ORDER BY name",
-        (table,),
+        f"PRAGMA index_list({_quote_pragma_name(table)})"
     ).fetchall()
     with pg.cursor() as cur:
-        for (statement,) in indexes:
-            statement = str(statement).strip()
-            if not statement.upper().startswith(("CREATE INDEX ", "CREATE UNIQUE INDEX ")):
-                raise MissionMigrationError(f"Unsupported index definition on {table}.")
-            # Index SQL is read from the trusted, application-created source schema.
-            cur.execute(statement.replace("CREATE UNIQUE INDEX ", "CREATE UNIQUE INDEX IF NOT EXISTS ", 1)
-                        .replace("CREATE INDEX ", "CREATE INDEX IF NOT EXISTS ", 1))
-        # SQLite implements inline UNIQUE constraints as autoindexes with no SQL text.
-        for seq, name, is_unique, origin, _partial in source.execute(
-            f"PRAGMA index_list({_quote_pragma_name(table)})"
-        ).fetchall():
-            if not is_unique or origin != "u":
+        for seq, name, is_unique, origin, partial in indexes:
+            if origin == "pk":
                 continue
+            if partial:
+                raise MissionMigrationError(f"Partial index {name} on {table} needs an explicit migration.")
             indexed = source.execute(
                 f"PRAGMA index_info({_quote_pragma_name(str(name))})"
             ).fetchall()
-            names = [str(row[2]) for row in sorted(indexed, key=lambda row: int(row[0]))]
-            if not names or any(not value for value in names):
-                raise MissionMigrationError(f"Cannot safely translate unique constraint {name} on {table}.")
-            index_name = f"cherry_mig_uq_{table}_{int(seq)}"
+            ordered = sorted(indexed, key=lambda row: int(row[0]))
+            names = [str(row[2]) for row in ordered]
+            if not names or any(not value or int(row[1]) < 0 for row, value in zip(ordered, names)):
+                raise MissionMigrationError(f"Cannot safely translate index {name} on {table}.")
+            index_name = (
+                f"cherry_mig_uq_{table}_{int(seq)}" if origin == "u" else str(name)
+            )
+            prefix = "CREATE UNIQUE INDEX IF NOT EXISTS" if is_unique else "CREATE INDEX IF NOT EXISTS"
             cur.execute(
-                sql.SQL("CREATE UNIQUE INDEX IF NOT EXISTS {} ON {} ({})").format(
+                sql.SQL("{} {} ON {} ({})").format(
+                    sql.SQL(prefix),
                     _quote_identifier(index_name),
                     _quote_identifier(table),
                     sql.SQL(", ").join(_quote_identifier(value) for value in names),
