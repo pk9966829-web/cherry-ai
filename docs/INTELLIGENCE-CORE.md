@@ -332,3 +332,17 @@ The optional `reasoning_evolution` policy module adds six bounded capabilities:
 - **End-to-end mission assessment:** a success claim requires both exact verified receipts for every expected step and evidence links for every supplied answer claim. The evaluator does not authorize execution.
 
 The companion's reasoning diagnostics now include provenance/recency ordering for memory conflicts. Embedding generation, clarification persistence, plan revision application and durable receipt retrieval are integration seams owned by their respective provider/runtime layers. These policies are pure, bounded and non-authorizing.
+
+
+## Advanced reasoning platform adapters (next intelligence batch)
+
+The new `reasoning_platform` module closes six explicit intelligence seams:
+
+1. **Embedding adapter:** accepts vectors from an approved caller-provided adapter, validates shape/dimensions/finiteness, checks an estimated cost ceiling before invocation, and falls back to lexical matching on failure. The synchronous adapter must enforce the supplied timeout itself; no credentials or provider are invented.
+2. **Clarification repository contract:** persists bounded multi-turn clarification state through an account-scoped repository interface. The caller supplies a storage implementation; account and session identifiers are mandatory and history is capped at ten turns.
+3. **Plan revision history:** validates proposed revisions, freezes completed step definitions, checks dependency integrity, and records a bounded revision history. It never dispatches a plan.
+4. **Evidence ledger:** creates SHA-256 fingerprints for HTTPS source snippets and links claims only to known, explicitly verified source IDs. Hashes establish content identity, not truth.
+5. **Contradiction review:** surfaces opposing stances only when the caller supplies the same canonical topic. Domain diversity is reported but source independence is not assumed.
+6. **Unified mission reasoning:** combines goal coverage, plan coherence, evidence-linked claims, memory conflict flags, and exact verified receipt evaluation. It never authorizes execution.
+
+All six are advisory intelligence contracts. Provider credentials, durable repository deployment, executor authorization, and receipt acquisition remain outside Part 1.
