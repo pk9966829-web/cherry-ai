@@ -668,6 +668,7 @@ def _safe_task_plan(
     origin_device_id: str | None = None,
     user_id: str | None = None,
     max_steps: int = 10,
+    idempotency_key: str | None = None,
 ) -> dict[str, Any] | None:
     """Validate model plans against live, complete capability policy and paired executors."""
     if not isinstance(plan, dict) or not isinstance(plan.get("steps"), list):
@@ -737,7 +738,7 @@ def _safe_task_plan(
     try:
         return runtime.create_task(
             goal=goal, steps=normalized,
-            idempotency_key="brain-" + hashlib.sha256(
+            idempotency_key=idempotency_key or "brain-" + hashlib.sha256(
                 (user_message.strip().lower() + datetime.now(timezone.utc).strftime("%Y%m%d%H%M")).encode("utf-8")
             ).hexdigest()[:48],
             origin_device_id=origin_device_id, scheduled_at=plan.get("scheduled_at"),
@@ -1205,7 +1206,7 @@ def answer_companion(
     }
     specialist_team = {"status": "not_required", "team_size": 0, "results": []}
     specialist_review = {"status": "not_required", "specialist": "generalist"}
-    if specialist_profile.get("name") != "generalist":
+    if specialist_profile.get("name") != "generalist" and not research_context and len(providers) > 1:
         try:
             specialist_client = OpenAI(
                 api_key=providers[0]["api_key"], base_url=providers[0]["base_url"],

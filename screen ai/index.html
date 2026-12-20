@@ -2185,21 +2185,7 @@
                 }
                 if (!/^(?:please\s+)?(?:stop|cancel|stop task|cancel task|abort|pause)$/.test(command)) return false;
                 window.speechSynthesis?.cancel();
-                void (async () => { try {
-                    const bridge = window.__TAURI__?.core?.invoke;
-                    if (!bridge) throw new Error('Open CHERRY AI on this paired PC to stop device actions.');
-                    const raw = await bridge('load_agent_device_credential');
-                    if (!raw) throw new Error('This PC is not paired.');
-                    const credential = JSON.parse(String(raw));
-                    const response = await fetch(API_BASE + '/agent/tasks/cancel-active', {
-                        method: 'POST', headers: { 'Authorization': 'Bearer ' + credential.device_token }, cache: 'no-store'
-                    });
-                    const result = await response.json().catch(() => ({}));
-                    if (!response.ok) throw new Error(String(result.detail || 'Could not stop the active task.'));
-                    setVoiceStatus(result.stopped ? 'Stop requested. Remaining task steps will not run.' : 'No active task from this device.');
-                } catch (error) {
-                    setVoiceStatus('Could not stop the task: ' + String(error?.message || error));
-                } })();
+                setVoiceStatus('Use the native CHERRY AI desktop executor controls to stop a running task.');
                 return true;
             }
             function stopVoiceRecognition() {
@@ -2318,36 +2304,14 @@
                     document.getElementById('ai-prompt-form')?.requestSubmit();
                 };
                 recognition.onerror = event => {
-                    if (voiceRecognition !== recognition || sessionGeneration !== recognitionGeneration) return;
+                    if (sessionGeneration !== recognitionGeneration) return;
                     if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
-                        if (mode === 'handsfree') {
-                            const control = document.getElementById('setting-hands-free');
-                            if (control) control.checked = false;
-                            saveCherryAISettings();
-                        }
-                        stopVoiceRecognition();
-                        setVoiceStatus('Microphone access is blocked. Allow it in Windows Privacy settings and your browser site permissions.');
-                    } else if (event.error === 'audio-capture') {
-                        if (mode === 'handsfree') {
-                            const control = document.getElementById('setting-hands-free');
-                            if (control) control.checked = false;
-                            saveCherryAISettings();
-                        }
-                        if (mode === 'handsfree') { const control = document.getElementById('setting-hands-free'); if (control) control.checked = false; saveCherryAISettings(); }
-                        stopVoiceRecognition();
-                        setVoiceStatus('No microphone is available or the device was disconnected. Reconnect it and try again.');
-                    } else if (event.error === 'network') {
-                        setVoiceStatus(mode === 'handsfree'
-                            ? 'Speech service connection lost. CHERRY AI will retry with a short backoff.'
-                            : 'Speech service connection lost. Check your internet connection and try again.');
+                        setVoiceStatus('Microphone permission is blocked. Allow it in Windows or the app settings.');
                     } else if (event.error === 'no-speech') {
                         if (mode === 'push') setVoiceStatus('No speech was detected. Check your microphone and try again.');
                     } else if (event.error === 'aborted') {
                         // Explicit cancellation is recoverable; onend owns cleanup.
                     } else {
-                        setVoiceStatus('Voice input stopped unexpectedly. Check your microphone and try again.');
-                        setVoiceStatus('Microphone permission is blocked. Allow it in Windows or the app settings.');
-                    } else if (event.error !== 'no-speech' && event.error !== 'aborted') {
                         setVoiceStatus('Voice input stopped: ' + event.error + '.');
                     }
                 };
@@ -2357,7 +2321,6 @@
                         voiceRecognition = null;
                         recognitionMode = null;
                     }
-                    if (voiceRecognition === recognition) { voiceRecognition = null; recognitionMode = null; }
                     if (mode === 'handsfree' && document.getElementById('setting-hands-free')?.checked && vosiSettings.voiceInput) {
                         scheduleHandsFreeRetry(sessionGeneration);
                         window.setTimeout(() => startVoiceRecognition('handsfree'), 500);
@@ -2931,380 +2894,76 @@
 <script>
 (() => {
     const DEVICE_API = API_BASE;
-    const invoke = (name, args) => {
-        const bridge = window.__TAURI__?.core?.invoke;
-        if (!bridge) throw new Error("Open CHERRY AI in the Windows desktop app to access secure desktop credentials.");
-        if (!bridge) throw new Error("Open CHERRY AI in the Windows desktop app to use secure device pairing.");
-        return bridge(name, args);
+    const bridge = (name, args) => {
+        const invoke = window.__TAURI__?.core?.invoke;
+        if (!invoke) throw new Error("Open CHERRY AI in the Windows desktop app to access secure device credentials.");
+        return invoke(name, args);
     };
     const status = document.getElementById("desktop-device-status");
     const codeInput = document.getElementById("desktop-pairing-code");
     const pairButton = document.getElementById("desktop-pair-button");
     const disconnectButton = document.getElementById("desktop-disconnect-button");
     const stopTaskButton = document.getElementById("desktop-stop-task-button");
-    function setDeviceStatus(message) { if (status) status.textContent = message; }
-    let polling = false;
-    let activeDesktopTaskId = null;
-    const promptedApprovals = new Set();
-
-    function setDeviceStatus(message) {
-        if (status) status.textContent = message;
-    }
+    const setDeviceStatus = message => { if (status) status.textContent = message; };
 
     async function readCredential() {
-        const raw = await invoke("load_agent_device_credential");
+        const raw = await bridge("load_agent_device_credential");
         if (!raw) return null;
-        const value = JSON.parse(raw);
-        if (!value || typeof value.device_token !== "string" || typeof value.device_id !== "string" || value.signing_key_ready !== true) {
-            throw new Error("The secure desktop credential set is incomplete. Re-pair using the desktop executor.");
-        return raw ? JSON.parse(raw) : null;
-    }
-
-    window.approveScreenAction = async (task) => {
-        if (!task || task.state !== "awaiting_approval" || !Array.isArray(task.steps)) return;
-        const step = task.steps.find(item => item.state === "awaiting_approval");
-        if (!step || step.capability !== "device.ui.click_named_element") return;
-        const label = String(step.arguments?.name || "").slice(0, 160);
-        const accepted = window.confirm("CHERRY AI wants to click the visible control “" + label + "”.\n\nThis click will run only after Windows confirms it locally. Continue?");
-        try {
-            const credential = await readCredential();
-            if (!credential?.device_token) throw new Error("Pair this PC before approving a screen action.");
-            const taskId = encodeURIComponent(task.task_id);
-            const stepId = encodeURIComponent(step.step_id);
-            const headers = { "Authorization": "Bearer " + credential.device_token, "Content-Type": "application/json" };
-            if (!accepted) {
-                await fetch(DEVICE_API + "/agent/tasks/" + taskId + "/steps/" + stepId + "/reject-origin", { method: "POST", headers });
-                setDeviceStatus("Screen action declined. No click was sent.");
-                return;
-            }
-            const list = await fetch(DEVICE_API + "/agent/tasks/pending-approvals", {
-                headers: { "Authorization": headers.Authorization }, cache: "no-store"
-            });
-            if (!list.ok) throw new Error("Could not load the exact action approval details.");
-            const data = await list.json();
-            const approval = (data.approvals || []).find(item => item.task_id === task.task_id && item.step_id === step.step_id);
-            if (!approval?.confirmation_digest) throw new Error("The screen action is no longer awaiting approval.");
-            const approved = await fetch(DEVICE_API + "/agent/tasks/" + taskId + "/steps/" + stepId + "/approve-origin", {
-                method: "POST", headers,
-                body: JSON.stringify({ confirmation_digest: approval.confirmation_digest })
-            });
-            const result = await approved.json().catch(() => ({}));
-            if (!approved.ok) throw new Error(String(result.detail || "CHERRY AI could not record your approval."));
-            setDeviceStatus("Approved. Windows will ask for its local confirmation before clicking “" + label + "”.");
-        } catch (error) {
-            setDeviceStatus("Screen action was not approved: " + String(error?.message || error));
+        const credential = JSON.parse(String(raw));
+        if (!credential || typeof credential.device_token !== "string"
+                || typeof credential.device_id !== "string"
+                || credential.signing_key_ready !== true) {
+            throw new Error("The secure desktop credential set is incomplete. Pair with the native executor.");
         }
-    };
-
-    async function postStepResult(credential, taskId, stepId, payload) {
-        const response = await fetch(DEVICE_API + "/agent/tasks/" + encodeURIComponent(taskId) +
-            "/steps/" + encodeURIComponent(stepId) + "/result", {
-                method: "POST",
-                headers: {
-                    "Authorization": "Bearer " + credential.device_token,
-                    "Content-Type": "application/json"
-                },
-                body: JSON.stringify(payload)
-            });
-        if (!response.ok) throw new Error("CHERRY AI rejected the desktop execution receipt (HTTP " + response.status + ").");
-        return response.json();
-    }
-
-    async function heartbeat() {
-        const credential = await readCredential();
-        if (!credential) {
-            setDeviceStatus("Not paired. Create a desktop pairing code in the backend first.");
-            return null;
-        }
-        return value;
-        const response = await fetch(DEVICE_API + "/agent/devices/" + encodeURIComponent(credential.device_id) + "/heartbeat", {
-            method: "POST",
-            headers: { "Authorization": "Bearer " + credential.device_token },
-            cache: "no-store"
-        });
-        if (!response.ok) {
-            setDeviceStatus(response.status === 401 ? "Pairing expired or revoked. Pair this PC again." : "PC paired; backend heartbeat unavailable.");
-            return null;
-        }
-        setDeviceStatus("PC connected to CHERRY AI. Ready for approved device tasks.");
         return credential;
     }
-    pairButton?.addEventListener("click", () => {
-        if (codeInput) codeInput.value = "";
-        setDeviceStatus("WebView pairing and task execution are disabled until the native signed-receipt bridge is available. Use the secure desktop executor: py -3.12 -m desktop.executor --pair");
 
-    async function pollDesktopTasks() {
-        if (polling) return;
-        polling = true;
+    async function refreshDesktopStatus() {
         try {
             const credential = await readCredential();
-            if (!credential) return;
-            const response = await fetch(DEVICE_API + "/agent/tasks/available", {
+            if (!credential) {
+                setDeviceStatus("This PC is not paired. Run py -3.12 -m desktop.executor --pair from the CHERRY AI desktop folder.");
+                return;
+            }
+            if (credential.signing_key_ready !== true) {
+                setDeviceStatus("Secure signing-key enrollment is required. Run py -3.12 -m desktop.executor --pair.");
+                return;
+            }
+            const response = await fetch(DEVICE_API + "/agent/devices/me", {
                 headers: { "Authorization": "Bearer " + credential.device_token },
                 cache: "no-store"
             });
-            if (response.status === 401) {
-                setDeviceStatus("PC pairing expired or revoked. Pair again.");
-                return;
-            }
-            if (!response.ok) return;
-            const data = await response.json();
-            const approvalResponse = await fetch(DEVICE_API + "/agent/tasks/approvals", {
-                headers: { "Authorization": "Bearer " + credential.device_token }, cache: "no-store"
-            });
-            if (approvalResponse.ok) {
-                const approvalData = await approvalResponse.json();
-                for (const approval of (Array.isArray(approvalData.approvals) ? approvalData.approvals : [])) {
-                    const key = approval.task_id + ":" + approval.step_id;
-                    if (promptedApprovals.has(key)) continue;
-                    promptedApprovals.add(key);
-                    const action = approval.capability === "device.pc.shutdown" ? "shut down" : "restart";
-                    const accepted = window.confirm("CHERRY AI request from your phone: " + action + " this Windows PC?\n\nSave your work first. Windows will begin after confirmation.");
-                    const decision = accepted ? "approve-device" : "reject-device";
-                    try {
-                        const result = await fetch(DEVICE_API + "/agent/tasks/" + encodeURIComponent(approval.task_id) +
-                            "/steps/" + encodeURIComponent(approval.step_id) + "/" + decision, {
-                                method: "POST", headers: { "Authorization": "Bearer " + credential.device_token }
-                            });
-                        if (!result.ok) throw new Error("Could not record the Windows confirmation.");
-                        setDeviceStatus(accepted ? "Windows power action approved on this PC." : "Windows power action declined.");
-                    } catch (error) {
-                        promptedApprovals.delete(key);
-                        setDeviceStatus(String(error?.message || error));
-                    }
-                }
-            }
-            for (const task of (Array.isArray(data.tasks) ? data.tasks : []).slice(0, 3)) {
-                if (!["device.alarm.create", "device.volume.action", "device.timer.create", "device.bluetooth.settings.open", "device.wifi.settings.open", "device.pc.shutdown", "device.pc.restart", "device.app.launch", "device.app.wait_foreground", "device.explorer.open_known_folder", "device.browser.open_url", "device.keyboard.type_text", "device.keyboard.shortcut", "device.mouse.click", "device.mouse.scroll"].includes(task.capability)) continue;
-                const claimResponse = await fetch(DEVICE_API + "/agent/tasks/" + encodeURIComponent(task.task_id) + "/claim", {
-                    method: "POST",
-                    headers: { "Authorization": "Bearer " + credential.device_token }
-                });
-                if (!claimResponse.ok) continue;
-                const claimed = await claimResponse.json();
-                const step = claimed.step;
-                if (!step || !["device.alarm.create", "device.volume.action", "device.timer.create", "device.bluetooth.settings.open", "device.wifi.settings.open", "device.pc.shutdown", "device.pc.restart", "device.app.launch", "device.app.wait_foreground", "device.explorer.open_known_folder", "device.browser.open_url", "device.keyboard.type_text", "device.keyboard.shortcut", "device.mouse.click", "device.mouse.scroll"].includes(step.capability)) continue;
-                activeDesktopTaskId = task.task_id;
-                if (stopTaskButton) stopTaskButton.disabled = false;
-                try {
-                    let message;
-                    if (step.capability === "device.alarm.create") {
-                        const hour = Number(step.arguments?.hour);
-                        const minute = Number(step.arguments?.minute ?? 0);
-                        if (!Number.isInteger(hour) || hour < 0 || hour > 23 || !Number.isInteger(minute) || minute < 0 || minute > 59) {
-                            throw new Error("The alarm task needs a valid 24-hour time.");
-                        }
-                        message = await invoke("set_alarm", { hour, minute });
-                    } else if (step.capability === "device.volume.action") {
-                        const action = String(step.arguments?.action || "");
-                        if (!["up", "down", "mute", "unmute"].includes(action)) throw new Error("Unsupported Windows volume action.");
-                        message = await invoke("control_volume", { action });
-                    } else if (step.capability === "device.timer.create") {
-                        const seconds = Number(step.arguments?.seconds);
-                        if (!Number.isInteger(seconds) || seconds < 1 || seconds > 86400) throw new Error("Timer must be between 1 second and 24 hours.");
-                        message = await invoke("set_timer", { seconds });
-                    } else if (step.capability === "device.bluetooth.settings.open") {
-                        await invoke("open_device_target", { target: "bluetooth-settings" });
-                        message = "Opened Windows Bluetooth settings. Change the switch there; CHERRY AI has not toggled Bluetooth.";
-                    } else if (step.capability === "device.wifi.settings.open") {
-                        await invoke("open_device_target", { target: "wifi-settings" });
-                        message = "Opened Windows Wi-Fi settings. Change the switch there; CHERRY AI has not toggled Wi-Fi.";
-                    } else if (step.capability === "device.app.launch") {
-                        const appName = String(step.arguments?.app || "");
-                        if (!["calculator", "notepad", "file-explorer", "task-manager", "paint", "edge", "chrome", "word", "excel", "powerpoint", "outlook-app"].includes(appName)) throw new Error("This Windows app is not on the approved launch list.");
-                        await invoke("launch_device_app", { target: appName });
-                        message = "Windows launched " + appName + ".";
-                    } else if (step.capability === "device.explorer.open_known_folder") {
-                        const folder = String(step.arguments?.folder || "");
-                        if (!["desktop", "documents", "downloads", "pictures", "music", "videos"].includes(folder)) {
-                            throw new Error("Only the fixed Windows user folders can be opened.");
-                        }
-                        message = await invoke("open_known_user_folder", { folder });
-                    } else if (step.capability === "device.app.wait_foreground") {
-                        const app = String(step.arguments?.app || "");
-                        const timeoutSeconds = step.arguments?.timeout_seconds;
-                        if (!["notepad", "calculator", "file-explorer"].includes(app) || !Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 15) {
-                            throw new Error("Foreground wait supports Notepad, Calculator, or File Explorer with a 1–15 second timeout.");
-                        }
-                        message = await invoke("wait_for_foreground_app", { target: app, timeoutSeconds });
-                    } else if (step.capability === "device.mouse.click") {
-                        const x = step.arguments?.x, y = step.arguments?.y;
-                        if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x > 20000 || y > 20000) {
-                            throw new Error("Mouse click coordinates must be integer screen pixels between 0 and 20000.");
-                        }
-                        message = await invoke("perform_mouse_action", { action: "click", x, y, direction: "", notches: 0 });
-                    } else if (step.capability === "device.mouse.scroll") {
-                        const direction = step.arguments?.direction, notches = step.arguments?.notches;
-                        if (!["up", "down"].includes(direction) || !Number.isInteger(notches) || notches < 1 || notches > 3) {
-                            throw new Error("Mouse scroll must be up/down by 1–3 notches.");
-                        }
-                        message = await invoke("perform_mouse_action", { action: "scroll", x: 0, y: 0, direction, notches });
-                    } else if (step.capability === "device.keyboard.shortcut") {
-                        const shortcut = step.arguments?.shortcut;
-                        const allowed = ["CTRL+A", "CTRL+C", "CTRL+V", "CTRL+X", "CTRL+Z", "CTRL+Y", "CTRL+S", "CTRL+F", "CTRL+L", "CTRL+W", "CTRL+SHIFT+T", "ESC", "TAB", "BACKSPACE"];
-                        if (typeof shortcut !== "string" || !allowed.includes(shortcut)) {
-                            throw new Error("Keyboard shortcut is not on the fixed CHERRY AI allow-list.");
-                        }
-                        message = await invoke("send_approved_shortcut", { shortcut });
-                    } else if (step.capability === "device.keyboard.type_text") {
-                        const text = step.arguments?.text;
-                        if (typeof text !== "string" || text.length < 1 || Array.from(text).length > 500 || Array.from(text).some(ch => ch.codePointAt(0) < 32 || (ch.codePointAt(0) >= 127 && ch.codePointAt(0) <= 159))) {
-                            throw new Error("Text entry must be plain text, 1–500 characters, without control characters.");
-                        }
-                        message = await invoke("type_text_into_foreground", { text });
-                    } else if (step.capability === "device.browser.open_url") {
-                        const url = String(step.arguments?.url || "");
-                        if (!url.startsWith("https://") || url.length > 2048 || /[\\s\\u0000-\\u001f]/.test(url)) throw new Error("Only a valid HTTPS URL can be opened.");
-                        message = await invoke("open_approved_url", { url });
-                    } else if (step.capability === "device.pc.shutdown") {
-                        message = await invoke("shutdown_pc", { confirmed: true });
-                    } else if (step.capability === "device.pc.restart") {
-                        message = await invoke("restart_pc", { confirmed: true });
-                    }
-                    const executionStateResponse = await fetch(DEVICE_API + "/agent/tasks/" + encodeURIComponent(task.task_id) + "/execution-state", {
-                        headers: { "Authorization": "Bearer " + credential.device_token }, cache: "no-store"
-                    });
-                    const executionState = executionStateResponse.ok ? await executionStateResponse.json().catch(() => ({})) : {};
-                    if (executionState.stop_requested === true) {
-                        setDeviceStatus("Task stopped. CHERRY AI will not run any remaining steps.");
-                        activeDesktopTaskId = null;
-                        if (stopTaskButton) stopTaskButton.disabled = true;
-                        continue;
-                    }
-                    await postStepResult(credential, task.task_id, step.step_id, {
-                        success: true,
-                        verified: step.capability === "device.app.wait_foreground",
-                        receipt: {
-                            capability: step.capability,
-                            confirmation: message,
-                            verification_scope: step.capability === "device.app.wait_foreground"
-                                ? "Windows foreground window title/class matched the requested app."
-                                : "Native adapter accepted the request; the target app or system outcome was not independently verified."
-                        }
-                    });
-                    setDeviceStatus("PC completed a CHERRY AI task: " + message);
-                } catch (error) {
-                    await postStepResult(credential, task.task_id, step.step_id, {
-                        success: false,
-                        verified: false,
-                        receipt: {},
-                        error: String(error?.message || error).slice(0, 1500)
-                    });
-                    setDeviceStatus("A desktop task failed: " + String(error?.message || error));
-                }
-                activeDesktopTaskId = null;
-                if (stopTaskButton) stopTaskButton.disabled = true;
-            }
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(String(data.detail || "Could not read this PC's device status."));
+            const device = data.device || data;
+            setDeviceStatus("Connected: " + String(device.name || "This PC") + ". Secure desktop executor is active.");
         } catch (error) {
-            console.warn("CHERRY AI desktop agent poll failed:", error);
-        } finally {
-            polling = false;
+            setDeviceStatus("Desktop status unavailable: " + String(error?.message || error));
         }
     }
 
-    stopTaskButton?.addEventListener("click", async () => {
-        const taskId = activeDesktopTaskId;
-        if (!taskId || stopTaskButton.disabled) return;
-        stopTaskButton.disabled = true;
-        setDeviceStatus("Stopping the active task…");
-        try {
-            const credential = await readCredential();
-            if (!credential?.device_token) throw new Error("Pair this PC before stopping a task.");
-            const response = await fetch(DEVICE_API + "/agent/tasks/" + encodeURIComponent(taskId) + "/cancel/device", {
-                method: "POST", headers: { "Authorization": "Bearer " + credential.device_token }, cache: "no-store"
-            });
-            const result = await response.json().catch(() => ({}));
-            if (!response.ok) throw new Error(String(result.detail || "The task could not be stopped."));
-            setDeviceStatus("Stop requested. CHERRY AI will halt remaining actions and interrupt supported text entry.");
-        } catch (error) {
-            setDeviceStatus("Could not stop the task: " + String(error?.message || error));
-            stopTaskButton.disabled = false;
-        }
+    if (codeInput) {
+        codeInput.disabled = true;
+        codeInput.placeholder = "Pair using the native desktop executor";
+    }
+    pairButton?.addEventListener("click", () => {
+        setDeviceStatus("Pair this PC in the native executor: py -3.12 -m desktop.executor --pair");
     });
-
-    pairButton?.addEventListener("click", async () => {
-        const pairingCode = (codeInput?.value || "").trim();
-        if (!pairingCode) {
-            setDeviceStatus("Paste the one-time pairing code first.");
-            return;
-        }
-        pairButton.disabled = true;
-        setDeviceStatus("Pairing this Windows PC with CHERRY AI...");
-        try {
-            const response = await fetch(DEVICE_API + "/agent/devices/pair", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    pairing_code: pairingCode,
-                    capabilities: ["device.alarm.create", "device.volume.action", "device.timer.create", "device.bluetooth.settings.open", "device.wifi.settings.open", "device.pc.shutdown", "device.pc.restart", "device.app.launch", "device.app.wait_foreground", "device.explorer.open_known_folder", "device.browser.open_url", "device.keyboard.type_text", "device.keyboard.shortcut", "device.mouse.click", "device.mouse.scroll"]
-                })
-            });
-            const data = await response.json();
-            if (!response.ok || !data.success || !data.device?.device_token) {
-                throw new Error(data.detail || "Pairing failed. Generate a fresh code and try again.");
-            }
-            const credential = {
-                device_id: data.device.device_id,
-                device_token: data.device.device_token,
-                platform: data.device.platform
-            };
-            await invoke("save_agent_device_credential", { credential: JSON.stringify(credential) });
-            if (codeInput) codeInput.value = "";
-            await heartbeat();
-            await pollDesktopTasks();
-        } catch (error) {
-            setDeviceStatus("Could not pair this PC: " + String(error?.message || error));
-        } finally {
-            pairButton.disabled = false;
-        }
+    stopTaskButton?.addEventListener("click", () => {
+        setDeviceStatus("Task execution and cancellation are controlled by the native desktop executor, not this WebView.");
     });
-
     disconnectButton?.addEventListener("click", async () => {
-        disconnectButton.disabled = true;
         try {
-            const raw = await invoke("load_agent_device_credential");
-            const credential = raw ? JSON.parse(raw) : null;
-            const credential = await readCredential();
-            if (credential?.device_token) {
-                const response = await fetch(DEVICE_API + "/agent/devices/me", {
-                    method: "DELETE",
-                    headers: { "Authorization": "Bearer " + credential.device_token }
-                });
-                if (!response.ok && response.status !== 401) throw new Error("CHERRY AI could not revoke this PC credential.");
-                if (!response.ok && response.status !== 401) {
-                    throw new Error("CHERRY AI could not revoke this PC credential.");
-                }
-            }
-            await invoke("clear_agent_device_credential");
-            setDeviceStatus("This PC has been disconnected from CHERRY AI. Its local device token and signing key were cleared.");
-            setDeviceStatus("This PC has been disconnected from CHERRY AI.");
+            await bridge("clear_agent_device_credential");
+            setDeviceStatus("This PC has been disconnected. Pair again with py -3.12 -m desktop.executor --pair.");
         } catch (error) {
             setDeviceStatus("Could not disconnect this PC: " + String(error?.message || error));
-        } finally { disconnectButton.disabled = false; }
-        } finally {
-            disconnectButton.disabled = false;
         }
     });
-    void (async () => {
-
-    async function startDesktopAgent() {
-        try {
-            const raw = await invoke("load_agent_device_credential");
-            const credential = raw ? JSON.parse(raw) : null;
-            setDeviceStatus(credential?.signing_key_ready === true && credential?.device_token && credential?.device_id
-                ? "Secure desktop credentials found. Start the signed desktop executor to receive approved tasks."
-                : "Not paired. Use the secure desktop executor to pair this PC.");
-        } catch (error) { setDeviceStatus(String(error?.message || error)); }
-    })();
-            await heartbeat();
-            await pollDesktopTasks();
-        } catch (error) {
-            setDeviceStatus("Desktop pairing is available in the Windows CHERRY AI app only.");
-        }
-    }
-    void startDesktopAgent();
-    window.setInterval(() => { void heartbeat(); }, 60000);
-    window.setInterval(() => { void pollDesktopTasks(); }, 15000);
+    void refreshDesktopStatus();
+    document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) void refreshDesktopStatus();
+    });
 })();
 </script>
 <script src="/pairing.js"></script>

@@ -4,7 +4,6 @@ from __future__ import annotations
 from typing import Any, List, Mapping, Optional
 
 from companion_brain import _provider_candidates, _decode_model_json, _safe_task_plan
-from model_routing import order_providers_for_task
 from goal_planner_contract import GoalPlanValidationError, validate_goal_plan
 from task_decomposition import DecompositionValidationError, decompose_goal_plan
 from autonomous_task_intelligence import assess_plan, evaluate_plan_quality
@@ -100,7 +99,7 @@ def _call_model(user_message: str) -> Optional[Mapping[str, Any]]:
     for provider in providers:
         try:
             client = OpenAI(api_key=provider["api_key"], base_url=provider["base_url"],
-                            timeout=35, max_retries=0)
+                            timeout=25, max_retries=0)
             response = client.chat.completions.create(
                 model=provider["model"],
                 messages=[{"role": "system", "content": _system_prompt(user_message)},

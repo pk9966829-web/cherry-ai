@@ -4,6 +4,7 @@ Model output remains a proposal. This module does not authorize or dispatch work
 """
 from __future__ import annotations
 
+import json
 import math
 import re
 from typing import Any, Mapping, Sequence
@@ -124,7 +125,9 @@ def recovery_guidance(
             or isinstance(max_delay_seconds, bool) or not isinstance(max_delay_seconds, (int, float))
             or n < 1 or limit < 1 or n >= limit
             or not math.isfinite(base) or not math.isfinite(ceiling) or base < 0 or ceiling < 0):
-        return {"strategy": "surface_failure", "retry": False, "user_confirmation_required": False}
+        return {"strategy": "surface_failure", "retry": False,
+                "user_confirmation_required": False,
+                "reason": "retry_budget_invalid_or_exhausted"}
     delay = min(ceiling, base * (2 ** min(n - 1, 30)))
     return {"strategy": "bounded_backoff", "retry": True,
             "user_confirmation_required": False, "retry_after_seconds": round(delay, 3),
