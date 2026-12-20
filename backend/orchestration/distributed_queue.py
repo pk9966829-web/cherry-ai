@@ -296,7 +296,7 @@ class PostgresJobQueue:
                     UPDATE cherry_distributed_jobs
                     SET status = CASE WHEN attempts >= max_attempts THEN 'dead' ELSE 'pending' END,
                         run_at = CASE WHEN attempts >= max_attempts THEN run_at
-                                      ELSE NOW() + (LEAST(GREATEST(%s, 1), 3600) * INTERVAL '1 second') END,
+                                      ELSE NOW() + (LEAST(GREATEST(COALESCE(%s, POWER(2, attempts)), 1), 3600) * INTERVAL '1 second') END,
                         last_error = %s, updated_at = NOW(),
                         completed_at = CASE WHEN attempts >= max_attempts THEN NOW() ELSE NULL END,
                         lease_owner = NULL, lease_token = NULL, lease_until = NULL
@@ -304,7 +304,7 @@ class PostgresJobQueue:
                       AND lease_token = %s::uuid AND lease_until > NOW()
                     RETURNING status
                     """,
-                    (max(1.0, min(float(retry_delay_seconds if retry_delay_seconds is not None else 2 ** 1), 3600.0)),
+                    (max(1.0, min(float(retry_delay_seconds), 3600.0)) if retry_delay_seconds is not None else None,
                      message, job_id, lease_token),
                 )
                 row = cur.fetchone()
