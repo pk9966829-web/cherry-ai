@@ -103,8 +103,12 @@ def test_grounding_assessment_requires_verified_non_stale_sources():
     )
     assert strong["band"] == "high"
     assert strong["calibrated_probability"] is False
-    assert weak["band"] == "moderate"
+    # One of two claims is stale: 50% support is below the documented
+    # 60% moderate threshold and must remain in the low review band.
+    assert weak["band"] == "low"
+    assert weak["support_ratio"] == 0.5
     assert weak["review_required"] is True
+    assert "stale_source" in weak["issues"]
 
 
 def test_grounding_fails_closed_for_malformed_or_missing_citations():
