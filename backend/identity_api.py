@@ -12,14 +12,12 @@ from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from device_registry import DeviceRegistry
-from device_sync_store import DeviceSyncStore
 from identity_store import IdentityError, IdentityStore
 
 router = APIRouter(prefix="/identity", tags=["VOSI Personal Identity"])
 _db_path = Path(os.getenv("VOSI_AGENT_DB_PATH", str(Path(__file__).with_name("vosi_agent.db"))))
 store = IdentityStore(_db_path)
 devices = DeviceRegistry(_db_path)
-sync_store = DeviceSyncStore(_db_path)
 
 
 class RegisterRequest(BaseModel):
@@ -157,10 +155,6 @@ def link_current_device(
         if device["device_id"] != device_id:
             raise IdentityError("Device token does not match the requested device.", 403)
         store.link_device(account["user_id"], device_id)
-        sync_store.publish(
-            account["user_id"], "device.linked", device_id,
-            f"device.linked:{device_id}", {"platform": device["platform"], "label": device["label"]},
-        )
         return {"success": True, "device": {"device_id": device_id, "platform": device["platform"], "label": device["label"]}}
     except IdentityError as exc:
         _raise_identity(exc)
@@ -181,17 +175,7 @@ def list_linked_devices(authorization: str | None = Header(default=None)):
 def unlink_current_device(device_id: str, authorization: str | None = Header(default=None)):
     account = _account(authorization)
     try:
-        linked_device = next(
-            (item for item in devices.list_devices(user_id=account["user_id"])
-             if item["device_id"] == device_id), None,
-        )
         store.revoke_linked_device(account["user_id"], device_id)
-        if linked_device:
-            sync_store.publish(
-                account["user_id"], "device.unlinked", device_id,
-                f"device.unlinked:{device_id}",
-                {"platform": linked_device["platform"], "label": linked_device["label"]},
-            )
         return {"success": True, "device_id": device_id, "revoked": True}
     except IdentityError as exc:
         _raise_identity(exc)
@@ -240,10 +224,6 @@ def save_encrypted_profile(request: EncryptedProfileRequest, authorization: str 
     envelope = _validate_encrypted_profile_envelope(request.encrypted_profile)
     try:
         saved = store.put_profile(account["user_id"], request.expected_revision, envelope)
-        sync_store.publish(
-            account["user_id"], "profile.updated", "profile",
-            f"profile.revision:{saved['revision']}", {"revision": saved["revision"]},
-        )
         return {"success": True, **saved}
     except IdentityError as exc:
         _raise_identity(exc)
