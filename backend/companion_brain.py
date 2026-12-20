@@ -33,6 +33,8 @@ from reasoning_assessment import (
 )
 from reasoning_evolution import rank_memory_conflicts_by_provenance
 from reasoning_runtime import configured_embedding_adapter, rank_hybrid_memories
+from reasoning_platform import match_requirements_with_embeddings
+from reasoning_store import SQLiteReasoningStore
 
 BACKEND_DIR = Path(__file__).resolve().parent
 MEMORY_DB = Path(os.getenv("VOSI_COMPANION_DB_PATH", str(BACKEND_DIR / "vosi_companion.sqlite3")))
@@ -700,6 +702,121 @@ def _collect_companion_research(message: str) -> dict[str, Any] | None:
                 "sources": [], "synthesis_status": "research_error"}
 
 
+
+def _embedding_cost_budget(texts: list[str], environ: dict[str, str] | None = None) -> tuple[float, float] | None:
+    """Estimate a bounded embedding request cost; require explicit pricing and ceiling."""
+    env = os.environ if environ is None else environ
+    try:
+        rate = float(env.get("VOSI_EMBEDDING_COST_PER_1K_TOKENS_USD", ""))
+        ceiling = float(env.get("VOSI_EMBEDDING_MAX_REQUEST_COST_USD", ""))
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if (not math.isfinite(rate) or not math.isfinite(ceiling)
+            or rate < 0 or ceiling < 0 or rate > 1000 or ceiling > 10):
+        return None
+    estimated_tokens = sum(max(1, math.ceil(len(text) / 4)) for text in texts)
+    estimated_cost = estimated_tokens * rate / 1000.0
+    if not math.isfinite(estimated_cost):
+        return None
+    return estimated_cost, ceiling
+
+
+def _match_plan_requirements_with_optional_embeddings(
+    requirements: list[dict[str, Any]],
+    plan_steps: list[dict[str, Any]],
+    *,
+    environ: dict[str, str] | None = None,
+    adapter_factory: Any = configured_embedding_adapter,
+) -> dict[str, Any]:
+    """Use embeddings only with an explicit endpoint AND explicit request-cost budget."""
+    safe_requirements = [item.get("text", "")[:1000] for item in requirements
+                         if isinstance(item, dict) and isinstance(item.get("text"), str)
+                         and item.get("text", "").strip()][:50]
+    safe_steps = [step for step in plan_steps[:50]
+                  if isinstance(step, dict) and isinstance(step.get("title"), str)]
+    texts = safe_requirements + [step["title"][:1000] for step in safe_steps]
+    if not safe_requirements or not safe_steps:
+        return {"method": "not_applicable", "provider_invoked": False,
+                "matches": [], "unmatched": [], "review_required": True,
+                "execution_authorized": False}
+    env = os.environ if environ is None else environ
+    adapter = adapter_factory(env)
+    if adapter is None:
+        return {"method": "curated_concepts_fallback", "provider_invoked": False,
+                "matches": [], "unmatched": safe_requirements,
+                "review_required": True, "fallback_reason": "embedding_provider_not_configured",
+                "execution_authorized": False}
+    budget = _embedding_cost_budget(texts, env)
+    if budget is None:
+        return {"method": "curated_concepts_fallback", "provider_invoked": False,
+                "matches": [], "unmatched": safe_requirements,
+                "review_required": True, "fallback_reason": "explicit_embedding_cost_budget_required",
+                "execution_authorized": False}
+    estimated_cost, ceiling = budget
+    if estimated_cost > ceiling:
+        return {"method": "curated_concepts_fallback", "provider_invoked": False,
+                "matches": [], "unmatched": safe_requirements,
+                "review_required": True, "fallback_reason": "embedding_cost_ceiling_exceeded",
+                "estimated_cost_usd": round(estimated_cost, 8),
+                "max_cost_usd": ceiling, "execution_authorized": False}
+    return match_requirements_with_embeddings(
+        safe_requirements, safe_steps, embedder=adapter,
+        estimated_cost_usd=estimated_cost, max_cost_usd=ceiling,
+    )
+
+
+def _persist_reasoning_artifacts(
+    store: SQLiteReasoningStore,
+    account_id: str,
+    mission_id: str,
+    goal: str,
+    plan_steps: list[dict[str, Any]],
+    evidence_sources: Any,
+) -> dict[str, Any]:
+    """Persist bounded plan history and untrusted evidence under the authenticated tenant."""
+    if (not isinstance(account_id, str) or not account_id.strip()
+            or not isinstance(mission_id, str) or not mission_id.strip()):
+        return {"status": "skipped", "reason": "authenticated_account_and_mission_required",
+                "plan_revision_saved": False, "evidence_saved": 0, "evidence_rejected": 0}
+    revisions = store.list_plan_revisions(account_id, mission_id, limit=50)
+    revision = (revisions[-1]["revision"] + 1) if revisions else 1
+    safe_steps = []
+    for step in plan_steps[:100]:
+        if not isinstance(step, dict):
+            continue
+        dependencies = step.get("depends_on", [])
+        safe_steps.append({
+            "step_id": str(step.get("step_id", ""))[:100],
+            "title": str(step.get("title", ""))[:200],
+            "capability": str(step.get("capability", ""))[:120],
+            "target_platform": str(step.get("target_platform", ""))[:40],
+            "depends_on": [item[:100] for item in dependencies[:100]
+                           if isinstance(item, str)] if isinstance(dependencies, list) else [],
+            "expected_outcome": str(step.get("expected_outcome", ""))[:500],
+        })
+    store.append_plan_revision(account_id, mission_id, revision,
+                               {"goal": goal[:1200], "steps": safe_steps})
+    saved = rejected = 0
+    if isinstance(evidence_sources, list):
+        for source in evidence_sources[:20]:
+            if not isinstance(source, dict):
+                rejected += 1
+                continue
+            try:
+                store.save_evidence(account_id, mission_id, {
+                    "source_id": source.get("source_id"),
+                    "url": source.get("url"),
+                    "snippet": source.get("snippet"),
+                    "verified": source.get("verified") is True,
+                })
+                saved += 1
+            except (TypeError, ValueError):
+                rejected += 1
+    return {"status": "saved", "plan_revision": revision, "plan_revision_saved": True,
+            "evidence_saved": saved, "evidence_rejected": rejected,
+            "evidence_truth_guaranteed": False, "execution_authorized": False}
+
+
 def answer_companion(
     message: str,
     recent_interactions: list[dict[str, Any]] | None = None,
@@ -848,6 +965,7 @@ Do not put markdown fences around JSON."""
                     evidence_count = len(evidence_sources) if isinstance(evidence_sources, list) else 0
                     requirements = coverage.get("covered", []) + coverage.get("uncovered", [])
                     semantic_coverage = evaluate_semantic_requirement_matching(requirements, safe_steps)
+                    embedding_coverage = _match_plan_requirements_with_optional_embeddings(requirements, safe_steps)
                     memory_conflicts = detect_memory_instruction_conflicts(message, memories)
                     conflict_records = []
                     if isinstance(memories, list):
@@ -877,6 +995,7 @@ Do not put markdown fences around JSON."""
                     reasoning_quality = {
                         "goal_coverage": coverage,
                         "semantic_requirement_matching": semantic_coverage,
+                        "embedding_requirement_matching": embedding_coverage,
                         "plan_coherence": coherence,
                         "ambiguities": ambiguities,
                         "instruction_conflicts": conflicts,
@@ -900,6 +1019,23 @@ Do not put markdown fences around JSON."""
                         answer += "\n\nI've queued the task for a paired device that supports it. It will run when that device is connected and authorized."
                 else:
                     answer += "\n\nI couldn't safely queue that action, so I haven't executed it."
+            reasoning_persistence = {"status": "not_applicable", "plan_revision_saved": False,
+                                     "evidence_saved": 0, "evidence_rejected": 0}
+            if (planned_task and isinstance(user_id, str) and user_id.strip()
+                    and isinstance(planned_task, dict)
+                    and isinstance(planned_task.get("task_id"), str)):
+                try:
+                    reasoning_persistence = _persist_reasoning_artifacts(
+                        SQLiteReasoningStore(MEMORY_DB), user_id, planned_task["task_id"],
+                        planned_task.get("goal", message), planned_task.get("steps", []),
+                        research_context.get("sources", []) if isinstance(research_context, dict) else [],
+                    )
+                except Exception as persist_error:
+                    reasoning_persistence = {
+                        "status": "error", "error_type": type(persist_error).__name__,
+                        "plan_revision_saved": False, "evidence_saved": 0,
+                        "evidence_rejected": 0, "execution_authorized": False,
+                    }
             return {
                 "success": True,
                 "understanding": answer[:12000],
@@ -915,6 +1051,7 @@ Do not put markdown fences around JSON."""
                 "memories_updated": memory_saved,
                 "task_plan": planned_task,
                 "reasoning_quality": reasoning_quality,
+                "reasoning_persistence": reasoning_persistence,
                 "workflow_update": {},
             }
         except Exception as exc:
