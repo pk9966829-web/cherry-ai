@@ -28,6 +28,8 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 private const val MAX_BACKGROUND_ATTEMPTS = 5
+private const val RESULT_SUBMISSION_ATTEMPTS = 3
+private const val RECEIPT_LIFETIME_SECONDS = 300
 
 /**
  * Best-effort persistent task polling for low-risk Android-local actions.
@@ -135,7 +137,7 @@ class VosiBackgroundTaskWorker(
                     .put("capability", capability)
                     .put("args_sha256", DeviceCredentialStore.argumentsSha256(args))
                     .put("success", true).put("verified", true)
-                    .put("issued_at", issuedAt).put("expires_at", issuedAt + 120L)
+                    .put("issued_at", issuedAt).put("expires_at", issuedAt + RECEIPT_LIFETIME_SECONDS)
                     .put("evidence", JSONObject().put("confirmation", confirmation)
                         .apply {
                             screenObservation?.let { put("screen_observation", it) }
@@ -150,9 +152,12 @@ class VosiBackgroundTaskWorker(
                     .put("receipt", JSONObject())
                     .put("error", (error.message ?: "Android background task failed").take(1500))
             }
-            val (resultCode, resultBody) = request(
+            // Reuse the exact same signed body when a response is lost. The
+            // backend recognizes the receipt ID and safely acknowledges a commit
+            // that succeeded before the connection failed.
+            val (resultCode, resultBody) = submitResultWithRetry(
                 baseUrl, "/agent/tasks/${segment(taskId)}/steps/${segment(stepId)}/result",
-                "POST", token, result
+                token, result
             )
             if (resultCode !in 200..299) throw IOException("Could not save the task receipt (HTTP $resultCode).")
             AndroidClaimProtocol.validateSuccessEnvelope(resultBody)
@@ -426,6 +431,35 @@ class VosiBackgroundTaskWorker(
             throw IOException("Android action outcome is uncertain because its execution lease could not be renewed.")
         }
         return value
+    }
+
+    private fun submitResultWithRetry(
+        baseUrl: String, path: String, token: String, body: JSONObject
+    ): Pair<Int, String> {
+        var lastResponse: Pair<Int, String>? = null
+        var lastError: IOException? = null
+        repeat(RESULT_SUBMISSION_ATTEMPTS) { attempt ->
+            val response = try {
+                request(baseUrl, path, "POST", token, body)
+            } catch (error: IOException) {
+                lastError = error
+                null
+            }
+            if (response != null) {
+                lastResponse = response
+                val code = response.first
+                if (code !in setOf(408, 425, 429) && code < 500) return response
+            }
+            if (attempt + 1 < RESULT_SUBMISSION_ATTEMPTS) {
+                try {
+                    Thread.sleep(250L * (attempt + 1))
+                } catch (interrupted: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw IOException("Interrupted while retrying the signed task receipt.", interrupted)
+                }
+            }
+        }
+        return lastResponse ?: throw (lastError ?: IOException("Signed task receipt submission failed."))
     }
 
     private fun request(
