@@ -190,6 +190,21 @@ class PostgresMissionStore(MissionStore):
                         (lock_key,),
                     )
 
+    def _lock_audit_chain(self, conn, mission_id: str) -> None:
+        """Serialize audit appends per mission so the hash chain cannot fork."""
+        conn.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+            ("cherry-audit:" + mission_id,),
+        ).fetchone()
+
+    def _lock_resource_keys(self, conn, mission_id: str, resources) -> None:
+        """Serialize competing claims for each resource without a global lock."""
+        for resource in sorted(set(resources)):
+            conn.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                (f"cherry-resource:{mission_id}:{resource}",),
+            ).fetchone()
+
     def _enforce_quota(
         self, conn, *, account_id, now, token_budget, cost_budget_usd, policy, terminal_states
     ):
