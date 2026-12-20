@@ -742,6 +742,8 @@ def test_specialist_registry_mutation_requires_dedicated_admin_secret(tmp_path: 
     payload = {"role": "custom_admin_test", "display_name": "Custom",
                "description": "Test specialist", "responsibilities": ["test"]}
     assert client.post("/orchestration/specialists", headers=headers, json=payload).status_code == 503
+    monkeypatch.setenv("VOSI_ORCHESTRATION_ADMIN_TOKEN", "test-service-token")
+    assert client.post("/orchestration/specialists", headers=headers, json=payload).status_code == 503
     monkeypatch.setenv("VOSI_ORCHESTRATION_ADMIN_TOKEN", "a" * 40)
     assert client.post("/orchestration/specialists", headers=headers, json=payload).status_code == 403
     admin_headers = {**headers, "X-VOSI-Admin-Token": "a" * 40}
@@ -787,6 +789,8 @@ def test_api_quota_exhaustion_returns_429_and_usage_is_consistent(tmp_path: Path
     headers = {"Authorization": "Bearer test-service-token", "X-Cherry-Account-Id": "tenant"}
     payload = {
         "goal": "Create a bounded mission",
+        "token_budget": 1000,
+        "cost_budget_usd": 0.1,
         "packages": [{
             "package_id": "quota_api_job", "title": "Quota API job",
             "description": "Verify admission control", "specialist_role": "writer",

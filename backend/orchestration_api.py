@@ -59,8 +59,9 @@ def _authorize(authorization: str | None) -> None:
 def _authorize_admin(authorization: str | None, admin_token: str | None) -> None:
     _authorize(authorization)
     expected = os.getenv("VOSI_ORCHESTRATION_ADMIN_TOKEN", "").strip()
-    if len(expected) < 32:
-        raise HTTPException(status_code=503, detail="Specialist registry mutation is disabled until a dedicated VOSI_ORCHESTRATION_ADMIN_TOKEN (32+ characters) is configured.")
+    service_token = os.getenv("VOSI_AGENT_TOKEN", "").strip()
+    if len(expected) < 32 or hmac.compare_digest(expected, service_token):
+        raise HTTPException(status_code=503, detail="Specialist registry mutation is disabled until a distinct VOSI_ORCHESTRATION_ADMIN_TOKEN (32+ characters) is configured.")
     if not admin_token or not hmac.compare_digest(admin_token, expected):
         raise HTTPException(status_code=403, detail="Orchestration administrator authorization is required.")
 
