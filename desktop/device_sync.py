@@ -121,7 +121,7 @@ class DeviceSyncStateStore:
 
     def save(self, state: dict[str, Any]) -> None:
         # Validate persisted state through the same strict loader schema.
-        if not isinstance(state, dict) or set(state) != {"cursor", "profile_revision", "linked_devices"}:
+        if not isinstance(state, dict) or set(state) != {"account_id", "cursor", "profile_revision", "linked_devices"}:
             raise SyncProtocolError("Refusing to persist invalid synchronization state.")
         if not isinstance(state["account_id"], str) or len(state["account_id"]) > 128:
             raise SyncProtocolError("Refusing to persist invalid synchronization account scope.")
