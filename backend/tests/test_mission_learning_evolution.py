@@ -163,3 +163,25 @@ def test_diagnostics_handle_malformed_rows_and_invalid_collection():
     result = mission_learning_diagnostics([None, {"status": "unknown", "verified_successes": True}], now=NOW)
     assert result["status_counts"]["invalid"] == 2
     assert mission_learning_diagnostics("not-a-list")["valid"] is False
+
+
+
+def test_explanation_requires_explicit_acceptance_even_when_other_gates_pass():
+    result = explain_strategy_decision(
+        {"eligible": True, "reason_codes": []},
+        {"compatible": True, "reason_codes": []},
+    )
+    assert result["decision"] == "withhold"
+    assert "explicit_acceptance_missing_or_rejected" in result["reason_codes"]
+
+
+def test_policy_rejects_invalid_reference_times_and_sample_thresholds():
+    assert evaluate_strategy_maturity(9, 1, NOW.isoformat(), now="not-a-datetime")["status"] == "invalid_policy"
+    assert mission_learning_diagnostics([], now="not-a-datetime")["valid"] is False
+    result = detect_negative_transfer(
+        {"context_key": "a", "successes": 9, "failures": 1},
+        {"context_key": "b", "successes": 1, "failures": 9},
+        minimum_trials=True,
+    )
+    assert result["flagged"] is False
+    assert result["reason_codes"] == ["invalid_sample_threshold"]

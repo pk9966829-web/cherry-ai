@@ -66,9 +66,9 @@ def evaluate_strategy_maturity(
             or not isinstance(minimum_lower_bound, (int, float)) or isinstance(minimum_lower_bound, bool)
             or not math.isfinite(minimum_lower_bound) or not 0 <= minimum_lower_bound <= 1):
         return {"status": "invalid_policy", "eligible": False, "reason_codes": ["invalid_policy_bounds"]}
-    current = now or datetime.now(timezone.utc)
-    if current.tzinfo is None:
-        return {"status": "invalid_policy", "eligible": False, "reason_codes": ["naive_reference_time"]}
+    current = now if now is not None else datetime.now(timezone.utc)
+    if not isinstance(current, datetime) or current.tzinfo is None:
+        return {"status": "invalid_policy", "eligible": False, "reason_codes": ["invalid_reference_time"]}
     last = _time(last_verified_success_at)
     if last is None or last > current.astimezone(timezone.utc) + timedelta(minutes=5):
         return {"status": "stale", "eligible": False, "reason_codes": ["missing_or_future_success_timestamp"]}
@@ -211,6 +211,9 @@ def detect_negative_transfer(
         return {"flagged": False, "reason_codes": ["invalid_context_evidence"]}
     bs, bf = _count(baseline.get("successes")), _count(baseline.get("failures"))
     ts, tf = _count(target_context.get("successes")), _count(target_context.get("failures"))
+    if (not isinstance(minimum_trials, int) or isinstance(minimum_trials, bool)
+            or not 2 <= minimum_trials <= 100_000):
+        return {"flagged": False, "reason_codes": ["invalid_sample_threshold"]}
     if None in (bs, bf, ts, tf) or bs + bf < minimum_trials or ts + tf < minimum_trials:
         return {"flagged": False, "reason_codes": ["insufficient_context_samples"]}
     baseline_key = baseline.get("context_key")
@@ -249,15 +252,16 @@ def explain_strategy_decision(
         codes = source.get("reason_codes", [])
         if isinstance(codes, list):
             reasons.extend(code for code in codes if isinstance(code, str) and re.fullmatch(r"[a-z0-9_]{1,80}", code))
-    if feedback is not None:
-        decision = feedback.get("decision") if isinstance(feedback, Mapping) else None
-        if decision != "accepted":
-            reasons.append("explicit_acceptance_missing_or_rejected")
+    decision = feedback.get("decision") if isinstance(feedback, Mapping) else None
+    if decision != "accepted":
+        reasons.append("explicit_acceptance_missing_or_rejected")
     if isinstance(transfer, Mapping) and transfer.get("flagged") is True:
-        reasons.extend(code for code in transfer.get("reason_codes", []) if isinstance(code, str))
-    allowed = maturity.get("eligible") is True and compatibility.get("compatible") is True
-    if feedback is not None and feedback.get("decision") != "accepted":
-        allowed = False
+        transfer_codes = transfer.get("reason_codes", [])
+        if isinstance(transfer_codes, list):
+            reasons.extend(code for code in transfer_codes if isinstance(code, str))
+    allowed = (maturity.get("eligible") is True
+               and compatibility.get("compatible") is True
+               and decision == "accepted")
     if isinstance(transfer, Mapping) and transfer.get("flagged") is True:
         allowed = False
     return {
@@ -294,6 +298,9 @@ def mission_learning_diagnostics(
             total_successes += s
         if f is not None:
             total_failures += f
+    current = now if now is not None else datetime.now(timezone.utc)
+    if not isinstance(current, datetime) or current.tzinfo is None:
+        return {"valid": False, "reason_codes": ["invalid_reference_time"]}
     return {
         "valid": True,
         "strategies_examined": len(sample),
@@ -301,7 +308,7 @@ def mission_learning_diagnostics(
         "verified_successes": total_successes,
         "verified_failures": total_failures,
         "truncated": len(strategies) > len(sample),
-        "generated_at": (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat(),
+        "generated_at": current.astimezone(timezone.utc).isoformat(),
         "privacy": "aggregate_counts_only",
         "automatic_execution": False,
     }
