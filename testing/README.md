@@ -376,3 +376,4 @@ Schema-v2 evidence is validated consistently by the Python writer and the browse
 - These constraints protect the integrity and privacy of imported reports; they do not cryptographically authenticate a report or prove that its claimed test process ran. Verify the report commit SHA against the actual CI run.
 
 - An empty command array is accepted only for a `BLOCKED` step carrying `INVALID_TEST_CONFIGURATION`, matching the runner's intentional representation when it refuses malformed local configuration. Empty commands remain invalid for all other evidence.
+- The browser importer validates real calendar dates, clock ranges and timezone-offset ranges rather than relying on permissive JavaScript date normalization. It also distinguishes an absent optional field from an explicitly supplied `null`, matching Python validation.
