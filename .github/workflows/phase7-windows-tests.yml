@@ -124,10 +124,14 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: backend/requirements-lock.txt
+      - name: Install PostgreSQL client utilities
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
       - name: Install locked backend dependencies
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r backend/requirements-lock.txt pytest
       - name: Run PostgreSQL distributed queue integration tests
         working-directory: backend
-        run: python -m pytest -q tests/test_distributed_queue.py tests/test_postgres_migration.py tests/test_postgres_mission_quota.py tests/test_postgres_mission_store.py
+        run: python -m pytest -q tests/test_distributed_queue.py tests/test_postgres_migration.py tests/test_postgres_mission_quota.py tests/test_postgres_mission_store.py tests/test_postgres_backup.py
