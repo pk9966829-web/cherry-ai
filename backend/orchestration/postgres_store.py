@@ -59,6 +59,15 @@ class _PostgresConnection:
         return None
 
 
+class _NoopLock:
+    """Let PostgreSQL coordinate independent threads instead of serializing the process."""
+    def __enter__(self) -> "_NoopLock":
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, traceback: Any) -> bool:
+        return False
+
+
 class _NoopCursor:
     rowcount = -1
 
@@ -87,7 +96,9 @@ class PostgresMissionStore(MissionStore):
         if not dsn:
             raise ValueError("VOSI_AGENT_DATABASE_URL is required for PostgreSQL mission storage.")
         self.db_path = None
-        self._lock = threading.RLock()
+        # Database locks/transactions provide cross-thread and cross-process safety.
+        # Retaining MissionStore's SQLite-wide RLock would serialize all requests.
+        self._lock = _NoopLock()
         self._local = threading.local()
         minimum = min_pool_size if min_pool_size is not None else int(os.getenv("VOSI_AGENT_PG_POOL_MIN", "1"))
         maximum = max_pool_size if max_pool_size is not None else int(os.getenv("VOSI_AGENT_PG_POOL_MAX", "10"))
@@ -101,6 +112,7 @@ class PostgresMissionStore(MissionStore):
             min_size=minimum,
             max_size=maximum,
             timeout=open_timeout,
+            max_waiting=maximum * 4,
             kwargs=pool_kwargs,
             open=True,
         )
