@@ -155,7 +155,7 @@
     if (report.description != null && (typeof report.description !== "string" || report.description.length > 500 || /[\x00-\x1f\x7f]/.test(report.description))) throw new Error("The report description is invalid or too long.");
     if (report.limitations != null && (!Array.isArray(report.limitations) || report.limitations.length > 20 || report.limitations.some(item => typeof item !== "string" || item.length > 500 || /[\x00-\x1f\x7f]/.test(item)))) throw new Error("The report limitations are invalid or too long.");
     if (!Array.isArray(report.steps) || report.steps.length === 0 || report.steps.length > 100) throw new Error("The report must contain between 1 and 100 test steps.");
-    if (report.environment != null) {
+    if (Object.prototype.hasOwnProperty.call(report, "environment")) {
       const allowedEnvironmentFields = new Set(["platform","python_version","python_implementation","commit_sha"]);
       if (!report.environment || typeof report.environment !== "object" || Array.isArray(report.environment) || Object.keys(report.environment).some(key => !allowedEnvironmentFields.has(key))) throw new Error("The report environment contains unsupported or sensitive fields.");
       for (const value of Object.values(report.environment)) if (typeof value !== "string" || !value.trim() || value.length > 200 || /[\x00-\x1f\x7f]/.test(value)) throw new Error("The report environment contains an invalid field.");
@@ -175,8 +175,10 @@
       if (!Number.isFinite(parsed)) throw new Error(field + " must be a valid timezone-aware ISO timestamp.");
       return parsed;
     };
-    if ((report.started_at == null) !== (report.finished_at == null)) throw new Error("The report must include both start and finish timestamps.");
-    if (report.started_at != null && parseTimestamp(report.finished_at,"finished_at") < parseTimestamp(report.started_at,"started_at")) throw new Error("Report finish time cannot precede its start time.");
+    const hasReportStart = Object.prototype.hasOwnProperty.call(report, "started_at");
+    const hasReportFinish = Object.prototype.hasOwnProperty.call(report, "finished_at");
+    if (hasReportStart !== hasReportFinish) throw new Error("The report must include both start and finish timestamps.");
+    if (hasReportStart && parseTimestamp(report.finished_at,"finished_at") < parseTimestamp(report.started_at,"started_at")) throw new Error("Report finish time cannot precede its start time.");
     const names = new Set();
     for (const step of report.steps) {
       if (!step || typeof step !== "object" || Array.isArray(step) || typeof step.name !== "string" || !step.name.trim() || !allowedEvidenceStatuses.has(step.status)) throw new Error("A test step has invalid name or status fields.");
@@ -190,8 +192,10 @@
       if (step.failure_code === "NONZERO_EXIT" && (step.status !== "FAIL" || (step.exit_code != null && step.exit_code === 0))) throw new Error("NONZERO_EXIT requires a failed step and non-zero exit code.");
       if (["MISSING_EXECUTABLE","TIMEOUT","PROCESS_START_ERROR"].includes(step.failure_code) && step.status !== "BLOCKED") throw new Error("Process-start failure codes require a BLOCKED step.");
       for (const field of ["error","output_summary","command_label","working_directory"]) if (step[field] != null && (typeof step[field] !== "string" || step[field].length > 2000 || /[\x00-\x1f\x7f]/.test(step[field]))) throw new Error("A test step contains an invalid text field.");
-      if ((step.started_at == null) !== (step.finished_at == null)) throw new Error("A test step must include both start and finish timestamps.");
-      if (step.started_at != null) { const stepStart = parseTimestamp(step.started_at,"step started_at"); const stepFinish = parseTimestamp(step.finished_at,"step finished_at"); if (stepFinish < stepStart) throw new Error("Step finish time cannot precede its start time."); if (report.started_at != null && (stepStart < parseTimestamp(report.started_at,"started_at") || stepFinish > parseTimestamp(report.finished_at,"finished_at"))) throw new Error("Step timestamps must fall within the report timeline."); }
+      const hasStepStart = Object.prototype.hasOwnProperty.call(step, "started_at");
+      const hasStepFinish = Object.prototype.hasOwnProperty.call(step, "finished_at");
+      if (hasStepStart !== hasStepFinish) throw new Error("A test step must include both start and finish timestamps.");
+      if (hasStepStart) { const stepStart = parseTimestamp(step.started_at,"step started_at"); const stepFinish = parseTimestamp(step.finished_at,"step finished_at"); if (stepFinish < stepStart) throw new Error("Step finish time cannot precede its start time."); if (hasReportStart && (stepStart < parseTimestamp(report.started_at,"started_at") || stepFinish > parseTimestamp(report.finished_at,"finished_at"))) throw new Error("Step timestamps must fall within the report timeline."); }
       names.add(step.name);
     }
     const statuses = new Set(report.steps.map(step => step.status));
