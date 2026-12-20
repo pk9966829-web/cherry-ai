@@ -684,7 +684,7 @@ def test_orchestration_single_tenant_fails_closed_without_server_account_binding
     assert getattr(error.value, "status_code", None) == 503
 
 
-def test_global_specialist_registration_requires_distinct_admin_secret(monkeypatch):
+def test_global_specialist_registration_requires_distinct_admin_secret(monkeypatch, tmp_path):
     monkeypatch.setenv("VOSI_AGENT_TOKEN", "test-service-token-with-more-than-32-characters")
     monkeypatch.setenv("VOSI_ORCHESTRATION_ADMIN_TOKEN", "a-distinct-admin-token-that-is-long-enough-123456")
     payload = {
@@ -692,12 +692,20 @@ def test_global_specialist_registration_requires_distinct_admin_secret(monkeypat
         "display_name": "Security Admin Test",
         "description": "Test-only specialist registration boundary.",
     }
+    from security_audit import SecurityAudit
+    test_audit = SecurityAudit(tmp_path / "orchestration-security-audit.db")
+    monkeypatch.setattr(orchestration_api, "security_audit", test_audit)
     app = FastAPI()
     app.include_router(orchestration_api.router)
     client = TestClient(app)
     service_headers = {"Authorization": "Bearer test-service-token-with-more-than-32-characters"}
     assert client.post("/orchestration/specialists", headers=service_headers, json=payload).status_code == 403
+    assert test_audit.list_events()[0]["event_type"] == "orchestration.admin_access_denied"
     wrong_admin = {**service_headers, "X-VOSI-Admin-Token": "wrong-admin-secret"}
     assert client.post("/orchestration/specialists", headers=wrong_admin, json=payload).status_code == 403
     valid_admin = {**service_headers, "X-VOSI-Admin-Token": "a-distinct-admin-token-that-is-long-enough-123456"}
     assert client.post("/orchestration/specialists", headers=valid_admin, json=payload).status_code == 200
+    events = test_audit.list_events()
+    assert events[0]["event_type"] == "orchestration.specialist_registered"
+    assert events[0]["subject_id"] == "test_security_admin"
+    assert events[0]["outcome"] == "success"
