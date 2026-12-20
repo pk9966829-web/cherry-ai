@@ -95,7 +95,7 @@ jobs:
         run: gradle -p android assembleDebug --no-daemon
 
   postgres-queue:
-    name: Ubuntu / PostgreSQL 16 / Distributed queue integration
+    name: Ubuntu / PostgreSQL 16 / Queue + Mission Migration integration
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
