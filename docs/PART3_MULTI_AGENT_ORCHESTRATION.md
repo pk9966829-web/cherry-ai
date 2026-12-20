@@ -112,9 +112,10 @@ exposes minimal 2-line mounting in `backend/main.py`.
   tools. Those capabilities require explicit adapters and must preserve Part 2
   approvals and execution receipts. Without provider credentials, mission execution
   returns 503 rather than silently failing every package.
-- The Part 3 bearer token is a shared service credential, not a per-user identity.
-  Multi-tenant mode therefore fails closed until account-bound identity
-  authentication is integrated. In single-tenant deployments,
+- The Part 3 bearer token remains a shared service credential. In multi-tenant
+  mode, every mission route also requires `X-VOSI-Account-Token`, validated
+  against the existing identity session store; a supplied `X-Cherry-Account-Id`
+  must match that authenticated session. In single-tenant deployments,
   `VOSI_ORCHESTRATION_ACCOUNT_ID` can optionally pin the permitted account.
 - Heuristic quality scores are deterministic review rubrics, not calibrated
   probabilities of truth.
