@@ -12,11 +12,27 @@ import re
 import time
 from typing import Any, Mapping
 
-from openai import APIConnectionError, APITimeoutError, OpenAI, RateLimitError
+from openai import APIConnectionError, APIStatusError, APITimeoutError, OpenAI, RateLimitError
 
 from .allocator import ProviderCandidate
 from .contracts import TaskResult
 from .registry import SpecialistRegistry
+
+
+def _env_float(name: str, default: float, minimum: float, maximum: float) -> float:
+    try:
+        value = float(os.getenv(name, str(default)))
+    except (TypeError, ValueError):
+        return default
+    return max(minimum, min(maximum, value))
+
+
+def _env_int(name: str, default: int, minimum: int, maximum: int) -> int:
+    try:
+        value = int(os.getenv(name, str(default)))
+    except (TypeError, ValueError):
+        return default
+    return max(minimum, min(maximum, value))
 
 
 def _configured_provider_records() -> list[dict[str, str]]:
@@ -91,11 +107,9 @@ def build_provider_workers(
             modalities=("text",),
             reasoning_tier="high",
             latency_tier="balanced",
-            cost_usd_per_1k_tokens=max(
-                0.0, float(os.getenv("VOSI_ORCHESTRATION_COST_PER_1K", "0.002"))
-            ),
+            cost_usd_per_1k_tokens=_env_float("VOSI_ORCHESTRATION_COST_PER_1K", 0.002, 0.0, 10.0),
             priority=max(1, len(records) - index),
-            max_concurrent=max(1, min(16, int(os.getenv("VOSI_ORCHESTRATION_PROVIDER_CONCURRENCY", "4")))),
+            max_concurrent=_env_int("VOSI_ORCHESTRATION_PROVIDER_CONCURRENCY", 4, 1, 16),
         )
         for index, item in enumerate(records)
     ]
@@ -185,9 +199,28 @@ def build_provider_workers(
                 error_message=str(exc)[:800], retryable=True,
                 duration_ms=(time.monotonic() - started) * 1000.0,
             )
+        except APIStatusError as exc:
+            retryable = int(getattr(exc, "status_code", 0) or 0) >= 500
+            return TaskResult(
+                package_id=str(package["package_id"]), worker_id=f"{role}-{provider_name}",
+                specialist_role=role, status="failed", summary="Provider rejected the worker request.",
+                provider_used=provider_name,
+                error_code="provider_unavailable" if retryable else "provider_configuration_error",
+                error_message=str(exc)[:800], retryable=retryable,
+                duration_ms=(time.monotonic() - started) * 1000.0,
+            )
 
-        raw = response.choices[0].message.content or ""
-        payload = _json_object(raw)
+        try:
+            raw = response.choices[0].message.content or ""
+            payload = _json_object(raw)
+        except (ValueError, TypeError, KeyError, IndexError, AttributeError) as exc:
+            return TaskResult(
+                package_id=str(package["package_id"]), worker_id=f"{role}-{provider_name}",
+                specialist_role=role, status="failed", summary="Provider returned an invalid specialist response.",
+                provider_used=provider_name, error_code="invalid_provider_response",
+                error_message=str(exc)[:800], retryable=False,
+                duration_ms=(time.monotonic() - started) * 1000.0,
+            )
         status = str(payload.get("status") or "completed").lower()
         if status not in {"completed", "failed"}:
             status = "failed"
