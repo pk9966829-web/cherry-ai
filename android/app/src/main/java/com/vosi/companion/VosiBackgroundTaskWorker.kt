@@ -83,6 +83,20 @@ class VosiBackgroundTaskWorker(
                 baseUrl, "/identity/sync/changes?after=$cursor&limit=50", "GET", token
             )
             if (pullCode == 401 || pullCode == 403) return false
+            if (pullCode in 200..299) {
+                val accountId = JSONObject(pullBody).optString("account_id")
+                if (accountId.isBlank() || accountId.length > 128) {
+                    throw IOException("Device synchronization account scope is invalid.")
+                }
+                val storedAccountId = preferences.getString("account_id", null)
+                if (storedAccountId != accountId) {
+                    // Never carry cursors or device projections across account switches.
+                    val reset = preferences.edit().putString("account_id", accountId)
+                        .remove("cursor").remove("profile_revision").remove("linked_devices").commit()
+                    if (!reset) throw IOException("Could not reset synchronization state for the linked account.")
+                    continue
+                }
+            }
             if (pullCode == 409 && pullBody.contains("ahead", ignoreCase = true) && !resetAttempted) {
                 // A re-linked device may carry a cursor from its previous account.
                 // Rebuild from the new account's retained event history.
@@ -93,8 +107,9 @@ class VosiBackgroundTaskWorker(
                 continue
             }
             if (pullCode !in 200..299) throw IOException("Device synchronization failed (HTTP $pullCode).")
+            val accountId = JSONObject(pullBody).getString("account_id")
             if (!applyAndAcknowledgeSyncPage(
-                    preferences, token, baseUrl, pullBody, cursor, profileRevision, linkedDevices
+                    preferences, token, baseUrl, accountId, pullBody, cursor, profileRevision, linkedDevices
                 )) return false
             if (!JSONObject(pullBody).optBoolean("has_more")) return true
         }
@@ -105,6 +120,7 @@ class VosiBackgroundTaskWorker(
         preferences: android.content.SharedPreferences,
         token: String,
         baseUrl: String,
+        accountId: String,
         body: String,
         cursor: Long,
         profileRevision: Int,
@@ -129,6 +145,7 @@ class VosiBackgroundTaskWorker(
             throw IOException("An empty synchronization page advanced its cursor.")
         }
         val saved = preferences.edit()
+            .putString("account_id", accountId)
             .putLong("cursor", snapshot.cursor)
             .putInt("profile_revision", snapshot.profileRevision)
             .putString("linked_devices", snapshot.linkedDevices.toString())
