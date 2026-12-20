@@ -112,3 +112,71 @@ def test_terminal_state_overrides_stale_action_started_recovery_signal():
             "retry": False,
             "user_confirmation_required": False,
         }
+
+
+def test_plan_quality_rewards_clear_goal_aligned_observable_steps():
+    from autonomous_task_intelligence import evaluate_plan_quality
+    plan = DecomposedPlan(
+        goal="Set phone volume and create morning alarm",
+        steps=(
+            DecomposedStep("volume", "Set phone volume", "device.volume.set", "android",
+                           {"volume": 60}, (), "Phone media volume is set to 60 percent"),
+            DecomposedStep("alarm", "Create morning alarm", "device.alarm.create", "android",
+                           {"hour": 7, "minute": 0}, ("volume",), "A 7:00 alarm appears on the phone"),
+        ),
+    )
+    result = evaluate_plan_quality(plan)
+    assert result["score"] == 100
+    assert result["band"] == "strong"
+    assert result["execution_authorized"] is False
+
+
+def test_plan_quality_flags_duplicate_actions_and_vague_outcomes():
+    from autonomous_task_intelligence import evaluate_plan_quality
+    plan = DecomposedPlan(
+        goal="Set the phone volume",
+        steps=(
+            DecomposedStep("one", "Set volume", "device.volume.set", "android",
+                           {"volume": 60}, (), "Done"),
+            DecomposedStep("two", "Set volume again", "device.volume.set", "android",
+                           {"volume": 60}, ("one",), "Successful"),
+        ),
+    )
+    result = evaluate_plan_quality(plan)
+    codes = [issue["code"] for issue in result["issues"]]
+    assert "duplicate_action" in codes
+    assert "vague_expected_outcome" in codes
+    assert result["score"] < 100
+
+
+def test_plan_quality_flags_high_risk_steps_without_checkpoint():
+    from autonomous_task_intelligence import evaluate_plan_quality
+    plan = DecomposedPlan(
+        goal="Click the destructive control",
+        steps=(DecomposedStep(
+            "click", "Click destructive control", "device.ui.click_element", "desktop",
+            {"element_id": "a" * 20}, (), "The selected control changes state",
+        ),),
+    )
+    policy = {"device.ui.click_element": {
+        "risk": "high", "reversible": False, "requires_approval": True,
+    }}
+    result = evaluate_plan_quality(plan, policy)
+    assert result["issues"] == [{
+        "code": "missing_risk_checkpoint", "step_id": "click",
+    }]
+    assert result["execution_authorized"] is False
+
+
+def test_plan_quality_is_bounded_and_handles_empty_goal_terms():
+    from autonomous_task_intelligence import evaluate_plan_quality
+    plan = DecomposedPlan(
+        goal="the and for",
+        steps=(DecomposedStep(
+            "step", "Perform action", "sample.action", "desktop", {}, (),
+            "The action is completed",
+        ),),
+    )
+    result = evaluate_plan_quality(plan)
+    assert 0 <= result["score"] <= 100
+    assert result["goal_term_coverage"] == 1.0
