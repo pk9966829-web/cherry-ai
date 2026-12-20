@@ -11,7 +11,7 @@ EXECUTOR = (ROOT / "desktop" / "executor.py").read_text(encoding="utf-8")
 
 
 def desktop_webview_script() -> str:
-    scripts = re.findall(r"<script\\b[^>]*>[\\s\\S]*?</script>", WEB, re.IGNORECASE)
+    scripts = re.findall(r"<script\b[^>]*>[\s\S]*?</script>", WEB, re.IGNORECASE)
     for script in reversed(scripts):
         if "load_agent_device_credential" in script:
             return script
