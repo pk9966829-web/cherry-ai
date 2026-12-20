@@ -256,3 +256,15 @@ def test_mission_resume_context_is_bounded_and_omits_arguments_and_raw_errors():
     assert "private raw error" not in rendered
     with pytest.raises(ValueError):
         build_mission_resume_context(task, max_steps=0)
+
+
+def test_failed_terminal_mission_requires_review_not_automatic_resume():
+    from autonomous_task_intelligence import build_mission_resume_context
+    task = {
+        "task_id": "mission-failed", "goal": "Complete a report", "state": "failed",
+        "steps": [_mission_step("write", "failed")],
+    }
+    result = build_mission_resume_context(task)
+    assert result["mode"] == "terminal_failure_review"
+    assert result["automatic_resume"] is False
+    assert result["execution_authorized"] is False
