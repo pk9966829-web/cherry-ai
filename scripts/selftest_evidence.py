@@ -62,13 +62,13 @@ def environment_metadata(root: Path) -> dict[str, Any]:
 
 def _validate_timestamp(value: Any, field: str) -> datetime:
     if not isinstance(value, str) or len(value) > 64:
-        raise ValueError(f"{field} must be a bounded ISO-8601 timestamp")
+        raise ValueError(f"{field} must be a bounded timezone-aware ISO-8601 timestamp")
     try:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError as exc:
         raise ValueError(f"{field} must be a valid timezone-aware ISO-8601 timestamp") from exc
     if parsed.tzinfo is None or parsed.utcoffset() is None:
-        raise ValueError(f"{field} must include a timezone")
+        raise ValueError(f"{field} must include a timezone (expected a timezone-aware ISO-8601 timestamp)")
     if not _TIMESTAMP_PATTERN.fullmatch(value):
         raise ValueError(f"{field} must be a valid timezone-aware ISO-8601 timestamp")
     return parsed
