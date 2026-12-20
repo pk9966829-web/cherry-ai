@@ -73,8 +73,8 @@ def extract_goal_requirements(goal: str, *, max_requirements: int = 30) -> dict[
     all_requirements: list[dict[str, str]] = []
     seen: set[str] = set()
     for clause in clauses:
-        normalized = re.sub(r"^\\s*(?:[-*•]|\\d+[.)])\\s*", "", clause).strip()
-        normalized = re.sub(r"\\s+", " ", normalized)[:500]
+        normalized = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", clause).strip()
+        normalized = re.sub(r"\s+", " ", normalized)[:500]
         key = normalized.casefold().strip(" .!?")
         if len(_tokens(normalized)) < 2 or key in seen:
             continue
