@@ -70,12 +70,20 @@ def test_evidence_ledger_links_claims_to_verified_sources_and_fingerprints_conte
                 "verified": True}]
     ledger = build_evidence_ledger(sources, [{"text": "The report says X", "source_ids": ["s1"]},
                                              {"text": "Unsupported assertion", "source_ids": ["missing"]}])
-    assert ledger["claims"] == [{
-        "text": "The report says X",
-        "source_ids": ["s1"],
-        "supported": True,
-        "source_hashes": [ledger["sources"][0]["sha256"]],
-    }]
+    assert ledger["claims"] == [
+        {
+            "text": "The report says X",
+            "source_ids": ["s1"],
+            "supported": True,
+            "source_hashes": [ledger["sources"][0]["sha256"]],
+        },
+        {
+            "text": "Unsupported assertion",
+            "source_ids": ["missing"],
+            "supported": False,
+            "source_hashes": [],
+        },
+    ]
     assert ledger["unsupported_claims"] == ["Unsupported assertion"]
     assert ledger["all_claims_supported"] is False
     assert len(ledger["sources"][0]["sha256"]) == 64

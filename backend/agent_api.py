@@ -80,8 +80,10 @@ def _record_learning_if_terminal(task: Mapping[str, Any]) -> None:
 
 
 
+
 class StrategyFeedbackRequest(BaseModel):
     decision: str = Field(min_length=1, max_length=16)
+
 
 
 
