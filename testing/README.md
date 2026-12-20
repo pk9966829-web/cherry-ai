@@ -403,3 +403,14 @@ Schema-v2 evidence is validated consistently by the Python writer and the browse
 - A different valid receipt for a settled claim is rejected with HTTP 409. Duplicate acknowledgement does not call the runtime transition again or consume the receipt ID twice.
 - The API regression test checks both exact replay acknowledgement and replacement-receipt rejection; the worker source-contract tests cover bounded retries and acknowledgement validation.
 - This is bounded in-process retry, not durable offline receipt storage: process death before the acknowledgement is received can still lose the locally generated result. Physical Android/network-fault testing remains required.
+
+
+### Mission plan quality evaluation (2026-12-20)
+- Added deterministic goal-term coverage scoring so proposed steps can be checked against the requested objective.
+- Flagged vague expected outcomes that cannot be meaningfully verified.
+- Detected repeated identical capability/platform/argument actions without assuming all repeated-looking actions are invalid.
+- Identified high-risk or irreversible approval-gated steps that lack an explicit checkpoint or verification requirement.
+- Returned a bounded 0–100 score, a readable quality band, and machine-readable issue codes.
+- Exposed the advisory quality report on successful planner results without modifying the action plan or changing authorization. The evaluator explicitly reports `execution_authorized=false`; runtime permission checks, live device grants, approvals and signed execution receipts remain authoritative.
+- Added regression tests for strong plans, vague outcomes, duplicate actions, high-risk checkpoint gaps and bounded scoring.
+- Verification status: source and tests committed; no local Python execution or fresh GitHub Actions run is available in this session. Do not treat the tests as passed until CI runs on the exact head.
