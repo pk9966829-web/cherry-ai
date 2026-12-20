@@ -23,6 +23,10 @@ class MissionMigrationError(RuntimeError):
     """The source schema/data cannot be safely migrated without data loss."""
 
 
+class _DryRunRollback(Exception):
+    """Internal signal to roll back a fully validated dry run."""
+
+
 _TABLE_PREFIX = "p3_"
 _SAFE_DEFAULT = re.compile(r"^(?:NULL|-?\d+(?:\.\d+)?|'(?:[^']|'')*'|\(\s*-?\d+(?:\.\d+)?\s*\))$", re.I)
 
@@ -126,6 +130,26 @@ def _create_indexes(source: sqlite3.Connection, pg: psycopg.Connection[Any], tab
             # Index SQL is read from the trusted, application-created source schema.
             cur.execute(statement.replace("CREATE UNIQUE INDEX ", "CREATE UNIQUE INDEX IF NOT EXISTS ", 1)
                         .replace("CREATE INDEX ", "CREATE INDEX IF NOT EXISTS ", 1))
+        # SQLite implements inline UNIQUE constraints as autoindexes with no SQL text.
+        for seq, name, is_unique, origin, _partial in source.execute(
+            f"PRAGMA index_list({_quote_pragma_name(table)})"
+        ).fetchall():
+            if not is_unique or origin != "u":
+                continue
+            indexed = source.execute(
+                f"PRAGMA index_info({_quote_pragma_name(str(name))})"
+            ).fetchall()
+            names = [str(row[2]) for row in sorted(indexed, key=lambda row: int(row[0]))]
+            if not names or any(not value for value in names):
+                raise MissionMigrationError(f"Cannot safely translate unique constraint {name} on {table}.")
+            index_name = f"cherry_mig_uq_{table}_{int(seq)}"
+            cur.execute(
+                sql.SQL("CREATE UNIQUE INDEX IF NOT EXISTS {} ON {} ({})").format(
+                    _quote_identifier(index_name),
+                    _quote_identifier(table),
+                    sql.SQL(", ").join(_quote_identifier(value) for value in names),
+                )
+            )
 
 
 def _row_key(columns: list[str], pk_columns: list[str], row: tuple[Any, ...]) -> tuple[Any, ...]:
@@ -145,13 +169,15 @@ def migrate_sqlite_missions_to_postgres(
         raise MissionMigrationError("The configured SQLite mission database does not exist.")
     if not postgres_dsn or len(postgres_dsn) > 4096:
         raise MissionMigrationError("A valid PostgreSQL DSN is required.")
-    source = sqlite3.connect(f"file:{source_path.as_posix()}?mode=ro", uri=True)
+    source = sqlite3.connect(source_path.as_uri() + "?mode=ro", uri=True)
     source.execute("PRAGMA foreign_keys=ON")
     try:
         tables = _sqlite_tables(source)
         report: dict[str, int] = {}
+        dry_run_rollback = False
         with psycopg.connect(postgres_dsn) as pg:
-            with pg.transaction():
+            try:
+                with pg.transaction():
                 with pg.cursor() as cur:
                     cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ("cherry_ai_part3_sqlite_migration_v1",))
                 for table in tables:
@@ -207,10 +233,11 @@ def migrate_sqlite_missions_to_postgres(
                         actual = int(cur.fetchone()[0])
                     if actual < expected:
                         raise MissionMigrationError(f"Post-migration row count is short for {table}.")
-                if dry_run:
-                    pg.rollback()
-                    return {"success": True, "dry_run": True, "tables": report, "sqlite_unchanged": True}
-            return {"success": True, "dry_run": False, "tables": report, "sqlite_unchanged": True}
+                    if dry_run:
+                        raise _DryRunRollback()
+            except _DryRunRollback:
+                dry_run_rollback = True
+        return {"success": True, "dry_run": dry_run_rollback, "tables": report, "sqlite_unchanged": True}
     finally:
         source.close()
 
