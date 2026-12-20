@@ -1,6 +1,9 @@
 name: CHERRY AI full-system SelfTest
 
 on:
+  push:
+    branches:
+      - feature/cherry-ai-selftest
   pull_request:
     branches:
       - main

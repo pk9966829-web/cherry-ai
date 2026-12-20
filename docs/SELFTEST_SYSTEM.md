@@ -6,7 +6,7 @@ This repository-level quality system validates CHERRY AI across its backend, bro
 
 ## Automated checks
 
-The `.github/workflows/cherry-ai-selftest.yml` workflow runs on pull requests to `main` and `integration/open-source-agent-upgrades`, pushes to the integration and SelfTest branches, and manual workflow dispatch.
+The `.github/workflows/cherry-ai-selftest.yml` workflow runs on pull requests to `main` and `integration/open-source-agent-upgrades`, pushes to the dedicated `feature/cherry-ai-selftest` validation branch, and manual workflow dispatch. The full repository validation workflow also runs on pushes to that branch so each repair commit receives fresh platform checks.
 
 | Area | Automated coverage | What it proves |
 |---|---|---|

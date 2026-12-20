@@ -7,6 +7,7 @@ on:
     branches:
       - main
       - integration/open-source-agent-upgrades
+      - feature/cherry-ai-selftest
   workflow_dispatch:
 
 permissions:
