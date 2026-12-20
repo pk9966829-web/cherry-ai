@@ -11,7 +11,7 @@ import re
 
 _OPAQUE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$")
 _PLACEHOLDER_MARKERS = (
-    "changeme", "change-me", "replace_me", "replace-with",
+    "changeme", "change-me", "replace_", "replace-with",
     "your-secret", "placeholder", "example-secret",
 )
 
