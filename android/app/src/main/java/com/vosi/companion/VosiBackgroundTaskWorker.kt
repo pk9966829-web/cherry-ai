@@ -58,6 +58,7 @@ class VosiBackgroundTaskWorker(
                 throw IOException("CHERRY AI backend heartbeat failed (HTTP $heartbeatCode).")
             }
             AndroidClaimProtocol.validateSuccessEnvelope(heartbeatBody)
+            submitPendingReceipt(baseUrl, token, credential)
             executeAvailableTasks(baseUrl, token)
             publishTaskUpdates(baseUrl, token)
             Result.success()
@@ -152,15 +153,19 @@ class VosiBackgroundTaskWorker(
                     .put("receipt", JSONObject())
                     .put("error", (error.message ?: "Android background task failed").take(1500))
             }
-            // Reuse the exact same signed body when a response is lost. The
-            // backend recognizes the receipt ID and safely acknowledges a commit
-            // that succeeded before the connection failed.
-            val (resultCode, resultBody) = submitResultWithRetry(
-                baseUrl, "/agent/tasks/${segment(taskId)}/steps/${segment(stepId)}/result",
-                token, result
-            )
-            if (resultCode !in 200..299) throw IOException("Could not save the task receipt (HTTP $resultCode).")
-            AndroidClaimProtocol.validateSuccessEnvelope(resultBody)
+            val resultPath = "/agent/tasks/${segment(taskId)}/steps/${segment(stepId)}/result"
+            if (result.optBoolean("success") && result.optJSONObject("receipt") != null) {
+                val receiptId = result.getJSONObject("receipt").getString("receipt_id")
+                DeviceCredentialStore.savePendingReceipt(
+                    applicationContext, resultPath, result, claimed.accountId,
+                    storedCredential.optString("device_id"), taskId, stepId, claimAttempt, receiptId
+                )
+                submitPendingReceipt(baseUrl, token, storedCredential)
+            } else {
+                val (resultCode, resultBody) = submitResultWithRetry(baseUrl, resultPath, token, result)
+                if (resultCode !in 200..299) throw IOException("Could not save the task result (HTTP $resultCode).")
+                AndroidClaimProtocol.validateSuccessEnvelope(resultBody)
+            }
         }
     }
 
@@ -431,6 +436,20 @@ class VosiBackgroundTaskWorker(
             throw IOException("Android action outcome is uncertain because its execution lease could not be renewed.")
         }
         return value
+    }
+
+    private fun submitPendingReceipt(baseUrl: String, token: String, credential: JSONObject) {
+        val accountId = credential.optString("user_id", credential.optString("account_id", ""))
+        val deviceId = credential.optString("device_id")
+        val pending = DeviceCredentialStore.loadPendingReceipt(applicationContext, accountId, deviceId) ?: return
+        val taskId = pending.getString("task_id")
+        val stepId = pending.getString("step_id")
+        val expectedPath = "/agent/tasks/${segment(taskId)}/steps/${segment(stepId)}/result"
+        if (pending.getString("path") != expectedPath) throw IOException("Stored Android receipt path does not match its task identity.")
+        val (code, response) = submitResultWithRetry(baseUrl, expectedPath, token, pending.getJSONObject("body"))
+        if (code !in 200..299) throw IOException("Could not save the pending task receipt (HTTP $code).")
+        AndroidClaimProtocol.validateSuccessEnvelope(response)
+        DeviceCredentialStore.clearPendingReceipt(applicationContext, pending.getString("receipt_id"))
     }
 
     private fun submitResultWithRetry(

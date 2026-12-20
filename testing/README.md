@@ -438,3 +438,10 @@ Schema-v2 evidence is validated consistently by the Python writer and the browse
 
 
 - A failed terminal mission is reported as `terminal_failure_review`, distinct from ordinary completed/cancelled/skipped missions. It is not automatically resumed or retried; recovery must be planned as a new, reviewed operation after inspecting the failure evidence.
+
+
+### Android durable signed-receipt recovery
+- Successful Android execution results are written before POST as AES-GCM ciphertext using the non-exportable Android Keystore credential-encryption key. The authenticated record binds account/device/task/step/claim-attempt identity, exact result body, endpoint path and receipt ID.
+- The write uses synchronous SharedPreferences `commit()`; the exact signed body is then submitted with the bounded retry policy. A pending record is drained at worker startup before any new task is claimed.
+- The record is cleared only after a valid backend success envelope and only when the acknowledged receipt ID still matches. Pairing identity mismatch discards the old record rather than submitting it with a replacement device credential.
+- Source-contract tests cover encryption/AAD, write-before-POST ordering, identity binding, recovery-before-claim and acknowledgement-before-clear ordering. Android Keystore, process-death/reboot recovery and real backend duplicate acknowledgement still require Gradle/device integration tests; source checks are not runtime verification.
