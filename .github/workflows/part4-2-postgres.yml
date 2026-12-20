@@ -10,7 +10,7 @@ on:
       - ".github/workflows/part4-2-postgres.yml"
   push:
     branches:
-      - "feature/part4-2-distributed-infrastructure"
+      - "feature/part4-2-distributed-infrastructure"\n      - "feature/part4-2-distributed-infrastructure-rebased"
 
 permissions:
   contents: read
