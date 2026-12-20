@@ -13,7 +13,7 @@
 
 The queue provides **at-least-once delivery**, not exactly-once execution. A worker can finish an external operation and crash before acknowledgement. Therefore every handler must use the stable `job_id` as an idempotency reference and reconcile ambiguous outcomes before retrying.
 
-A lease token is rotated for every claim. Heartbeat, acknowledgement and failure updates require the current token and an unexpired lease. A stale worker cannot extend a lease or commit a result after another worker has reclaimed the job.
+A lease token is rotated for every claim. Heartbeat, acknowledgement and failure updates require the current token and an unexpired lease. A stale worker cannot extend a lease or commit a result after another worker has reclaimed the job. Cancellation is deliberately limited to pending, unclaimed jobs; an already leased job is not falsely reported as cancelled while a handler may still be running.
 
 Queue rows are tenant-scoped. Queue statistics require an explicit tenant ID. The worker process does not receive an implicit capability grant: only a deployment-trusted `VOSI_DISTRIBUTED_JOB_HANDLER=module:callable` is loaded. Existing account authentication, capability validation, approval checkpoints and independent verification remain mandatory inside the handler.
 
