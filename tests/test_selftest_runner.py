@@ -1003,3 +1003,31 @@ def test_selftest_dashboard_rejects_impossible_calendar_and_timezone_values():
     assert "monthLengths" in dashboard
     assert "invalid calendar or clock value" in dashboard
     assert "invalid timezone offset" in dashboard
+
+
+def test_evidence_rejects_explicit_null_for_present_timestamp_and_environment_fields():
+    from scripts.selftest_evidence import validate_report
+
+    base = {
+        "schema_version": 2, "run_id": "null-fields", "product": "CHERRY AI",
+        "profile": "backend", "status": "PASS",
+        "steps": [{"name": "check", "status": "PASS"}],
+    }
+    with pytest.raises(ValueError, match="environment"):
+        validate_report({**base, "environment": None})
+    with pytest.raises(ValueError, match="timezone-aware ISO-8601"):
+        validate_report({**base, "started_at": None, "finished_at": None})
+    with pytest.raises(ValueError, match="step started_at"):
+        validate_report({**base, "steps": [{
+            "name": "check", "status": "PASS", "started_at": None, "finished_at": None,
+        }]})
+    
+
+def test_selftest_dashboard_uses_field_presence_for_optional_timestamps():
+    from scripts.selftest import ROOT
+
+    dashboard = (ROOT / "screen ai" / "selftest.html").read_text(encoding="utf-8")
+    assert 'hasOwnProperty.call(report, "started_at")' in dashboard
+    assert 'hasOwnProperty.call(report, "finished_at")' in dashboard
+    assert 'hasOwnProperty.call(step, "started_at")' in dashboard
+    assert 'hasOwnProperty.call(report, "environment")' in dashboard
