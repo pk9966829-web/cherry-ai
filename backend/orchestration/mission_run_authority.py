@@ -11,9 +11,10 @@ import hmac
 import json
 import os
 import re
+from datetime import datetime, timezone
 from typing import Any, Mapping
 
-from .contracts import OrchestrationError, require_id, require_strict_int
+from .contracts import OrchestrationError, parse_utc_iso, require_id, require_strict_int
 
 _SIGNATURE = re.compile(r"^[0-9a-f]{64}$")
 _FIELDS = (
@@ -25,6 +26,7 @@ _FIELDS = (
     "mission_version",
     "max_concurrency_override",
     "request_id",
+    "issued_at",
 )
 
 
@@ -55,6 +57,7 @@ def sign_mission_run_request(
     request_id: str,
     max_concurrency_override: int | None = None,
     secret: str | None = None,
+    issued_at: str | None = None,
 ) -> dict[str, Any]:
     account = require_id(account_id, "account_id")
     mission = require_id(mission_id, "mission_id")
@@ -71,6 +74,7 @@ def sign_mission_run_request(
         "mission_version": version,
         "max_concurrency_override": max_concurrency_override,
         "request_id": request,
+        "issued_at": issued_at or datetime.now(timezone.utc).isoformat(),
     }
     signature = hmac.new(_secret(secret), _canonical(fields), hashlib.sha256).hexdigest()
     return {**fields, "signature": signature}
@@ -96,6 +100,10 @@ def verify_mission_run_request(
     require_strict_int(fields["mission_version"], "mission_version", minimum=1, maximum=2**63 - 1)
     if fields["max_concurrency_override"] is not None:
         require_strict_int(fields["max_concurrency_override"], "max_concurrency_override", minimum=1, maximum=16)
+    issued = parse_utc_iso(fields["issued_at"], "issued_at")
+    age_seconds = (datetime.now(timezone.utc) - issued).total_seconds()
+    if age_seconds < -30 or age_seconds > 900:
+        raise OrchestrationError("Mission run request signature has expired or is not yet valid.")
     supplied = payload["signature"]
     if not isinstance(supplied, str) or not _SIGNATURE.fullmatch(supplied):
         raise OrchestrationError("Mission run request signature is malformed.")
