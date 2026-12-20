@@ -43,10 +43,11 @@ external actions. All worker proposals carry `execution_authority="none"` and
    
    New roles register via `SpecialistRegistry.register()` or
    `POST /orchestration/specialists` without modifying the orchestrator.
-3. **`allocator.py`** — Coordinates task profiling and provider scoring via
-   `Part1RoutingAdapter`, live worker/provider health tracking, Bayesian
-   success-rate shrinkage, cost ceilings, latency sensitivity, and automatic
-   cooldowns for unhealthy or rate-limited providers.
+3. **`allocator.py` + `provider_workers.py`** — Coordinates task profiling and provider scoring via
+   `Part1RoutingAdapter`, loads configured OpenAI-compatible provider credentials from environment variables,
+   dispatches role-aware specialist prompts, tracks provider health, and applies bounded
+   concurrency, token/cost accounting, timeout handling, and rate-limit retry signals.
+   Workers produce analytical/drafting artifacts only; they have no tools or side-effect authority.
 4. **`store.py`** — Account-isolated SQLite persistence (WAL mode) storing
    missions, DAG work packages, atomic leases, checkpoints, versioned shared
    artifacts (with role ACLs and SHA-256 hashes), digest-bound approvals,
@@ -84,7 +85,7 @@ Mounted under `/orchestration` in `backend/main.py`:
 - `POST /orchestration/missions`
 - `GET /orchestration/missions`
 - `GET /orchestration/missions/{mission_id}`
-- `POST /orchestration/missions/{mission_id}/run` — synchronous execution; accepts optional `max_concurrency_override`, rejects duplicate concurrent runs, and returns 503 until at least one specialist handler is registered.
+- `POST /orchestration/missions/{mission_id}/run` — synchronous execution; accepts optional `max_concurrency_override`, rejects duplicate concurrent runs, and returns 503 until a configured provider worker is available.
 - `POST /orchestration/missions/{mission_id}/cancel`
 - `POST /orchestration/missions/{mission_id}/recover`
 - `GET /orchestration/missions/{mission_id}/checkpoints`
@@ -105,10 +106,12 @@ exposes minimal 2-line mounting in `backend/main.py`.
 
 ## Known Limitations
 
-- The HTTP API now exposes a guarded mission-run endpoint, but does not yet
-  attach live LLM provider workers. A deployment must register specialist
-  handlers before execution; the endpoint deliberately returns 503 rather than
-  silently marking every package failed when no worker is configured.
+- The HTTP API now attaches role-aware OpenAI-compatible specialist workers when
+  provider credentials are configured. They can research from supplied context,
+  analyze, plan, and draft outputs, but do not have live browser/repository/device
+  tools. Those capabilities require explicit adapters and must preserve Part 2
+  approvals and execution receipts. Without provider credentials, mission execution
+  returns 503 rather than silently failing every package.
 - The Part 3 bearer token is a shared service credential, not a per-user identity.
   Multi-tenant mode therefore fails closed until account-bound identity
   authentication is integrated. In single-tenant deployments,
