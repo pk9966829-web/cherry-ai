@@ -104,3 +104,31 @@ def test_concurrent_workers_never_receive_same_job(queue):
 def test_invalid_json_payload_fails_closed(queue, payload):
     with pytest.raises(InvalidJob):
         queue.enqueue(tenant_id="test-account", queue_name="missions", job_type="mission.execute", payload=payload)
+
+
+def test_idempotency_key_reuse_with_different_payload_is_rejected(queue):
+    tenant = "test-" + uuid.uuid4().hex
+    queue.enqueue(
+        tenant_id=tenant, queue_name="missions", job_type="mission.execute",
+        payload={"mission_id": "m1"}, idempotency_key="stable-key",
+    )
+    with pytest.raises(InvalidJob):
+        queue.enqueue(
+            tenant_id=tenant, queue_name="missions", job_type="mission.execute",
+            payload={"mission_id": "m2"}, idempotency_key="stable-key",
+        )
+
+
+def test_cancellation_only_cancels_unclaimed_pending_jobs(queue):
+    tenant = "test-" + uuid.uuid4().hex
+    pending = queue.enqueue(
+        tenant_id=tenant, queue_name="missions", job_type="mission.execute", payload={},
+    )
+    assert queue.cancel(tenant_id=tenant, job_id=pending["job_id"]) is True
+
+    leased = queue.enqueue(
+        tenant_id=tenant, queue_name="missions", job_type="mission.execute", payload={},
+    )
+    lease = queue.claim(queue_name="missions", worker_id="worker-a", lease_seconds=30)
+    assert lease is not None and lease.job_id == leased["job_id"]
+    assert queue.cancel(tenant_id=tenant, job_id=leased["job_id"]) is False
