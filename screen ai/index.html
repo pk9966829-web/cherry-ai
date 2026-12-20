@@ -740,7 +740,7 @@
                             Start screen sharing
                         </button>
                     </div>
-                    <div id="phone-pair-code-wrap" class="mt-3 hidden w-full max-w-xl rounded-2xl border border-cyan-400/20 bg-slate-950/80 p-4 shadow-xl">
+                    <div id="phone-pair-code-wrap" class="mx-auto mt-3 hidden w-full max-w-xl rounded-2xl border border-cyan-400/20 bg-slate-950/80 p-5 shadow-xl">
                         <div class="text-xs font-semibold uppercase tracking-widest text-cyan-200">Secure account connection</div>
                         <p class="mt-2 text-xs leading-relaxed text-slate-300">Sign in to your CHERRY AI account, show this QR code, then scan it from Android. A confirmation email must be approved before the phone is linked.</p>
                         <div class="mt-4">
@@ -759,8 +759,8 @@
                             <div class="text-sm text-emerald-200">Signed in as <span id="pair-account-email"></span></div>
                             <div class="mt-3 flex gap-2"><button id="pair-qr-create" type="button" class="flex-1 rounded-lg bg-cyan-600 px-3 py-3 text-sm font-semibold text-white">Generate 2-minute QR</button><button id="pair-auth-logout" type="button" class="rounded-lg border border-white/15 px-3 py-2 text-xs text-slate-300">Sign out</button></div>
                         </div>
-                        <div id="pair-qr-area" class="hidden mt-4 rounded-xl border border-cyan-400/20 bg-black/30 p-4 text-center">
-                            <div id="phone-pair-qr" class="mx-auto flex min-h-56 items-center justify-center"></div>
+                        <div id="pair-qr-area" class="mx-auto mt-5 hidden w-full max-w-md rounded-2xl border border-cyan-400/25 bg-slate-900/90 p-5 text-center shadow-2xl">
+                            <div id="phone-pair-qr" class="mx-auto flex h-[304px] w-[304px] max-w-full items-center justify-center overflow-hidden rounded-2xl bg-white p-3 shadow-[0_0_32px_rgba(34,211,238,0.18)]"></div>
                             <p id="phone-pair-expiry" class="mt-3 text-xs text-cyan-200"></p>
                             <p id="phone-pair-status" class="mt-2 text-xs text-slate-300" role="status">Waiting for your Android phone to scan…</p>
                         </div>
