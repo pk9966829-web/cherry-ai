@@ -227,15 +227,17 @@ def restore_postgres_backup(
         with psycopg.connect(target_dsn) as connection:
             with connection.cursor() as cursor:
                 cursor.execute(
-                    "SELECT COUNT(*) FROM information_schema.tables "
-                    "WHERE table_schema NOT IN ('pg_catalog', 'information_schema') "
-                    "AND table_type = 'BASE TABLE'"
+                    "SELECT "
+                    "(SELECT COUNT(*) FROM information_schema.tables "
+                    " WHERE table_schema NOT IN ('pg_catalog', 'information_schema')) + "
+                    "(SELECT COUNT(*) FROM information_schema.schemata "
+                    " WHERE schema_name NOT IN ('pg_catalog', 'information_schema', 'public'))"
                 )
-                existing_tables = int(cursor.fetchone()[0])
+                existing_objects = int(cursor.fetchone()[0])
     except Exception as exc:
         raise PostgresBackupError("Could not connect to the restore target database.") from exc
-    if existing_tables:
-        raise PostgresBackupError("Restore target is not empty; refusing to overwrite existing tables.")
+    if existing_objects:
+        raise PostgresBackupError("Restore target is not empty; refusing to overwrite existing database objects.")
 
     _run_client(
         "pg_restore",
