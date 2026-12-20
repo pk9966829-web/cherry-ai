@@ -727,8 +727,19 @@ def answer_companion(
         }
 
     research_context = _collect_companion_research(message)
+    # Explicit recall requests may surface relevant memories even when the
+    # wording ("what do you remember?") shares no lexical terms with the note.
+    # This exception is consent-gated and limited to the caller's own records.
+    recall_request = bool(re.search(r"\b(remember|memories|memory|what do you know about me)\b", message[:2000], re.I))
+    context_query = message
+    if memory_enabled and recall_request:
+        recall_terms = " ".join(
+            item.get("content", "")[:300] for item in memory_records
+            if isinstance(item, dict) and isinstance(item.get("content"), str)
+        )
+        context_query = (message + " " + recall_terms)[:12000]
     context_bundle = assemble_context_bundle(
-        message, memories=memory_records, interactions=recent_interactions,
+        context_query, memories=memory_records, interactions=recent_interactions,
         research_context=research_context, max_chars=resource_budget["context_chars"],
         memory_limit=resource_budget["max_memory_items"], interaction_limit=8,
     )
