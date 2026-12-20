@@ -92,8 +92,10 @@ def recovery_guidance(
         return {"strategy": "wait_for_user_or_evidence", "retry": False,
                 "user_confirmation_required": True, "retry_after_seconds": None,
                 "reason": "workflow_is_waiting"}
-    if normalized_state in {"completed", "cancelled", "failed", "rejected", "expired"}
-            and normalized_error not in {"network_timeout", "device_busy", "executor_unavailable", "rate_limited"}:
+    if (
+        normalized_state in {"completed", "cancelled", "failed", "rejected", "expired"}
+        and normalized_error not in {"network_timeout", "device_busy", "executor_unavailable", "rate_limited"}
+    ):
         return {"strategy": "surface_failure", "retry": False,
                 "user_confirmation_required": False, "retry_after_seconds": None,
                 "reason": "terminal_state"}
