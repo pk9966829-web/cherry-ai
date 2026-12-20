@@ -1,4 +1,4 @@
-"""Unified VOSI companion brain: provider routing, durable memory and safe task planning.
+"""Unified CHERRY AI companion brain: provider routing, durable memory and safe task planning.
 
 This module deliberately keeps the existing frontend contract unchanged. The existing
 POST /ask route calls this service for text chat; screen-aware requests continue through
@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import ipaddress
 import json
 import math
 import os
@@ -18,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from openai import OpenAI
+from agent_skills import relevant_skill_instructions, select_specialist_profiles
 from task_decomposition import DecompositionValidationError, decompose_goal_plan
 from intelligence_policy import (
     assemble_context_bundle, order_provider_candidates, sanitize_research_context,
@@ -90,13 +92,21 @@ def set_memory_enabled(user_id: str, enabled: bool) -> dict[str, Any]:
 # Only capabilities with a concrete adapter are eligible for automatic planning.
 # Capability metadata alone is not proof that a platform can execute an action.
 IMPLEMENTED_EXECUTORS = {
-    "android": {"device.alarm.create", "device.volume.set"},
+    # Keep these sets aligned with the capabilities actually registered by each
+    # concrete adapter. Registry metadata alone does not mean an executor exists.
+    "android": {
+        "device.alarm.create", "device.volume.set", "device.android.app.launch", "screen.observe",
+        "device.ui.click_named_element",
+    },
     "desktop": {
-        "device.alarm.create", "device.volume.action", "device.app.launch", "device.app.wait_foreground", "device.explorer.open_known_folder", "device.browser.open_url", "device.keyboard.type_text", "device.keyboard.shortcut", "device.mouse.click", "device.mouse.scroll",
-        "device.timer.create", "device.bluetooth.settings.open",
-        "device.wifi.settings.open", "device.pc.shutdown", "device.pc.restart",
-        "device.mouse.click", "device.mouse.scroll", "device.files.list",
-        "device.files.preview", "device.files.create_text", "screen.observe", "screen.capture_ocr", "screen.inspect_elements", "screen.inspect_context", "screen.verify_text", "screen.verify_control", "screen.verify_change", "device.ui.click_element", "device.ui.click_named_element",
+        "device.app.launch", "device.app.wait_foreground", "device.browser.open_url", "device.volume.set",
+        "device.volume.action", "device.keyboard.shortcut",
+        "device.keyboard.type_text", "device.mouse.click", "device.mouse.scroll",
+        "device.files.list", "device.files.preview", "device.files.create_text",
+        "screen.observe", "screen.capture_ocr", "screen.inspect_elements",
+        "screen.inspect_context", "screen.verify_text", "screen.verify_control",
+        "screen.verify_change", "device.ui.click_element",
+        "device.ui.click_named_element",
     },
     "browser": {"browser.search_products", "browser.research_public_web"},
 }
@@ -353,7 +363,18 @@ def _provider_candidates() -> list[dict[str, str]]:
     unique = []
     seen = set()
     for provider in providers:
-        identity = (provider["base_url"].rstrip("/"), provider["model"])
+        # A second credential on the same endpoint/model can be a real fallback
+        # (for example, a separate account or quota). Deduplicate only identical
+        # endpoint, model, and credential combinations without retaining raw keys
+        # in the identity set.
+        credential_fingerprint = hashlib.sha256(
+            provider["api_key"].encode("utf-8")
+        ).hexdigest()
+        identity = (
+            provider["base_url"].rstrip("/"),
+            provider["model"],
+            credential_fingerprint,
+        )
         if identity not in seen:
             seen.add(identity)
             unique.append(provider)
@@ -384,13 +405,22 @@ def _validate_plan_arguments(capability: str, arguments: dict[str, Any]) -> bool
 
     if capability == "browser.search_products":
         query = arguments.get("query")
-        return isinstance(query, str) and 1 <= len(query.strip()) <= 300
+        return (
+            set(arguments) == {"query"}
+            and isinstance(query, str)
+            and 1 <= len(query.strip()) <= 300
+            and not any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in query)
+        )
     if capability == "browser.research_public_web":
         query = arguments.get("query")
         max_sources = arguments.get("max_sources", 4)
-        return (isinstance(query, str) and 1 <= len(query.strip()) <= 300
-                and type(max_sources) is int and 1 <= max_sources <= 4
-                and set(arguments).issubset({"query", "max_sources"}))
+        return (
+            set(arguments).issubset({"query", "max_sources"})
+            and isinstance(query, str)
+            and 1 <= len(query.strip()) <= 300
+            and not any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in query)
+            and type(max_sources) is int and 1 <= max_sources <= 4
+        )
     if capability in {
         "browser.open_tab", "browser.read_visible_page", "browser.inspect",
         "browser.navigate", "browser.click_link", "browser.fill_search",
@@ -398,20 +428,46 @@ def _validate_plan_arguments(capability: str, arguments: dict[str, Any]) -> bool
     }:
         return False
     if capability == "device.volume.set":
-        return integer("volume", 0, 100)
+        return set(arguments) == {"volume"} and integer("volume", 0, 100)
     if capability == "device.alarm.create":
-        return integer("hour", 0, 23) and integer("minute", 0, 59)
+        return (
+            set(arguments) == {"hour", "minute"}
+            and integer("hour", 0, 23)
+            and integer("minute", 0, 59)
+        )
     if capability == "device.volume.action":
-        return arguments.get("action") in {"up", "down", "mute", "unmute"}
+        return set(arguments) == {"action"} and arguments.get("action") in {"up", "down"}
+    if capability == "device.android.app.launch":
+        label = arguments.get("app_label")
+        return (set(arguments) == {"app_label"} and isinstance(label, str)
+                and 1 <= len(label.strip()) <= 80
+                and not any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in label))
     if capability == "device.app.launch":
-        return arguments.get("app") in {"calculator", "notepad", "file-explorer", "task-manager", "paint", "edge", "chrome", "word", "excel", "powerpoint", "outlook-app"}
+        return set(arguments) == {"app"} and arguments.get("app") in {
+            "chrome", "google chrome", "edge", "microsoft edge", "vscode",
+            "visual studio code", "notepad", "calculator", "file explorer",
+            "explorer", "task manager",
+        }
     if capability == "device.app.wait_foreground":
-        return (arguments.get("app") in {"calculator", "notepad", "file-explorer"}
-                and integer("timeout_seconds", 1, 15))
+        return (
+            set(arguments) == {"app", "timeout_seconds"}
+            and arguments.get("app") in {
+                "chrome", "google chrome", "edge", "microsoft edge", "vscode",
+                "visual studio code", "notepad", "calculator", "file explorer",
+                "explorer", "task manager",
+            }
+            and integer("timeout_seconds", 1, 15)
+        )
+    # These capabilities have metadata but no concrete desktop adapter yet.
+    # Reject them here as well as in IMPLEMENTED_EXECUTORS.
     if capability == "device.explorer.open_known_folder":
-        return arguments.get("folder") in {"desktop", "documents", "downloads", "pictures", "music", "videos"}
+        return False
     if capability == "device.mouse.click":
-        return integer("x", 0, 20000) and integer("y", 0, 20000)
+        return (
+            set(arguments).issubset({"x", "y", "button"})
+            and integer("x", 0, 20000) and integer("y", 0, 20000)
+            and arguments.get("button", "left") in {"left", "right"}
+        )
     if capability == "device.mouse.scroll":
         delta = arguments.get("delta")
         return (
@@ -427,15 +483,7 @@ def _validate_plan_arguments(capability: str, arguments: dict[str, Any]) -> bool
         value = arguments.get("text")
         return isinstance(value, str) and 1 <= len(value) <= 500 and not any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in value)
     if capability == "device.browser.open_url":
-        from urllib.parse import urlsplit
-        raw = arguments.get("url")
-        if not isinstance(raw, str) or len(raw) > 2048:
-            return False
-        try:
-            parsed = urlsplit(raw.strip())
-            return parsed.scheme == "https" and bool(parsed.hostname) and not parsed.username and not parsed.password
-        except ValueError:
-            return False
+        return set(arguments) == {"url"} and _safe_external_https_url(arguments.get("url"))
     if capability == "screen.observe":
         return not arguments
     if capability == "screen.capture_ocr":
@@ -559,9 +607,58 @@ def _validate_plan_arguments(capability: str, arguments: dict[str, Any]) -> bool
     if capability in {"device.bluetooth.settings.open", "device.wifi.settings.open",
                       "device.pc.shutdown", "device.pc.restart"}:
         return not arguments
-    # Other capabilities are still constrained by the runtime's capability,
-    # platform, approval and device allow-lists. Do not guess their argument schema.
-    return True
+    # Fail closed: a capability without an explicit argument validator must not
+    # be planned from model output, even if registry metadata exists.
+    return False
+
+
+def _safe_external_https_url(raw: Any) -> bool:
+    """Accept public HTTPS destinations only; block local/private browser targets."""
+    from urllib.parse import urlsplit
+
+    if not isinstance(raw, str) or not 1 <= len(raw) <= 2048:
+        return False
+    if raw != raw.strip() or any(ord(char) < 33 or ord(char) == 127 for char in raw):
+        return False
+    try:
+        parsed = urlsplit(raw)
+        host = parsed.hostname
+        if (parsed.scheme.lower() != "https" or not host
+                or parsed.username is not None or parsed.password is not None):
+            return False
+        port = parsed.port
+        if port is not None and not 1 <= port <= 65535:
+            return False
+        normalized = host.rstrip(".").lower()
+        if (not normalized or normalized == "localhost"
+                or normalized.endswith((".localhost", ".local", ".internal", ".test"))):
+            return False
+        try:
+            address = ipaddress.ip_address(normalized)
+        except ValueError:
+            try:
+                ascii_host = normalized.encode("idna").decode("ascii")
+            except UnicodeError:
+                return False
+            if len(ascii_host) > 253 or "." not in ascii_host:
+                return False
+            labels = ascii_host.split(".")
+            # Browsers normalize legacy numeric IPv4 forms (octal/hex and
+            # shortened dotted forms) that Python's strict ip parser rejects.
+            # A numeric final label can therefore still name a local address.
+            if re.fullmatch(r"(?:[0-9]+|0x[0-9a-f]+)", labels[-1]):
+                return False
+            if any(
+                not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+                for label in labels
+            ):
+                return False
+        else:
+            if not address.is_global:
+                return False
+        return True
+    except ValueError:
+        return False
 
 
 def _safe_task_plan(
@@ -1119,7 +1216,7 @@ def answer_companion(
         return {
             "success": False,
             "understanding": "I’m here, but my AI provider isn't configured yet. Add a provider key and model in the backend environment.",
-            "error": "No configured VOSI AI provider.",
+            "error": "No configured CHERRY AI provider.",
             "action": "configure_ai",
             "confidence": 0.0,
             "memory_count": len(memory_records),
