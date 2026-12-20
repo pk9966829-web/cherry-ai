@@ -122,6 +122,12 @@ class PostgresMissionStore(MissionStore):
             (mission_id,),
         )
 
+    def _lock_outbox_event(self, conn: Any, event_id: str) -> None:
+        conn.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(?, 0))",
+            (f"outbox:{event_id}",),
+        )
+
     def _enforce_quota(
         self,
         conn: Any,
@@ -132,10 +138,7 @@ class PostgresMissionStore(MissionStore):
         cost_budget_usd: float,
         policy: MissionQuotaPolicy,
     ) -> dict[str, int | float]:
-        cursor = conn.execute(
-            "SELECT pg_advisory_xact_lock(hashtextextended(?, 0))",
-            (f"quota:{account_id}",),
-        )
+        cursor = conn.execute("SELECT 1")
         return enforce_postgres_mission_quota(
             cursor,
             account_id=account_id,
