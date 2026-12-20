@@ -234,6 +234,10 @@ class MissionStore:
         """Backend hook for cross-process mission serialization."""
         return None
 
+    def _lock_outbox_event(self, conn: Any, event_id: str) -> None:
+        """Backend hook for cross-process outbox publication serialization."""
+        return None
+
     def _enforce_quota(
         self, conn: Any, *, account_id: str, now: str, token_budget: int,
         cost_budget_usd: float, policy: MissionQuotaPolicy,
@@ -484,6 +488,7 @@ class MissionStore:
         with self._lock, self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
+                self._lock_outbox_event(conn, event_id)
                 row = conn.execute(
                     "SELECT mission_id, published_at, queue_job_id FROM p3_outbox_events WHERE event_id = ?",
                     (event_id,),
@@ -496,7 +501,7 @@ class MissionStore:
                     conn.execute("COMMIT")
                     return same_receipt
                 now = utc_now_iso()
-                conn.execute(
+                updated = conn.execute(
                     """
                     UPDATE p3_outbox_events
                     SET published_at = ?, queue_job_id = ?, last_error = NULL, next_attempt_at = NULL
@@ -504,6 +509,9 @@ class MissionStore:
                     """,
                     (now, queue_job_id, event_id),
                 )
+                if updated.rowcount != 1:
+                    conn.execute("COMMIT")
+                    return False
                 self._append_audit_locked(
                     conn,
                     mission_id=row["mission_id"],
