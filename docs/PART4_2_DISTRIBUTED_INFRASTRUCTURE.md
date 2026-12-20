@@ -33,7 +33,7 @@ Payloads are limited to 64 KiB of strict JSON and should contain identifiers and
 
 The existing Part 3 `MissionStore` and account quota transaction path use SQLite/WAL. They remain the source of truth for current missions and are **not safe to share across API replicas or independent hosts**. This queue foundation does not silently redirect mission creation or claim that existing missions now run across multiple replicas.
 
-The next 4.2 integration slice must migrate the mission, package, checkpoint, approval, artifact, verification, audit and quota tables to PostgreSQL with transactional migrations, then wire mission creation through a transactional outbox and make API/worker processes use the same repository. Until that is complete, keep the existing SQLite-backed mission API at one instance. Do not run multiple API replicas against a shared SQLite file.
+The first migration tool is now included: `python -m orchestration.postgres_migration --sqlite <path> --postgres-dsn <dsn> --dry-run` inspects and copies all existing `p3_*` mission tables in one PostgreSQL transaction, preserves primary/foreign/unique constraints and indexes, checks row equality, and refuses conflicting target records. It opens SQLite read-only and never deletes or rewrites the source. Back up both databases and run a dry-run before the real migration. This is a data migration utility, **not** a runtime PostgreSQL MissionStore; the API still uses SQLite and must remain single-instance. Remaining work is a native PostgreSQL repository, quota transaction migration, transactional outbox integration, and switching API/worker processes to the shared repository. Do not run multiple API replicas against a shared SQLite file.
 
 ## Validation
 
@@ -42,7 +42,7 @@ Run locally with PostgreSQL 16:
 ```powershell
 $env:VOSI_TEST_POSTGRES_URL = "postgresql://cherry:cherry-test-only@localhost:5432/cherry_test"
 py -3.12 -m pip install -r backend/requirements-lock.txt pytest
-py -3.12 -m pytest backend/tests/test_distributed_queue.py -q
+py -3.12 -m pytest backend/tests/test_distributed_queue.py backend/tests/test_postgres_migration.py -q
 ```
 
-Hosted CI runs the same integration suite against an ephemeral PostgreSQL 16 service. Physical production scaling, failover, backup/restore and load tests remain deployment verification tasks.
+Hosted CI runs the queue and mission-migration integration suites against an ephemeral PostgreSQL 16 service. To migrate a real database, first create and verify backups, then run the command in dry-run mode with the exact source and target DSN; only then omit `--dry-run`. Do not put DSNs or passwords in shell history, issue comments or logs. Physical production scaling, failover, backup/restore and load tests remain deployment verification tasks.
