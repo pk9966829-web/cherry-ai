@@ -13,8 +13,6 @@ import os
 import signal
 import time
 from pathlib import Path
-from typing import Any
-
 from .distributed_queue import PostgresJobQueue
 from .store import MissionStore
 
