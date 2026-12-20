@@ -161,7 +161,20 @@
       for (const value of Object.values(report.environment)) if (typeof value !== "string" || !value.trim() || value.length > 200 || /[\x00-\x1f\x7f]/.test(value)) throw new Error("The report environment contains an invalid field.");
       if (report.environment.commit_sha != null && !/^[0-9a-f]{40}$/i.test(report.environment.commit_sha)) throw new Error("The report commit SHA is invalid.");
     }
-    const parseTimestamp = (value, field) => { if (typeof value !== "string" || value.length > 64 || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(value) || !Number.isFinite(Date.parse(value))) throw new Error(field + " must be a canonical timezone-aware ISO timestamp."); return Date.parse(value); };
+    const parseTimestamp = (value, field) => {
+      const match = typeof value === "string" && value.length <= 64
+        ? value.match(/^(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2}):(\\d{2})(?:\\.\\d{1,6})?(Z|([+-])(\\d{2}):(\\d{2}))$/)
+        : null;
+      if (!match) throw new Error(field + " must be a canonical timezone-aware ISO timestamp.");
+      const [year, month, day, hour, minute, second] = match.slice(1, 7).map(Number);
+      const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+      const monthLengths = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+      if (year < 1 || month < 1 || month > 12 || day < 1 || day > monthLengths[month - 1] || hour > 23 || minute > 59 || second > 59) throw new Error(field + " contains an invalid calendar or clock value.");
+      if (match[8] && (Number(match[9]) > 23 || Number(match[10]) > 59)) throw new Error(field + " contains an invalid timezone offset.");
+      const parsed = Date.parse(value);
+      if (!Number.isFinite(parsed)) throw new Error(field + " must be a valid timezone-aware ISO timestamp.");
+      return parsed;
+    };
     if ((report.started_at == null) !== (report.finished_at == null)) throw new Error("The report must include both start and finish timestamps.");
     if (report.started_at != null && parseTimestamp(report.finished_at,"finished_at") < parseTimestamp(report.started_at,"started_at")) throw new Error("Report finish time cannot precede its start time.");
     const names = new Set();
