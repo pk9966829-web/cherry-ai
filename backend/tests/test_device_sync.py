@@ -108,6 +108,8 @@ def test_device_token_authenticates_sync_pull_and_ack_without_account_session(tm
 
     page = device_sync_api.get_sync_changes(after=0, limit=10, x_vosi_device_token=paired["device_token"])
     assert page["success"] is True
+    assert page["account_id"] == account["user_id"]
+    assert page["acknowledged_cursor"] == 0
     assert page["events"][0]["payload"] == {"revision": 1}
     ack = device_sync_api.acknowledge_sync(
         device_sync_api.SyncAcknowledgeRequest(cursor=page["next_cursor"]),
