@@ -897,3 +897,51 @@ def test_quota_policy_rejects_boolean_and_non_numeric_cost_ceilings():
     for value in (True, "50", float("nan"), float("inf"), 0, -1):
         with pytest.raises(ValueError, match="finite positive"):
             MissionQuotaPolicy(max_daily_cost_budget_usd=value)
+
+
+def test_terminal_mission_releases_active_slot_but_keeps_rolling_reservation(tmp_path: Path):
+    """Completion frees concurrency, while rolling budget reservations remain charged."""
+    from orchestration.quotas import MissionQuotaPolicy, MissionQuotaExceededError
+
+    store = MissionStore(tmp_path / "terminal_quota_lifecycle.db")
+    policy = MissionQuotaPolicy(
+        max_active_missions=1,
+        max_daily_missions=10,
+        max_daily_token_budget=1500,
+        max_daily_cost_budget_usd=2.0,
+    )
+    package = TaskPackage(
+        package_id="lifecycle_job",
+        title="Lifecycle job",
+        description="Verify quota lifecycle semantics.",
+        specialist_role="writer",
+    )
+    first = store.create_mission(
+        account_id="tenant", goal="First mission", packages=[package],
+        token_budget=1000, cost_budget_usd=0.5, quota_policy=policy,
+    )
+
+    store.update_mission_state(
+        first["mission_id"], account_id="tenant", new_state=MissionState.COMPLETED.value,
+    )
+
+    # The completed mission no longer consumes an active slot.
+    second = store.create_mission(
+        account_id="tenant", goal="Second mission", packages=[package],
+        token_budget=400, cost_budget_usd=0.25, quota_policy=policy,
+    )
+    assert second["account_id"] == "tenant"
+
+    # Its original reservation still counts against the rolling window, so
+    # terminal-state churn cannot bypass the account's resource ceiling.
+    with pytest.raises(MissionQuotaExceededError, match="token reservation"):
+        store.create_mission(
+            account_id="tenant", goal="Third mission", packages=[package],
+            token_budget=200, cost_budget_usd=0.1, quota_policy=policy,
+        )
+
+    usage = store.get_account_usage(account_id="tenant", policy=policy)
+    assert usage["active_missions"] == 1
+    assert usage["missions_in_window"] == 2
+    assert usage["reserved_token_budget"] == 1400
+    assert usage["reserved_cost_budget_usd"] == 0.75
