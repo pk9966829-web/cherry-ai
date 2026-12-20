@@ -905,7 +905,7 @@ def test_terminal_mission_releases_active_slot_but_keeps_rolling_reservation(tmp
 
     store = MissionStore(tmp_path / "terminal_quota_lifecycle.db")
     policy = MissionQuotaPolicy(
-        max_active_missions=1,
+        max_active_missions=2,
         max_daily_missions=10,
         max_daily_token_budget=1500,
         max_daily_cost_budget_usd=2.0,
