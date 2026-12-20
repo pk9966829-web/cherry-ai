@@ -89,6 +89,8 @@ class DeviceSyncStateStore:
                 raise SyncProtocolError("Synchronization event ID is invalid.")
             if not isinstance(created_at, str) or not created_at or len(created_at) > 40:
                 raise SyncProtocolError("Synchronization event timestamp is invalid.")
+            if not isinstance(event["event_type"], str) or not isinstance(event["entity_id"], str):
+                raise SyncProtocolError("Synchronization event identifiers are invalid.")
             entity_id = event["entity_id"]
             if not isinstance(entity_id, str) or not entity_id or len(entity_id) > 128:
                 raise SyncProtocolError("Synchronization entity ID is invalid.")
