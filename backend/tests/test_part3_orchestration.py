@@ -695,7 +695,7 @@ def test_global_specialist_registration_requires_distinct_admin_secret(monkeypat
     app = FastAPI()
     app.include_router(orchestration_api.router)
     client = TestClient(app)
-    service_headers = {"Authorization": "Bearer test-service-token"}
+    service_headers = {"Authorization": "Bearer test-service-token-with-more-than-32-characters"}
     assert client.post("/orchestration/specialists", headers=service_headers, json=payload).status_code == 403
     wrong_admin = {**service_headers, "X-VOSI-Admin-Token": "wrong-admin-secret"}
     assert client.post("/orchestration/specialists", headers=wrong_admin, json=payload).status_code == 403
