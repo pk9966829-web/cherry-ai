@@ -38,7 +38,7 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r backend/requirements-test-lock.txt -r desktop/requirements-test.txt
       - name: Compile Python source
-        run: python -m compileall -q backend desktop
+        run: python -m compileall -q backend desktop scripts
       - name: Run complete Python test suites
         env:
           PYTHONPATH: backend:desktop
