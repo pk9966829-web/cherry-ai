@@ -20,6 +20,8 @@ _ALLOWED_EVENTS = {
     "device.pairing_approved",
     "device.pairing_denied",
     "device.paired",
+    "orchestration.specialist_registered",
+    "orchestration.admin_access_denied",
 }
 _ALLOWED_OUTCOMES = {"success", "denied", "failure"}
 _RETENTION_DAYS = 90
