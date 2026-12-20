@@ -644,3 +644,22 @@ def test_allocator_never_reselects_excluded_or_at_capacity_provider():
     assert decision.selected_provider == "backup"
     assert decision.fallback_providers == ()
 
+def test_unauthorized_cancel_does_not_signal_another_accounts_mission(tmp_path: Path):
+    orch, _store = _make_orchestrator(tmp_path)
+    mission = orch.create_mission(
+        account_id="owner",
+        goal="Protected mission",
+        packages=[TaskPackage(
+            package_id="protected",
+            title="Protected",
+            description="Must not be cancelled by another account.",
+            specialist_role="writer",
+        )],
+    )
+    mission_id = mission["mission_id"]
+    event = orch._get_cancel_event(mission_id)
+    with pytest.raises(OrchestrationError, match="not found"):
+        orch.cancel_mission(mission_id, account_id="attacker")
+    assert event.is_set() is False
+    assert orch.get_mission_snapshot(mission_id, account_id="owner")["state"] == MissionState.PENDING.value
+

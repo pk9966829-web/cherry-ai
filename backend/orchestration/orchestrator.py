@@ -133,6 +133,10 @@ class MissionOrchestrator:
         return mission
 
     def cancel_mission(self, mission_id: str, *, account_id: str, actor: str | None = None) -> dict[str, Any]:
+        # Verify ownership before touching the in-memory cancellation signal.
+        # Otherwise a caller with a guessed mission ID could interrupt another
+        # account's active mission even though the durable cancel would be denied.
+        self.store.get_mission(mission_id, account_id=account_id)
         event = self._get_cancel_event(mission_id)
         event.set()
         updated = self.store.cancel_mission(mission_id, account_id=account_id, actor=actor or account_id)
