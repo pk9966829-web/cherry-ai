@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 from datetime import datetime, timedelta, timezone
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 
 from .contracts import OrchestrationError
 from .quotas import MissionQuotaExceededError, MissionQuotaPolicy
@@ -19,6 +19,13 @@ def _window_start(now: str, hours: int) -> str:
     if current.tzinfo is None:
         current = current.replace(tzinfo=timezone.utc)
     return (current.astimezone(timezone.utc) - timedelta(hours=hours)).isoformat()
+
+
+def _row_values(row: Any) -> list[Any]:
+    """Read tuple-row and dict-row cursor factories without changing query semantics."""
+    if isinstance(row, Mapping):
+        return list(row.values())
+    return list(row)
 
 
 def enforce_postgres_mission_quota(
@@ -60,7 +67,7 @@ def enforce_postgres_mission_quota(
         """,
         (account_id, list(terminal_states)),
     )
-    active = int(cursor.fetchone()[0])
+    active = int(_row_values(cursor.fetchone())[0])
     if active >= policy.max_active_missions:
         raise MissionQuotaExceededError(
             "Active mission quota reached. Finish or cancel an existing mission before creating another."
@@ -69,15 +76,15 @@ def enforce_postgres_mission_quota(
     since = _window_start(now, policy.window_hours)
     cursor.execute(
         """
-        SELECT COUNT(*),
-               COALESCE(SUM(token_budget), 0),
-               COALESCE(SUM(cost_budget_usd), 0.0)
+        SELECT COUNT(*) AS mission_count,
+               COALESCE(SUM(token_budget), 0) AS reserved_tokens,
+               COALESCE(SUM(cost_budget_usd), 0.0) AS reserved_cost
         FROM p3_missions
         WHERE account_id = %s AND created_at >= %s
         """,
         (account_id, since),
     )
-    row = cursor.fetchone()
+    row = _row_values(cursor.fetchone())
     mission_count, reserved_tokens, reserved_cost = int(row[0]), int(row[1]), float(row[2])
     if mission_count >= policy.max_daily_missions:
         raise MissionQuotaExceededError(

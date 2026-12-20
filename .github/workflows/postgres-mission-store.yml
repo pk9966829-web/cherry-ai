@@ -1,0 +1,51 @@
+name: PostgreSQL MissionStore integration
+
+on:
+  push:
+    branches:
+      - feature/part4-2-postgres-mission-store
+  pull_request:
+    branches:
+      - main
+      - feature/part4-2-postgres-quota-atomicity
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  postgres-mission-store:
+    name: PostgreSQL 16 MissionStore and concurrency tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: cherry_ai_test
+          POSTGRES_USER: cherry_test
+          POSTGRES_PASSWORD: ci-only-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U cherry_test -d cherry_ai_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install locked backend and test dependencies
+        working-directory: backend
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements-test-lock.txt
+      - name: Run PostgreSQL MissionStore, quota and SQLite regression suites
+        working-directory: backend
+        env:
+          PYTHONPATH: .
+          VOSI_TEST_POSTGRES_URL: postgresql://cherry_test:ci-only-password@localhost:5432/cherry_ai_test
+        run: |
+          python -m pytest -q tests/test_postgres_mission_store.py tests/test_postgres_mission_quota.py tests/test_part3_orchestration.py
