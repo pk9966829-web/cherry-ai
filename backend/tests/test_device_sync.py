@@ -136,3 +136,20 @@ def test_unlinked_or_invalid_device_cannot_read_sync_feed(tmp_path, monkeypatch)
     with pytest.raises(HTTPException) as invalid:
         device_sync_api.get_sync_changes(after=0, limit=10, x_vosi_device_token="invalid")
     assert invalid.value.status_code == 401
+
+
+def test_regular_unlink_also_publishes_atomic_tombstone(tmp_path):
+    database = tmp_path / "identity-unlink-sync.db"
+    identity = IdentityStore(database)
+    registry = DeviceRegistry(database)
+    sync = DeviceSyncStore(database)
+    account, _ = identity.create_account("unlink@example.com", "correct-horse-battery", "x" * 32)
+    pairing = registry.create_pairing("browser", "Browser")
+    paired = registry.complete_pairing(pairing["pairing_code"], [])
+    identity.link_device(account["user_id"], paired["device_id"])
+    before = sync.changes(account["user_id"], after=0)
+    identity.unlink_device(account["user_id"], paired["device_id"])
+    after = sync.changes(account["user_id"], after=before["next_cursor"])
+    assert len(after["events"]) == 1
+    assert after["events"][0]["event_type"] == "device.unlinked"
+    assert after["events"][0]["entity_id"] == paired["device_id"]
