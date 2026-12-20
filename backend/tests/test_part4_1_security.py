@@ -1,0 +1,52 @@
+"""Part 4.1 fail-closed security policy regression tests."""
+import pytest
+
+from orchestration.security import (
+    SecurityPolicyError,
+    constant_time_secret_matches,
+    resolve_single_tenant_account,
+    validate_admin_secret,
+)
+
+
+def test_single_tenant_identity_comes_only_from_server_configuration():
+    assert resolve_single_tenant_account(None, "account-owner") == "account-owner"
+    assert resolve_single_tenant_account("account-owner", "account-owner") == "account-owner"
+
+
+def test_single_tenant_identity_cannot_be_chosen_by_the_client():
+    with pytest.raises(SecurityPolicyError) as denied:
+        resolve_single_tenant_account("attacker-account", "account-owner")
+    assert denied.value.status_code == 403
+
+
+def test_single_tenant_mode_fails_closed_without_bound_identity():
+    with pytest.raises(SecurityPolicyError) as disabled:
+        resolve_single_tenant_account("client-chosen-account", None)
+    assert disabled.value.status_code == 503
+
+
+@pytest.mark.parametrize("configured", ["", "bad id", "a" * 101])
+def test_invalid_server_account_binding_is_rejected(configured):
+    with pytest.raises(SecurityPolicyError) as error:
+        resolve_single_tenant_account(None, configured)
+    assert error.value.status_code == 503
+
+
+def test_admin_secret_must_be_long_distinct_and_non_placeholder():
+    service = "service-token-with-more-than-thirty-two-characters"
+    validate_admin_secret(service, "admin-token-with-more-than-thirty-two-characters")
+    for invalid in (
+        "short",
+        service,
+        "x" * 40,
+        "changeme" + "x" * 30,
+    ):
+        with pytest.raises(SecurityPolicyError):
+            validate_admin_secret(service, invalid)
+
+
+def test_secret_comparison_requires_exact_secret():
+    assert constant_time_secret_matches("expected", "expected")
+    assert not constant_time_secret_matches("expected-extra", "expected")
+    assert not constant_time_secret_matches(None, "expected")
