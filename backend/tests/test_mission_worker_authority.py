@@ -161,3 +161,46 @@ def test_authenticated_api_enqueues_signed_background_run(monkeypatch):
     assert captured["payload"]["execution_requested"] is True
     verified = verify_mission_run_request(captured["payload"], secret=secret)
     assert verified["mission_version"] == 7
+
+
+def test_signed_worker_job_invokes_existing_orchestrator(monkeypatch):
+    from contextlib import contextmanager
+    import orchestration.mission_worker as mission_worker
+    import orchestration.orchestrator as orchestrator_module
+    import orchestration.provider_workers as provider_workers
+
+    class FakeStore:
+        dsn = "postgresql://test-only"
+
+        def __init__(self, dsn):
+            assert dsn == self.dsn
+
+        def get_mission(self, mission_id, *, account_id):
+            return {"mission_id": mission_id, "account_id": account_id, "state": "planned", "version": 1}
+
+        @contextmanager
+        def execution_guard(self, mission_id, account_id):
+            yield True
+
+    class FakeOrchestrator:
+        def __init__(self, **kwargs):
+            self.recovered = False
+
+        def run_mission(self, mission_id, *, account_id, max_concurrency_override=None):
+            return {"mission_id": mission_id, "state": "completed"}
+
+        def recover_mission(self, *args, **kwargs):
+            self.recovered = True
+
+    monkeypatch.setenv("VOSI_MISSION_RUN_SIGNING_KEY", SECRET)
+    monkeypatch.setenv("VOSI_DISTRIBUTED_DATABASE_URL", "postgresql://test-only")
+    monkeypatch.setattr(mission_worker, "PostgresMissionStore", FakeStore)
+    monkeypatch.setattr(provider_workers, "build_provider_workers", lambda registry: ([], lambda *args: None))
+    monkeypatch.setattr(orchestrator_module, "MissionOrchestrator", FakeOrchestrator)
+
+    lease = _lease("mission.run_requested", "tenant-a", _signed("tenant-a"))
+    result = handle_mission_job(lease)
+
+    assert result["status"] == "finished"
+    assert result["mission_id"] == "msn_test"
+    assert result["state"] == "completed"
