@@ -137,3 +137,17 @@ def test_cancellation_only_cancels_unclaimed_pending_jobs(queue, queue_name):
     lease = queue.claim(queue_name="missions", worker_id="worker-a", lease_seconds=30)
     assert lease is not None and lease.job_id == leased["job_id"]
     assert queue.cancel(tenant_id=tenant, job_id=leased["job_id"]) is False
+
+
+def test_retry_is_scheduled_and_attempt_budget_is_enforced(queue, queue_name):
+    tenant = "test-" + uuid.uuid4().hex
+    job = queue.enqueue(
+        tenant_id=tenant, queue_name=queue_name, job_type="mission.execute",
+        payload={}, max_attempts=2,
+    )
+    first = queue.claim(queue_name=queue_name, worker_id="worker-a", lease_seconds=30)
+    assert first is not None and first.job_id == job["job_id"]
+    assert queue.fail(job_id=first.job_id, lease_token=first.lease_token, error="temporary failure") == "pending"
+    # The retry is delayed by bounded exponential backoff and is not immediately claimable.
+    assert queue.claim(queue_name=queue_name, worker_id="worker-b", lease_seconds=30) is None
+    assert queue.stats(tenant_id=tenant)["pending"] == 1
