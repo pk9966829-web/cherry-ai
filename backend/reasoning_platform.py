@@ -285,12 +285,13 @@ def build_evidence_ledger(sources: Sequence[Mapping[str, Any]],
             unsupported.append(str(claim_text)[:300] if isinstance(claim_text, str) else "")
             continue
         linked = [source_map.get(ref) for ref in refs]
-        if any(item is None or item["verified"] is not True for item in linked):
+        supported = all(item is not None and item["verified"] is True for item in linked)
+        if not supported:
             unsupported.append(claim_text.strip()[:1000])
-            continue
         reviewed.append({"text": claim_text.strip()[:1000],
-                         "source_ids": [item["source_id"] for item in linked],
-                         "supported": True, "source_hashes": [item["sha256"] for item in linked]})
+                         "source_ids": list(refs) if supported else [ref for ref in refs],
+                         "supported": supported,
+                         "source_hashes": [item["sha256"] for item in linked] if supported else []})
     return {"sources": list(source_map.values()), "claims": reviewed,
             "unsupported_claims": unsupported, "all_claims_supported": not unsupported and not issues,
             "issues": sorted(set(issues)), "truth_guaranteed": False}
