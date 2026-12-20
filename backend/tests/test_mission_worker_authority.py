@@ -95,3 +95,16 @@ def test_worker_rejects_queue_tenant_mismatch_before_database_access(monkeypatch
     lease = _lease("mission.run_requested", "tenant-b", payload)
     with pytest.raises(OrchestrationError, match="tenant does not match"):
         handle_mission_job(lease)
+
+
+def test_signed_run_request_expires_after_authority_window():
+    payload = sign_mission_run_request(
+        account_id="tenant-a",
+        mission_id="msn_test",
+        mission_version=1,
+        request_id="run_old",
+        secret=SECRET,
+        issued_at="2020-01-01T00:00:00+00:00",
+    )
+    with pytest.raises(OrchestrationError, match="has expired"):
+        verify_mission_run_request(payload, secret=SECRET)
