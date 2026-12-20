@@ -46,7 +46,6 @@ app.include_router(companion_router)
 from companion_core_api import router as companion_core_router
 app.include_router(companion_core_router)
 from agent_api import router as agent_router, devices as agent_devices, runtime as agent_runtime, specialist_work_orders as agent_specialist_work_orders
-from agent_api import router as agent_router, devices as agent_devices, runtime as agent_runtime
 from agent_runtime import AgentRuntimeError
 from local_command import route_local_command
 from voice_api import router as voice_router
@@ -561,7 +560,6 @@ def latest_gmail_messages(count: int = 5, q: str = ""):
 from pipeline import ScreenPipeline
 from companion_brain import (
     answer_companion, get_companion_memories, delete_companion_memory, _safe_task_plan,
-    answer_companion, get_companion_memories, delete_companion_memory,
 )
 from brain import analyze_screen_question, draft_letter, interpret_gmail_search
 from database import save_interaction, get_recent_interactions, get_recent_tasks, get_recent_observations, save_task_state
@@ -995,8 +993,6 @@ def ask_screen_ai(
     # Screen-aware direct click requests can now enter the existing account-bound
     # task ledger. The visual model only proposes a control label; the registered
     # desktop executor re-identifies it live and still requires both approvals.
-    # Keep the existing visual-screen analysis path intact. Text-only chat now
-    # uses the unified companion brain, so the existing frontend needs no changes.
     if req.include_screen:
         result = analyze_screen_question(
             message,
@@ -1041,7 +1037,6 @@ def ask_screen_ai(
                         + "\n\nI queued that screen action. It will run only after the paired-device approval and Windows confirmation; I have not clicked it yet.")
         result["companion_brain"] = False
     else:
-        paired_devices = agent_devices.list_devices(user_id=user_id)
         # The existing desktop UI contract has no device-id field. When exactly one
         # online desktop is paired, safely attribute tasks to that local executor so
         # its task updates and approval prompts return to the originating machine.
@@ -1050,7 +1045,6 @@ def ask_screen_ai(
             if device.get("platform") == "desktop"
             and device.get("status") not in {"revoked", "offline"}
         ]
-        origin_device_id = online_desktops[0].get("device_id") if len(online_desktops) == 1 else None
         result = answer_companion(
             message,
             recent_interactions=prior_interactions,

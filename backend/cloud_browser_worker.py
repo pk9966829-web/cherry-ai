@@ -285,24 +285,17 @@ class VosiCloudBrowserWorker:
                 receipt = self._execute_public_research(arguments)
             else:
                 raise WorkerError("This cloud browser worker received an unsupported capability.")
-            if step.get("capability") != "browser.search_products":
-                raise WorkerError("This cloud browser worker only supports browser.search_products.")
-            query = validate_search_query(step.get("arguments"))
-            receipt = self._execute_search(query, int(claim.get("lease_seconds") or 180))
             self._post(
                 f"/cloud-worker/{task_id}/steps/{step_id}/result",
                 {"claim_attempt": claim_attempt, "success": True, "verified": True, "receipt": receipt},
-                {"success": True, "verified": True, "receipt": receipt},
             )
             count = receipt.get("product_count", receipt.get("source_count", 0))
             LOG.info("Completed read-only browser task %s (%s results)", task_id[:8], count)
-            LOG.info("Completed read-only search task %s (%s products)", task_id[:8], receipt["product_count"])
         except Exception as exc:
             try:
                 self._post(
                     f"/cloud-worker/{task_id}/steps/{step_id}/result",
                     {"claim_attempt": claim_attempt, "success": False, "verified": False, "receipt": {}, "error": str(exc)[:1500]},
-                    {"success": False, "verified": False, "receipt": {}, "error": str(exc)[:1500]},
                 )
             except Exception as report_exc:
                 LOG.error("Could not report task failure %s: %s", task_id[:8], type(report_exc).__name__)
@@ -315,9 +308,6 @@ class VosiCloudBrowserWorker:
         health = self.session.get(self.base_url + "/cloud-worker/health", timeout=15)
         health.raise_for_status()
         details = health.json()
-        supported = {"browser.search_products", "browser.research_public_web"}
-        if not supported.intersection(details.get("capabilities", [])):
-            raise WorkerError("Server has not granted a supported read-only browser capability to this worker.")
         if "browser.search_products" not in details.get("capabilities", []):
             raise WorkerError("Server has not granted browser.search_products to this worker.")
         if details.get("worker_id") != f"cloud-worker:{self.worker_id}":
