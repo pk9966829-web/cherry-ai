@@ -11,12 +11,10 @@ import os
 import re
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from typing import Any, Callable, Mapping
 
 _NAME = re.compile(r"^[a-z][a-z0-9_.-]{0,62}$")
 _MAX_PAYLOAD_BYTES = 64 * 1024
-_TERMINAL = frozenset({"succeeded", "dead", "cancelled"})
 
 
 class QueueError(RuntimeError):
@@ -62,7 +60,6 @@ class PostgresJobQueue:
         dsn: str | None = None,
         *,
         connect: Callable[..., Any] | None = None,
-        clock: Callable[[], datetime] | None = None,
     ) -> None:
         self.dsn = (dsn if dsn is not None else os.getenv("VOSI_DISTRIBUTED_DATABASE_URL", "")).strip()
         if not self.dsn:
@@ -74,7 +71,6 @@ class PostgresJobQueue:
                 raise QueueNotConfigured("Install the pinned psycopg[binary] dependency to use the distributed queue.") from exc
             connect = psycopg.connect
         self._connect = connect
-        self._clock = clock or (lambda: datetime.now(timezone.utc))
 
     @staticmethod
     def _name(value: str, field: str) -> str:
@@ -141,7 +137,7 @@ class PostgresJobQueue:
         with self._connect(self.dsn) as conn:
             with conn.cursor() as cur:
                 # Serialize first-time schema creation when many workers start together.
-                cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ("cherry_distributed_jobs_schema_v1",))
+                cur.execute("SELECT pg_advisory_xact_lock(0, hashtext(%s))", ("cherry_distributed_jobs_schema_v1",))
                 for statement in statements:
                     cur.execute(statement)
 
@@ -170,6 +166,7 @@ class PostgresJobQueue:
         if idempotency_key is not None and (not isinstance(idempotency_key, str) or not idempotency_key.strip() or len(idempotency_key) > 160):
             raise InvalidJob("idempotency_key must contain 1 to 160 characters.")
         payload_json = self._json_payload(payload)
+        normalized_payload = json.loads(payload_json)
         job_id = str(uuid.uuid4())
         with self._connect(self.dsn) as conn:
             with conn.cursor() as cur:
@@ -199,7 +196,7 @@ class PostgresJobQueue:
                         (tenant_id.strip(), queue_name, idempotency_key),
                     )
                     existing = cur.fetchone()
-                    if not existing or existing[3] != job_type or dict(existing[9]) != dict(payload):
+                    if not existing or existing[3] != job_type or dict(existing[9]) != normalized_payload:
                         raise InvalidJob("idempotency_key was already used for a different job payload or type.")
                     row = existing[:9]
         return self._row_dict(row)
