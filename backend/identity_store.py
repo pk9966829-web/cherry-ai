@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import secrets
 import sqlite3
 import uuid
@@ -92,6 +93,23 @@ class IdentityStore:
                     FOREIGN KEY(user_id) REFERENCES identity_users(user_id) ON DELETE CASCADE
                 )
             """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS device_sync_events (
+                    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                    event_id TEXT NOT NULL UNIQUE,
+                    user_id TEXT NOT NULL,
+                    event_type TEXT NOT NULL,
+                    entity_id TEXT NOT NULL,
+                    idempotency_key TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    UNIQUE(user_id, idempotency_key)
+                )
+            """)
+            db.execute("""
+                CREATE INDEX IF NOT EXISTS idx_device_sync_events_account_cursor
+                ON device_sync_events(user_id, seq)
+            """)
             db.execute("CREATE INDEX IF NOT EXISTS idx_identity_sessions_user ON identity_sessions(user_id, expires_at)")
 
     @contextmanager
@@ -105,6 +123,28 @@ class IdentityStore:
                 yield db
         finally:
             db.close()
+
+    @staticmethod
+    def _append_sync_event_locked(db: sqlite3.Connection, user_id: str, event_type: str,
+                                  entity_id: str, idempotency_key: str,
+                                  payload: dict[str, Any], created_at: str) -> None:
+        """Append metadata in the same transaction as the identity mutation."""
+        allowed = {
+            "profile.updated": {"revision"},
+            "device.linked": {"platform", "label"},
+            "device.unlinked": {"platform", "label"},
+        }
+        if event_type not in allowed or set(payload) != allowed[event_type]:
+            raise IdentityError("Invalid internal synchronization event.")
+        encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        if len(encoded.encode("utf-8")) > 1024:
+            raise IdentityError("Internal synchronization event is too large.")
+        db.execute(
+            """INSERT INTO device_sync_events
+               (event_id, user_id, event_type, entity_id, idempotency_key, payload_json, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (uuid.uuid4().hex, user_id, event_type, entity_id, idempotency_key, encoded, created_at),
+        )
 
     @staticmethod
     def _challenge_hash(code: str, secret: str) -> str:
@@ -246,23 +286,51 @@ class IdentityStore:
     def link_device(self, user_id: str, device_id: str) -> None:
         now = _iso(_now())
         with self._connect() as db:
-            device = db.execute("SELECT device_id, revoked_at FROM paired_devices WHERE device_id = ?", (device_id,)).fetchone()
+            db.execute("BEGIN IMMEDIATE")
+            device = db.execute(
+                "SELECT device_id, revoked_at, platform, label FROM paired_devices WHERE device_id = ?",
+                (device_id,),
+            ).fetchone()
             if not device or device["revoked_at"]:
+                db.rollback()
                 raise IdentityError("Device is not paired or has been revoked.", 404)
             try:
                 db.execute("INSERT INTO identity_device_links (user_id, device_id, linked_at) VALUES (?, ?, ?)", (user_id, device_id, now))
             except sqlite3.IntegrityError as exc:
                 existing = db.execute("SELECT user_id FROM identity_device_links WHERE device_id = ?", (device_id,)).fetchone()
+                db.rollback()
                 if existing and existing["user_id"] == user_id:
                     return
                 raise IdentityError("This device is already linked to another VOSI account.", 409) from exc
+            self._append_sync_event_locked(
+                db, user_id, "device.linked", device_id, f"device.linked:{device_id}:{now}",
+                {"platform": device["platform"], "label": device["label"]}, now,
+            )
+            db.commit()
         self.audit.record("device.linked", actor_id=user_id, subject_id=device_id)
 
     def unlink_device(self, user_id: str, device_id: str) -> None:
+        now = _iso(_now())
         with self._connect() as db:
-            cursor = db.execute("DELETE FROM identity_device_links WHERE user_id = ? AND device_id = ?", (user_id, device_id))
+            db.execute("BEGIN IMMEDIATE")
+            device = db.execute(
+                "SELECT platform, label FROM paired_devices WHERE device_id = ?", (device_id,)
+            ).fetchone()
+            if not device:
+                db.rollback()
+                raise IdentityError("Paired device record was not found.", 404)
+            cursor = db.execute(
+                "DELETE FROM identity_device_links WHERE user_id = ? AND device_id = ?",
+                (user_id, device_id),
+            )
             if cursor.rowcount == 0:
+                db.rollback()
                 raise IdentityError("This device is not linked to your account.", 404)
+            self._append_sync_event_locked(
+                db, user_id, "device.unlinked", device_id, f"device.unlinked:{device_id}:{now}",
+                {"platform": device["platform"], "label": device["label"]}, now,
+            )
+            db.commit()
         self.audit.record("device.unlinked", actor_id=user_id, subject_id=device_id)
 
     def revoke_linked_device(self, user_id: str, device_id: str) -> None:
@@ -276,7 +344,10 @@ class IdentityStore:
             if not link:
                 db.rollback()
                 raise IdentityError("This device is not linked to your account.", 404)
-            device = db.execute("SELECT device_id FROM paired_devices WHERE device_id = ?", (device_id,)).fetchone()
+            device = db.execute(
+                "SELECT device_id, platform, label FROM paired_devices WHERE device_id = ?",
+                (device_id,),
+            ).fetchone()
             if not device:
                 db.rollback()
                 raise IdentityError("Paired device record was not found.", 404)
@@ -285,6 +356,10 @@ class IdentityStore:
                 (now, device_id),
             )
             db.execute("DELETE FROM identity_device_links WHERE user_id = ? AND device_id = ?", (user_id, device_id))
+            self._append_sync_event_locked(
+                db, user_id, "device.unlinked", device_id, f"device.unlinked:{device_id}:{now}",
+                {"platform": device["platform"], "label": device["label"]}, now,
+            )
             db.commit()
         self.audit.record("device.revoked", actor_id=user_id, subject_id=device_id)
 
@@ -312,6 +387,10 @@ class IdentityStore:
                    ON CONFLICT(user_id) DO UPDATE SET revision = excluded.revision,
                      encrypted_profile_json = excluded.encrypted_profile_json, updated_at = excluded.updated_at""",
                 (user_id, revision, json.dumps(encrypted_profile, sort_keys=True, separators=(",", ":")), now),
+            )
+            self._append_sync_event_locked(
+                db, user_id, "profile.updated", "profile", f"profile.revision:{revision}",
+                {"revision": revision}, now,
             )
             db.commit()
         return {"revision": revision, "updated_at": now}
