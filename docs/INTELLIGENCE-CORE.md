@@ -385,9 +385,14 @@ The reasoning evaluator also received stricter correctness rules:
   Malformed memory-conflict collections and source contradictions block a
   verified status.
 
-These stores are available adapters, not a new API or automatic mission
-persistence path. Callers must pass authenticated account IDs and choose when
-to persist/load each artifact. They do not authorize execution or prove truth.
+Clarification sessions remain an explicit repository API because the current
+chat route does not yet provide a stable conversation-session identifier.
+Plan revisions and research evidence are now persisted automatically after a
+validated task is created, using the authenticated account ID and runtime task
+ID. Plan snapshots omit action arguments. Research evidence is stored as
+untrusted and unverified unless an upstream verifier explicitly marks a source
+verified. Persistence failures are reported as diagnostics and never undo an
+already-created task. These records do not authorize execution or prove truth.
 
 
 ## Provider-backed hybrid memory and evidence grounding
@@ -412,3 +417,30 @@ The same module exposes `assess_answer_grounding`, which checks claim citations
 against explicitly verified and non-stale source IDs and returns a conservative
 low/moderate/high review band. The band is a heuristic diagnostic, not a
 calibrated probability or truth guarantee. All outputs remain non-authorizing.
+
+
+## Integrated plan matching and durable mission history
+
+Validated plans now receive an optional embedding-backed requirement match in
+addition to the existing curated-concept matcher. It is enabled only when the
+separate embedding endpoint credentials/model are configured AND both
+VOSI_EMBEDDING_COST_PER_1K_TOKENS_USD and
+VOSI_EMBEDDING_MAX_REQUEST_COST_USD are explicitly set. The estimated request
+uses a bounded character-to-token approximation. If pricing is missing, invalid,
+or above the ceiling, the provider is not called and the diagnostic reports a
+local fallback. Embedding similarity remains a review signal, never proof that
+a plan fulfills a requirement.
+
+After the runtime creates a task, the companion stores a bounded plan revision
+and up to 20 research evidence records in the same SQLite database used for
+companion memory by default. Every read/write is partitioned by authenticated
+account ID and runtime task ID. Stored plan snapshots intentionally omit action
+arguments. Evidence is persisted as unverified unless an upstream verifier
+explicitly marks it verified; a URL or snippet alone is not verification.
+Persistence failures do not undo or misrepresent a task already created by the
+runtime. The response exposes only counts/status, not stored source text.
+
+The current chat route still lacks a stable conversation-session ID, so durable
+multi-turn clarification loading/saving remains an integration boundary. It is
+not silently keyed to an account-wide pseudo-session. Runtime execution receipts
+remain owned by the execution subsystem and are not synthesized here.
