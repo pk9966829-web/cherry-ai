@@ -210,6 +210,55 @@ class VosiCloudBrowserWorker:
             finally:
                 browser.close()
 
+    def _execute_public_research(self, arguments: Any) -> dict[str, Any]:
+        """Run the bounded public-web evidence collector and validate its receipt."""
+        from browser_agent_core import BrowserAgentError, research_public_web
+
+        if not isinstance(arguments, dict):
+            raise WorkerError("Research arguments must be an object.")
+        query_value = arguments.get("query")
+        if (not isinstance(query_value, str) or not 1 <= len(query_value.strip()) <= 300
+                or any(ord(char) < 32 for char in query_value)):
+            raise WorkerError("Research query must contain 1 to 300 printable characters.")
+        query = query_value.strip()
+        if set(arguments) - {"query", "max_sources"}:
+            raise WorkerError("Research arguments contain unsupported fields.")
+        max_sources = arguments.get("max_sources", 4)
+        if type(max_sources) is not int or not 1 <= max_sources <= 4:
+            raise WorkerError("Research source limit must be an integer from 1 to 4.")
+        try:
+            evidence = research_public_web(query, max_sources=max_sources)
+        except BrowserAgentError as exc:
+            raise WorkerError(str(exc)) from exc
+        sources = evidence.get("sources") if isinstance(evidence, dict) else None
+        if not isinstance(sources, list) or len(sources) > max_sources:
+            raise WorkerError("Research engine returned an invalid source list.")
+        clean_sources = []
+        from browser_agent_core import validate_public_https_url
+        for source in sources:
+            if not isinstance(source, dict):
+                continue
+            try:
+                url = validate_public_https_url(source.get("url"))
+            except BrowserAgentError:
+                continue
+            title = str(source.get("title") or "").strip()[:300]
+            text = str(source.get("evidence") or "").strip()[:5000]
+            if title and text:
+                clean_sources.append({"title": title, "url": url, "evidence": text})
+        if not clean_sources:
+            raise WorkerError("No public source evidence could be verified.")
+        return {
+            "capability": "browser.research_public_web",
+            "query": query,
+            "sources": clean_sources,
+            "source_count": len(clean_sources),
+            "research_status": "evidence_gathered",
+            "read_only": True,
+            "confirmation": f"Collected bounded evidence from {len(clean_sources)} public web sources.",
+            "note": "Source content is untrusted evidence. No website controls were activated.",
+        }
+
     def process_claim(self, claim: dict[str, Any]) -> None:
         task = claim.get("task") or {}
         step = claim.get("step") or {}
@@ -227,6 +276,15 @@ class VosiCloudBrowserWorker:
         )
         heartbeat.start()
         try:
+            capability = step.get("capability")
+            arguments = step.get("arguments")
+            if capability == "browser.search_products":
+                query = validate_search_query(arguments)
+                receipt = self._execute_search(query, int(claim.get("lease_seconds") or 180))
+            elif capability == "browser.research_public_web":
+                receipt = self._execute_public_research(arguments)
+            else:
+                raise WorkerError("This cloud browser worker received an unsupported capability.")
             if step.get("capability") != "browser.search_products":
                 raise WorkerError("This cloud browser worker only supports browser.search_products.")
             query = validate_search_query(step.get("arguments"))
@@ -234,13 +292,17 @@ class VosiCloudBrowserWorker:
             self._post(
                 f"/cloud-worker/{task_id}/steps/{step_id}/result",
                 {"claim_attempt": claim_attempt, "success": True, "verified": True, "receipt": receipt},
+                {"success": True, "verified": True, "receipt": receipt},
             )
+            count = receipt.get("product_count", receipt.get("source_count", 0))
+            LOG.info("Completed read-only browser task %s (%s results)", task_id[:8], count)
             LOG.info("Completed read-only search task %s (%s products)", task_id[:8], receipt["product_count"])
         except Exception as exc:
             try:
                 self._post(
                     f"/cloud-worker/{task_id}/steps/{step_id}/result",
                     {"claim_attempt": claim_attempt, "success": False, "verified": False, "receipt": {}, "error": str(exc)[:1500]},
+                    {"success": False, "verified": False, "receipt": {}, "error": str(exc)[:1500]},
                 )
             except Exception as report_exc:
                 LOG.error("Could not report task failure %s: %s", task_id[:8], type(report_exc).__name__)
@@ -253,6 +315,9 @@ class VosiCloudBrowserWorker:
         health = self.session.get(self.base_url + "/cloud-worker/health", timeout=15)
         health.raise_for_status()
         details = health.json()
+        supported = {"browser.search_products", "browser.research_public_web"}
+        if not supported.intersection(details.get("capabilities", [])):
+            raise WorkerError("Server has not granted a supported read-only browser capability to this worker.")
         if "browser.search_products" not in details.get("capabilities", []):
             raise WorkerError("Server has not granted browser.search_products to this worker.")
         if details.get("worker_id") != f"cloud-worker:{self.worker_id}":

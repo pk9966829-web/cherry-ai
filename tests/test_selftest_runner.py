@@ -950,6 +950,8 @@ def test_evidence_requires_canonical_timezone_aware_timestamps():
             validate_report({**base, "started_at": invalid})
     for invalid in ("2026-12-19T01:00:00.1234567Z", "2026-02-30T01:00:00Z", "2026-12-19T01:00:00+24:00"):
         with pytest.raises(ValueError, match="valid timezone-aware ISO-8601"):
+    for invalid in ("2026-12-19", "2026-12-19T01:00:00", "2026-12-19T01:00:00.1234567Z", "2026-02-30T01:00:00Z", "2026-12-19T01:00:00+24:00"):
+        with pytest.raises(ValueError, match="timezone-aware ISO-8601"):
             validate_report({**base, "started_at": invalid})
 
 
@@ -1040,6 +1042,7 @@ def test_evidence_rejects_explicit_null_for_present_timestamp_and_environment_fi
     with pytest.raises(ValueError, match="environment"):
         validate_report({**base, "environment": None})
     with pytest.raises(ValueError, match="bounded ISO-8601"):
+    with pytest.raises(ValueError, match="timezone-aware ISO-8601"):
         validate_report({**base, "started_at": None, "finished_at": None})
     with pytest.raises(ValueError, match="step started_at"):
         validate_report({**base, "steps": [{

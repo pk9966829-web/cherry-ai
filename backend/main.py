@@ -46,6 +46,7 @@ app.include_router(companion_router)
 from companion_core_api import router as companion_core_router
 app.include_router(companion_core_router)
 from agent_api import router as agent_router, devices as agent_devices, runtime as agent_runtime, specialist_work_orders as agent_specialist_work_orders
+from agent_api import router as agent_router, devices as agent_devices, runtime as agent_runtime
 from agent_runtime import AgentRuntimeError
 from local_command import route_local_command
 from voice_api import router as voice_router
@@ -559,6 +560,7 @@ def latest_gmail_messages(count: int = 5, q: str = ""):
 
 from pipeline import ScreenPipeline
 from companion_brain import (
+    answer_companion, get_companion_memories, delete_companion_memory, _safe_task_plan,
     answer_companion, get_companion_memories, delete_companion_memory,
 )
 from brain import analyze_screen_question, draft_letter, interpret_gmail_search
@@ -982,6 +984,17 @@ def ask_screen_ai(
     )
     prior_interactions = get_recent_interactions(limit=8, user_id=user_id)
 
+    paired_devices = agent_devices.list_devices(user_id=user_id)
+    online_desktops = [
+        device for device in paired_devices
+        if device.get("platform") == "desktop"
+        and device.get("status") not in {"revoked", "offline"}
+    ]
+    origin_device_id = online_desktops[0].get("device_id") if len(online_desktops) == 1 else None
+
+    # Screen-aware direct click requests can now enter the existing account-bound
+    # task ledger. The visual model only proposes a control label; the registered
+    # desktop executor re-identifies it live and still requires both approvals.
     # Keep the existing visual-screen analysis path intact. Text-only chat now
     # uses the unified companion brain, so the existing frontend needs no changes.
     if req.include_screen:
@@ -994,6 +1007,38 @@ def ask_screen_ai(
             interactions=prior_interactions,
             screen_changes=active_pipeline.get_recent_screen_changes(limit=10),
         )
+        proposed = result.get("screen_action")
+        direct_click = bool(re.search(
+            r"^\s*(?:please\s+)?(?:click|tap)\b|\b(?:can|could|would)\s+you\s+(?:please\s+)?(?:click|tap)\b|\bi want you to\s+(?:click|tap)\b",
+            message, re.I,
+        ))
+        allowed_control_types = {"Button", "Hyperlink", "MenuItem", "TabItem", "CheckBox", "RadioButton"}
+        if direct_click and origin_device_id and isinstance(proposed, dict) and proposed.get("capability") == "device.ui.click_named_element":
+            arguments = proposed.get("arguments")
+            if (isinstance(arguments, dict)
+                    and set(arguments) in ({"name"}, {"name", "control_type"})
+                    and isinstance(arguments.get("name"), str)
+                    and 1 <= len(arguments["name"].strip()) <= 160
+                    and (arguments.get("control_type") is None or arguments.get("control_type") in allowed_control_types)):
+                click_task = _safe_task_plan({
+                    "goal": message[:1200],
+                    "steps": [{
+                        "step_id": "screen-click-1",
+                        "capability": "device.ui.click_named_element",
+                        "target_platform": "desktop",
+                        "title": "Click the visible “" + arguments["name"].strip()[:100] + "” control",
+                        "arguments": arguments,
+                        "depends_on": [],
+                        "expected_outcome": "The uniquely matching visible control receives the requested click",
+                        "checkpoint_after": False,
+                        "verification_required": False,
+                    }],
+                }, message, agent_runtime, paired_devices, origin_device_id, user_id)
+                if click_task:
+                    result["task_plan"] = click_task
+                    result["action"] = "planned"
+                    result["understanding"] = (result.get("understanding", "")
+                        + "\n\nI queued that screen action. It will run only after the paired-device approval and Windows confirmation; I have not clicked it yet.")
         result["companion_brain"] = False
     else:
         paired_devices = agent_devices.list_devices(user_id=user_id)

@@ -26,6 +26,10 @@ def _worker_config() -> tuple[str, str, str, set[str], int]:
     worker_id = os.getenv("VOSI_CLOUD_WORKER_ID", "primary").strip()
     platform = os.getenv("VOSI_CLOUD_WORKER_PLATFORM", "browser").strip()
     configured = {
+        item.strip() for item in os.getenv(
+            "VOSI_CLOUD_WORKER_CAPABILITIES",
+            "browser.search_products,browser.research_public_web",
+        ).split(",")
         item.strip() for item in os.getenv("VOSI_CLOUD_WORKER_CAPABILITIES", "browser.search_products").split(",")
         if item.strip()
     }
@@ -200,6 +204,7 @@ def submit_cloud_result(
         task = runtime.record_step_result(
             task_id, step_id, worker_id, request.success, request.verified,
             request.receipt, request.error, claim_attempt=request.claim_attempt,
+            request.receipt, request.error,
         )
     except AgentRuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc

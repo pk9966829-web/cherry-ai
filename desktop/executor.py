@@ -190,6 +190,7 @@ class WindowsCredentialStore:
         signing_key = self._keyring.get_password(self.service_name, SIGNING_KEY_ACCOUNT)
         present = (bool(token), bool(device_id), bool(signing_key))
         if any(present) and not all(present):
+        if bool(token) != bool(device_id):
             self.clear()
             return None, None
         if signing_key:
@@ -211,6 +212,7 @@ class WindowsCredentialStore:
             self._keyring.delete_password(self.service_name, SIGNING_KEY_ACCOUNT)
         except Exception:
             pass
+        return self._keyring.get_password(self.service_name, SIGNING_KEY_ACCOUNT)
 
     def save_signing_key(self, private_key_pem: str) -> None:
         self._keyring.set_password(self.service_name, SIGNING_KEY_ACCOUNT, private_key_pem)
@@ -234,8 +236,10 @@ class WindowsCredentialStore:
             self._keyring.get_password(self.service_name, TOKEN_ACCOUNT) != token
             or self._keyring.get_password(self.service_name, DEVICE_ID_ACCOUNT) != device_id
         ):
+        if self._keyring.get_password(self.service_name, TOKEN_ACCOUNT) != token:
             self.clear()
             raise ExecutorError("Windows Credential Manager did not verify the stored device credentials.")
+            raise ExecutorError("Windows Credential Manager did not verify the stored token.")
 
     def clear(self) -> None:
         for account in (TOKEN_ACCOUNT, DEVICE_ID_ACCOUNT, SIGNING_KEY_ACCOUNT):
@@ -275,6 +279,7 @@ class DesktopExecutor:
         self.verification_timeout = max(0.5, float(verification_timeout))
         self.stop_event = stop_event or threading.Event()
         self._active_task_id: str | None = None
+        self._active_action_cancel_event: threading.Event | None = None
         self._screen_change_baselines: dict[str, dict[str, Any]] = {}
         from desktop.screen_observation_lifecycle import ScreenObservationSessionStore
         self._screen_observation_sessions = ScreenObservationSessionStore(ttl_seconds=30, max_sessions=8)
@@ -379,6 +384,26 @@ class DesktopExecutor:
         ).decode("ascii")
 
         # Stage and verify the private key before consuming the one-time pairing code.
+        # The pairing code is the one-time bootstrap credential. The admin token
+        # is deliberately not sent to the completion endpoint or stored anywhere.
+        completed = self._request(
+            "POST",
+            "/agent/devices/pair",
+            payload={
+                "pairing_code": code,
+                "capabilities": list(SUPPORTED_CAPABILITIES),
+                "public_key_pem": public_key_pem,
+            },
+        )
+        device = completed.get("device")
+        if not isinstance(device, dict):
+            raise ApiError("The pairing endpoint did not return a device object.")
+        token = device.get("device_token")
+        device_id = device.get("device_id")
+        self.credentials.save(str(token or ""), str(device_id or ""))
+        if not hasattr(self.credentials, "save_signing_key"):
+            self.credentials.clear()
+            raise ExecutorError("Credential store cannot securely persist the device signing key.")
         try:
             self.credentials.save_signing_key(private_key_pem)
             if self.credentials.load_signing_key() != private_key_pem:
@@ -422,6 +447,8 @@ class DesktopExecutor:
         self.signing_private_key_pem = private_key_pem
         self.device_token = token
         self.device_id = device_id
+        self.device_token = str(token)
+        self.device_id = str(device_id)
         LOGGER.info("Desktop device paired; device credentials saved to Windows Credential Manager.")
         return {
             "device_id": self.device_id,
@@ -477,6 +504,24 @@ class DesktopExecutor:
         step = data.get("step")
         return step if isinstance(step, dict) else None
 
+    def _watch_task_cancellation(self, task_id: str, cancel_event: threading.Event) -> None:
+        """Poll account-scoped task liveness while a local action is in progress."""
+        token, _ = self._require_device_credentials()
+        while not cancel_event.wait(0.35) and not self.stop_event.is_set():
+            try:
+                state = self._request("GET", f"/agent/tasks/{task_id}/execution-state", token=token)
+                if state.get("stop_requested") is True:
+                    cancel_event.set()
+                    return
+            except (requests.RequestException, ApiError):
+                # A transient network failure must not fabricate a cancellation.
+                continue
+
+    def _action_stop_requested(self) -> bool:
+        return self.stop_event.is_set() or bool(
+            self._active_action_cancel_event and self._active_action_cancel_event.is_set()
+        )
+
     @staticmethod
     def _safe_url(value: Any) -> str:
         """Validate public HTTPS destinations again at the local OS dispatch boundary."""
@@ -516,6 +561,18 @@ class DesktopExecutor:
                     raise UnsupportedCapability("Private and non-global browser IP addresses are blocked.")
         except ValueError as exc:
             raise UnsupportedCapability("Browser URL is malformed.") from exc
+        if not isinstance(value, str) or len(value) > 2048:
+            raise UnsupportedCapability("A valid HTTPS URL is required.")
+        value = value.strip()
+        parsed = urlsplit(value)
+        if (
+            parsed.scheme.lower() != "https"
+            or not parsed.hostname
+            or parsed.username
+            or parsed.password
+            or any(ord(char) < 32 for char in value)
+        ):
+            raise UnsupportedCapability("Only valid HTTPS URLs without embedded credentials are allowed.")
         return value
 
     @staticmethod
@@ -1046,6 +1103,7 @@ class DesktopExecutor:
                 "target": {"x": x, "y": y}, "method": "SendInput_after_native_local_approval",
                 "application_outcome_verified": False}
 
+    def _dispatch_approved_keyboard(self, kind: str, value: str) -> dict[str, Any]:
     @staticmethod
     def _dispatch_approved_keyboard(kind: str, value: str) -> dict[str, Any]:
         """Dispatch bounded keyboard input only after a native Windows consent prompt."""
@@ -1128,6 +1186,36 @@ class DesktopExecutor:
                 add(vk=vk, flags=0x0002)
         else:
             encoded = text_value.encode("utf-16-le")
+            accepted_total = 0
+            # Send bounded batches so Ctrl+C can stop long text entry promptly.
+            # Polling the event and foreground window between batches also avoids
+            # continuing to type after the user takes focus away from the target.
+            for start in range(0, len(encoded), 64):
+                if self._action_stop_requested():
+                    raise UnsupportedCapability("Keyboard text entry was interrupted; some approved text may already have been entered.")
+                if user32.GetForegroundWindow() != hwnd:
+                    raise UnsupportedCapability("Foreground app changed during text entry; remaining input was cancelled.")
+                batch = []
+                for index in range(start, min(start + 64, len(encoded)), 2):
+                    unit = int.from_bytes(encoded[index:index + 2], "little")
+                    batch.append(INPUT(type=1, u=INPUTUNION(ki=KEYBDINPUT(0, unit, 0x0004, 0, None))))
+                    batch.append(INPUT(type=1, u=INPUTUNION(ki=KEYBDINPUT(0, unit, 0x0004 | 0x0002, 0, None))))
+                batch_type = INPUT * len(batch)
+                sent = int(user32.SendInput(len(batch), batch_type(*batch), ctypes.sizeof(INPUT)))
+                accepted_total += sent
+                if sent != len(batch):
+                    if sent % 2:
+                        unit_offset = start + ((sent - 1) // 2) * 2
+                        unit = int.from_bytes(encoded[unit_offset:unit_offset + 2], "little")
+                        release = INPUT(type=1, u=INPUTUNION(ki=KEYBDINPUT(0, unit, 0x0004 | 0x0002, 0, None)))
+                        release_type = INPUT * 1
+                        user32.SendInput(1, release_type(release), ctypes.sizeof(INPUT))
+                    raise ExecutorError(f"Windows accepted only {sent} of {len(batch)} keyboard events in a text batch; text may be incomplete.")
+                if start + 64 < len(encoded):
+                    time.sleep(0.005)
+            return {"success": True, "accepted_events": accepted_total, "target_window": title,
+                    "method": "interruptible_batched_SendInput_after_native_local_approval",
+                    "application_outcome_verified": False}
             for index in range(0, len(encoded), 2):
                 unit = int.from_bytes(encoded[index:index + 2], "little")
                 add(scan=unit, flags=0x0004)
@@ -1217,6 +1305,8 @@ class DesktopExecutor:
                         command_line,
                     )
                     if not exact_argument and not app_argument:
+                    host = urlsplit(url).hostname or ""
+                    if url not in command_line and host not in command_line:
                         continue
                 return True
             except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError):
@@ -1457,6 +1547,8 @@ class DesktopExecutor:
 
             # Re-check at the final dispatch boundary as stop requests can
             # arrive after poll_once has claimed the task.
+            if self._action_stop_requested():
+                message = "A stop was requested before the desktop action could be dispatched."
             if self.stop_event.is_set():
                 message = "Executor stop was requested before the desktop action could be dispatched."
                 return {
@@ -1486,6 +1578,7 @@ class DesktopExecutor:
                     "app": specification["app"],
                 }
             elif specification.get("kind") == "keyboard_shortcut":
+            if specification.get("kind") == "keyboard_shortcut":
                 local_result = self._dispatch_approved_keyboard("shortcut", specification["shortcut"])
             elif specification.get("kind") == "keyboard_text":
                 local_result = self._dispatch_approved_keyboard("text", specification["text"])
@@ -1712,6 +1805,8 @@ class DesktopExecutor:
             raise ExecutorError("Execution outcome success and verified flags must be explicit booleans.")
         success = raw_success
         verified = raw_verified
+        success = bool(outcome.get("success"))
+        verified = bool(outcome.get("verified"))
         evidence = outcome.get("receipt") if isinstance(outcome.get("receipt"), dict) else {}
         receipt: dict[str, Any] = {}
         if success:
@@ -1727,13 +1822,17 @@ class DesktopExecutor:
                 raise ExecutorError("The claimed step is missing valid account, step, attempt, capability, or argument context.")
             _load_p256_private_key(self.signing_private_key_pem)
             issued_at = int(time.time())
+            context = step.get("receipt_context") or {}
             receipt_payload = {
                 "version": 1, "receipt_id": str(uuid.uuid4()),
                 "account_id": context["account_id"],
+                "account_id": str(context.get("account_id") or ""),
                 "device_id": device_id, "task_id": task_id, "step_id": step_id,
                 "claim_attempt": attempt,
                 "capability": capability,
                 "args_sha256": arguments_sha256(arguments),
+                "capability": str(step.get("capability") or ""),
+                "args_sha256": arguments_sha256(step.get("arguments") or {}),
                 "success": True, "verified": verified,
                 "issued_at": issued_at, "expires_at": issued_at + 120,
                 "evidence": evidence,
@@ -1751,6 +1850,7 @@ class DesktopExecutor:
             "retryable": bool(outcome.get("retryable")),
         }
         response = self._request(
+        return self._request(
             "POST",
             f"/agent/tasks/{task_id}/steps/{step_id}/result",
             token=token,
@@ -1855,15 +1955,22 @@ class DesktopExecutor:
             # If another worker or state transition changed the next eligible
             # step between listing and claiming, execute the step actually
             # claimed rather than abandoning a live claim until its lease expires.
+            # The available-task list is only a snapshot. Another worker or an
+            # approval/cancellation transition may change the eligible step
+            # before this device claims it. Never execute a different step from
+            # the one this poll cycle advertised.
             advertised_step_id = advertised.get("step_id")
             if advertised_step_id and advertised_step_id != step_id:
                 LOGGER.info(
                     "Task snapshot changed before claim; processing authoritative claim: "
                     "task=%s advertised_step=%s claimed_step=%s",
+                LOGGER.warning(
+                    "Skipping stale task advertisement: task=%s advertised_step=%s claimed_step=%s",
                     task_id,
                     advertised_step_id,
                     step_id,
                 )
+                continue
 
             # A stop request may arrive while the network claim is in flight.
             # Do not begin a new OS action after shutdown has been requested;
@@ -1874,13 +1981,37 @@ class DesktopExecutor:
                 break
 
             self._active_task_id = task_id
+            action_cancel_event = threading.Event() if step.get("capability") == "device.keyboard.type_text" else None
+            cancel_watcher = None
+            if action_cancel_event is not None:
+                self._active_action_cancel_event = action_cancel_event
+                cancel_watcher = threading.Thread(
+                    target=self._watch_task_cancellation,
+                    args=(task_id, action_cancel_event),
+                    name=f"task-cancel-{task_id[:8]}",
+                    daemon=True,
+                )
+                cancel_watcher.start()
+            remote_cancelled = False
             try:
                 outcome = self._execute_with_claim_heartbeat(task_id, step)
+                outcome = self.execute_step(step)
             finally:
+                remote_cancelled = bool(action_cancel_event and action_cancel_event.is_set())
+                if action_cancel_event:
+                    action_cancel_event.set()
+                if cancel_watcher:
+                    cancel_watcher.join(timeout=1.0)
+                self._active_action_cancel_event = None
                 self._active_task_id = None
+            if remote_cancelled:
+                LOGGER.info("Task %s was cancelled while its desktop action was running.", task_id)
+                processed += 1
+                continue
             response = self.submit_result(task_id, step_id, outcome, step=step)
             task_result = response.get("task") if isinstance(response, dict) else None
             if isinstance(task_result, dict) and task_result.get("state") in {"completed", "failed", "cancelled", "skipped"}:
+            if isinstance(task_result, dict) and task_result.get("state") in {"completed", "failed", "cancelled"}:
                 self._screen_change_baselines.pop(task_id, None)
                 self._screen_observation_sessions.clear_task(task_id)
             processed += 1

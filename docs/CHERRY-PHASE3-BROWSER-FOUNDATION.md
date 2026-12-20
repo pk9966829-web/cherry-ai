@@ -28,7 +28,7 @@ The endpoint searches, deduplicates domains, reads public pages, and returns bou
 - `POST /browser-agent/research/synthesize` gathers up to 4 source excerpts and synthesizes a grounded report through the configured provider chain.
 - Findings and conflicts carry validated source IDs (`S1`–`S4`) and source URLs; provider failure returns an `evidence_only` fallback.
 - Explicit web-research intent in authenticated companion chat and voice invokes the bounded pipeline. Ordinary chat does not.
-- The `browser.search_products` worker capability runs as an AgentRuntime task. In multi-tenant mode it requires an account session; task records retain the paired origin device and account owner. Worker results use the authenticated cloud-worker credential and account session.
+- The `browser.search_products` and `browser.research_public_web` worker capabilities run as AgentRuntime tasks. In multi-tenant mode they require an account session; task records retain the paired origin device and account owner. Research task evidence is capped at four independent sources and 5,000 characters per source. Worker results use the authenticated cloud-worker credential and account session.
 
 ## Disabled pending security integration
 - `/browser-agent/actions/start`, `/browser-agent/actions`, `/browser-agent/actions/approve`, and `/browser-agent/tasks*` return HTTP 410. Shared browser and approval secrets do not prove that a human approved a specific browser action, and token-hash ownership does not establish an account or paired origin device.

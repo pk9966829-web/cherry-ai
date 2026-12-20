@@ -1,5 +1,6 @@
 import json
 from companion_brain import IMPLEMENTED_EXECUTORS, _provider_candidates, _safe_task_plan, _validate_plan_arguments
+from companion_brain import IMPLEMENTED_EXECUTORS, _safe_task_plan, _validate_plan_arguments
 from agent_runtime import AgentRuntime, CAPABILITIES
 
 
@@ -10,6 +11,12 @@ class FakeRuntime:
     def list_capabilities(self):
         names = ("device.volume.set", "browser.search_products", "device.alarm.create")
         return [{"name": name, **CAPABILITIES[name]} for name in names]
+        return [
+            {"name": "device.volume.set", "platforms": ["android", "desktop"]},
+            {"name": "browser.search_products", "platforms": ["browser"]},
+            {"name": "browser.research_public_web", "platforms": ["browser"]},
+            {"name": "device.alarm.create", "platforms": ["android", "desktop"]},
+        ]
 
     def create_task(self, **kwargs):
         self.created = kwargs
@@ -54,6 +61,17 @@ def test_browser_plan_rejects_non_https_or_embedded_credentials():
     assert not _validate_plan_arguments("device.browser.open_url", {"url": "https://example.123/"})
     assert not _validate_plan_arguments("device.browser.open_url", {"url": "https://example.com\\n@attacker.test/"})
     assert not _validate_plan_arguments("device.browser.open_url", {"url": "https://example.com", "command": "shutdown"})
+    assert not _validate_plan_arguments("browser.open_tab", {"url": "https://example.com"})
+    assert not _validate_plan_arguments("browser.open_tab", {"url": "http://example.com"})
+    assert not _validate_plan_arguments("browser.open_tab", {"url": "https://user:pass@example.com"})
+
+
+def test_public_research_plan_has_a_bounded_source_limit():
+    assert _validate_plan_arguments("browser.research_public_web", {"query": "compare hotels in Pune"})
+    assert _validate_plan_arguments("browser.research_public_web", {"query": "compare hotels in Pune", "max_sources": 4})
+    assert not _validate_plan_arguments("browser.research_public_web", {"query": "compare hotels", "max_sources": 5})
+    assert not _validate_plan_arguments("browser.research_public_web", {"query": "compare hotels", "max_sources": True})
+    assert not _validate_plan_arguments("browser.research_public_web", {"query": "compare hotels", "extra": "unsafe"})
 
 
 def test_alarm_plan_requires_valid_24_hour_time():
@@ -244,6 +262,7 @@ def test_failed_step_error_is_visible_and_does_not_suggest_later_steps(tmp_path)
     )
     claimed = runtime.claim_next_step(task["task_id"], "phone-1", "android", {"device.volume.set"})
     _record_step_result(runtime,task["task_id"], claimed["step_id"], "phone-1",
+    runtime.record_step_result(task["task_id"], claimed["step_id"], "phone-1",
                                 False, False, {}, "Android denied the volume change.")
     failed = runtime.get_task(task["task_id"])
     assert failed["state"] == "failed"

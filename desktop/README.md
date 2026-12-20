@@ -47,6 +47,7 @@ py -3.12 -m desktop.executor --pair
 Enter the administrator token when prompted. It is used only to create the five-minute, single-use pairing code. The executor exchanges that code for a device-specific token and stores the device ID and token in Windows Credential Manager.
 
 The admin token is not written to disk and is not used for normal task polling. The executor does not automatically re-pair a revoked device. The Windows CHERRY AI WebView is status/disconnect-only: it does not pair, claim tasks, execute actions or submit receipts. Use the signed CLI executor until the native in-app bridge is implemented.
+The admin token is not written to disk and is not used for normal task polling. The executor does not automatically re-pair a revoked device.
 
 ## Run
 
@@ -106,6 +107,7 @@ The backend marks a step completed only when `success`, `verified` and a non-emp
 - Device credentials are stored only through the Windows Credential Manager keyring backend; there is no plaintext-file fallback.
 - The administrator token is used only for initial pairing.
 - A revoked/invalid device token stops the executor. Re-pair only after an administrator reviews the device.
+- A paired device in the same account can cancel its own tasks; the desktop executor polls account-scoped liveness during long text entry and stops between bounded input batches. Other individual Windows calls are atomic and may finish before cancellation takes effect, but no later task steps are dispatched.
 - This first version is intended for a single-user local development backend. Account-linked multi-tenant pairing must be completed before production deployment.
 
 ## Tests

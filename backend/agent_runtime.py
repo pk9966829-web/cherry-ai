@@ -20,11 +20,13 @@ from autonomous_task_intelligence import build_mission_resume_context
 CAPABILITIES: dict[str, dict[str, Any]] = {
     "screen.observe": {
         "platforms": ["desktop", "android"],
+        "platforms": ["desktop"],
         "risk": "medium",
         "requires_permission": True,
         "requires_approval": True,
         "reversible": True,
         "description": "Read bounded non-editable UI labels from the foreground Windows window or explicitly enabled Android Accessibility service after task approval.",
+        "description": "Read bounded accessible UI text from the foreground window after explicit approval; editable text fields are excluded.",
     },
     "screen.capture_ocr": {
         "platforms": ["desktop"],
@@ -76,11 +78,13 @@ CAPABILITIES: dict[str, dict[str, Any]] = {
     },
     "device.ui.click_named_element": {
         "platforms": ["desktop", "android"],
+        "platforms": ["desktop"],
         "risk": "high",
         "requires_permission": True,
         "requires_approval": True,
         "reversible": False,
         "description": "Click one exact, unique, visible, enabled accessible UI control by its user-specified label after paired-device approval and live re-identification; Android requires the explicitly enabled CHERRY AI Accessibility service.",
+        "description": "Click one exact, unique, visible, enabled accessible UI control by its user-specified label after paired-device approval, native Windows confirmation and live re-identification.",
     },
     "device.ui.click_element": {
         "platforms": ["desktop"],
@@ -97,6 +101,14 @@ CAPABILITIES: dict[str, dict[str, Any]] = {
         "requires_approval": False,
         "reversible": True,
         "description": "Search public product listings on a supported site.",
+    },
+    "browser.research_public_web": {
+        "platforms": ["browser"],
+        "risk": "low",
+        "requires_permission": True,
+        "requires_approval": False,
+        "reversible": True,
+        "description": "Search public web sources and collect bounded research evidence without interacting with websites.",
     },
     "phone.contacts.read": {
         "platforms": ["android"],
@@ -253,6 +265,7 @@ CAPABILITIES: dict[str, dict[str, Any]] = {
 }
 
 TASK_STATES = {"scheduled", "planned", "awaiting_approval", "awaiting_verification", "ready", "running", "paused", "completed", "failed", "cancelled", "skipped"}
+TASK_STATES = {"scheduled", "planned", "awaiting_approval", "awaiting_verification", "ready", "running", "paused", "completed", "failed", "cancelled"}
 STEP_STATES = {"pending", "awaiting_approval", "awaiting_verification", "ready", "running", "completed", "failed", "skipped"}
 _ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,99}$")
 
@@ -263,12 +276,15 @@ def _now() -> str:
 CLAIM_LEASE_SECONDS = 300
 
 # Only idempotent, low-risk operations may opt into one bounded retry.
+RETRYABLE_CAPABILITIES = {"device.volume.set", "browser.search_products", "browser.research_public_web"}
 RETRYABLE_CAPABILITIES = {"device.volume.set", "browser.search_products"}
 RETRYABLE_ERROR_CODES = {"network_timeout", "device_busy", "executor_unavailable", "rate_limited"}
 RETRY_BACKOFF_SECONDS = (2, 10)
+SENSITIVE_RECEIPT_CAPABILITIES = {"screen.observe", "screen.capture_ocr", "screen.inspect_elements", "screen.inspect_context", "screen.verify_text", "screen.verify_control", "screen.verify_change", "device.ui.click_element", "device.ui.click_named_element", "device.files.list", "device.files.preview", "device.keyboard.type_text", "browser.search_products", "browser.research_public_web"}
 SENSITIVE_RECEIPT_CAPABILITIES = {"screen.observe", "screen.capture_ocr", "screen.inspect_elements", "screen.inspect_context", "screen.verify_text", "screen.verify_control", "screen.verify_change", "device.ui.click_element", "device.ui.click_named_element", "device.files.list", "device.files.preview", "device.keyboard.type_text", "browser.search_products"}
 SENSITIVE_RECEIPT_TTL = timedelta(hours=1)
 APPROVAL_TASK_TTL = timedelta(minutes=15)
+SENSITIVE_ARGUMENT_CAPABILITIES = {"device.files.create_text", "device.keyboard.type_text", "screen.verify_text", "screen.verify_control", "browser.search_products", "browser.research_public_web"}
 SENSITIVE_ARGUMENT_CAPABILITIES = {"device.files.create_text", "device.keyboard.type_text", "screen.verify_text", "screen.verify_control", "browser.search_products"}
 
 
@@ -877,6 +893,7 @@ class AgentRuntime:
             if not task:
                 raise AgentRuntimeError("Task not found.")
             if task["state"] in {"completed", "failed", "cancelled", "skipped", "paused"}:
+            if task["state"] in {"completed", "failed", "cancelled", "paused"}:
                 db.commit()
                 return None
             if task["scheduled_at"] and task["scheduled_at"] > _now():
@@ -994,6 +1011,7 @@ class AgentRuntime:
             candidates = db.execute(
                 """SELECT * FROM agent_steps
                    WHERE task_id = ? AND state NOT IN ('completed', 'failed', 'cancelled', 'skipped')
+                   WHERE task_id = ? AND state NOT IN ('completed', 'failed', 'skipped')
                    ORDER BY position""",
                 (task_id,),
             ).fetchall()
@@ -1057,6 +1075,7 @@ class AgentRuntime:
                     },
                 )
             claim_cursor = db.execute(
+            db.execute(
                 """UPDATE agent_steps SET state = 'running', claimed_by = ?, claimed_at = ?, attempt_count = attempt_count + 1
                    WHERE task_id = ? AND step_id = ?
                      AND (state IN ('pending', 'ready') OR (state = 'running' AND claimed_at = ?))""",
@@ -1154,9 +1173,11 @@ class AgentRuntime:
             if not task_row:
                 raise AgentRuntimeError("Task not found.")
             if task_row["state"] in {"cancelled", "failed", "completed", "skipped"}:
+            if task_row["state"] in {"cancelled", "failed", "completed"}:
                 raise AgentRuntimeError("Terminal tasks cannot accept execution results.")
             step = db.execute(
                 "SELECT state, claimed_by, claimed_at, capability, attempt_count, max_attempts, verification_required FROM agent_steps WHERE task_id = ? AND step_id = ?",
+                "SELECT state, claimed_by, capability, attempt_count, max_attempts, verification_required FROM agent_steps WHERE task_id = ? AND step_id = ?",
                 (task_id, step_id),
             ).fetchone()
             if not step:
@@ -1175,6 +1196,7 @@ class AgentRuntime:
             receipt_data = dict(receipt or {})
             receipt_data["execution_success"] = bool(success)
             receipt_data["outcome_verified"] = bool(success and verified and not step["verification_required"])
+            receipt_data["outcome_verified"] = bool(verified and not step["verification_required"])
             # A step can record successful input delivery without asserting the
             # resulting application state. Keep that distinction explicit in
             # receipt_data rather than turning delivery into a false failure.
@@ -1363,9 +1385,11 @@ class AgentRuntime:
             db.execute("BEGIN IMMEDIATE")
             task = db.execute("SELECT state FROM agent_tasks WHERE task_id = ?", (task_id,)).fetchone()
             step = db.execute("SELECT state, claimed_by, claimed_at, receipt_json, verification_required, checkpoint_after FROM agent_steps WHERE task_id = ? AND step_id = ?", (task_id, step_id)).fetchone()
+            step = db.execute("SELECT state, claimed_by, receipt_json, verification_required, checkpoint_after FROM agent_steps WHERE task_id = ? AND step_id = ?", (task_id, step_id)).fetchone()
             if not task or not step:
                 raise AgentRuntimeError("Task or step not found.")
             if task["state"] in {"failed", "cancelled", "completed", "skipped"}:
+            if task["state"] in {"failed", "cancelled", "completed"}:
                 raise AgentRuntimeError("Terminal tasks cannot accept verification evidence.")
             if step["state"] != "awaiting_verification" or not step["verification_required"]:
                 raise AgentRuntimeError("This step is not awaiting independent outcome verification.")
@@ -1518,6 +1542,7 @@ class AgentRuntime:
                 raise AgentRuntimeError("Task not found.")
             cursor = db.execute(
                 "UPDATE agent_tasks SET state = 'cancelled', updated_at = ?, error = 'Cancelled by the task owner.' WHERE task_id = ? AND state NOT IN ('completed', 'failed', 'cancelled', 'skipped')",
+                "UPDATE agent_tasks SET state = 'cancelled', updated_at = ?, error = 'Cancelled by the task owner.' WHERE task_id = ? AND state NOT IN ('completed', 'failed', 'cancelled')",
                 (_now(), task_id),
             )
             if cursor.rowcount > 0:
@@ -1627,11 +1652,13 @@ class AgentRuntime:
                 db.commit()
                 return False
             if task["state"] in {"completed", "failed", "cancelled", "skipped"} or not task["expires_at"] or task["expires_at"] > now:
+            if task["state"] in {"completed", "failed", "cancelled"} or not task["expires_at"] or task["expires_at"] > now:
                 db.commit()
                 return False
             db.execute(
                 """UPDATE agent_tasks SET state = 'failed', error = 'Task expired',
                    updated_at = ? WHERE task_id = ? AND state NOT IN ('completed','failed','cancelled','skipped')""",
+                   updated_at = ? WHERE task_id = ? AND state NOT IN ('completed','failed','cancelled')""",
                 (now, task_id),
             )
             db.execute(
@@ -1662,6 +1689,7 @@ class AgentRuntime:
                 """UPDATE agent_steps SET state = 'failed', finished_at = ?,
                    error = 'Task expired while execution was in progress; the late result will be discarded.',
                    claimed_by = NULL, claimed_at = NULL
+                   error = 'Task expired while execution was in progress; the late result will be discarded.'
                    WHERE task_id = ? AND state = 'running'""",
                 (now, task_id),
             )
@@ -1788,6 +1816,7 @@ class AgentRuntime:
             item["blocked_by"] = blocked_by
             item["dependencies_satisfied"] = not blocked_by
         terminal = {"completed", "failed", "cancelled", "skipped"}
+        terminal = {"completed", "failed", "skipped"}
         completed_count = sum(1 for item in step_items if item["state"] == "completed")
         remaining = [item for item in step_items if item["state"] not in terminal]
         active = next((item for item in remaining if item["state"] == "running"), None)
@@ -1797,6 +1826,7 @@ class AgentRuntime:
             and item["state"] in {"pending", "ready"}
         ]
         terminal_task = task["state"] in {"completed", "failed", "cancelled", "skipped"}
+        terminal_task = task["state"] in {"completed", "failed", "cancelled"}
         next_item = None if terminal_task else (active or (runnable[0] if runnable else (remaining[0] if remaining else None)))
         task_error = task["error"] or next((
             item["error"] for item in step_items
