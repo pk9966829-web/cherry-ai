@@ -55,17 +55,29 @@ def _authorize(authorization: str | None) -> None:
         raise HTTPException(status_code=401, detail="Invalid agent bearer token.")
 
 
-def _require_account(account_id: str | None) -> str:
+def _require_account(account_id: str | None, account_token: str | None = None) -> str:
     cleaned = (account_id or "").strip()
+    multi_tenant = os.getenv("VOSI_MULTI_TENANT", "").strip().lower() in {"1", "true", "yes"}
+    if multi_tenant:
+        if not account_token or len(account_token) > 512:
+            raise HTTPException(status_code=401, detail="A valid X-VOSI-Account-Token session is required.")
+        # Resolve identity from the server-side session store. Never authorize
+        # a tenant from the caller-controlled X-Cherry-Account-Id value alone.
+        from identity_api import store as identity_store
+        from identity_store import IdentityError
+        try:
+            session = identity_store.authenticate(account_token)
+        except IdentityError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+        authenticated_account = str(session.get("user_id") or "")
+        if not authenticated_account:
+            raise HTTPException(status_code=401, detail="The account session has no authenticated user.")
+        if cleaned and not hmac.compare_digest(cleaned, authenticated_account):
+            raise HTTPException(status_code=403, detail="The requested account does not match the authenticated session.")
+        return authenticated_account
+
     if not cleaned or len(cleaned) > 100:
         raise HTTPException(status_code=400, detail="X-Cherry-Account-Id header is required.")
-    # A shared service bearer token does not establish an individual user identity.
-    # Do not trust a caller-controlled account header as authentication in multi-tenant mode.
-    if os.getenv("VOSI_MULTI_TENANT", "").strip().lower() in {"1", "true", "yes"}:
-        raise HTTPException(
-            status_code=503,
-            detail="Part 3 account-bound identity authentication is not configured; orchestration is disabled in multi-tenant mode.",
-        )
     bound_account = os.getenv("VOSI_ORCHESTRATION_ACCOUNT_ID", "").strip()
     if bound_account and not hmac.compare_digest(cleaned, bound_account):
         raise HTTPException(status_code=403, detail="The requested orchestration account is not authorized.")
@@ -177,9 +189,10 @@ def create_mission(
     request: MissionCreateRequest,
     authorization: str | None = Header(default=None),
     x_cherry_account_id: str | None = Header(default=None),
+    x_vosi_account_token: str | None = Header(default=None),
 ):
     _authorize(authorization)
-    account_id = _require_account(x_cherry_account_id)
+    account_id = _require_account(x_cherry_account_id, x_vosi_account_token)
     try:
         if request.workflow_name:
             packages = build_workflow_packages(request.workflow_name, request.goal, request.workflow_params)
@@ -232,9 +245,10 @@ def list_missions(
     limit: int = 50,
     authorization: str | None = Header(default=None),
     x_cherry_account_id: str | None = Header(default=None),
+    x_vosi_account_token: str | None = Header(default=None),
 ):
     _authorize(authorization)
-    account_id = _require_account(x_cherry_account_id)
+    account_id = _require_account(x_cherry_account_id, x_vosi_account_token)
     return {"success": True, "missions": store.list_missions(account_id=account_id, limit=limit)}
 
 
@@ -243,9 +257,10 @@ def get_mission(
     mission_id: str,
     authorization: str | None = Header(default=None),
     x_cherry_account_id: str | None = Header(default=None),
+    x_vosi_account_token: str | None = Header(default=None),
 ):
     _authorize(authorization)
-    account_id = _require_account(x_cherry_account_id)
+    account_id = _require_account(x_cherry_account_id, x_vosi_account_token)
     try:
         return {"success": True, "mission": orchestrator.get_mission_snapshot(mission_id, account_id=account_id)}
     except Exception as exc:
@@ -258,10 +273,11 @@ def run_mission(
     request: MissionRunRequest | None = None,
     authorization: str | None = Header(default=None),
     x_cherry_account_id: str | None = Header(default=None),
+    x_vosi_account_token: str | None = Header(default=None),
 ):
     """Execute a planned mission with configured specialist provider workers."""
     _authorize(authorization)
-    account_id = _require_account(x_cherry_account_id)
+    account_id = _require_account(x_cherry_account_id, x_vosi_account_token)
     if orchestrator._default_handler is None and not orchestrator._role_handlers:
         raise HTTPException(
             status_code=503,
@@ -291,9 +307,10 @@ def cancel_mission(
     mission_id: str,
     authorization: str | None = Header(default=None),
     x_cherry_account_id: str | None = Header(default=None),
+    x_vosi_account_token: str | None = Header(default=None),
 ):
     _authorize(authorization)
-    account_id = _require_account(x_cherry_account_id)
+    account_id = _require_account(x_cherry_account_id, x_vosi_account_token)
     try:
         return {"success": True, "mission": orchestrator.cancel_mission(mission_id, account_id=account_id)}
     except Exception as exc:
@@ -305,9 +322,10 @@ def recover_mission(
     mission_id: str,
     authorization: str | None = Header(default=None),
     x_cherry_account_id: str | None = Header(default=None),
+    x_vosi_account_token: str | None = Header(default=None),
 ):
     _authorize(authorization)
-    account_id = _require_account(x_cherry_account_id)
+    account_id = _require_account(x_cherry_account_id, x_vosi_account_token)
     try:
         return {"success": True, **orchestrator.recover_mission(mission_id, account_id=account_id)}
     except Exception as exc:
@@ -319,9 +337,10 @@ def list_checkpoints(
     mission_id: str,
     authorization: str | None = Header(default=None),
     x_cherry_account_id: str | None = Header(default=None),
+    x_vosi_account_token: str | None = Header(default=None),
 ):
     _authorize(authorization)
-    account_id = _require_account(x_cherry_account_id)
+    account_id = _require_account(x_cherry_account_id, x_vosi_account_token)
     try:
         return {"success": True, "checkpoints": store.list_checkpoints(mission_id, account_id=account_id)}
     except Exception as exc:
@@ -334,9 +353,10 @@ def list_artifacts(
     role: str | None = None,
     authorization: str | None = Header(default=None),
     x_cherry_account_id: str | None = Header(default=None),
+    x_vosi_account_token: str | None = Header(default=None),
 ):
     _authorize(authorization)
-    account_id = _require_account(x_cherry_account_id)
+    account_id = _require_account(x_cherry_account_id, x_vosi_account_token)
     try:
         return {"success": True, "artifacts": store.list_artifacts(mission_id, account_id=account_id, role=role)}
     except Exception as exc:
@@ -348,9 +368,10 @@ def list_verifications(
     mission_id: str,
     authorization: str | None = Header(default=None),
     x_cherry_account_id: str | None = Header(default=None),
+    x_vosi_account_token: str | None = Header(default=None),
 ):
     _authorize(authorization)
-    account_id = _require_account(x_cherry_account_id)
+    account_id = _require_account(x_cherry_account_id, x_vosi_account_token)
     try:
         return {"success": True, "verifications": store.list_verifications(mission_id, account_id=account_id)}
     except Exception as exc:
@@ -362,9 +383,10 @@ def list_audit(
     mission_id: str,
     authorization: str | None = Header(default=None),
     x_cherry_account_id: str | None = Header(default=None),
+    x_vosi_account_token: str | None = Header(default=None),
 ):
     _authorize(authorization)
-    account_id = _require_account(x_cherry_account_id)
+    account_id = _require_account(x_cherry_account_id, x_vosi_account_token)
     try:
         events = store.list_audit_events(mission_id, account_id=account_id)
         integrity = store.verify_audit_chain(mission_id, account_id=account_id)
@@ -380,9 +402,10 @@ def decide_approval(
     request: ApprovalDecisionRequest,
     authorization: str | None = Header(default=None),
     x_cherry_account_id: str | None = Header(default=None),
+    x_vosi_account_token: str | None = Header(default=None),
 ):
     _authorize(authorization)
-    account_id = _require_account(x_cherry_account_id)
+    account_id = _require_account(x_cherry_account_id, x_vosi_account_token)
     try:
         updated = store.decide_approval(
             mission_id,
