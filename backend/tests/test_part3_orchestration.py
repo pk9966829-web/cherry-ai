@@ -1,10 +1,12 @@
 """Comprehensive regression & concurrency tests for CHERRY AI Part 3."""
 from __future__ import annotations
 
+import json
 import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -30,6 +32,7 @@ from orchestration.orchestrator import MissionOrchestrator
 from orchestration.scheduler import ProviderRateLimiter
 from orchestration.store import MissionStore
 from orchestration.verifier import QualityVerifier
+from orchestration.provider_workers import build_provider_workers
 from orchestration.workflows import build_workflow_packages, list_workflows
 
 
@@ -449,6 +452,71 @@ def test_workflow_templates_and_part1_seam(tmp_path: Path):
     assert decision.selected_provider == "strong_coder"
     assert decision.part1_profile["category"] == "coding"
     assert len(called) == 1
+
+
+def test_configured_provider_worker_generates_non_authorizing_result(monkeypatch):
+    monkeypatch.setenv("VOSI_PROVIDER_CHAIN", "groq")
+    monkeypatch.setenv("VOSI_GROQ_API_KEY", "test-key")
+    monkeypatch.setenv("VOSI_GROQ_BASE_URL", "https://api.groq.com/openai/v1")
+    monkeypatch.setenv("VOSI_GROQ_MODEL", "test-model")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    import orchestration.provider_workers as provider_workers
+
+    class FakeCompletions:
+        def create(self, **kwargs):
+            assert kwargs["response_format"] == {"type": "json_object"}
+            assert "never execute tools" in kwargs["messages"][0]["content"].lower()
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps({
+                    "status": "completed",
+                    "summary": "Prepared a verified-structure report.",
+                    "deliverables": {"summary": "Report draft"},
+                    "sources": [],
+                    "proposed_actions": [{"capability": "device.app.launch", "app": "notepad"}],
+                })))],
+                usage=SimpleNamespace(total_tokens=321),
+            )
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            assert kwargs["api_key"] == "test-key"
+            self.chat = SimpleNamespace(completions=FakeCompletions())
+
+    monkeypatch.setattr(provider_workers, "OpenAI", FakeClient)
+    candidates, handler = build_provider_workers(create_default_registry())
+    assert len(candidates) == 1
+    assert candidates[0].name == "groq"
+    assert handler is not None
+
+    package = {
+        "package_id": "provider_test",
+        "title": "Draft report",
+        "description": "Create a concise report.",
+        "specialist_role": "writer",
+        "expected_deliverables": ["summary"],
+        "input_context": {},
+        "timeout_seconds": 10,
+        "estimated_tokens": 2000,
+    }
+    result = handler(package, {"upstream_outputs": {}, "shared_artifacts": []},
+                     SimpleNamespace(selected_provider="groq"))
+    assert result.status == "completed"
+    assert result.deliverables["summary"] == "Report draft"
+    assert result.tokens_used == 321
+    assert result.provider_used == "groq"
+    assert result.execution_authority == "none"
+    assert result.proposed_actions_untrusted is True
+
+
+def test_provider_worker_is_disabled_without_credentials(monkeypatch):
+    monkeypatch.delenv("VOSI_PROVIDER_CHAIN", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    for name in ("VOSI_GROQ_API_KEY", "VOSI_GROQ_BASE_URL", "VOSI_GROQ_MODEL"):
+        monkeypatch.delenv(name, raising=False)
+    candidates, handler = build_provider_workers(create_default_registry())
+    assert candidates == []
+    assert handler is None
 
 
 def test_orchestration_api_surface(tmp_path: Path, monkeypatch):
