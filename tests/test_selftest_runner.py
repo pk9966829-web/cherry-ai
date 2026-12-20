@@ -945,8 +945,6 @@ def test_evidence_requires_canonical_timezone_aware_timestamps():
         "steps": [{"name": "check", "status": "PASS"}],
     }
     validate_report(base)
-    for invalid in ("2026-12-19T01:00:00.1234567Z", "2026-02-30T01:00:00Z", "2026-12-19T01:00:00+24:00"):
-        with pytest.raises(ValueError, match="valid timezone-aware ISO-8601"):
     for invalid in ("2026-12-19", "2026-12-19T01:00:00", "2026-12-19T01:00:00.1234567Z", "2026-02-30T01:00:00Z", "2026-12-19T01:00:00+24:00"):
         with pytest.raises(ValueError, match="timezone-aware ISO-8601"):
             validate_report({**base, "started_at": invalid})
