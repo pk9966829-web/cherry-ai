@@ -8,11 +8,15 @@ Usage (from repository root):
     $Env:PYTHONPATH = (Resolve-Path .).Path
     py -3.12 -m desktop.run_executor --pair
     py -3.12 -m desktop.run_executor
+    py -3.12 -m desktop.run_executor --once
 
 The classic `python -m desktop.executor` entry still works but uses the
 inline mouse implementation until that method is wired the same way.
 """
 from __future__ import annotations
+
+import sys
+from typing import Any
 
 from desktop.mouse_safety import MouseSafetyError, dispatch_approved_mouse
 from desktop import executor as ex
@@ -20,7 +24,7 @@ from desktop import executor as ex
 
 def _patched_dispatch_approved_mouse(
     kind: str, x: int, y: int, value: int | str
-) -> dict:
+) -> dict[str, Any]:
     try:
         return dispatch_approved_mouse(kind, x, y, value)
     except MouseSafetyError as err:
@@ -31,8 +35,9 @@ def _patched_dispatch_approved_mouse(
 ex.DesktopExecutor._dispatch_approved_mouse = staticmethod(_patched_dispatch_approved_mouse)
 
 
-def main() -> int:
-    return ex.main()
+def main(argv: list[str] | None = None) -> int:
+    # Forward CLI args (--pair, --once, --base-url) to the underlying executor.
+    return ex.main(argv if argv is not None else sys.argv[1:])
 
 
 if __name__ == "__main__":
