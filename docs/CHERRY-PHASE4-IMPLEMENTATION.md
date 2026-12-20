@@ -2,8 +2,17 @@
 
 Status: **In progress — keyboard/mouse execution, accessible UI observation, consent-gated OCR, Windows UI Automation element discovery/clicking, and approval-gated known-folder operations implemented; automated validation and Windows acceptance pending**  
 Working branch: `feature/cherry-phase4-device-execution`  
-Baseline: `feature/desktop-executor-v1` (commit `d197dc93e8c4c409fc48d025bb356e2b43eaef0a`)  
+Baseline: `feature/desktop-executor-v1` (restored onto this branch 2026-12-20)  
 This branch is intentionally isolated from the uncommitted Phase 3 workspace changes. Do not reset, overwrite, or cherry-pick unknown local work into this branch.
+
+## Recent progress (Part 2 build)
+
+- `desktop/executor.py` was restored from the stronger `feature/desktop-executor-v1` baseline after a temporary stub incident.
+- Immediate next hardening focus:
+  1. Mouse click/scroll safety (clearer native prompt, stronger post-approval re-checks, unified delivery-only receipt).
+  2. Receipt shape consistency across keyboard, mouse, UIA click, and screen observation.
+  3. Focus-loss and stale-target failure handling.
+- Large-file direct edits of `executor.py` are applied carefully; smaller supporting files and this document are updated first.
 
 ## Phase 4 objective
 
@@ -43,6 +52,7 @@ Allow CHERRY AI to carry out user-requested actions on a paired Windows device t
 - Bind approval to exact foreground window, target, payload, coordinates, and short expiry.
 - Recheck foreground/focus and target bounds immediately before input; abort on focus change.
 - Never type passwords, API keys, payment data, or other secrets.
+- **Next hardening (in progress):** clearer consent prompt text that states outcome is not verified; stronger post-approval + post-cursor-move re-checks; unified receipt fields (`coordinate_space`, `detail`, `application_outcome_verified: false`).
 
 ### 4.4 Screen-aware interaction
 - Implemented a bounded first step: enumerate up to 30 visible accessible child controls in the current foreground Windows window.
