@@ -147,7 +147,7 @@ class UnsupportedCapability(ExecutorError):
 def _load_p256_private_key(private_key_pem: str):
     """Load only an unencrypted P-256 key suitable for device receipt signing."""
     if not isinstance(private_key_pem, str) or not 100 <= len(private_key_pem) <= 4096:
-        raise ExecutorError("The stored device signing key is missing or malformed.")
+        raise ExecutorError("The stored device signing key is invalid or malformed.")
     try:
         key = serialization.load_pem_private_key(private_key_pem.encode("ascii"), password=None)
     except (ValueError, TypeError, UnicodeError) as exc:

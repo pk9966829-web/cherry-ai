@@ -261,7 +261,7 @@ def test_available_claim_and_result_use_actual_backend_routes(monkeypatch):
             "attempt_count": 1,
             "receipt_context": {"account_id": "account-1"},
         }}),
-        FakeResponse(200, {"success": True, "task": {"state": "completed"}}),
+        FakeResponse(200, {"success": True, "task": {"task_id": "task-1", "steps": [{"step_id": "step-1", "state": "completed"}]}}),
     ])
     monkeypatch.setattr(
         "desktop.executor.route_local_command",
@@ -1081,7 +1081,7 @@ def test_poll_executes_authoritative_claim_when_available_snapshot_changes(monke
             "attempt_count": 1,
             "receipt_context": {"account_id": "account-1"},
         }}),
-        FakeResponse(200, {"success": True, "task": {"state": "completed"}}),
+        FakeResponse(200, {"success": True, "task": {"task_id": "task-1", "steps": [{"step_id": "actual-claimed-step", "state": "completed"}]}}),
     ])
     monkeypatch.setattr(
         "desktop.executor.route_local_command",
@@ -1294,7 +1294,7 @@ def test_result_acknowledgement_rejects_task_id_mismatch():
         validate_result_acknowledgement(_result_ack(task_id="task-other"), "task-1", "step-1")
 
 
-@pytest.mark.parametrize("steps", [None, [], [{"step_id": "step-other", "state": "completed"}],
+@pytest.mark.parametrize("steps", [[], [{"step_id": "step-other", "state": "completed"}],
                                     [{"step_id": "step-1", "state": "completed"},
                                      {"step_id": "step-1", "state": "completed"}]])
 def test_result_acknowledgement_requires_exactly_one_matching_step(steps):
@@ -1304,6 +1304,13 @@ def test_result_acknowledgement_requires_exactly_one_matching_step(steps):
     with pytest.raises(ApiError, match="exactly one submitted step"):
         validate_result_acknowledgement(response, "task-1", "step-1")
 
+
+def test_result_acknowledgement_requires_step_list():
+    from desktop.executor import validate_result_acknowledgement
+
+    response = {"success": True, "task": {"task_id": "task-1"}}
+    with pytest.raises(ApiError, match="missing the task step list"):
+        validate_result_acknowledgement(response, "task-1", "step-1")
 
 def test_result_acknowledgement_rejects_unknown_step_state():
     from desktop.executor import validate_result_acknowledgement
