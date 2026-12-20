@@ -361,6 +361,12 @@ def test_phone_can_request_supported_android_tasks_and_read_its_task_updates(mon
     assert duplicate.status_code == 200
     assert duplicate.json()["duplicate"] is True
     assert duplicate.json()["task"]["state"] == "completed"
+    with agent_api.runtime._connect() as db:
+        consumed_count = db.execute(
+            "SELECT COUNT(*) AS count FROM consumed_execution_receipts WHERE receipt_id = ?",
+            (signed_receipt["receipt_id"],),
+        ).fetchone()["count"]
+    assert consumed_count == 1
 
     # A different, correctly signed receipt for the same settled claim is not
     # an acknowledgement replay and must not be allowed to overwrite history.
