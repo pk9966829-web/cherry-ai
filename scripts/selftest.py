@@ -17,7 +17,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from scripts.selftest_evidence import SCHEMA_VERSION, environment_metadata, make_run_id, write_report_atomic
+if __package__:
+    from .selftest_evidence import SCHEMA_VERSION, environment_metadata, make_run_id, write_report_atomic
+else:
+    # Direct script execution puts scripts/ rather than the repository root on sys.path.
+    from selftest_evidence import SCHEMA_VERSION, environment_metadata, make_run_id, write_report_atomic
 
 ROOT = Path(__file__).resolve().parents[1]
 

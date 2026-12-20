@@ -176,7 +176,10 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_2
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -wipe-data
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -wipe-data -no-metrics
+          # Hosted Ubuntu runners may lack KVM; software emulation can take longer to boot.
+          emulator-boot-timeout: 1200
+          ram-size: 2048
           disable-animations: true
           script: |
             set -o pipefail

@@ -2,6 +2,27 @@ import pytest
 from scripts.selftest import PROFILES, build_environment, run_profile
 
 
+def test_selftest_cli_can_start_as_a_direct_script_without_pythonpath():
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    env = os.environ.copy()
+    env.pop("PYTHONPATH", None)
+    result = subprocess.run(
+        [sys.executable, str(root / "scripts" / "selftest.py"), "--help"],
+        cwd=root,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "--profile" in result.stdout
+
 def test_selftest_profiles_are_named_and_allowlisted():
     assert {"backend", "desktop", "desktop-safety", "voice", "calls", "agents", "browser", "memory", "connectors", "security", "pairing", "models", "frontend", "android", "android-instrumentation", "android-device", "android-companion", "e2e", "integration", "full"} <= set(PROFILES)
     for profile in PROFILES.values():
