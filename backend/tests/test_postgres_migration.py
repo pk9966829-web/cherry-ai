@@ -5,6 +5,7 @@ import os
 import sqlite3
 
 import psycopg
+from psycopg import sql
 import pytest
 
 from orchestration.contracts import TaskPackage
@@ -25,11 +26,11 @@ def clean_postgres_part3_tables(postgres_dsn):
     with psycopg.connect(postgres_dsn) as pg:
         with pg.cursor() as cur:
             cur.execute(
-                "SELECT tablename FROM pg_tables WHERE schemaname=current_schema() AND tablename LIKE 'p3\\_%' ESCAPE '\\\\'"
+                "SELECT tablename FROM pg_tables WHERE schemaname=current_schema() AND tablename LIKE 'p3_%'"
             )
             names = [row[0] for row in cur.fetchall()]
             for name in names:
-                cur.execute(psycopg.sql.SQL("DROP TABLE IF EXISTS {} CASCADE").format(psycopg.sql.Identifier(name)))
+                cur.execute(sql.SQL("DROP TABLE IF EXISTS {} CASCADE").format(sql.Identifier(name)))
 
 
 def _source_database(path):
