@@ -20,10 +20,18 @@ focus re-checks, and honest delivery-only receipts.
 - Guarantees `application_outcome_verified: false` cannot be overridden by mistake
 - Unit tests in `desktop/tests/test_receipts.py`
 
+### Mouse safety (extracted hardened module)
+- Added `desktop/mouse_safety.py` with the full strengthened click/scroll sequence
+- Clearer native consent text; post-approval + pre-SendInput re-checks
+- Uses shared `delivery_receipt()` for consistent output
+- Argument-validation tests in `desktop/tests/test_mouse_safety.py`
+- Ready for `executor.py` to call `dispatch_approved_mouse(...)` in place of the inline method
+
 ### UIA (`desktop/ui_automation.py`)
 - Click prompt states outcome is not verified
 - Element IDs documented as snapshot-specific / refresh promptly
 - Inspect + click receipts include explicit delivery-only detail
+- Expanded label-blocking tests
 
 ### OCR (`desktop/screen_vision.py`)
 - Observation receipt aligned with shared contract
@@ -32,6 +40,7 @@ focus re-checks, and honest delivery-only receipts.
 ### Documentation
 - `docs/CHERRY-PHASE4-IMPLEMENTATION.md` updated with restore + next priorities
 - `desktop/README.md` updated to the real Phase 4 capability table and safety rules
+- This status document
 
 ## Already strong (pre-existing baseline kept)
 
@@ -44,16 +53,13 @@ focus re-checks, and honest delivery-only receipts.
 - Known-folder only file ops; create-only atomic write; no overwrite/delete
 - OCR is local stdin to Tesseract; screenshot not retained
 
-## Still required before claiming Phase 4 "complete"
+## Remaining (real Windows / large-file integration)
 
-These need a real Windows machine and cannot be finished from CI alone:
-
-1. **Manual Windows acceptance** for mouse click/scroll, keyboard type/shortcut, UIA click, OCR, and known-folder file create
-2. **Wire `desktop.receipts` into every executor dispatch path** inside `executor.py` (large-file edit; apply carefully)
-3. **Mouse prompt hardening** inside `_dispatch_approved_mouse` (clearer text + post-cursor re-check already designed)
-4. Background purge of expired task evidence (backend)
-5. Full chat/voice → desktop task UX verification on device
-6. Phase 3 reconciliation before browser→desktop handoff
+1. **Point `executor._dispatch_approved_mouse` at `desktop.mouse_safety.dispatch_approved_mouse`** (one-line integration once large-file edit is applied carefully)
+2. **Manual Windows acceptance** for mouse, keyboard, UIA click, OCR, file create
+3. Background purge of expired task evidence (backend)
+4. Chat/voice → desktop task UX verification on device
+5. Phase 3 reconciliation before browser→desktop handoff
 
 ## Safety rules (do not regress)
 
