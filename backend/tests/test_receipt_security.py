@@ -214,3 +214,65 @@ def test_canonical_json_rejects_excessive_nesting_without_leaking_recursion_erro
         cursor = child
     with pytest.raises(ReceiptVerificationError):
         canonical_json(value)
+
+
+def test_canonical_json_rejects_cycles_and_excessive_width():
+    from receipt_security import canonical_json
+    cyclic = {}
+    cyclic["self"] = cyclic
+    with pytest.raises(ReceiptVerificationError):
+        canonical_json(cyclic)
+    with pytest.raises(ReceiptVerificationError):
+        canonical_json({"items": list(range(20_001))})
+
+
+def test_canonical_json_rejects_oversized_data_and_unsupported_values():
+    from receipt_security import canonical_json
+    with pytest.raises(ReceiptVerificationError):
+        canonical_json({"text": "x" * (64 * 1024)})
+    with pytest.raises(ReceiptVerificationError):
+        canonical_json({"value": object()})
+    with pytest.raises(ReceiptVerificationError):
+        canonical_json({"value": 1 << 300})
+
+
+def test_receipt_rejects_boolean_expected_claim_attempt():
+    private, public = key_pair()
+    receipt = valid_receipt(private)
+    expected = {
+        "account_id": "account-a", "device_id": "device-a",
+        "task_id": "task-a", "step_id": "step-a", "claim_attempt": True,
+        "capability": "device.app.launch",
+        "args_sha256": arguments_sha256({"app": "notepad"}),
+    }
+    with pytest.raises(ReceiptVerificationError):
+        verify_receipt(receipt, public, expected)
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"now": True}, {"max_age_seconds": True}, {"max_age_seconds": 0},
+    {"max_age_seconds": 3601}, {"clock_skew_seconds": -1},
+    {"clock_skew_seconds": 301}, {"clock_skew_seconds": True},
+])
+def test_receipt_rejects_invalid_time_policy_parameters(kwargs):
+    private, public = key_pair()
+    with pytest.raises(ReceiptVerificationError):
+        verify_receipt(valid_receipt(private), public, {
+            "account_id": "account-a", "device_id": "device-a",
+            "task_id": "task-a", "step_id": "step-a", "claim_attempt": 1,
+            "capability": "device.app.launch",
+            "args_sha256": arguments_sha256({"app": "notepad"}),
+        }, **kwargs)
+
+
+def test_receipt_rejects_noncanonical_or_oversized_signature_text():
+    private, public = key_pair()
+    receipt = valid_receipt(private)
+    receipt["signature"] += " "
+    with pytest.raises(ReceiptVerificationError):
+        verify_receipt(receipt, public, {
+            "account_id": "account-a", "device_id": "device-a",
+            "task_id": "task-a", "step_id": "step-a", "claim_attempt": 1,
+            "capability": "device.app.launch",
+            "args_sha256": arguments_sha256({"app": "notepad"}),
+        })
