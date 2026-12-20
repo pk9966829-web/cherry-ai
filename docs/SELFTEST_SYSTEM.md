@@ -90,6 +90,8 @@ The `voice` profile includes browser-side source regression checks for explicit 
 
 These checks validate control-flow contracts, not actual acoustic performance. Microphone quality, speech recognition accuracy, echo, barge-in latency, speakers, Bluetooth/output routing and noisy-room behavior remain physical-device checks.
 
+The hosted emulator job attempts to grant the ephemeral runner access to /dev/kvm before starting the emulator. If KVM is not exposed by the runner, the job falls back to software emulation and uses an extended boot deadline; a boot timeout is an environment failure, not a passing instrumentation result.
+
 
 ## Voice backend failure recovery
 

@@ -170,9 +170,15 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.11.1"
+      - name: Enable KVM access when the hosted runner exposes it
+        run: |
+          if [ -e /dev/kvm ]; then
+            sudo chmod 666 /dev/kvm
+            echo "KVM device is available to the emulator runner."
+          else
+            echo "::warning::KVM is unavailable; the emulator will use software acceleration."
+          fi
       - name: Run instrumentation tests on an emulator
-        env:
-          ANDROID_I_WANT_MY_TCG: "yes"
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
