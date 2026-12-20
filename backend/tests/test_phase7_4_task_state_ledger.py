@@ -215,3 +215,17 @@ def test_idempotent_task_creation_does_not_duplicate_audit_history(tmp_path):
     assert second["task_id"] == first["task_id"]
     assert second["audit_event_count"] == first["audit_event_count"] == 2
     assert runtime.verify_audit_chain(first["task_id"])["valid"] is True
+
+
+def test_task_snapshot_exposes_bounded_mission_resume_brief(tmp_path):
+    runtime = _runtime(tmp_path)
+    task = runtime.create_task("Resume this mission safely", [_step()])
+    snapshot = runtime.get_task(task["task_id"])
+
+    brief = snapshot["mission_resume"]
+    assert brief["task_id"] == task["task_id"]
+    assert brief["goal"] == "Resume this mission safely"
+    assert brief["verified_completed"] == []
+    assert brief["outstanding"][0]["step_id"] == "volume"
+    assert brief["execution_authorized"] is False
+    assert brief["automatic_resume"] is False
