@@ -27,7 +27,7 @@ Payloads are limited to 64 KiB of strict JSON and should contain identifiers and
    `docker compose --env-file .env -f docker-compose.yml -f docker-compose.distributed.yml up -d api proxy`
 4. Start workers only after deploying a trusted, tested handler:
    `docker compose --env-file .env -f docker-compose.yml -f docker-compose.distributed.yml --profile distributed-worker up -d`
-5. Scale workers independently after measuring provider quotas and database connection capacity.
+5. Scale workers independently after measuring provider quotas and database connection capacity. The worker Compose service does not inherit the API's entire `.env`; explicitly pass only the provider secrets and settings required by the trusted handler, and use a least-privilege PostgreSQL role for queue operations.
 
 ## Important current boundary — not yet a multi-replica mission runtime
 
