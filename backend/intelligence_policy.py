@@ -765,9 +765,9 @@ def task_resource_budget(profile: TaskProfile) -> dict[str, int]:
                 "max_memory_items": 12, "provider_timeout_seconds": 45}
     if profile.reasoning_tier == "standard":
         return {"context_chars": 8000, "max_plan_steps": 6,
-                "max_memory_items": 8, "provider_timeout_seconds": 30}
+                "max_memory_items": 8, "provider_timeout_seconds": 35}
     return {"context_chars": 4000, "max_plan_steps": 3,
-            "max_memory_items": 4, "provider_timeout_seconds": 20}
+            "max_memory_items": 4, "provider_timeout_seconds": 35}
 
 
 _TASK_STATE_FIELDS = {
