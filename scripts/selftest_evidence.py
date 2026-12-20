@@ -18,6 +18,18 @@ MAX_EVIDENCE_STEPS = 100
 MAX_TEXT_FIELD = 2000
 MAX_REPORT_BYTES = 1_000_000
 ALLOWED_ENVIRONMENT_FIELDS = {"platform", "python_version", "python_implementation", "commit_sha"}
+ALLOWED_REPORT_FIELDS = {
+    "schema_version", "product", "status", "run_id", "profile", "description",
+    "started_at", "finished_at", "steps", "environment", "limitations",
+}
+ALLOWED_STEP_FIELDS = {
+    "name", "status", "failure_code", "started_at", "finished_at", "exit_code",
+    "error", "output_summary", "command_label", "working_directory", "command",
+    "duration_seconds",
+}
+_TIMESTAMP_PATTERN = re.compile(
+    r"^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?(?:Z|[+-]\\d{2}:\\d{2})$"
+)
 
 VALID_FAILURE_CODES = {
     "MISSING_EXECUTABLE", "TIMEOUT", "NONZERO_EXIT", "PROCESS_START_ERROR",
@@ -49,7 +61,7 @@ def environment_metadata(root: Path) -> dict[str, Any]:
     return metadata
 
 def _validate_timestamp(value: Any, field: str) -> datetime:
-    if not isinstance(value, str) or len(value) > 64:
+    if not isinstance(value, str) or len(value) > 64 or not _TIMESTAMP_PATTERN.fullmatch(value):
         raise ValueError(f"{field} must be a timezone-aware ISO-8601 timestamp")
     try:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -63,6 +75,8 @@ def _validate_timestamp(value: Any, field: str) -> datetime:
 def validate_report(report: dict[str, Any]) -> None:
     if not isinstance(report, dict):
         raise ValueError("SelfTest evidence report must be an object")
+    if set(report) - ALLOWED_REPORT_FIELDS:
+        raise ValueError("Evidence report contains unsupported fields")
     if type(report.get("schema_version")) is not int or report["schema_version"] != SCHEMA_VERSION:
         raise ValueError("Unsupported SelfTest evidence schema version")
     if report.get("product") != "CHERRY AI":
@@ -99,7 +113,7 @@ def validate_report(report: dict[str, Any]) -> None:
         if commit is not None and (not isinstance(commit, str) or not re.fullmatch(r"[0-9a-fA-F]{40}", commit)):
             raise ValueError("Evidence commit_sha must be a 40-character Git SHA")
         for key, value in environment.items():
-            if not isinstance(value, str) or not value.strip() or len(value) > 200:
+            if (not isinstance(value, str) or not value.strip() or len(value) > 200\n                    or any(ord(character) < 32 or ord(character) == 127 for character in value)):
                 raise ValueError(f"Evidence environment field {key} is invalid")
     report_started = _validate_timestamp(report["started_at"], "started_at") if "started_at" in report else None
     report_finished = _validate_timestamp(report["finished_at"], "finished_at") if "finished_at" in report else None
@@ -111,6 +125,8 @@ def validate_report(report: dict[str, Any]) -> None:
     for step in report["steps"]:
         if not isinstance(step, dict):
             raise ValueError("Every evidence step must be an object")
+        if set(step) - ALLOWED_STEP_FIELDS:
+            raise ValueError("Evidence step contains unsupported fields")
         if not isinstance(step.get("status"), str) or step["status"] not in VALID_STATUSES:
             raise ValueError("Every evidence step must have a valid status")
         if (not isinstance(step.get("name"), str) or not step["name"].strip() or len(step["name"]) > 120
@@ -141,13 +157,15 @@ def validate_report(report: dict[str, Any]) -> None:
             raise ValueError("Evidence exit_code must be an integer between -255 and 255")
         if exit_code is not None and ((step["status"] == "PASS" and exit_code != 0) or (step["status"] == "FAIL" and exit_code == 0)):
             raise ValueError("Evidence exit_code conflicts with the step status")
-        if failure_code == "NONZERO_EXIT" and step["status"] != "FAIL":
-            raise ValueError("NONZERO_EXIT requires a FAIL step")
+        if failure_code == "NONZERO_EXIT" and (
+            step["status"] != "FAIL" or (exit_code is not None and exit_code == 0)
+        ):
+            raise ValueError("NONZERO_EXIT requires a failed step and non-zero exit code")
         if failure_code in {"MISSING_EXECUTABLE", "TIMEOUT", "PROCESS_START_ERROR"} and step["status"] != "BLOCKED":
             raise ValueError("Process-start failure codes require a BLOCKED step")
         for field in ("error", "output_summary", "command_label", "working_directory"):
             value = step.get(field)
-            if value is not None and (not isinstance(value, str) or len(value) > MAX_TEXT_FIELD):
+            if (value is not None and (not isinstance(value, str) or len(value) > MAX_TEXT_FIELD\n                                      or any(ord(character) < 32 or ord(character) == 127 for character in value))):
                 raise ValueError(f"Evidence step {field} must be a bounded string")
         command = step.get("command")
         if command is not None and (
