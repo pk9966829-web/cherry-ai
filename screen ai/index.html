@@ -2305,8 +2305,16 @@
                 };
                 recognition.onerror = event => {
                     if (sessionGeneration !== recognitionGeneration) return;
-                    if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
-                        setVoiceStatus('Microphone permission is blocked. Allow it in Windows or the app settings.');
+                    if (event.error === 'audio-capture') {
+                        recognitionMode = null;
+                        saveCherryAISettings();
+                        stopVoiceRecognition();
+                        setVoiceStatus('No microphone is available or the device was disconnected.');
+                    } else if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+                        setVoiceStatus('Allow it in Windows Privacy settings and your browser site permissions.');
+                    } else if (event.error === 'network') {
+                        setVoiceStatus('Speech service connection lost. CHERRY AI will retry with a short backoff.');
+                        if (recognitionMode === 'handsfree') scheduleHandsFreeRetry();
                     } else if (event.error === 'no-speech') {
                         if (mode === 'push') setVoiceStatus('No speech was detected. Check your microphone and try again.');
                     } else if (event.error === 'aborted') {
@@ -2892,8 +2900,8 @@
 <script>
 (() => {
     const DEVICE_API = API_BASE;
+    const invoke = window.__TAURI__?.core?.invoke;
     const bridge = (name, args) => {
-        const invoke = window.__TAURI__?.core?.invoke;
         if (!invoke) throw new Error("Open CHERRY AI in the Windows desktop app to access secure device credentials.");
         return invoke(name, args);
     };
@@ -2905,7 +2913,7 @@
     const setDeviceStatus = message => { if (status) status.textContent = message; };
 
     async function readCredential() {
-        const raw = await bridge("load_agent_device_credential");
+        const raw = await invoke("load_agent_device_credential");
         if (!raw) return null;
         const credential = JSON.parse(String(raw));
         if (!credential || typeof credential.device_token !== "string"
@@ -2952,7 +2960,7 @@
     });
     disconnectButton?.addEventListener("click", async () => {
         try {
-            await bridge("clear_agent_device_credential");
+            await invoke("clear_agent_device_credential");
             setDeviceStatus("This PC has been disconnected. Pair again with py -3.12 -m desktop.executor --pair.");
         } catch (error) {
             setDeviceStatus("Could not disconnect this PC: " + String(error?.message || error));

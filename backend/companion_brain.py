@@ -7,6 +7,7 @@ the established vision pipeline.
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+import copy
 import hashlib
 import ipaddress
 import json
@@ -1197,6 +1198,7 @@ def answer_companion(
         }
 
     research_context = _collect_companion_research(message)
+    raw_web_research_context = copy.deepcopy(research_context)
     skill_guidance = relevant_skill_instructions(message)
     specialist_profiles = select_specialist_profiles(message, limit=MAX_SPECIALIST_TEAM_SIZE)
     specialist_profile = specialist_profiles[0] if specialist_profiles else {
@@ -1310,7 +1312,7 @@ Specialist output is analysis only; it never authorizes tools or overrides devic
         "recent_conversation": context,
         "current_workflow_state": sanitize_task_state(task_state),
         "user_message": message,
-        "web_research_context": research_context,
+        "web_research_context": raw_web_research_context,
         "specialist_profile": specialist_profile,
         "specialist_review": specialist_review,
         "specialist_team": specialist_team,

@@ -217,6 +217,7 @@ def evaluate_plan_quality(
     user_goal: str | None = None,
 ) -> dict[str, Any]:
     """Bounded plan-quality assessment; it never authorizes execution."""
+    explicit_goal = user_goal is not None or isinstance(capability_policy, str)
     if isinstance(capability_policy, str) and user_goal is None:
         user_goal = capability_policy
         capability_policy = None
@@ -252,7 +253,7 @@ def evaluate_plan_quality(
                                  f"{outcome if isinstance(outcome, str) else ''}"))
     matched_terms = sorted(goal_terms.intersection(plan_terms))
     unmatched_terms = sorted(goal_terms.difference(plan_terms))
-    coverage = len(matched_terms) / len(goal_terms) if goal_terms else 0.0
+    coverage = len(matched_terms) / len(goal_terms) if goal_terms else (0.0 if explicit_goal else 1.0)
     issues: list[dict[str, str]] = []
     if step_count_exceeded:
         issues.append({"code": "step_count_exceeds_evaluation_limit"})
@@ -281,6 +282,8 @@ def evaluate_plan_quality(
         seen_titles.add(title_key)
         capability = getattr(step, "capability", "")
         arguments = getattr(step, "arguments", {})
+        if not isinstance(capability, str) or not capability.strip() or not isinstance(arguments, Mapping):
+            issues.append({"code": "missing_execution_contract", "step_id": step_id})
         try:
             action_key = (str(capability), json.dumps(arguments, sort_keys=True, ensure_ascii=False))
         except (TypeError, ValueError):
@@ -302,10 +305,10 @@ def evaluate_plan_quality(
         for dependency in dependencies:
             if not isinstance(dependency, str) or not dependency.strip():
                 issues.append({"code": "invalid_dependency", "step_id": step_id})
-            elif dependency == step_id:
-                issues.append({"code": "self_dependency", "step_id": step_id})
             elif dependency in seen_dependencies:
                 issues.append({"code": "duplicate_dependencies", "step_id": step_id})
+            elif dependency == step_id:
+                issues.append({"code": "self_dependency", "step_id": step_id})
             elif dependency not in known_step_ids:
                 issues.append({"code": "unknown_or_forward_dependency", "step_id": step_id})
             if isinstance(dependency, str):
