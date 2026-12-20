@@ -6,7 +6,7 @@ from typing import Any, List, Mapping, Optional
 from companion_brain import _provider_candidates, _decode_model_json, _safe_task_plan
 from goal_planner_contract import GoalPlanValidationError, validate_goal_plan
 from task_decomposition import DecompositionValidationError, decompose_goal_plan
-from autonomous_task_intelligence import assess_plan
+from autonomous_task_intelligence import assess_plan, evaluate_plan_quality
 from agent_runtime import CAPABILITIES
 from agent_skills import relevant_skill_instructions, select_specialist_profiles
 from model_routing import order_providers_for_task
@@ -14,20 +14,22 @@ from model_routing import order_providers_for_task
 
 class PlannerResult:
     """Result wrapper; a task exists only after runtime safety validation."""
-    __slots__ = ("task", "error", "model_response", "intent", "clarification", "decomposition")
+    __slots__ = ("task", "error", "model_response", "intent", "clarification", "decomposition", "quality")
 
     def __init__(self, *, task: Optional[Mapping[str, Any]] = None,
                  error: Optional[str] = None,
                  model_response: Optional[Mapping[str, Any]] = None,
                  intent: Optional[str] = None,
                  clarification: Optional[str] = None,
-                 decomposition: Optional[Mapping[str, Any]] = None):
+                 decomposition: Optional[Mapping[str, Any]] = None,
+                 quality: Optional[Mapping[str, Any]] = None):
         self.task = task
         self.error = error
         self.model_response = model_response
         self.intent = intent
         self.clarification = clarification
         self.decomposition = decomposition
+        self.quality = quality
 
     def __repr__(self) -> str:
         return (f"PlannerResult(task={self.task!r}, error={self.error!r}, "
@@ -178,6 +180,7 @@ def plan_from_nl(request: str, runtime: Any, devices: List[dict[str, Any]],
                              model_response=model_output, intent=normalized.intent)
     # Deterministic policy assessment is a proposal gate only. The runtime retains
     # final argument validation, live device grants, approvals, and dispatch authority.
+    quality = evaluate_plan_quality(decomposed, CAPABILITIES)
     assessment = assess_plan(decomposed, CAPABILITIES)
     if assessment["decision"] == "blocked":
         return PlannerResult(
@@ -207,4 +210,4 @@ def plan_from_nl(request: str, runtime: Any, devices: List[dict[str, Any]],
         return PlannerResult(error="Plan rejected by runtime capability, executor, device, or argument validation.",
                              model_response=model_output, intent=normalized.intent)
     return PlannerResult(task=task, model_response=model_output, intent=normalized.intent,
-                         decomposition=decomposed)
+                         decomposition=decomposed, quality=quality)
