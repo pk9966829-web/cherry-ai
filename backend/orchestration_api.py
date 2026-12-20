@@ -31,6 +31,7 @@ from orchestration.security import (
     constant_time_secret_matches,
     resolve_single_tenant_account,
     validate_admin_secret,
+    validate_service_secret,
 )
 
 router = APIRouter(prefix="/orchestration", tags=["CHERRY AI Part 3 Orchestration"])
@@ -54,8 +55,10 @@ def _bearer(authorization: str | None) -> str | None:
 
 def _authorize(authorization: str | None) -> None:
     expected = os.getenv("VOSI_AGENT_TOKEN", "").strip()
-    if not expected:
-        raise HTTPException(status_code=503, detail="Orchestration API is disabled until VOSI_AGENT_TOKEN is configured.")
+    try:
+        validate_service_secret(expected)
+    except SecurityPolicyError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     supplied = _bearer(authorization)
     if not constant_time_secret_matches(supplied, expected):
         raise HTTPException(status_code=401, detail="Invalid agent bearer token.")
