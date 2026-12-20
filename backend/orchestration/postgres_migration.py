@@ -194,10 +194,12 @@ def migrate_sqlite_missions_to_postgres(
                             ", ".join(_quote_pragma_name(name) for name in pk_columns)
                         ).fetchall()
                         placeholders = sql.SQL(", ").join(sql.Placeholder() for _ in columns)
-                        insert = sql.SQL("INSERT INTO {} ({}) VALUES ({}) ON CONFLICT DO NOTHING RETURNING 1").format(
+                        column_list = sql.SQL(", ").join(_quote_identifier(name) for name in columns)
+                        insert = sql.SQL("INSERT INTO {} ({}) VALUES ({}) ON CONFLICT DO NOTHING RETURNING {}").format(
                             _quote_identifier(table),
-                            sql.SQL(", ").join(_quote_identifier(name) for name in columns),
+                            column_list,
                             placeholders,
+                            column_list,
                         )
                         lookup = sql.SQL("SELECT {} FROM {} WHERE {}").format(
                             sql.SQL(", ").join(_quote_identifier(name) for name in columns),
@@ -218,6 +220,10 @@ def migrate_sqlite_missions_to_postgres(
                                         raise MissionMigrationError(
                                             f"Target conflict in {table}; existing row differs from SQLite. No migration changes were committed."
                                         )
+                                elif tuple(inserted) != tuple(row):
+                                    raise MissionMigrationError(
+                                        f"Target read-back mismatch in {table}; no migration changes were committed."
+                                    )
                         report[table] = len(rows)
                     for table in tables:
                         _create_indexes(source, pg, table)
