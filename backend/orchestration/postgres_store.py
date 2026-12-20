@@ -86,6 +86,9 @@ class _ConnectionAdapter:
         # MissionStore SQL contains no question marks inside SQL string literals.
         return statement.replace("?", "%s")
 
+    def cursor(self) -> _CursorAdapter:
+        return _CursorAdapter(self._connection.cursor())
+
     def execute(self, statement: str, parameters: Any = ()) -> _CursorAdapter:
         cursor = self._connection.cursor()
         cursor.execute(self._sql(statement), parameters)
@@ -155,7 +158,7 @@ class PostgresMissionStore(MissionStore):
     ):
         """Serialize quota admission and mission insertion in one PG transaction."""
         return enforce_postgres_mission_quota(
-            conn,
+            conn.cursor(),
             account_id=account_id,
             now=now,
             token_budget=token_budget,
