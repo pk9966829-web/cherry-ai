@@ -394,3 +394,12 @@ Schema-v2 evidence is validated consistently by the Python writer and the browse
 - Signature text must be canonical Base64 with a bounded DER ECDSA signature length; receipt identity/context strings and argument digests are validated before cryptographic verification.
 - Private signing-key input is bounded before PEM parsing. Regression tests cover cycles, width/size/depth, unsupported values, boolean context and invalid time policy.
 - Changes are committed to PR #103; CI has not run for the resulting commit in this session. No test pass is claimed.
+
+
+### Android signed receipt acknowledgement and retry contract
+- Android now reuses the exact same signed receipt body for up to three bounded submissions when the result request encounters a network exception, HTTP 408/425/429, or a 5xx response. It does not regenerate the receipt ID or signature between attempts.
+- Receipt validity is extended to 300 seconds, matching the backend verifier's maximum accepted lifetime and giving bounded delivery retries room to complete.
+- The backend verifies the signature and server-known claim context before treating a settled-step submission as an acknowledgement replay. Only the same receipt ID, device, step, and claim attempt in an already successful completed or awaiting_verification state is acknowledged.
+- A different valid receipt for a settled claim is rejected with HTTP 409. Duplicate acknowledgement does not call the runtime transition again or consume the receipt ID twice.
+- The API regression test checks both exact replay acknowledgement and replacement-receipt rejection; the worker source-contract tests cover bounded retries and acknowledgement validation.
+- This is bounded in-process retry, not durable offline receipt storage: process death before the acknowledgement is received can still lose the locally generated result. Physical Android/network-fault testing remains required.
