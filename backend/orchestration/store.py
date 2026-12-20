@@ -23,6 +23,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator, Mapping, Sequence
 
+from .quotas import MissionQuotaPolicy, enforce_mission_quota, read_account_usage
+
 from .contracts import (
     ApprovalRequestRecord,
     ApprovalStatus,
@@ -292,6 +294,7 @@ class MissionStore:
         cost_budget_usd: float = 5.0,
         deadline_at: str | None = None,
         mission_id: str | None = None,
+        quota_policy: MissionQuotaPolicy | None = None,
     ) -> dict[str, Any]:
         require_id(account_id, "account_id")
         require_bounded_text(goal, "goal", maximum=4000)
@@ -318,6 +321,12 @@ class MissionStore:
         with self._lock, self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
+                if quota_policy is not None:
+                    enforce_mission_quota(
+                        conn, account_id=account_id, now=now, token_budget=token_budget,
+                        cost_budget_usd=cost_budget_usd, policy=quota_policy,
+                        terminal_states=tuple(sorted(TERMINAL_MISSION_STATES)),
+                    )
                 conn.execute(
                     """
                     INSERT INTO p3_missions (
@@ -396,6 +405,14 @@ class MissionStore:
         with self._lock, self._connect() as conn:
             row = self._require_mission_row(conn, mission_id, account_id)
             return self._row_to_mission(row)
+
+    def get_account_usage(self, *, account_id: str, policy: MissionQuotaPolicy) -> dict[str, int | float]:
+        require_id(account_id, "account_id")
+        with self._lock, self._connect() as conn:
+            return read_account_usage(
+                conn, account_id=account_id, now=utc_now_iso(), policy=policy,
+                terminal_states=tuple(sorted(TERMINAL_MISSION_STATES)),
+            )
 
     def list_missions(self, *, account_id: str, limit: int = 50) -> list[dict[str, Any]]:
         safe_limit = max(1, min(200, int(limit)))
