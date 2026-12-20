@@ -271,6 +271,11 @@ class DesktopExecutor:
                 "The backend rejected the credential. The device may be revoked; "
                 "revoke it administratively and pair it again."
             )
+        if status == 403 and path.startswith("/identity/sync/"):
+            raise AuthenticationError(
+                "This desktop is no longer linked to its CHERRY AI account. "
+                "Stop synchronization and re-pair only after account-owner review."
+            )
         if status < 200 or status >= 300:
             try:
                 body = response.json()
