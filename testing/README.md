@@ -424,3 +424,12 @@ Schema-v2 evidence is validated consistently by the Python writer and the browse
 - These are committed source changes; execute the desktop test workflow on the resulting commit before treating them as validated.
 
 - Follow-up: aligned the acknowledgement state allowlist exactly with the backend `STEP_STATES` contract (`pending`, `awaiting_approval`, `awaiting_verification`, `ready`, `running`, `completed`, `failed`, `skipped`). Non-string state values are rejected without raising an unhandled type error.
+
+
+### Evidence-aware mission continuation
+- Task snapshots include a bounded `mission_resume` brief derived from the existing task ledger; no parallel mission database is introduced.
+- Only completed steps with successful execution receipts are carried forward as verified progress. Steps requiring independent verification additionally require an explicit verified result.
+- Running or awaiting-verification work is treated as ambiguous and must be checked before continuation; approval waits, paused checkpoints, failures and terminal states receive distinct continuation modes.
+- The brief omits action arguments, raw receipts, audit payloads and free-form errors, and is capped at 20 steps by default (30 maximum).
+- The field is advisory only: it never resumes, retries, approves or dispatches work. The caller must re-read live state and preserve existing device permission, approval and signed-receipt gates.
+- Regression tests cover receipt-backed progress, verification-required steps, ambiguous outcomes, terminal tasks, bounded context and sensitive-field omission. Run backend tests/CI on the exact commit before treating these tests as passed.
