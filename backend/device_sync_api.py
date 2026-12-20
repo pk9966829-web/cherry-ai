@@ -51,7 +51,8 @@ def get_sync_changes(
 ):
     device = _linked_device(x_vosi_device_token)
     try:
-        return {"success": True, **sync_store.changes(device["user_id"], after, limit)}
+        return {"success": True, **sync_store.changes(device["user_id"], after, limit),
+                "acknowledged_cursor": sync_store.acknowledged_cursor(device["user_id"], device["device_id"])}
     except DeviceSyncError as exc:
         _sync_error(exc)
 
