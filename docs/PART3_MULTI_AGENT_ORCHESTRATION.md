@@ -84,6 +84,7 @@ Mounted under `/orchestration` in `backend/main.py`:
 - `POST /orchestration/missions`
 - `GET /orchestration/missions`
 - `GET /orchestration/missions/{mission_id}`
+- `POST /orchestration/missions/{mission_id}/run` — synchronous execution; accepts optional `max_concurrency_override`, rejects duplicate concurrent runs, and returns 503 until at least one specialist handler is registered.
 - `POST /orchestration/missions/{mission_id}/cancel`
 - `POST /orchestration/missions/{mission_id}/recover`
 - `GET /orchestration/missions/{mission_id}/checkpoints`
@@ -104,9 +105,14 @@ exposes minimal 2-line mounting in `backend/main.py`.
 
 ## Known Limitations
 
-- The default HTTP API does not yet attach live LLM provider workers for
-  autonomous background execution; callers supply handlers or connect provider
-  adapters in deployment.
+- The HTTP API now exposes a guarded mission-run endpoint, but does not yet
+  attach live LLM provider workers. A deployment must register specialist
+  handlers before execution; the endpoint deliberately returns 503 rather than
+  silently marking every package failed when no worker is configured.
+- The Part 3 bearer token is a shared service credential, not a per-user identity.
+  Multi-tenant mode therefore fails closed until account-bound identity
+  authentication is integrated. In single-tenant deployments,
+  `VOSI_ORCHESTRATION_ACCOUNT_ID` can optionally pin the permitted account.
 - Heuristic quality scores are deterministic review rubrics, not calibrated
   probabilities of truth.
 - `Part1RoutingAdapter` activates live `intelligence_policy` profiling once
