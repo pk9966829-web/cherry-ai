@@ -1,6 +1,6 @@
 import pytest
 
-from reasoning_store import SQLiteReasoningStore
+from reasoning_store import SQLiteClarificationRepository, SQLiteReasoningStore
 
 
 def test_clarification_sessions_persist_and_are_account_partitioned(tmp_path):
@@ -68,3 +68,16 @@ def test_evidence_store_rejects_non_finite_json_and_oversized_artifacts(tmp_path
         store.append_plan_revision("acct", "mission", 1, {"bad": float("nan")})
     with pytest.raises(ValueError):
         store.save_clarification("acct", "session", {"turns": [{"question": "x" * 20000, "answer": "ok"}]})
+
+
+def test_sqlite_clarification_repository_implements_platform_contract(tmp_path):
+    from reasoning_platform import load_clarification_session, save_clarification_session
+
+    repository = SQLiteClarificationRepository(tmp_path / "reasoning.sqlite3")
+    saved = save_clarification_session(repository, "account", "session", {
+        "turns": [{"question": "Which date?", "answer": "Tomorrow"}],
+        "unresolved_fields": ["location"],
+    })
+    loaded = load_clarification_session(repository, "account", "session")
+    assert saved["turns"] == loaded["turns"]
+    assert loaded["unresolved_fields"] == ["location"]
