@@ -336,3 +336,12 @@ def test_feedback_history_is_bounded_per_account(tmp_path, monkeypatch):
     history = store.list_strategies("account-a")["recent_feedback"]
     assert len(history) == 2
     assert [item["decision"] for item in history] == ["accepted", "cleared"]
+
+
+def test_strategy_feedback_rejects_non_string_decision(tmp_path):
+    import pytest
+    store = MissionLearningStore(tmp_path / "learning.sqlite3")
+    _record(store, "account-a", _task())
+    key = store.list_strategies("account-a")["strategies"][0]["strategy_key"]
+    with pytest.raises(ValueError):
+        store.set_strategy_feedback("account-a", key, ["accepted"])

@@ -384,12 +384,14 @@ class MissionLearningStore:
         """Append explicit account feedback; feedback never changes execution evidence."""
         account = _safe_identity(user_id, 256)
         key = _safe_identity(strategy_key, 128)
-        if not account or not key or decision not in {"accepted", "rejected", "clear"}:
+        if (not account or not key or not isinstance(decision, str)
+                or decision not in {"accepted", "rejected", "clear"}):
             raise ValueError("A valid account, strategy key and feedback decision are required.")
         self.initialize()
         now = _now().isoformat()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            self._prune(db, account, _now())
             exists = db.execute(
                 "SELECT 1 FROM mission_learning_strategies WHERE user_id = ? AND strategy_key = ?",
                 (account, key),
