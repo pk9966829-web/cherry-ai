@@ -897,3 +897,73 @@ def test_selftest_dashboard_matches_strict_evidence_metadata_and_command_limits(
     assert "step.command.some(argument" in dashboard
     assert "step.duration_seconds > 86400" in dashboard
     assert "Step timestamps must fall within the report timeline" in dashboard
+
+
+def test_evidence_rejects_unknown_top_level_and_step_fields():
+    from scripts.selftest_evidence import validate_report
+
+    base = {
+        "schema_version": 2, "run_id": "closed-schema", "product": "CHERRY AI",
+        "profile": "backend", "status": "PASS",
+        "steps": [{"name": "check", "status": "PASS"}],
+    }
+    with pytest.raises(ValueError, match="unsupported fields"):
+        validate_report({**base, "access_token": "must-not-be-accepted"})
+    with pytest.raises(ValueError, match="unsupported fields"):
+        validate_report({**base, "steps": [{"name": "check", "status": "PASS", "raw_stdout": "secret"}]})
+
+
+def test_evidence_requires_canonical_timezone_aware_timestamps():
+    from scripts.selftest_evidence import validate_report
+
+    base = {
+        "schema_version": 2, "run_id": "canonical-time", "product": "CHERRY AI",
+        "profile": "backend", "status": "PASS",
+        "started_at": "2026-12-19T01:00:00+00:00",
+        "finished_at": "2026-12-19T01:00:01.123456Z",
+        "steps": [{"name": "check", "status": "PASS"}],
+    }
+    validate_report(base)
+    for invalid in ("2026-12-19", "2026-12-19T01:00:00", "2026-12-19T01:00:00.1234567Z"):
+        with pytest.raises(ValueError, match="timezone-aware ISO-8601"):
+            validate_report({**base, "started_at": invalid})
+
+
+def test_evidence_rejects_control_characters_in_environment_and_step_text():
+    from scripts.selftest_evidence import validate_report
+
+    base = {
+        "schema_version": 2, "run_id": "plain-text", "product": "CHERRY AI",
+        "profile": "backend", "status": "PASS",
+        "steps": [{"name": "check", "status": "PASS"}],
+    }
+    with pytest.raises(ValueError, match="environment field"):
+        validate_report({**base, "environment": {"platform": "Win\x00dows"}})
+    with pytest.raises(ValueError, match="bounded string"):
+        validate_report({**base, "steps": [{"name": "check", "status": "PASS", "error": "bad\x7ftext"}]})
+
+
+def test_evidence_nonzero_exit_failure_code_cannot_claim_zero_exit():
+    from scripts.selftest_evidence import validate_report
+
+    report = {
+        "schema_version": 2, "run_id": "exit-consistency", "product": "CHERRY AI",
+        "profile": "backend", "status": "FAIL",
+        "steps": [{
+            "name": "check", "status": "FAIL",
+            "failure_code": "NONZERO_EXIT", "exit_code": 0,
+        }],
+    }
+    with pytest.raises(ValueError, match="non-zero exit code"):
+        validate_report(report)
+
+
+def test_selftest_dashboard_enforces_closed_schema_and_timestamp_parity():
+    from scripts.selftest import ROOT
+
+    dashboard = (ROOT / "screen ai" / "selftest.html").read_text(encoding="utf-8")
+    assert "allowedReportFields" in dashboard
+    assert "allowedStepFields" in dashboard
+    assert "canonical timezone-aware ISO timestamp" in dashboard
+    assert "The report contains unsupported fields" in dashboard
+    assert "A test step contains unsupported fields" in dashboard
