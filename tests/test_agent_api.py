@@ -348,6 +348,10 @@ def test_phone_can_request_supported_android_tasks_and_read_its_task_updates(mon
     # The server may commit successfully but lose the response in transit.
     # Replaying the exact signed receipt must return an acknowledgement without
     # attempting a second runtime transition or consuming the receipt again.
+    # Simulate a delayed worker restart after the original receipt's
+    # five-minute freshness window. Only an exact committed replay may pass.
+    import backend.receipt_security as receipt_security
+    monkeypatch.setattr(receipt_security.time, "time", lambda: issued_at + 301)
     duplicate = client.post(
         f"/agent/tasks/{task_id}/steps/phone-volume/result",
         headers=headers,
@@ -358,9 +362,27 @@ def test_phone_can_request_supported_android_tasks_and_read_its_task_updates(mon
             "receipt": signed_receipt,
         },
     )
+    monkeypatch.undo()
     assert duplicate.status_code == 200
     assert duplicate.json()["duplicate"] is True
     assert duplicate.json()["task"]["state"] == "completed"
+
+    # A validly signed payload reusing the receipt ID but changing evidence is
+    # not the same durable receipt and must not receive a replay acknowledgement.
+    changed_payload = {**receipt_payload, "evidence": {"confirmation": "Different action"}}
+    changed_same_id = sign_receipt(changed_payload, private_key_pem)
+    forged_replay = client.post(
+        f"/agent/tasks/{task_id}/steps/phone-volume/result",
+        headers=headers,
+        json={
+            "success": True,
+            "verified": True,
+            "claim_attempt": claimed_step["attempt_count"],
+            "receipt": changed_same_id,
+        },
+    )
+    assert forged_replay.status_code == 409
+
     with agent_api.runtime._connect() as db:
         consumed_count = db.execute(
             "SELECT COUNT(*) AS count FROM consumed_execution_receipts WHERE receipt_id = ?",

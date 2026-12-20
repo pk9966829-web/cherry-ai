@@ -447,3 +447,11 @@ Schema-v2 evidence is validated consistently by the Python writer and the browse
 - Source-contract tests cover encryption/AAD, write-before-POST ordering, identity binding, recovery-before-claim and acknowledgement-before-clear ordering. Android Keystore, process-death/reboot recovery and real backend duplicate acknowledgement still require Gradle/device integration tests; source checks are not runtime verification.
 
 - On first receipt creation, the worker persists the account ID from the server-validated claim context into the encrypted device credential before writing the pending receipt. This supplies the expected account scope for subsequent restart recovery; the device ID and bearer credential remain the pairing identity.
+
+
+### Late receipt acknowledgement reconciliation
+- The backend now permits freshness expiry to be bypassed only for a receipt already committed to the same step when the device, claim attempt, receipt ID and exact ECDSA signature all match the stored receipt.
+- The signature still undergoes full cryptographic verification and all server-derived account/device/task/step/capability/argument checks. The receipt's original lifetime must remain structurally valid and its issue time cannot be in the future.
+- Expired receipts that were never committed still fail normal freshness verification; they cannot settle a stale/replaced claim or trigger an action.
+- Android restart recovery resubmits the exact persisted body. A successful normal or duplicate acknowledgement is validated before the matching local record is cleared.
+- Regression coverage simulates a receipt arriving after its freshness window and a correctly signed altered payload reusing the receipt ID. These tests are added but have not yet been executed in this environment.

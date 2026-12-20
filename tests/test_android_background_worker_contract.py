@@ -239,3 +239,10 @@ def test_android_worker_persists_server_claim_account_before_receipt_recovery():
     receipt_write = worker.index("DeviceCredentialStore.savePendingReceipt(", credential_write)
     assert bind < credential_write < receipt_write
     assert 'credential.optString("user_id", credential.optString("account_id", ""))' in worker
+
+
+def test_android_worker_reconciles_late_committed_receipts_through_exact_signed_replay():
+    worker = _read(WORKER)
+    assert "submitPendingReceipt(baseUrl, token, credential)" in worker
+    assert "DeviceCredentialStore.clearPendingReceipt(applicationContext, pending.getString(\"receipt_id\"))" in worker
+    assert "AndroidClaimProtocol.validateSuccessEnvelope(response)" in worker
