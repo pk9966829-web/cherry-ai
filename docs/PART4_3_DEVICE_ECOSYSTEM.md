@@ -4,12 +4,19 @@
 
 Part 4.3 extends the existing identity, pairing, device registry, signed-receipt, connector, Android, and Windows executor foundations. It must not create a second identity system, a second task lifecycle, or a parallel execution authority. Existing CHERRY AI branding, Android application ID, approval gates, capability grants, and receipt verification remain unchanged.
 
-## First implementation slice: account-scoped synchronization feed
+## Implemented slice: account-scoped metadata synchronization
+
+- Android WorkManager now pulls bounded metadata pages with its existing Keystore-protected device token, validates event schemas/cursors, persists the local projection before acknowledgement, and stops background execution if the device is no longer linked.
+- Windows desktop executor now periodically pulls the same feed using its existing Windows Credential Manager token, validates the event envelope, atomically persists a device-scoped metadata projection, and acknowledges only after local persistence.
+- Both clients can recover a stale cursor after account re-link by rebuilding the metadata projection from the retained feed. Neither client replays task commands or treats metadata as execution authority.
+
+## Server synchronization contract
 
 - Add an append-only, account-scoped change feed with opaque monotonically increasing cursors.
 - Publish only allow-listed metadata events for encrypted-profile revision changes and linked-device link/unlink changes, in the same SQLite transaction as each identity mutation.
 - Use account-scoped idempotency keys; reusing a key for different content is rejected.
 - Android and Windows background clients pull bounded pages and acknowledge progress with their device credential; the backend resolves that credential to its currently linked account, so no separate interactive account session is required.
+- Pull responses include the device's previous acknowledgement checkpoint so clients that rebuild lost local state can replay through that point before sending a new monotonic acknowledgement.
 - Acknowledgements are monotonic and cannot move beyond the account's latest event cursor.
 - Event payload schemas are closed and small. No passwords, bearer tokens, connector credentials, profile ciphertext, screenshots, task arguments, transcripts, or execution receipts are synchronized.
 - Device unlink events are retained as tombstones in the feed so a client that reconnects later can converge its linked-device list.
