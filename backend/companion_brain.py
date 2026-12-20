@@ -32,6 +32,7 @@ from reasoning_assessment import (
     evaluate_semantic_requirement_matching,
 )
 from reasoning_evolution import rank_memory_conflicts_by_provenance
+from reasoning_runtime import configured_embedding_adapter, rank_hybrid_memories
 
 BACKEND_DIR = Path(__file__).resolve().parent
 MEMORY_DB = Path(os.getenv("VOSI_COMPANION_DB_PATH", str(BACKEND_DIR / "vosi_companion.sqlite3")))
@@ -712,6 +713,14 @@ def answer_companion(
     initialize_companion_memory()
     memory_enabled = bool(user_id and get_memory_settings(user_id).get("enabled"))
     memory_records = get_companion_memories(user_id=user_id) if memory_enabled else []
+    memory_retrieval = {"memories": memory_records, "method": "disabled", "issues": []}
+    if memory_enabled and memory_records:
+        embedding_adapter = configured_embedding_adapter()
+        memory_retrieval = rank_hybrid_memories(
+            message, memory_records, embedder=embedding_adapter,
+            limit=min(12, max(0, task_resource_budget(classify_task(message))["max_memory_items"])),
+        )
+        memory_records = memory_retrieval["memories"]
     profile = classify_task(message)
     resource_budget = task_resource_budget(profile)
     providers = order_provider_candidates(_provider_candidates(), message)
@@ -895,6 +904,11 @@ Do not put markdown fences around JSON."""
                 "confidence": 0.9,
                 "provider": provider["name"],
                 "memory_count": len(memory_records),
+                "memory_retrieval": {
+                    "method": memory_retrieval.get("method", "disabled"),
+                    "issues": memory_retrieval.get("issues", []),
+                    "candidate_count": memory_retrieval.get("candidate_count", len(memory_records)),
+                },
                 "memories_updated": memory_saved,
                 "task_plan": planned_task,
                 "reasoning_quality": reasoning_quality,
