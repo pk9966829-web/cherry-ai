@@ -114,3 +114,15 @@ def test_postgres_store_keeps_tenant_isolation(postgres_store):
     assert first["mission_id"] != second["mission_id"]
     assert len(postgres_store.list_missions(account_id="tenant-isolated-a")) == 1
     assert len(postgres_store.list_missions(account_id="tenant-isolated-b")) == 1
+
+
+def test_postgres_store_execution_guard_is_shared_across_connections(postgres_store):
+    mission_id = "msn_guard_" + uuid.uuid4().hex[:16]
+    account_id = "tenant-guard"
+    with postgres_store.execution_guard(mission_id, account_id) as acquired:
+        assert acquired is True
+        with postgres_store.execution_guard(mission_id, account_id) as second:
+            assert second is False
+
+    with postgres_store.execution_guard(mission_id, account_id) as after_release:
+        assert after_release is True
