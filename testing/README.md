@@ -385,3 +385,12 @@ Schema-v2 evidence is validated consistently by the Python writer and the browse
 - JSON canonicalization rejects non-string object keys, malformed Unicode and excessive nesting as receipt-domain errors rather than leaking encoder exceptions into an HTTP 500.
 - Receipt version validation rejects booleans even though Python treats True as equal to integer 1; receipt IDs also reject control characters.
 - Python and Android regression tests cover strict version typing and Unicode code-point ordering. GitHub Actions must run before this change is treated as CI-verified.
+
+
+### Signed execution receipt hardening follow-up (2026-12-20)
+- Canonical JSON traversal now detects cyclic structures, limits nesting and node count before encoding, rejects unsupported Python values/non-finite numbers/oversized integers, and caps encoded canonical data at 64 KiB.
+- Receipt verification validates exact primitive types for server-expected context, including rejecting booleans masquerading as integer claim generations.
+- Receipt time-policy inputs are range-checked and reject booleans, negative skew, and unsafe maximum-age values.
+- Signature text must be canonical Base64 with a bounded DER ECDSA signature length; receipt identity/context strings and argument digests are validated before cryptographic verification.
+- Private signing-key input is bounded before PEM parsing. Regression tests cover cycles, width/size/depth, unsupported values, boolean context and invalid time policy.
+- Changes are committed to PR #103; CI has not run for the resulting commit in this session. No test pass is claimed.
