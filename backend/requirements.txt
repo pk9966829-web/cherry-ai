@@ -11,3 +11,4 @@ google-auth-oauthlib
 websockets>=14.2,<16
 cryptography>=42.0.0,<47.0.0
 psycopg[binary]==3.2.9
+psutil>=5.9,<8
