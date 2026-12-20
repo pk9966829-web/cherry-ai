@@ -435,15 +435,39 @@ After the runtime creates a task, the companion stores a bounded plan revision
 and up to 20 research evidence records in the same SQLite database used for
 companion memory by default. Every read/write is partitioned by authenticated
 account ID and runtime task ID. Stored plan snapshots intentionally omit action
-arguments. Evidence is persisted as unverified unless an upstream verifier
-explicitly marks it verified; a URL or snippet alone is not verification.
+arguments. Evidence is always persisted as unverified by this path because no trusted
+source-verification adapter is connected; a URL, snippet, or provider-supplied
+flag alone is not verification.
 Persistence failures do not undo or misrepresent a task already created by the
 runtime. The response exposes only counts/status, not stored source text.
 
-The current chat route still lacks a stable conversation-session ID, so durable
-multi-turn clarification loading/saving remains an integration boundary. It is
-not silently keyed to an account-wide pseudo-session. Runtime execution receipts
-remain owned by the execution subsystem and are not synthesized here.
+The authenticated companion chat route now passes an explicit account-shared
+session identifier to the reasoning core. This matches the current product's
+shared chat history across paired devices; it is not an unscoped global session.
+Clarification state is read and written only when the account has explicitly
+enabled the existing memory-consent setting. The store retains at most ten
+bounded question/answer turns and unresolved review fields under an
+account/session composite key. The API returns persistence status and counts,
+not stored clarification text. The older /ask route remains compatible and
+does not implicitly opt into persistent clarification state. Runtime execution
+receipts remain owned by the execution subsystem and are not synthesized here.
+
+
+## Consent-gated clarification continuity
+
+The companion chat route passes the explicit account-shared session identifier
+companion-shared-chat-v1 to the reasoning core. This matches the current
+product's shared chat history across paired devices. Clarification state is
+loaded and saved only when the account has explicitly enabled the existing
+memory-consent setting. The session store is keyed by authenticated account ID
+and session ID, retains at most ten bounded question/answer turns, and keeps
+unresolved review fields until a validated reassessment clears them. The API
+returns persistence status and counts, not stored clarification text.
+
+If consent is disabled, clarification history is neither loaded nor saved.
+This integration does not alter the current UI, add a new consent toggle, or
+grant execution authority. The older /ask route remains compatible and does
+not opt into persistent clarification state.
 
 
 ## Evidence-based mission learning
