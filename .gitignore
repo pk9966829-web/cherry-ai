@@ -77,3 +77,6 @@ Thumbs.db
 *.old
 *.orig
 *.rej
+
+# Local CHERRY AI SelfTest reports
+artifacts/selftest/

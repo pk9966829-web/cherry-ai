@@ -14,15 +14,17 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from autonomous_task_intelligence import build_mission_resume_context
+
 
 CAPABILITIES: dict[str, dict[str, Any]] = {
     "screen.observe": {
-        "platforms": ["desktop"],
+        "platforms": ["desktop", "android"],
         "risk": "medium",
         "requires_permission": True,
         "requires_approval": True,
         "reversible": True,
-        "description": "Read bounded accessible UI text from the foreground window after explicit approval; editable text fields are excluded.",
+        "description": "Read bounded non-editable UI labels from the foreground Windows window or explicitly enabled Android Accessibility service after task approval.",
     },
     "screen.capture_ocr": {
         "platforms": ["desktop"],
@@ -73,12 +75,12 @@ CAPABILITIES: dict[str, dict[str, Any]] = {
         "description": "Compare a fresh separately consented OCR/UI Automation observation with a prior screen.inspect_context baseline from the same task; use conservative hashed token/control change scores and fail closed when a reliable baseline is unavailable.",
     },
     "device.ui.click_named_element": {
-        "platforms": ["desktop"],
+        "platforms": ["desktop", "android"],
         "risk": "high",
         "requires_permission": True,
         "requires_approval": True,
         "reversible": False,
-        "description": "Click one exact, unique, visible, enabled accessible UI control by its user-specified label after paired-device approval, native Windows confirmation and live re-identification.",
+        "description": "Click one exact, unique, visible, enabled accessible UI control by its user-specified label after paired-device approval and live re-identification; Android requires the explicitly enabled CHERRY AI Accessibility service.",
     },
     "device.ui.click_element": {
         "platforms": ["desktop"],
@@ -164,6 +166,11 @@ CAPABILITIES: dict[str, dict[str, Any]] = {
         "platforms": ["desktop"], "risk": "low", "requires_permission": True,
         "requires_approval": False, "reversible": True,
         "description": "Launch one application from the Windows desktop executor allow-list.",
+    },
+    "device.android.app.launch": {
+        "platforms": ["android"], "risk": "low", "requires_permission": True,
+        "requires_approval": False, "reversible": True,
+        "description": "Launch one uniquely matched installed Android app by its exact visible launcher label; no arbitrary intents or shell commands.",
     },
     "device.app.wait_foreground": {
         "platforms": ["desktop"], "risk": "low", "requires_permission": True,
@@ -253,7 +260,7 @@ CAPABILITIES: dict[str, dict[str, Any]] = {
     },
 }
 
-TASK_STATES = {"scheduled", "planned", "awaiting_approval", "awaiting_verification", "ready", "running", "paused", "completed", "failed", "cancelled"}
+TASK_STATES = {"scheduled", "planned", "awaiting_approval", "awaiting_verification", "ready", "running", "paused", "completed", "failed", "cancelled", "skipped"}
 STEP_STATES = {"pending", "awaiting_approval", "awaiting_verification", "ready", "running", "completed", "failed", "skipped"}
 _ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,99}$")
 
@@ -284,6 +291,20 @@ def _claim_timestamp_is_stale(claimed_at: str | None) -> bool:
         return age >= CLAIM_LEASE_SECONDS
     except (TypeError, ValueError):
         return True
+
+
+def _assert_device_active_in_transaction(db: sqlite3.Connection, device_id: str, action: str) -> None:
+    """Fence result/verification writes against device revocation in the same transaction."""
+    table = db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='paired_devices'"
+    ).fetchone()
+    if not table:
+        return
+    registered = db.execute(
+        "SELECT revoked_at FROM paired_devices WHERE device_id = ?", (device_id,)
+    ).fetchone()
+    if registered is None or registered["revoked_at"] is not None:
+        raise AgentRuntimeError(f"Revoked devices or unregistered devices cannot {action}.")
 
 
 class AgentRuntimeError(ValueError):
@@ -736,6 +757,8 @@ class AgentRuntime:
             task = db.execute("SELECT state, scheduled_at FROM agent_tasks WHERE task_id = ?", (task_id,)).fetchone()
             if not task:
                 raise AgentRuntimeError("Task not found.")
+            if task["state"] in {"completed", "failed", "cancelled", "skipped"}:
+                raise AgentRuntimeError("Terminal tasks cannot accept approval changes.")
             if task["state"] == "paused":
                 raise AgentRuntimeError("Task is paused at a checkpoint. Resume it before approving further steps.")
             if self._task_expired(task_id, db):
@@ -811,6 +834,8 @@ class AgentRuntime:
             task = db.execute("SELECT state FROM agent_tasks WHERE task_id = ?", (task_id,)).fetchone()
             if not task:
                 raise AgentRuntimeError("Task not found.")
+            if task["state"] in {"completed", "failed", "cancelled", "skipped"}:
+                raise AgentRuntimeError("Terminal tasks cannot accept approval changes.")
             if self._task_expired(task_id, db):
                 now = _now()
                 db.execute("UPDATE agent_tasks SET state = 'failed', error = 'Task expired', updated_at = ? WHERE task_id = ?", (now, task_id))
@@ -859,7 +884,7 @@ class AgentRuntime:
             task = db.execute("SELECT state, expires_at, scheduled_at FROM agent_tasks WHERE task_id = ?", (task_id,)).fetchone()
             if not task:
                 raise AgentRuntimeError("Task not found.")
-            if task["state"] in {"completed", "failed", "cancelled", "paused"}:
+            if task["state"] in {"completed", "failed", "cancelled", "skipped", "paused"}:
                 db.commit()
                 return None
             if task["scheduled_at"] and task["scheduled_at"] > _now():
@@ -869,6 +894,73 @@ class AgentRuntime:
                 db.execute("UPDATE agent_tasks SET state = 'failed', error = 'Task expired', updated_at = ? WHERE task_id = ?", (_now(), task_id))
                 db.commit()
                 return None
+            # A stale claim for a non-idempotent action has an unknown external
+            # outcome. Never hand it to another worker: invalidate the task and
+            # fail closed. Only explicitly allowlisted idempotent operations may
+            # be reclaimed, and only while their bounded attempt budget remains.
+            stale_running = db.execute(
+                """SELECT step_id, capability, attempt_count, max_attempts, claimed_at
+                   FROM agent_steps WHERE task_id = ? AND state = 'running'""",
+                (task_id,),
+            ).fetchall()
+            uncertain_claim = next((
+                item for item in stale_running
+                if _claim_timestamp_is_stale(item["claimed_at"])
+                and (
+                    item["capability"] not in RETRYABLE_CAPABILITIES
+                    or item["attempt_count"] >= item["max_attempts"]
+                )
+            ), None)
+            if uncertain_claim:
+                failed_at = _now()
+                uncertain_error = (
+                    "Execution lease expired while an action was in progress; "
+                    "external outcome is unknown. Automatic replay is disabled."
+                )
+                db.execute(
+                    """UPDATE agent_steps SET state = 'failed', finished_at = ?, error = ?,
+                       claimed_by = NULL, claimed_at = NULL
+                       WHERE task_id = ? AND step_id = ? AND state = 'running'
+                         AND attempt_count = ?""",
+                    (failed_at, uncertain_error, task_id, uncertain_claim["step_id"],
+                     uncertain_claim["attempt_count"]),
+                )
+                db.execute(
+                    """UPDATE agent_steps SET state = 'failed', finished_at = ?,
+                       error = ?, claimed_by = NULL, claimed_at = NULL
+                       WHERE task_id = ? AND state = 'running' AND step_id <> ?""",
+                    (failed_at,
+                     "Task stopped after another action outcome became unknown; late results will be rejected.",
+                     task_id, uncertain_claim["step_id"]),
+                )
+                db.execute(
+                    """UPDATE agent_steps SET state = 'skipped', finished_at = ?, error = ?
+                       WHERE task_id = ? AND state IN
+                         ('pending', 'ready', 'awaiting_approval', 'awaiting_verification')""",
+                    (failed_at,
+                     "Task stopped because a previous action outcome is unknown.",
+                     task_id),
+                )
+                db.execute(
+                    "UPDATE agent_tasks SET state = 'failed', error = ?, updated_at = ? WHERE task_id = ?",
+                    (uncertain_error, failed_at, task_id),
+                )
+                self._record_task_state_change(
+                    db, task_id, task["state"], "failed", actor_device_id=device_id,
+                    outcome="stale_claim_outcome_unknown",
+                )
+                self._record_audit_event(
+                    db, task_id, "stale_claim_outcome_unknown",
+                    step_id=uncertain_claim["step_id"], actor_device_id=device_id,
+                    metadata={
+                        "capability": uncertain_claim["capability"],
+                        "attempt": uncertain_claim["attempt_count"],
+                        "state": "failed", "automatic_replay": False,
+                    },
+                )
+                db.commit()
+                return None
+
             active_device_claim = db.execute(
                 "SELECT claimed_at FROM agent_steps WHERE task_id = ? AND claimed_by = ? AND state = 'running' LIMIT 1",
                 (task_id, device_id),
@@ -909,7 +1001,7 @@ class AgentRuntime:
                 return None
             candidates = db.execute(
                 """SELECT * FROM agent_steps
-                   WHERE task_id = ? AND state NOT IN ('completed', 'failed', 'skipped')
+                   WHERE task_id = ? AND state NOT IN ('completed', 'failed', 'cancelled', 'skipped')
                    ORDER BY position""",
                 (task_id,),
             ).fetchall()
@@ -962,12 +1054,25 @@ class AgentRuntime:
             if not row:
                 db.commit()
                 return None
-            db.execute(
+            if stale_running_claim:
+                self._record_audit_event(
+                    db, task_id, "step_stale_claim_recovered",
+                    step_id=row["step_id"], actor_device_id=device_id,
+                    metadata={
+                        "capability": row["capability"],
+                        "state": "running",
+                        "outcome": "bounded_idempotent_retry",
+                    },
+                )
+            claim_cursor = db.execute(
                 """UPDATE agent_steps SET state = 'running', claimed_by = ?, claimed_at = ?, attempt_count = attempt_count + 1
                    WHERE task_id = ? AND step_id = ?
                      AND (state IN ('pending', 'ready') OR (state = 'running' AND claimed_at = ?))""",
                 (device_id, _now(), task_id, row["step_id"], row["claimed_at"]),
             )
+            if claim_cursor.rowcount != 1:
+                db.rollback()
+                return None
             db.execute("UPDATE agent_tasks SET state = 'running', updated_at = ? WHERE task_id = ?", (_now(), task_id))
             self._record_task_state_change(
                 db, task_id, task["state"], "running", actor_device_id=device_id,
@@ -981,6 +1086,58 @@ class AgentRuntime:
             db.commit()
         return self.get_step(task_id, row["step_id"])
 
+    def renew_step_claim(
+        self, task_id: str, step_id: str, device_id: str, claim_attempt: int,
+    ) -> dict[str, Any]:
+        """Extend a live device claim without reviving an expired or replaced worker."""
+        if not isinstance(device_id, str) or not device_id or len(device_id) > 100:
+            raise AgentRuntimeError("A valid device ID is required.")
+        if isinstance(claim_attempt, bool) or not isinstance(claim_attempt, int) or claim_attempt < 1:
+            raise AgentRuntimeError("A valid execution claim attempt is required.")
+        now = _now()
+        self._expire_task_if_needed(task_id)
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            task = db.execute(
+                "SELECT state, expires_at FROM agent_tasks WHERE task_id = ?", (task_id,)
+            ).fetchone()
+            if not task:
+                raise AgentRuntimeError("Task not found.")
+            if task["state"] != "running":
+                raise AgentRuntimeError("Only running tasks can renew execution claims.")
+            if task["expires_at"] and task["expires_at"] <= now:
+                raise AgentRuntimeError("Task has expired; execution claims cannot be renewed.")
+            # Recheck revocation inside this write transaction: a request that
+            # authenticated just before revocation must not renew a claim afterward.
+            _assert_device_active_in_transaction(db, device_id, "renew execution claims")
+            step = db.execute(
+                """SELECT state, claimed_by, claimed_at, attempt_count
+                   FROM agent_steps WHERE task_id = ? AND step_id = ?""",
+                (task_id, step_id),
+            ).fetchone()
+            if not step:
+                raise AgentRuntimeError("Step not found.")
+            if (step["state"] != "running" or step["claimed_by"] != device_id
+                    or step["attempt_count"] != claim_attempt):
+                raise AgentRuntimeError("Execution claim was replaced; renewal is rejected.")
+            if _claim_timestamp_is_stale(step["claimed_at"]):
+                raise AgentRuntimeError("Execution claim has expired; an expired lease cannot be revived.")
+            cursor = db.execute(
+                """UPDATE agent_steps SET claimed_at = ?
+                   WHERE task_id = ? AND step_id = ? AND state = 'running'
+                     AND claimed_by = ? AND attempt_count = ? AND claimed_at = ?""",
+                (now, task_id, step_id, device_id, claim_attempt, step["claimed_at"]),
+            )
+            if cursor.rowcount != 1:
+                db.rollback()
+                raise AgentRuntimeError("Execution claim changed during renewal.")
+            db.commit()
+        return {
+            "task_id": task_id, "step_id": step_id, "claimed_by": device_id,
+            "claim_attempt": claim_attempt, "claimed_at": now,
+            "lease_seconds": CLAIM_LEASE_SECONDS,
+        }
+
     def record_step_result(
         self,
         task_id: str,
@@ -992,7 +1149,10 @@ class AgentRuntime:
         error: str | None = None,
         retryable: bool = False,
         receipt_id: str | None = None,
+        claim_attempt: int | None = None,
     ) -> dict[str, Any]:
+        if isinstance(claim_attempt, bool) or not isinstance(claim_attempt, int) or claim_attempt < 1:
+            raise AgentRuntimeError("A valid execution claim attempt is required.")
         if not isinstance(receipt or {}, dict) or len(json.dumps(receipt or {}, ensure_ascii=False)) > 10000:
             raise AgentRuntimeError("Execution receipt must be an object under 10 KB.")
         self._expire_task_if_needed(task_id)
@@ -1001,23 +1161,28 @@ class AgentRuntime:
             task_row = db.execute("SELECT state FROM agent_tasks WHERE task_id = ?", (task_id,)).fetchone()
             if not task_row:
                 raise AgentRuntimeError("Task not found.")
-            if task_row["state"] in {"cancelled", "failed", "completed"}:
+            if task_row["state"] in {"cancelled", "failed", "completed", "skipped"}:
                 raise AgentRuntimeError("Terminal tasks cannot accept execution results.")
             step = db.execute(
-                "SELECT state, claimed_by, capability, attempt_count, max_attempts, verification_required FROM agent_steps WHERE task_id = ? AND step_id = ?",
+                "SELECT state, claimed_by, claimed_at, capability, attempt_count, max_attempts, verification_required FROM agent_steps WHERE task_id = ? AND step_id = ?",
                 (task_id, step_id),
             ).fetchone()
             if not step:
                 raise AgentRuntimeError("Step not found.")
             if step["state"] != "running" or step["claimed_by"] != device_id:
                 raise AgentRuntimeError("Only the device holding the active execution claim can submit a result.")
+            if step["attempt_count"] != claim_attempt:
+                raise AgentRuntimeError("Execution claim was replaced; stale worker results are rejected.")
+            _assert_device_active_in_transaction(db, device_id, "submit execution results")
+            if _claim_timestamp_is_stale(step["claimed_at"]):
+                raise AgentRuntimeError("Execution claim has expired; stale worker results are rejected.")
             # Executor success and outcome verification are separate facts. Native
             # Windows adapters can confirm that an input/action was accepted without
             # proving the app/system's final state; those successful steps must not
             # be marked failed merely because independent outcome verification is absent.
             receipt_data = dict(receipt or {})
             receipt_data["execution_success"] = bool(success)
-            receipt_data["outcome_verified"] = bool(verified and not step["verification_required"])
+            receipt_data["outcome_verified"] = bool(success and verified and not step["verification_required"])
             # A step can record successful input delivery without asserting the
             # resulting application state. Keep that distinction explicit in
             # receipt_data rather than turning delivery into a false failure.
@@ -1205,15 +1370,18 @@ class AgentRuntime:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             task = db.execute("SELECT state FROM agent_tasks WHERE task_id = ?", (task_id,)).fetchone()
-            step = db.execute("SELECT state, claimed_by, receipt_json, verification_required, checkpoint_after FROM agent_steps WHERE task_id = ? AND step_id = ?", (task_id, step_id)).fetchone()
+            step = db.execute("SELECT state, claimed_by, claimed_at, receipt_json, verification_required, checkpoint_after FROM agent_steps WHERE task_id = ? AND step_id = ?", (task_id, step_id)).fetchone()
             if not task or not step:
                 raise AgentRuntimeError("Task or step not found.")
-            if task["state"] in {"failed", "cancelled", "completed"}:
+            if task["state"] in {"failed", "cancelled", "completed", "skipped"}:
                 raise AgentRuntimeError("Terminal tasks cannot accept verification evidence.")
             if step["state"] != "awaiting_verification" or not step["verification_required"]:
                 raise AgentRuntimeError("This step is not awaiting independent outcome verification.")
             if step["claimed_by"] != device_id:
                 raise AgentRuntimeError("Only the paired device holding the step claim can submit verification evidence.")
+            _assert_device_active_in_transaction(db, device_id, "submit verification evidence")
+            if _claim_timestamp_is_stale(step["claimed_at"]):
+                raise AgentRuntimeError("Execution claim has expired; verification evidence is rejected.")
             receipt = json.loads(step["receipt_json"] or "{}")
             if not isinstance(receipt, dict) or receipt.get("execution_success") is not True:
                 raise AgentRuntimeError("Outcome verification cannot be accepted without a successful execution receipt.")
@@ -1357,7 +1525,7 @@ class AgentRuntime:
             if not task_row:
                 raise AgentRuntimeError("Task not found.")
             cursor = db.execute(
-                "UPDATE agent_tasks SET state = 'cancelled', updated_at = ?, error = 'Cancelled by the task owner.' WHERE task_id = ? AND state NOT IN ('completed', 'failed', 'cancelled')",
+                "UPDATE agent_tasks SET state = 'cancelled', updated_at = ?, error = 'Cancelled by the task owner.' WHERE task_id = ? AND state NOT IN ('completed', 'failed', 'cancelled', 'skipped')",
                 (_now(), task_id),
             )
             if cursor.rowcount > 0:
@@ -1372,6 +1540,26 @@ class AgentRuntime:
                        WHERE task_id = ? AND state IN ('pending', 'ready', 'awaiting_approval')""",
                     (now, task_id),
                 )
+                # An executed action awaiting independent verification is not
+                # "skipped": its external outcome may already have happened.
+                # Terminalize it as failed/unknown and record why verification ended.
+                unverified = db.execute(
+                    "SELECT step_id FROM agent_steps WHERE task_id = ? AND state = 'awaiting_verification'",
+                    (task_id,),
+                ).fetchall()
+                db.execute(
+                    """UPDATE agent_steps SET state = 'failed', finished_at = ?,
+                       error = 'Task cancelled before outcome verification; the external result may be unknown.'
+                       WHERE task_id = ? AND state = 'awaiting_verification'""",
+                    (now, task_id),
+                )
+                for step in unverified:
+                    self._record_audit_event(
+                        db, task_id, "step_verification_abandoned",
+                        step_id=step["step_id"],
+                        actor_device_id=task_row["origin_device_id"],
+                        metadata={"state": "failed", "outcome": "cancelled_unverified"},
+                    )
                 # A running external action cannot necessarily be interrupted.
                 # Invalidate its lease and mark its outcome indeterminate so a
                 # late worker receipt cannot turn a cancelled task into success.
@@ -1446,12 +1634,12 @@ class AgentRuntime:
             if not task:
                 db.commit()
                 return False
-            if task["state"] in {"completed", "failed", "cancelled"} or not task["expires_at"] or task["expires_at"] > now:
+            if task["state"] in {"completed", "failed", "cancelled", "skipped"} or not task["expires_at"] or task["expires_at"] > now:
                 db.commit()
                 return False
             db.execute(
                 """UPDATE agent_tasks SET state = 'failed', error = 'Task expired',
-                   updated_at = ? WHERE task_id = ? AND state NOT IN ('completed','failed','cancelled')""",
+                   updated_at = ? WHERE task_id = ? AND state NOT IN ('completed','failed','cancelled','skipped')""",
                 (now, task_id),
             )
             db.execute(
@@ -1460,9 +1648,28 @@ class AgentRuntime:
                    WHERE task_id = ? AND state IN ('pending','ready','awaiting_approval')""",
                 (now, task_id),
             )
+            # An action already dispatched but awaiting independent verification
+            # must be represented as an unknown/failed outcome, never left active.
+            unverified = db.execute(
+                "SELECT step_id FROM agent_steps WHERE task_id = ? AND state = 'awaiting_verification'",
+                (task_id,),
+            ).fetchall()
             db.execute(
                 """UPDATE agent_steps SET state = 'failed', finished_at = ?,
-                   error = 'Task expired while execution was in progress; the late result will be discarded.'
+                   error = 'Task expired before outcome verification; the external result may be unknown.'
+                   WHERE task_id = ? AND state = 'awaiting_verification'""",
+                (now, task_id),
+            )
+            for step in unverified:
+                self._record_audit_event(
+                    db, task_id, "step_verification_abandoned",
+                    step_id=step["step_id"],
+                    metadata={"state": "failed", "outcome": "expired_unverified"},
+                )
+            db.execute(
+                """UPDATE agent_steps SET state = 'failed', finished_at = ?,
+                   error = 'Task expired while execution was in progress; the late result will be discarded.',
+                   claimed_by = NULL, claimed_at = NULL
                    WHERE task_id = ? AND state = 'running'""",
                 (now, task_id),
             )
@@ -1588,7 +1795,7 @@ class AgentRuntime:
             ]
             item["blocked_by"] = blocked_by
             item["dependencies_satisfied"] = not blocked_by
-        terminal = {"completed", "failed", "skipped"}
+        terminal = {"completed", "failed", "cancelled", "skipped"}
         completed_count = sum(1 for item in step_items if item["state"] == "completed")
         remaining = [item for item in step_items if item["state"] not in terminal]
         active = next((item for item in remaining if item["state"] == "running"), None)
@@ -1597,7 +1804,7 @@ class AgentRuntime:
             if item["dependencies_satisfied"]
             and item["state"] in {"pending", "ready"}
         ]
-        terminal_task = task["state"] in {"completed", "failed", "cancelled"}
+        terminal_task = task["state"] in {"completed", "failed", "cancelled", "skipped"}
         next_item = None if terminal_task else (active or (runnable[0] if runnable else (remaining[0] if remaining else None)))
         task_error = task["error"] or next((
             item["error"] for item in step_items
@@ -1627,6 +1834,8 @@ class AgentRuntime:
             outcome = "failed"
         elif task["state"] == "cancelled":
             outcome = "cancelled"
+        elif task["state"] == "skipped":
+            outcome = "skipped"
         elif verification_items:
             outcome = "awaiting_verification"
         elif approval_items:
@@ -1645,6 +1854,10 @@ class AgentRuntime:
             "scheduled_at": task["scheduled_at"],
             "checkpoint_step_id": task["checkpoint_step_id"],
             "completion_receipt": completion_receipt,
+            "mission_resume": build_mission_resume_context({
+                "task_id": task["task_id"], "goal": task["goal"],
+                "state": task["state"], "steps": step_items,
+            }),
             "error": task_error,
             "progress": {
                 "completed": completed_count,
@@ -1741,3 +1954,4 @@ class AgentRuntime:
             "checkpoint_released": bool(row["checkpoint_released"]),
             "verification_required": bool(row["verification_required"]),
         }
+

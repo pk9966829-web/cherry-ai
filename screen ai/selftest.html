@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CHERRY AI — SelfTest</title>
+  <style>
+    :root{color-scheme:dark;--line:rgba(148,190,220,.16);--muted:#9bb0c5;--text:#edf7ff;--cyan:#67d9ef;--green:#5bd6a1;--amber:#f3c56b}
+    *{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 15% 0%,rgba(14,116,144,.24),transparent 42%),radial-gradient(ellipse at 90% 15%,rgba(37,99,235,.2),transparent 40%),linear-gradient(180deg,#08213a,#041426 60%,#020b16);color:var(--text);font:14px/1.55 "Plus Jakarta Sans",Inter,system-ui,sans-serif}
+    a{color:var(--cyan);text-decoration:none}a:hover{text-decoration:underline}.shell{max-width:1180px;margin:auto;padding:28px 22px 64px}
+    header{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:24px}.brand{display:flex;align-items:center;gap:12px}.logo{width:42px;height:42px;border-radius:50%;background:#07101e;border:1px solid var(--line);display:grid;place-items:center;color:var(--cyan);font-weight:800;letter-spacing:-2px}.brand strong{display:block;font-size:15px;letter-spacing:.12em}.brand small{color:var(--muted)}.back{border:1px solid var(--line);padding:9px 13px;border-radius:11px;background:rgba(255,255,255,.04)}
+    h1{font-size:clamp(27px,4vw,40px);line-height:1.12;margin:22px 0 8px;letter-spacing:-.04em}.lead{max-width:760px;color:var(--muted);margin:0 0 22px}.panel{border:1px solid var(--line);background:rgba(10,28,49,.82);backdrop-filter:blur(18px);border-radius:18px;padding:18px;box-shadow:0 16px 50px rgba(0,0,0,.18)}
+    .runbar{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}.runbar h2{margin:0;font-size:16px}.status{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--line);border-radius:99px;padding:5px 10px;color:var(--muted);font-size:12px}.dot{width:7px;height:7px;border-radius:50%;background:var(--amber)}.dot.success{background:var(--green)}.dot.running{background:var(--cyan);box-shadow:0 0 12px var(--cyan)}
+    .actions{display:flex;gap:9px;flex-wrap:wrap}.btn{cursor:pointer;border:1px solid rgba(103,217,239,.28);background:rgba(59,130,246,.13);color:var(--text);padding:9px 12px;border-radius:10px;font:inherit}.btn:hover{background:rgba(59,130,246,.24)}.btn.primary{background:linear-gradient(100deg,rgba(8,145,178,.35),rgba(37,99,235,.35))}.hint{color:var(--muted);font-size:12px;margin:12px 0 0}
+    .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(245px,1fr));gap:13px;margin:16px 0 26px}.test-card{border:1px solid var(--line);background:rgba(8,24,43,.76);border-radius:15px;padding:15px;display:flex;flex-direction:column;gap:9px;min-height:166px}.test-card h3{font-size:14px;margin:0}.test-card p{color:var(--muted);font-size:12px;margin:0;flex:1}.cmd{display:block;overflow-wrap:anywhere;white-space:normal;color:#b9e9f4;background:rgba(0,0,0,.24);padding:8px;border-radius:8px;font:11px/1.5 ui-monospace,Consolas,monospace}
+    .section-title{font-size:19px;margin:28px 0 4px}.section-sub{color:var(--muted);margin:0 0 12px;font-size:12px}.manual-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:8px}.manual{display:flex;gap:10px;align-items:flex-start;padding:10px;border:1px solid var(--line);border-radius:10px;color:#d9e8f5;font-size:12px}.manual input{margin-top:3px;accent-color:#39b9cf}.notice{margin-top:18px;border-left:3px solid var(--amber);padding:10px 13px;background:rgba(243,197,107,.07);color:#d9cba9;font-size:12px;border-radius:0 10px 10px 0}footer{margin-top:26px;color:var(--muted);font-size:11px}
+
+    .evidence-controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:14px}.file-picker{display:inline-flex;align-items:center;gap:8px;border:1px solid rgba(103,217,239,.28);background:rgba(59,130,246,.13);color:var(--text);padding:9px 12px;border-radius:10px;cursor:pointer}.file-picker input{max-width:220px;font:inherit;font-size:12px}.evidence-meta{color:var(--muted);font-size:12px;margin:12px 0}.evidence-table{width:100%;border-collapse:collapse;font-size:12px;margin-top:12px}.evidence-table th,.evidence-table td{text-align:left;padding:9px;border-bottom:1px solid var(--line);vertical-align:top}.evidence-table th{color:var(--muted);font-weight:600}.evidence-status{display:inline-block;border:1px solid var(--line);border-radius:99px;padding:2px 8px;font-size:11px;white-space:nowrap}.evidence-status.pass{color:var(--green)}.evidence-status.fail{color:#ff9999}.evidence-status.blocked,.evidence-status.manual-required{color:var(--amber)}.evidence-empty{color:var(--muted);font-size:12px;padding:12px 0}.evidence-error{color:#ffb1a9;font-size:12px;margin-top:10px}
+    @media(max-width:600px){.shell{padding:18px 14px 44px}header{align-items:flex-start}.panel{padding:14px}.runbar{align-items:flex-start;flex-direction:column}}
+  </style>
+</head>
+<body>
+<main class="shell">
+  <header><div class="brand"><div class="logo">C</div><div><strong>CHERRY AI</strong><small>SelfTest Laboratory</small></div></div><a class="back" href="./index.html">← Back to CHERRY AI</a></header>
+  <h1>System testing laboratory</h1>
+  <p class="lead">Run focused test suites for individual CHERRY AI systems, or run the complete automated suite. Each result must come from an executed test—not an AI guess or a successful-looking screen.</p>
+  <section class="panel" aria-live="polite">
+    <div class="runbar"><div><h2>Latest GitHub automated test run</h2><div class="hint" id="run-detail">Checking public CI status…</div></div>
+      <div class="actions"><span class="status" id="run-status"><span class="dot" id="run-dot"></span><span id="run-label">Checking</span></span><button class="btn" id="refresh-ci" type="button">Refresh status</button><a class="btn primary" href="https://github.com/pk9966829-web/cherry-ai/actions" target="_blank" rel="noopener">Open all test runs ↗</a></div>
+    </div>
+    <p class="hint">CI tests code and builds in hosted runners. It cannot prove the microphone, speakers, physical phone, SIM calling or your local network work.</p>
+  </section>
+  <section class="panel" id="evidence-panel" aria-live="polite">
+    <div class="runbar"><div><h2>Inspect a SelfTest evidence report</h2><div class="hint">Load a JSON report produced by scripts/selftest.py. The report is read locally in this browser tab and is not uploaded.</div></div><span class="status"><span class="dot"></span><span id="evidence-label">NO REPORT LOADED</span></span></div>
+    <div class="evidence-controls"><label class="file-picker" for="evidence-file">Choose JSON report <input id="evidence-file" type="file" accept=".json,application/json"></label><button class="btn" id="clear-evidence" type="button">Clear report</button></div>
+    <p class="evidence-meta" id="evidence-meta">Expected schema version 2 · Product CHERRY AI · Only sanitized test status fields are displayed.</p>
+    <div id="evidence-results"><p class="evidence-empty">No evidence loaded. Run a profile and select its JSON report here.</p></div>
+    <p class="hint">A report is evidence for the commands it lists only. Imported JSON is not independently authenticated; compare its commit SHA and workflow run with GitHub before using it as a release gate.</p>
+  </section>
+  <h2 class="section-title">Run an individual test</h2>
+  <p class="section-sub">From the CHERRY AI repository root in PowerShell, copy a command below and run it. Install the project's development dependencies first.</p>
+  <div class="grid" id="profile-grid">
+    <article class="test-card"><h3>Backend & APIs</h3><p>Application endpoints, database contracts, account isolation and backend integration tests.</p><code class="cmd">py -3.12 scripts/selftest.py --profile backend --report artifacts/selftest/backend.json</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile backend --report artifacts/selftest/backend.json">Copy command</button></article>
+    <article class="test-card"><h3>AI agents & skills</h3><p>Planning, task execution, specialist delegation, worker lifecycle and skills.</p><code class="cmd">py -3.12 scripts/selftest.py --profile agents --report artifacts/selftest/agents.json</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile agents --report artifacts/selftest/agents.json">Copy command</button></article>
+    <article class="test-card"><h3>End-to-end agent acceptance</h3><p>Exercises persisted task planning, capability and platform grants, explicit approval, dependency ordering, independent verification, execution receipts and audit integrity. Uses inert synthetic adapters only; it never sends email or performs real external actions.</p><code class="cmd">py -3.12 scripts/selftest.py --profile e2e --report artifacts/selftest/e2e.json</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile e2e --report artifacts/selftest/e2e.json">Copy command</button></article>
+    <article class="test-card"><h3>Cross-component integration</h3><p>Tests the FastAPI agent API, paired-device authorization, browser worker queue, companion API, account isolation and trust-summary verification using inert fixtures. No real browser or external action is started.</p><code class="cmd">py -3.12 scripts/selftest.py --profile integration --report artifacts/selftest/integration.json</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile integration --report artifacts/selftest/integration.json">Copy command</button></article>
+    <article class="test-card"><h3>Browser automation</h3><p>Browser agent, approvals, bridge authentication and cloud browser tests.</p><code class="cmd">py -3.12 scripts/selftest.py --profile browser --report artifacts/selftest/browser.json</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile browser --report artifacts/selftest/browser.json">Copy command</button></article>
+    <article class="test-card"><h3>Memory</h3><p>Personal memory APIs, consent, lifecycle and account-scoped retrieval.</p><code class="cmd">py -3.12 scripts/selftest.py --profile memory --report artifacts/selftest/memory.json</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile memory --report artifacts/selftest/memory.json">Copy command</button></article>
+    <article class="test-card"><h3>Connectors & MCP</h3><p>Gmail, Calendar, Drive, OAuth, connector dispatch and MCP contracts.</p><code class="cmd">py -3.12 scripts/selftest.py --profile connectors --report artifacts/selftest/connectors.json</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile connectors --report artifacts/selftest/connectors.json">Copy command</button></article>
+    <article class="test-card"><h3>Model routing</h3><p>Provider selection, fallback, planner routing and model integration tests.</p><code class="cmd">py -3.12 scripts/selftest.py --profile models --report artifacts/selftest/models.json</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile models --report artifacts/selftest/models.json">Copy command</button></article>
+    <article class="test-card"><h3>Voice pipeline</h3><p>Voice API authentication, sanitized service-failure recovery, safe transcript persistence, speech cancellation, barge-in, Windows microphone disconnect/permission recovery, eight-attempt bounded hands-free reconnects with manual resume, recovery after TTS playback errors, Android TTS audio focus and interruption recovery. Not acoustic hardware testing.</p><code class="cmd">py -3.12 scripts/selftest.py --profile voice --report artifacts/selftest/voice.json</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile voice --report artifacts/selftest/voice.json">Copy command</button></article>
+    <article class="test-card"><h3>Call handling</h3><p>Telephony receptionist, consent gates, call summaries and follow-up API contracts. Does not place real calls.</p><code class="cmd">py -3.12 scripts/selftest.py --profile calls --report artifacts/selftest/calls.json</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile calls --report artifacts/selftest/calls.json">Copy command</button></article>
+    <article class="test-card"><h3>Device pairing</h3><p>QR pairing, companion authentication and device capability registration.</p><code class="cmd">py -3.12 scripts/selftest.py --profile pairing --report artifacts/selftest/pairing.json</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile pairing --report artifacts/selftest/pairing.json">Copy command</button></article>
+    <article class="test-card"><h3>Security & privacy</h3><p>Account isolation, approvals, secrets, audit, privacy and receipt security.</p><code class="cmd">py -3.12 scripts/selftest.py --profile security --report artifacts/selftest/security.json</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile security --report artifacts/selftest/security.json">Copy command</button></article>
+    <article class="test-card"><h3>Desktop execution</h3><p>Desktop executor, screen observation, UI automation and verification tests.</p><code class="cmd">py -3.12 scripts/selftest.py --profile desktop --report artifacts/selftest/desktop.json</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile desktop --report artifacts/selftest/desktop.json">Copy command</button></article>
+    <article class="test-card"><h3>Desktop safety regression</h3><p>Focused allowlists, file boundaries, named UI actions, screen privacy, observation lifecycle and verified control tests.</p><code class="cmd">py -3.12 scripts/selftest.py --profile desktop-safety --report artifacts/selftest/desktop-safety.json</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile desktop-safety --report artifacts/selftest/desktop-safety.json">Copy command</button></article>
+    <article class="test-card"><h3>Frontend build</h3><p>TypeScript type checking and production Vite build.</p><code class="cmd">py -3.12 scripts/selftest.py --profile frontend --report artifacts/selftest/frontend.json</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile frontend --report artifacts/selftest/frontend.json">Copy command</button></article>
+    <article class="test-card"><h3>Android build & unit tests</h3><p>Android JVM tests and debug APK compilation.</p><code class="cmd">py -3.12 scripts/selftest.py --profile android --report artifacts/selftest/android.json</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile android --report artifacts/selftest/android.json">Copy command</button></article>
+    <article class="test-card"><h3>Android companion safety & recovery</h3><p>Manifest permissions, opt-in capabilities, screen privacy, exact-label click guards, secure device credentials, backend URL policy, background recovery, and voice permission/single-session recovery contracts.</p><code class="cmd">py -3.12 scripts/selftest.py --profile android-companion --report artifacts/selftest/android-companion.json</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile android-companion --report artifacts/selftest/android-companion.json">Copy command</button></article>
+    <article class="test-card"><h3>Android emulator UI tests</h3><p>Connected instrumentation tests. Requires an already running emulator or connected test device.</p><code class="cmd">py -3.12 scripts/selftest.py --profile android-instrumentation --report artifacts/selftest/android-instrumentation.json</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile android-instrumentation --report artifacts/selftest/android-instrumentation.json">Copy command</button></article>
+    <article class="test-card"><h3>Android device connection probe</h3><p>Checks that ADB sees exactly one authorized phone. It does not install or launch the app or inspect device data.</p><code class="cmd">py -3.12 scripts/selftest.py --profile android-device --report artifacts/selftest/android-device.json</code><button class="btn" data-copy="py -3.12 scripts/selftest.py --profile android-device --report artifacts/selftest/android-device.json">Copy ADB probe command</button></article>
+    <article class="test-card"><h3>Complete automated suite</h3><p>Runs backend, desktop, end-to-end agent acceptance, frontend and Android unit/build checks in sequence.</p><code class="cmd">py -3.12 scripts/selftest.py --profile full --report artifacts/selftest/full.json</code><button class="btn primary" data-copy="py -3.12 scripts/selftest.py --profile full --report artifacts/selftest/full.json">Copy full-suite command</button></article>
+  </div>
+  <h2 class="section-title">Capability coverage inventory</h2>
+  <p class="section-sub">Loaded from the version-controlled inventory. Automated profiles and physical/provider checks are shown separately.</p>
+  <section class="panel" id="coverage-panel" aria-live="polite">
+    <div class="runbar"><h2 id="coverage-summary">Loading capability inventory…</h2><a href="./capability-inventory.json" class="btn" target="_blank" rel="noopener">Open raw inventory ↗</a></div>
+    <div class="grid" id="coverage-grid"></div>
+    <p class="hint" id="coverage-hardware-summary"></p>
+  </section>
+  <h2 class="section-title">Hardware and real-world checks</h2>
+  <p class="section-sub">These checks require your actual PC, phone, microphone, speakers, permissions or network. The checkboxes are a visual checklist only and are not saved as test evidence. Follow the <a href="https://github.com/pk9966829-web/cherry-ai/blob/feature/cherry-ai-selftest/testing/PHYSICAL_DEVICE_CHECKLIST.md" target="_blank" rel="noopener">physical-device acceptance checklist</a> and record sanitized evidence before marking a capability verified.</p>
+  <section class="panel"><div class="manual-list">
+    <label class="manual"><input type="checkbox"> Microphone permission granted and live audio capture works.</label>
+    <label class="manual"><input type="checkbox"> Speech recognition accurately transcribes a spoken test phrase.</label>
+    <label class="manual"><input type="checkbox"> CHERRY AI generates speech and audio plays through the selected output device.</label>
+    <label class="manual"><input type="checkbox"> Voice conversation handles silence, noise and interruption as expected.</label>
+    <label class="manual"><input type="checkbox"> Physical Android phone pairs using the six-digit code.</label>
+    <label class="manual"><input type="checkbox"> QR pairing and owner approval complete on the physical phone.</label>
+    <label class="manual"><input type="checkbox"> Phone and Windows PC communicate over the intended network.</label>
+    <label class="manual"><input type="checkbox"> Android background work survives screen lock and reconnects after network loss.</label>
+    <label class="manual"><input type="checkbox"> Screen observation and approved UI actions work on the real device.</label>
+    <label class="manual"><input type="checkbox"> Real provider credentials, quota and fallback are verified without exposing secrets.</label>
+  </div><div class="notice">This checklist is local to this page and is not a test result or saved audit record. A checkbox is not evidence. Record device, build, steps and outcome in the test report before declaring a hardware test passed.</div></section>
+  <h2 class="section-title">Failure diagnosis reference</h2>
+  <p class="section-sub">Use the structured failure code in a local JSON evidence report to find the first safe diagnostic step. Codes never trigger automatic repairs.</p>
+  <section class="panel">
+    <div class="grid">
+      <article class="test-card"><h3>MISSING_EXECUTABLE</h3><p>A required tool is not installed or is not on PATH. Install the documented project dependency, then reopen the terminal.</p></article>
+      <article class="test-card"><h3>TIMEOUT</h3><p>The configured deadline was reached. Inspect the live console or CI log before changing timeouts.</p></article>
+      <article class="test-card"><h3>NONZERO_EXIT</h3><p>The test process ran and failed. Review the matching pytest, build or workflow output.</p></article>
+      <article class="test-card"><h3>PROCESS_START_ERROR</h3><p>The operating system could not start the process. Check executable availability, working directory and permissions.</p></article>
+      <article class="test-card"><h3>AUDIO_BACKEND_MISSING</h3><p>Optional audio dependencies are unavailable. Install sounddevice and numpy for hardware smoke tests.</p></article>
+      <article class="test-card"><h3>MICROPHONE_PERMISSION_OR_DEVICE</h3><p>Check operating-system microphone permission, selected device and whether another application owns it.</p></article>
+      <article class="test-card"><h3>LOW_INPUT_LEVEL</h3><p>The microphone sample was effectively silent. Check mute, input gain and selected microphone.</p></article>
+      <article class="test-card"><h3>MANUAL_CONFIRMATION_REQUIRED</h3><p>Software cannot prove physical speaker audibility. Confirm the synthetic test tone was heard in person.</p></article>
+    </div>
+  </section>
+  <footer>CHERRY AI SelfTest · <a href="https://github.com/pk9966829-web/cherry-ai/pull/103" target="_blank" rel="noopener">SelfTest implementation PR #103</a> · <a href="https://github.com/pk9966829-web/cherry-ai/blob/feature/cherry-ai-selftest/testing/README.md" target="_blank" rel="noopener">Testing guide</a></footer>
+</main>
+<script>
+  const repo = "pk9966829-web/cherry-ai";
+  const branch = "feature/cherry-ai-selftest";
+  const label = document.getElementById("run-label");
+  const detail = document.getElementById("run-detail");
+  const dot = document.getElementById("run-dot");
+  const status = document.getElementById("run-status");
+  async function refreshCI() {
+    label.textContent = "Checking";
+    detail.textContent = "Fetching latest public SelfTest workflow run…";
+    dot.className = "dot";
+    try {
+      const endpoint = "https://api.github.com/repos/" + repo + "/actions/runs?branch=" + encodeURIComponent(branch) + "&per_page=10";
+      const response = await fetch(endpoint, {headers:{"Accept":"application/vnd.github+json"}});
+      if (!response.ok) throw new Error("GitHub API returned " + response.status);
+      const data = await response.json();
+      const run = (data.workflow_runs || []).find(item => item.name === "CHERRY AI full-system SelfTest");
+      if (!run) throw new Error("No SelfTest workflow run found for this branch.");
+      const state = run.status === "completed" ? (run.conclusion || "completed") : run.status;
+      label.textContent = state.replaceAll("_"," ").toUpperCase();
+      detail.textContent = (run.display_title || run.name) + " · " + new Date(run.updated_at).toLocaleString() + " · " + run.head_sha.slice(0,8);
+      dot.className = "dot " + (run.conclusion === "success" ? "success" : run.status !== "completed" ? "running" : "");
+      status.title = run.html_url;
+      status.style.cursor = "pointer";
+      status.onclick = () => window.open(run.html_url, "_blank", "noopener");
+    } catch (error) {
+      label.textContent = "UNAVAILABLE";
+      detail.textContent = error.message + " · Open GitHub Actions to inspect runs.";
+    }
+  }
+  document.getElementById("refresh-ci").addEventListener("click", refreshCI);
+  const evidenceFile = document.getElementById("evidence-file");
+  const evidenceLabel = document.getElementById("evidence-label");
+  const evidenceMeta = document.getElementById("evidence-meta");
+  const evidenceResults = document.getElementById("evidence-results");
+  const allowedEvidenceStatuses = new Set(["PASS","FAIL","BLOCKED","NOT RUN","MANUAL REQUIRED"]);
+  const allowedReportFields = new Set(["schema_version","product","status","run_id","profile","description","started_at","finished_at","steps","environment","limitations"]);
+  const allowedStepFields = new Set(["name","status","failure_code","started_at","finished_at","exit_code","error","output_summary","command_label","working_directory","command","duration_seconds"]);
+  const allowedEvidenceFailureCodes = new Set(["MISSING_EXECUTABLE","TIMEOUT","NONZERO_EXIT","PROCESS_START_ERROR","AUDIO_BACKEND_MISSING","MICROPHONE_PERMISSION_OR_DEVICE","LOW_INPUT_LEVEL","MANUAL_CONFIRMATION_REQUIRED","INVALID_TEST_CONFIGURATION","AUDIO_TEST_ERROR","DEVICE_NOT_CONNECTED","DEVICE_NOT_AUTHORIZED","AMBIGUOUS_DEVICE_TARGET"]);
+  function clearEvidence(message = "No evidence loaded. Run a profile and select its JSON report here.") {
+    evidenceFile.value = "";
+    evidenceLabel.textContent = "NO REPORT LOADED";
+    evidenceMeta.textContent = "Expected schema version 2 · Product CHERRY AI · Only sanitized test status fields are displayed.";
+    evidenceResults.replaceChildren();
+    const empty = document.createElement("p");
+    empty.className = "evidence-empty";
+    empty.textContent = message;
+    evidenceResults.append(empty);
+  }
+  function validateEvidence(report) {
+    if (!report || typeof report !== "object" || Array.isArray(report)) throw new Error("The report must be a JSON object.");
+    if (report.schema_version !== 2 || report.product !== "CHERRY AI") throw new Error("Unsupported report: expected schema version 2 and product CHERRY AI.");
+    if (Object.keys(report).some(key => !allowedReportFields.has(key))) throw new Error("The report contains unsupported fields.");
+    if (!allowedEvidenceStatuses.has(report.status)) throw new Error("The report has an unknown overall status.");
+    if (typeof report.run_id !== "string" || !report.run_id.trim() || report.run_id.length > 100 || /[\x00-\x1f\x7f]/.test(report.run_id) || typeof report.profile !== "string" || !report.profile.trim() || report.profile.length > 80 || /[\x00-\x1f\x7f]/.test(report.profile)) throw new Error("The report is missing a valid bounded run ID or profile.");
+    if (report.description != null && (typeof report.description !== "string" || report.description.length > 500 || /[\x00-\x1f\x7f]/.test(report.description))) throw new Error("The report description is invalid or too long.");
+    if (report.limitations != null && (!Array.isArray(report.limitations) || report.limitations.length > 20 || report.limitations.some(item => typeof item !== "string" || item.length > 500 || /[\x00-\x1f\x7f]/.test(item)))) throw new Error("The report limitations are invalid or too long.");
+    if (!Array.isArray(report.steps) || report.steps.length === 0 || report.steps.length > 100) throw new Error("The report must contain between 1 and 100 test steps.");
+    if (Object.prototype.hasOwnProperty.call(report, "environment")) {
+      const allowedEnvironmentFields = new Set(["platform","python_version","python_implementation","commit_sha"]);
+      if (!report.environment || typeof report.environment !== "object" || Array.isArray(report.environment) || Object.keys(report.environment).some(key => !allowedEnvironmentFields.has(key))) throw new Error("The report environment contains unsupported or sensitive fields.");
+      for (const value of Object.values(report.environment)) if (typeof value !== "string" || !value.trim() || value.length > 200 || /[\x00-\x1f\x7f]/.test(value)) throw new Error("The report environment contains an invalid field.");
+      if (report.environment.commit_sha != null && !/^[0-9a-f]{40}$/i.test(report.environment.commit_sha)) throw new Error("The report commit SHA is invalid.");
+    }
+    const parseTimestamp = (value, field) => {
+      const match = typeof value === "string" && value.length <= 64
+        ? value.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?(Z|([+-])(\d{2}):(\d{2}))$/)
+        : null;
+      if (!match) throw new Error(field + " must be a canonical timezone-aware ISO timestamp.");
+      const [year, month, day, hour, minute, second] = match.slice(1, 7).map(Number);
+      const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+      const monthLengths = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+      if (year < 1 || month < 1 || month > 12 || day < 1 || day > monthLengths[month - 1] || hour > 23 || minute > 59 || second > 59) throw new Error(field + " contains an invalid calendar or clock value.");
+      if (match[9] && (Number(match[10]) > 23 || Number(match[11]) > 59)) throw new Error(field + " contains an invalid timezone offset.");
+      const parsed = Date.parse(value);
+      if (!Number.isFinite(parsed)) throw new Error(field + " must be a valid timezone-aware ISO timestamp.");
+      const fractionalMicros = Number((match[7] || "").padEnd(6, "0").slice(3));
+      return BigInt(parsed) * 1000n + BigInt(fractionalMicros);
+    };
+    const hasReportStart = Object.prototype.hasOwnProperty.call(report, "started_at");
+    const hasReportFinish = Object.prototype.hasOwnProperty.call(report, "finished_at");
+    if (hasReportStart !== hasReportFinish) throw new Error("The report must include both start and finish timestamps.");
+    if (hasReportStart && parseTimestamp(report.finished_at,"finished_at") < parseTimestamp(report.started_at,"started_at")) throw new Error("Report finish time cannot precede its start time.");
+    const names = new Set();
+    for (const step of report.steps) {
+      if (!step || typeof step !== "object" || Array.isArray(step) || typeof step.name !== "string" || !step.name.trim() || !allowedEvidenceStatuses.has(step.status)) throw new Error("A test step has invalid name or status fields.");
+      if (Object.keys(step).some(key => !allowedStepFields.has(key))) throw new Error("A test step contains unsupported fields.");
+      if (step.name.length > 120 || /[\x00-\x1f\x7f]/.test(step.name)) throw new Error("A test step name is too long or contains control characters.");
+      if (names.has(step.name)) throw new Error("The report contains duplicate test step names.");
+      if (step.failure_code != null && (typeof step.failure_code !== "string" || !allowedEvidenceFailureCodes.has(step.failure_code))) throw new Error("A test step has an unknown failure code.");
+      if (step.command != null && (!Array.isArray(step.command) || (step.command.length === 0 && !(step.failure_code === "INVALID_TEST_CONFIGURATION" && step.status === "BLOCKED")) || step.command.length > 64 || step.command.some(argument => typeof argument !== "string" || !argument || argument.length > 500 || /[\x00-\x1f\x7f]/.test(argument)))) throw new Error("A test step command is invalid or exceeds its limits.");
+      if (step.duration_seconds != null && (typeof step.duration_seconds !== "number" || !Number.isFinite(step.duration_seconds) || step.duration_seconds < 0 || step.duration_seconds > 86400)) throw new Error("A test step has an invalid duration.");
+      if (step.exit_code != null && (!Number.isInteger(step.exit_code) || step.exit_code < -255 || step.exit_code > 255 || (step.status === "PASS" && step.exit_code !== 0) || (step.status === "FAIL" && step.exit_code === 0))) throw new Error("A test step exit code conflicts with its status.");
+      if (step.failure_code === "NONZERO_EXIT" && (step.status !== "FAIL" || (step.exit_code != null && step.exit_code === 0))) throw new Error("NONZERO_EXIT requires a failed step and non-zero exit code.");
+      if (["MISSING_EXECUTABLE","TIMEOUT","PROCESS_START_ERROR"].includes(step.failure_code) && step.status !== "BLOCKED") throw new Error("Process-start failure codes require a BLOCKED step.");
+      for (const field of ["error","output_summary","command_label","working_directory"]) if (step[field] != null && (typeof step[field] !== "string" || step[field].length > 2000 || /[\x00-\x1f\x7f]/.test(step[field]))) throw new Error("A test step contains an invalid text field.");
+      const hasStepStart = Object.prototype.hasOwnProperty.call(step, "started_at");
+      const hasStepFinish = Object.prototype.hasOwnProperty.call(step, "finished_at");
+      if (hasStepStart !== hasStepFinish) throw new Error("A test step must include both start and finish timestamps.");
+      if (hasStepStart) { const stepStart = parseTimestamp(step.started_at,"step started_at"); const stepFinish = parseTimestamp(step.finished_at,"step finished_at"); if (stepFinish < stepStart) throw new Error("Step finish time cannot precede its start time."); if (hasReportStart && (stepStart < parseTimestamp(report.started_at,"started_at") || stepFinish > parseTimestamp(report.finished_at,"finished_at"))) throw new Error("Step timestamps must fall within the report timeline."); }
+      names.add(step.name);
+    }
+    const statuses = new Set(report.steps.map(step => step.status));
+    if (report.status === "PASS" && (statuses.size !== 1 || !statuses.has("PASS"))) throw new Error("Overall PASS requires every step to PASS.");
+    if (report.status === "FAIL" && !statuses.has("FAIL")) throw new Error("Overall FAIL requires at least one failed step.");
+    if (report.status === "BLOCKED" && !statuses.has("BLOCKED")) throw new Error("Overall BLOCKED requires at least one blocked step.");
+    if (report.status === "MANUAL REQUIRED" && !statuses.has("MANUAL REQUIRED")) throw new Error("Overall MANUAL REQUIRED needs a manual step.");
+    if (report.status === "NOT RUN" && (statuses.size !== 1 || !statuses.has("NOT RUN"))) throw new Error("Overall NOT RUN requires every step to be NOT RUN.");
+  }
+  function renderEvidence(report, fileName) {
+    evidenceLabel.textContent = report.status;
+    const env = report.environment || {};
+    evidenceMeta.textContent = "Profile: " + report.profile + " · Run: " + report.run_id + " · File: " + fileName + (env.commit_sha ? " · Commit: " + String(env.commit_sha).slice(0,12) : "");
+    const table = document.createElement("table");
+    table.className = "evidence-table";
+    const head = document.createElement("thead");
+    const headerRow = document.createElement("tr");
+    for (const heading of ["Test step","Result","Duration","Failure code"]) {
+      const th = document.createElement("th"); th.textContent = heading; headerRow.append(th);
+    }
+    head.append(headerRow);
+    const body = document.createElement("tbody");
+    for (const step of report.steps) {
+      const row = document.createElement("tr");
+      const name = document.createElement("td"); name.textContent = step.name;
+      const result = document.createElement("td");
+      const badge = document.createElement("span");
+      badge.className = "evidence-status " + step.status.toLowerCase().replaceAll(" ","-");
+      badge.textContent = step.status; result.append(badge);
+      const duration = document.createElement("td");
+      duration.textContent = Number.isFinite(step.duration_seconds) ? step.duration_seconds + " s" : "—";
+      const failure = document.createElement("td"); failure.textContent = typeof step.failure_code === "string" ? step.failure_code : "—";
+      row.append(name,result,duration,failure); body.append(row);
+    }
+    table.append(head,body);
+    evidenceResults.replaceChildren(table);
+  }
+  evidenceFile.addEventListener("change", async () => {
+    const file = evidenceFile.files && evidenceFile.files[0];
+    if (!file) return;
+    if (file.size > 1024 * 1024) { clearEvidence("Report rejected: maximum supported size is 1 MB."); evidenceLabel.textContent = "INVALID REPORT"; return; }
+    try {
+      const report = JSON.parse(await file.text());
+      validateEvidence(report);
+      renderEvidence(report, file.name);
+    } catch (error) {
+      clearEvidence("Report rejected: " + error.message);
+      evidenceLabel.textContent = "INVALID REPORT";
+    }
+  });
+  document.getElementById("clear-evidence").addEventListener("click", () => clearEvidence());
+  document.querySelectorAll("[data-copy]").forEach(button => button.addEventListener("click", async () => {
+    const command = button.dataset.copy;
+    try {
+      await navigator.clipboard.writeText(command);
+      const original = button.textContent;
+      button.textContent = "Copied";
+      setTimeout(() => button.textContent = original, 1400);
+    } catch {
+      window.prompt("Copy this command:", command);
+    }
+  }));
+  async function loadCoverageInventory() {
+    const summary = document.getElementById("coverage-summary");
+    const grid = document.getElementById("coverage-grid");
+    const hardwareSummary = document.getElementById("coverage-hardware-summary");
+    try {
+      const response = await fetch("./capability-inventory.json", {cache:"no-store"});
+      if (!response.ok) throw new Error("Inventory request returned " + response.status);
+      const inventory = await response.json();
+      const capabilities = inventory.capabilities || [];
+      const hardware = inventory.hardware_suites || [];
+      summary.textContent = capabilities.length + " capability areas · " + hardware.length + " hardware/provider checks";
+      grid.replaceChildren();
+      for (const item of capabilities) {
+        const card = document.createElement("article");
+        card.className = "test-card";
+        const title = document.createElement("h3");
+        title.textContent = item.name;
+        const profile = document.createElement("p");
+        profile.textContent = "Automated profile: " + (item.profiles || []).join(", ");
+        const manual = document.createElement("p");
+        manual.textContent = "Real-world verification: " + ((item.manual_required || []).join(" ") || "No additional manual check listed.");
+        card.append(title, profile, manual);
+        grid.append(card);
+      }
+      hardwareSummary.textContent = "Hardware/provider checks remain MANUAL REQUIRED until performed with real devices, services and recorded evidence.";
+    } catch (error) {
+      summary.textContent = "Capability inventory unavailable";
+      hardwareSummary.textContent = error.message;
+    }
+  }
+  refreshCI();
+  loadCoverageInventory();
+</script>
+</body>
+</html>

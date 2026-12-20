@@ -265,6 +265,9 @@ class VosiCloudBrowserWorker:
         task_id, step_id = task.get("task_id"), step.get("step_id")
         if not task_id or not step_id:
             raise WorkerError("Claim response did not contain task and step IDs.")
+        claim_attempt = step.get("attempt_count")
+        if isinstance(claim_attempt, bool) or not isinstance(claim_attempt, int) or claim_attempt < 1:
+            raise WorkerError("Claim response did not contain a valid execution attempt generation.")
         heartbeat_stop = threading.Event()
         heartbeat = threading.Thread(
             target=self._heartbeat_loop,
@@ -284,7 +287,7 @@ class VosiCloudBrowserWorker:
                 raise WorkerError("This cloud browser worker received an unsupported capability.")
             self._post(
                 f"/cloud-worker/{task_id}/steps/{step_id}/result",
-                {"success": True, "verified": True, "receipt": receipt},
+                {"claim_attempt": claim_attempt, "success": True, "verified": True, "receipt": receipt},
             )
             count = receipt.get("product_count", receipt.get("source_count", 0))
             LOG.info("Completed read-only browser task %s (%s results)", task_id[:8], count)
@@ -292,7 +295,7 @@ class VosiCloudBrowserWorker:
             try:
                 self._post(
                     f"/cloud-worker/{task_id}/steps/{step_id}/result",
-                    {"success": False, "verified": False, "receipt": {}, "error": str(exc)[:1500]},
+                    {"claim_attempt": claim_attempt, "success": False, "verified": False, "receipt": {}, "error": str(exc)[:1500]},
                 )
             except Exception as report_exc:
                 LOG.error("Could not report task failure %s: %s", task_id[:8], type(report_exc).__name__)
@@ -305,9 +308,8 @@ class VosiCloudBrowserWorker:
         health = self.session.get(self.base_url + "/cloud-worker/health", timeout=15)
         health.raise_for_status()
         details = health.json()
-        supported = {"browser.search_products", "browser.research_public_web"}
-        if not supported.intersection(details.get("capabilities", [])):
-            raise WorkerError("Server has not granted a supported read-only browser capability to this worker.")
+        if "browser.search_products" not in details.get("capabilities", []):
+            raise WorkerError("Server has not granted browser.search_products to this worker.")
         if details.get("worker_id") != f"cloud-worker:{self.worker_id}":
             raise WorkerError("Worker identity does not match the server-configured worker ID.")
         LOG.info("VOSI cloud browser worker %s connected; capabilities=%s", self.worker_id, details["capabilities"])

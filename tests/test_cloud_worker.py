@@ -52,7 +52,7 @@ def test_cloud_worker_heartbeat_and_verified_receipt(tmp_path, monkeypatch):
     result = client.post(
         f"/cloud-worker/{task['task_id']}/steps/{step_id}/result",
         headers=headers,
-        json={"success": True, "verified": True, "receipt": {"results_count": 3}},
+        json={"claim_attempt": claim["step"]["attempt_count"], "success": True, "verified": True, "receipt": {"results_count": 3}},
     )
     assert result.status_code == 200
     assert result.json()["task"]["state"] == "completed"
@@ -72,7 +72,7 @@ def test_expired_safe_claim_is_requeued_and_purchase_capability_is_not_registere
     reclaimed = client.post("/cloud-worker/claim", headers=headers).json()
     assert reclaimed["step"]["step_id"] == claim["step"]["step_id"]
     assert reclaimed["step"]["state"] == "running"
-    runtime.record_step_result(safe["task_id"], claim["step"]["step_id"], "cloud-worker:test", True, True, {"ok": True})
+    runtime.record_step_result(safe["task_id"], claim["step"]["step_id"], "cloud-worker:test", True, True, {"ok": True}, claim_attempt=reclaimed["step"]["attempt_count"])
 
     assert all(item["name"] != "commerce.order.place" for item in runtime.list_capabilities())
     with pytest.raises(AgentRuntimeError, match="Unsupported capability"):
@@ -138,7 +138,7 @@ def test_cloud_worker_claims_only_the_authenticated_account_tasks(tmp_path, monk
     result = client.post(
         f"/cloud-worker/{account_a['task_id']}/steps/step-1/result",
         headers=wrong_account_headers,
-        json={"success": True, "verified": True, "receipt": {"leaked": True}},
+        json={"claim_attempt": claim.json()["step"]["attempt_count"], "success": True, "verified": True, "receipt": {"leaked": True}},
     )
     assert result.status_code == 404
     assert runtime.get_task(account_a["task_id"])["state"] == "running"

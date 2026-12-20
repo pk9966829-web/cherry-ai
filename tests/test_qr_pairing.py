@@ -236,5 +236,41 @@ class QrPairingTests(unittest.TestCase):
         self.assertEqual(status["state"], "exchanged")
 
 
+    def test_pairing_api_allows_private_lan_http_origin(self):
+        request = Request({
+            "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
+            "method": "POST", "scheme": "http", "path": "/identity/pairing/requests",
+            "raw_path": b"/identity/pairing/requests", "query_string": b"",
+            "headers": [(b"host", b"192.168.1.20:8001")],
+            "client": ("192.168.1.10", 12345), "server": ("192.168.1.20", 8001),
+        })
+        with patch.dict(os.environ, {"VOSI_PUBLIC_API_URL": ""}):
+            self.assertEqual(pairing_api._api_base(request), "http://192.168.1.20:8001")
+
+    def test_pairing_api_rejects_public_or_loopback_cleartext_http(self):
+        for host in ("api.example.test", "8.8.8.8", "127.0.0.1", "localhost"):
+            request = Request({
+                "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
+                "method": "POST", "scheme": "http", "path": "/identity/pairing/requests",
+                "raw_path": b"/identity/pairing/requests", "query_string": b"",
+                "headers": [(b"host", host.encode("ascii"))],
+                "client": ("192.168.1.10", 12345), "server": (host, 8000),
+            })
+            with self.subTest(host=host), patch.dict(os.environ, {"VOSI_PUBLIC_API_URL": ""}):
+                with self.assertRaises(HTTPException) as raised:
+                    pairing_api._api_base(request)
+                self.assertEqual(raised.exception.status_code, 503)
+
+    def test_pairing_api_rejects_credentials_query_and_fragment(self):
+        for value in (
+            "https://user:secret@api.example.test",
+            "https://api.example.test?token=secret",
+            "https://api.example.test#fragment",
+        ):
+            with self.subTest(value=value), patch.dict(os.environ, {"VOSI_PUBLIC_API_URL": value}):
+                with self.assertRaises(HTTPException):
+                    pairing_api._api_base(self.request)
+
+
 if __name__ == "__main__":
     unittest.main()

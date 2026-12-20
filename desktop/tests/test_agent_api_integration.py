@@ -117,7 +117,7 @@ def test_real_agent_api_pair_claim_and_result_contract(tmp_path, monkeypatch):
                 "version": 1, "receipt_id": uuid.uuid4().hex,
                 "account_id": claimed_step["receipt_context"]["account_id"],
                 "device_id": device["device_id"], "task_id": task_id,
-                "step_id": claimed_step["step_id"], "capability": claimed_step["capability"],
+                "step_id": claimed_step["step_id"], "claim_attempt": claimed_step["attempt_count"], "capability": claimed_step["capability"],
                 "args_sha256": arguments_sha256(claimed_step["arguments"]),
                 "success": True, "verified": True,
                 "issued_at": issued_at, "expires_at": issued_at + 120,
@@ -131,6 +131,7 @@ def test_real_agent_api_pair_claim_and_result_contract(tmp_path, monkeypatch):
                 json={
                     "success": True,
                     "verified": True,
+                    "claim_attempt": claimed_step["attempt_count"],
                     "receipt": signed_receipt,
                     "error": None,
                     "retryable": False,
@@ -174,6 +175,7 @@ def test_real_agent_api_pair_claim_and_result_contract(tmp_path, monkeypatch):
                 f"/agent/tasks/{second_task_id}/steps/{second_step['step_id']}/result",
                 headers=device_headers,
                 json={
+                    "claim_attempt": second_step["attempt_count"],
                     "success": True,
                     "verified": True,
                     "receipt": sign_receipt(replay_payload, private_key_pem),

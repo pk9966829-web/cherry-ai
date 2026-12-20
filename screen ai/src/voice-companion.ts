@@ -6,7 +6,7 @@ declare global{interface Window{__TAURI__?:any;SpeechRecognition?:RecognitionCon
 const API="http://127.0.0.1:8001";
 const invoke=window.__TAURI__?.core?.invoke as ((command:string,args?:Record<string,unknown>)=>Promise<any>)|undefined;
 const statusElement=document.getElementById("status"),transcriptBox=document.getElementById("transcript"),replyBox=document.getElementById("reply");
-const talkButton=document.getElementById("talk") as HTMLButtonElement|null,stopButton=document.getElementById("stop-speaking") as HTMLButtonElement|null,stopTaskButton=document.getElementById("stop-task") as HTMLButtonElement|null,closeButton=document.getElementById("close") as HTMLButtonElement|null;
+const talkButton=document.getElementById("talk") as HTMLButtonElement|null,stopButton=document.getElementById("stop-speaking") as HTMLButtonElement|null,closeButton=document.getElementById("close") as HTMLButtonElement|null;
 const textForm=document.getElementById("text-form") as HTMLFormElement|null,textInput=document.getElementById("text-input") as HTMLInputElement|null,voiceOrb=document.getElementById("voice-orb");
 let recognition:RecognitionInstance|null=null,busy=false;
 function setStatus(message:string){if(statusElement)statusElement.textContent=message}
@@ -19,14 +19,10 @@ async function readDesktopCredential():Promise<VoiceCredential>{
 }
 function speak(text:string){if(!("speechSynthesis"in window)||!text.trim())return;window.speechSynthesis.cancel();const utterance=new SpeechSynthesisUtterance(text);utterance.lang="en-IN";utterance.rate=1;window.speechSynthesis.speak(utterance)}
 async function sendToCHERRYAI(message:string){
- const clean=message.trim();if(!clean)return;const command=clean.toLowerCase().replace(/^(?:hey\s+)?(?:cherry\s+ai|vosi)[,\s]+/i,"").replace(/[.!?]+$/g,"");if(/^(?:stop speaking|be quiet|silence)$/.test(command)){window.speechSynthesis?.cancel();setStatus("Speech stopped.");return}if(/^(?:stop|cancel|stop task|cancel task|abort|pause)$/.test(command)){await cancelCurrentTask();return}if(busy)return;busy=true;if(talkButton)talkButton.disabled=true;if(textInput)textInput.disabled=true;if(transcriptBox)transcriptBox.textContent=clean;setStatus("CHERRY AI is thinking...");
+ const clean=message.trim();if(!clean||busy)return;busy=true;if(talkButton)talkButton.disabled=true;if(textInput)textInput.disabled=true;if(transcriptBox)transcriptBox.textContent=clean;setStatus("CHERRY AI is thinking...");
  try{const credential=await readDesktopCredential();const response=await fetch(API+"/companion/voice",{method:"POST",headers:{"Authorization":"Bearer "+credential.device_token,"Content-Type":"application/json"},body:JSON.stringify({transcript:clean})});const payload=await response.json().catch(()=>({}));if(!response.ok)throw new Error(String(payload.detail||"CHERRY AI backend returned HTTP "+response.status));const answer=String(payload.response||"I couldn't prepare a reply.");if(replyBox)replyBox.textContent=answer;setStatus(payload.success?"CHERRY AI replied":"AI provider needs attention");speak(answer)}
  catch(error){const messageText=error instanceof Error?error.message:String(error);if(replyBox)replyBox.textContent=messageText;setStatus("Connection or pairing issue")}
  finally{busy=false;if(talkButton)talkButton.disabled=false;if(textInput)textInput.disabled=false}
-}
-async function cancelCurrentTask(){
- window.speechSynthesis?.cancel();if(stopTaskButton)stopTaskButton.disabled=true;setStatus("Stopping the current task...");
- try{const credential=await readDesktopCredential();const response=await fetch(API+"/agent/tasks/cancel-active",{method:"POST",headers:{"Authorization":"Bearer "+credential.device_token},cache:"no-store"});const payload=await response.json().catch(()=>({}));if(!response.ok)throw new Error(String(payload.detail||"Could not stop the active task."));const status=payload.stopped?"Stop requested. Remaining task steps will not run.":"No active task from this PC.";if(replyBox)replyBox.textContent=status;setStatus(status)}catch(error){const message=error instanceof Error?error.message:String(error);if(replyBox)replyBox.textContent=message;setStatus("Could not stop the task.")}finally{if(stopTaskButton)stopTaskButton.disabled=false}
 }
 function startListening(){
  const SpeechRecognitionApi=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SpeechRecognitionApi){setStatus("Speech recognition is unavailable here. Type your message below instead.");return}if(busy||recognition)return;
@@ -38,7 +34,6 @@ function startListening(){
 }
 talkButton?.addEventListener("click",startListening);
 stopButton?.addEventListener("click",()=>window.speechSynthesis?.cancel());
-stopTaskButton?.addEventListener("click",()=>void cancelCurrentTask());
 textForm?.addEventListener("submit",(event)=>{event.preventDefault();const message=textInput?.value||"";if(textInput)textInput.value="";void sendToCHERRYAI(message)});
 closeButton?.addEventListener("click",async()=>{recognition?.stop();window.speechSynthesis?.cancel();if(invoke){try{await invoke("hide_voice_companion")}catch(error){setStatus("Could not close voice panel: "+String(error))}}});
 if(!invoke)setStatus("Open CHERRY AI in the Windows desktop app to connect your paired PC.");

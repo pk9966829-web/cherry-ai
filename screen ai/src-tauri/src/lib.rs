@@ -713,59 +713,89 @@ async fn hide_guide(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 
-/// Store the paired desktop device credential in Windows Credential Manager.
-#[cfg(target_os = "windows")]
-#[tauri::command]
-fn save_agent_device_credential(credential: String) -> Result<(), String> {
-    if credential.is_empty() || credential.len() > 2048 {
-        return Err("Invalid desktop device credential.".into());
-    }
-    let entry = keyring::Entry::new("com.pb7.vosi", "agent-device-credential")
-        .map_err(|error| format!("Windows Credential Manager is unavailable: {error}"))?;
-    entry.set_password(&credential)
-        .map_err(|error| format!("Could not save the VOSI credential securely: {error}"))
-}
+/// Credential names shared with desktop/executor.py (Python keyring).
+const DESKTOP_CREDENTIAL_SERVICE: &str = "CHERRY_AI_DESKTOP_EXECUTOR";
+const DESKTOP_TOKEN_ACCOUNT: &str = "device_token";
+const DESKTOP_DEVICE_ID_ACCOUNT: &str = "device_id";
+const DESKTOP_SIGNING_KEY_ACCOUNT: &str = "device_signing_private_key";
+const LEGACY_CREDENTIAL_SERVICE: &str = "com.pb7.vosi";
+const LEGACY_CREDENTIAL_ACCOUNT: &str = "agent-device-credential";
 
-#[cfg(not(target_os = "windows"))]
-#[tauri::command]
-fn save_agent_device_credential(_credential: String) -> Result<(), String> {
-    Err("Secure desktop pairing is currently supported in the Windows VOSI app.".into())
-}
-
-/// Read the paired credential from Windows Credential Manager; never from web storage.
+/// Read credential metadata only. The private key is never returned to JavaScript.
 #[cfg(target_os = "windows")]
 #[tauri::command]
 fn load_agent_device_credential() -> Result<Option<String>, String> {
-    let entry = keyring::Entry::new("com.pb7.vosi", "agent-device-credential")
-        .map_err(|error| format!("Windows Credential Manager is unavailable: {error}"))?;
-    match entry.get_password() {
-        Ok(value) => Ok(Some(value)),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(error) => Err(format!("Could not read the VOSI credential securely: {error}")),
+    let read = |account: &str| -> Result<Option<String>, String> {
+        let entry = keyring::Entry::new(DESKTOP_CREDENTIAL_SERVICE, account)
+            .map_err(|error| format!("Windows Credential Manager is unavailable: {error}"))?;
+        match entry.get_password() {
+            Ok(value) => Ok(Some(value)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(error) => Err(format!("Could not read desktop credentials securely: {error}")),
+        }
+    };
+    let token = read(DESKTOP_TOKEN_ACCOUNT)?;
+    let device_id = read(DESKTOP_DEVICE_ID_ACCOUNT)?;
+    let signing_key = read(DESKTOP_SIGNING_KEY_ACCOUNT)?;
+    if token.is_none() && device_id.is_none() && signing_key.is_none() {
+        // Read the former WebView-only credential so an owner can revoke it
+        // during migration. It is never treated as secure executor pairing.
+        let legacy = keyring::Entry::new(LEGACY_CREDENTIAL_SERVICE, LEGACY_CREDENTIAL_ACCOUNT)
+            .map_err(|error| format!("Windows Credential Manager is unavailable: {error}"))?;
+        match legacy.get_password() {
+            Ok(raw) => {
+                let parsed: serde_json::Value = serde_json::from_str(&raw)
+                    .map_err(|_| "Legacy desktop credential is malformed; clear it from Windows Credential Manager.".to_string())?;
+                let value = serde_json::json!({
+                    "device_token": parsed.get("device_token").and_then(|v| v.as_str()),
+                    "device_id": parsed.get("device_id").and_then(|v| v.as_str()),
+                    "signing_key_ready": false,
+                    "legacy_credential": true
+                });
+                return Ok(Some(value.to_string()));
+            }
+            Err(keyring::Error::NoEntry) => return Ok(None),
+            Err(error) => return Err(format!("Could not read legacy desktop credentials: {error}")),
+        }
     }
+    let value = serde_json::json!({
+        "device_token": token,
+        "device_id": device_id,
+        "signing_key_ready": signing_key.is_some()
+    });
+    Ok(Some(value.to_string()))
 }
 
 #[cfg(not(target_os = "windows"))]
 #[tauri::command]
 fn load_agent_device_credential() -> Result<Option<String>, String> {
-    Err("Secure desktop pairing is currently supported in the Windows VOSI app.".into())
+    Err("Secure desktop pairing is currently supported in the Windows CHERRY AI app.".into())
 }
 
+/// Revoke local token, device identity and signing key entries together.
 #[cfg(target_os = "windows")]
 #[tauri::command]
 fn clear_agent_device_credential() -> Result<(), String> {
-    let entry = keyring::Entry::new("com.pb7.vosi", "agent-device-credential")
-        .map_err(|error| format!("Windows Credential Manager is unavailable: {error}"))?;
-    match entry.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(error) => Err(format!("Could not clear the VOSI credential: {error}")),
+    for (service, account) in [
+        (DESKTOP_CREDENTIAL_SERVICE, DESKTOP_TOKEN_ACCOUNT),
+        (DESKTOP_CREDENTIAL_SERVICE, DESKTOP_DEVICE_ID_ACCOUNT),
+        (DESKTOP_CREDENTIAL_SERVICE, DESKTOP_SIGNING_KEY_ACCOUNT),
+        (LEGACY_CREDENTIAL_SERVICE, LEGACY_CREDENTIAL_ACCOUNT),
+    ] {
+        let entry = keyring::Entry::new(service, account)
+            .map_err(|error| format!("Windows Credential Manager is unavailable: {error}"))?;
+        match entry.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => {}
+            Err(error) => return Err(format!("Could not clear desktop credentials securely: {error}")),
+        }
     }
+    Ok(())
 }
 
 #[cfg(not(target_os = "windows"))]
 #[tauri::command]
 fn clear_agent_device_credential() -> Result<(), String> {
-    Err("Secure desktop pairing is currently supported in the Windows VOSI app.".into())
+    Err("Secure desktop pairing is currently supported in the Windows CHERRY AI app.".into())
 }
 
 
@@ -791,7 +821,7 @@ async fn hide_voice_companion(app: tauri::AppHandle) -> Result<(), String> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet, open_device_target, open_approved_url, search_device_web, play_youtube_video, launch_device_app, open_known_user_folder, wait_for_foreground_app, control_volume, set_alarm, set_timer, lock_pc, shutdown_pc, restart_pc, show_companion, hide_companion, show_guide, hide_guide, show_voice_companion, hide_voice_companion, send_approved_shortcut, type_text_into_foreground, perform_mouse_action, save_agent_device_credential, load_agent_device_credential, clear_agent_device_credential])
+        .invoke_handler(tauri::generate_handler![greet, open_device_target, open_approved_url, search_device_web, play_youtube_video, launch_device_app, open_known_user_folder, wait_for_foreground_app, control_volume, set_alarm, set_timer, lock_pc, shutdown_pc, restart_pc, show_companion, hide_companion, show_guide, hide_guide, show_voice_companion, hide_voice_companion, send_approved_shortcut, type_text_into_foreground, perform_mouse_action, load_agent_device_credential, clear_agent_device_credential])
         .setup(|app| {
             #[cfg(desktop)]
             {

@@ -34,6 +34,17 @@ def _append_events(runtime, task_id, count):
         db.commit()
 
 
+def _record_step_result(runtime, task_id, step_id, device_id, *args, **kwargs):
+    """Supply the active claim generation for legacy behavior-focused test calls."""
+    if "claim_attempt" not in kwargs:
+        step = next(
+            item for item in runtime.get_task(task_id)["steps"]
+            if item["step_id"] == step_id
+        )
+        kwargs["claim_attempt"] = step["attempt_count"]
+    return runtime.record_step_result(task_id, step_id, device_id, *args, **kwargs)
+
+
 def test_audit_ledger_is_hash_chained_and_never_truncated(tmp_path):
     runtime = _runtime(tmp_path)
     task = runtime.create_task("Keep a durable task history", [_step()])
@@ -176,7 +187,7 @@ def test_task_state_transitions_are_written_to_the_audit_ledger(tmp_path):
         task["task_id"], "phone-a", "android", {"device.volume.set"}
     )
     assert claimed["state"] == "running"
-    completed = runtime.record_step_result(
+    completed = _record_step_result(runtime,
         task["task_id"], "volume", "phone-a", True, False,
         {"executor_accepted": True},
     )
@@ -204,3 +215,17 @@ def test_idempotent_task_creation_does_not_duplicate_audit_history(tmp_path):
     assert second["task_id"] == first["task_id"]
     assert second["audit_event_count"] == first["audit_event_count"] == 2
     assert runtime.verify_audit_chain(first["task_id"])["valid"] is True
+
+
+def test_task_snapshot_exposes_bounded_mission_resume_brief(tmp_path):
+    runtime = _runtime(tmp_path)
+    task = runtime.create_task("Resume this mission safely", [_step()])
+    snapshot = runtime.get_task(task["task_id"])
+
+    brief = snapshot["mission_resume"]
+    assert brief["task_id"] == task["task_id"]
+    assert brief["goal"] == "Resume this mission safely"
+    assert brief["verified_completed"] == []
+    assert brief["outstanding"][0]["step_id"] == "volume"
+    assert brief["execution_authorized"] is False
+    assert brief["automatic_resume"] is False

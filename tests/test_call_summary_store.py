@@ -45,7 +45,7 @@ def test_owner_can_list_detail_and_update_status(tmp_path, monkeypatch):
     call_id = call_summary_store.store_call(
         "2026-01-01T10:00:00Z", "2026-01-01T10:02:00Z",
         "+911234567890", "+919876543210", "completed", 120,
-        "Caller: I need an urgent callback. CHERRY AI: I will take a message."
+        "Caller: I need an urgent callback.\nCHERRY AI: I will take a message."
     )
     c = client()
     headers = {"Authorization": "Bearer valid-session"}
@@ -57,7 +57,8 @@ def test_owner_can_list_detail_and_update_status(tmp_path, monkeypatch):
     assert item["callback_requested"] == 1
     detail = c.get(f"/call-receptionist/calls/{call_id}", headers=headers)
     assert detail.status_code == 200
-    assert detail.json()["call"]["transcript"].startswith("Caller:")
+    assert detail.json()["call"]["transcript"].startswith("I need an urgent callback.")
+    assert "CHERRY AI:" not in detail.json()["call"]["transcript"]
     updated = c.patch(f"/call-receptionist/calls/{call_id}/status?status=reviewed", headers=headers)
     assert updated.status_code == 200
     assert updated.json()["status"] == "reviewed"

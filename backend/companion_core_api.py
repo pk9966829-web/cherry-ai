@@ -77,7 +77,6 @@ def companion_chat(
         paired_devices=agent_api.devices.list_devices(user_id=user_id),
         origin_device_id=device.get("device_id"),
         user_id=user_id,
-        # The current product exposes one shared account chat history across paired devices.
         reasoning_session_id="companion-shared-chat-v1",
     )
     response_text = str(result.get("understanding") or "I'm here, but I couldn't prepare a response. Please try again.")

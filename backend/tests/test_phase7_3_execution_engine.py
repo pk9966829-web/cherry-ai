@@ -26,6 +26,17 @@ def _runtime(tmp_path):
     return AgentRuntime(tmp_path / "phase7_3.db")
 
 
+def _record_step_result(runtime, task_id, step_id, device_id, *args, **kwargs):
+    """Supply the active claim generation for legacy behavior-focused test calls."""
+    if "claim_attempt" not in kwargs:
+        step = next(
+            item for item in runtime.get_task(task_id)["steps"]
+            if item["step_id"] == step_id
+        )
+        kwargs["claim_attempt"] = step["attempt_count"]
+    return runtime.record_step_result(task_id, step_id, device_id, *args, **kwargs)
+
+
 def test_dependencies_and_expected_outcomes_are_persisted(tmp_path):
     runtime = _runtime(tmp_path)
     task = runtime.create_task(
@@ -55,7 +66,7 @@ def test_dependent_step_waits_for_successful_predecessor_receipt(tmp_path):
 
     first = runtime.claim_next_step(task["task_id"], "phone", "android", {"device.volume.set"})
     assert first["step_id"] == "volume"
-    runtime.record_step_result(
+    _record_step_result(runtime,
         task["task_id"], "volume", "phone", True, False,
         {"executor_accepted": True},
     )
@@ -92,7 +103,7 @@ def test_failure_skips_only_dependency_descendants_and_keeps_independent_work_ru
     )
     first = runtime.claim_next_step(task["task_id"], "phone", "android", {"device.volume.set"})
     assert first["step_id"] == "volume"
-    runtime.record_step_result(
+    _record_step_result(runtime,
         task["task_id"], "volume", "phone", False, False, {},
         "The phone rejected the volume action.",
     )
@@ -104,7 +115,7 @@ def test_failure_skips_only_dependency_descendants_and_keeps_independent_work_ru
 
     independent = runtime.claim_next_step(task["task_id"], "pc", "desktop", {"device.app.launch"})
     assert independent["step_id"] == "calculator"
-    runtime.record_step_result(
+    _record_step_result(runtime,
         task["task_id"], "calculator", "pc", True, False,
         {"executor_accepted": True},
     )
@@ -165,7 +176,7 @@ def test_approval_for_dependent_high_risk_step_waits_for_predecessor_receipt(tmp
 
     first = runtime.claim_next_step(task["task_id"], "pc", "desktop", {"device.app.launch"})
     assert first["step_id"] == "launch"
-    runtime.record_step_result(
+    _record_step_result(runtime,
         task["task_id"], "launch", "pc", True, False,
         {"executor_accepted": True},
     )
@@ -187,7 +198,7 @@ def test_failure_propagates_transitively_but_not_to_independent_steps(tmp_path):
     )
     first = runtime.claim_next_step(task["task_id"], "phone", "android", {"device.volume.set"})
     assert first["step_id"] == "first"
-    runtime.record_step_result(
+    _record_step_result(runtime,
         task["task_id"], "first", "phone", False, False, {},
         "Predecessor failed.",
     )

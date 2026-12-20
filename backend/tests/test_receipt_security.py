@@ -39,6 +39,7 @@ def valid_receipt(private_pem, now=None):
         "device_id": "device-a",
         "task_id": "task-a",
         "step_id": "step-a",
+        "claim_attempt": 1,
         "capability": "device.app.launch",
         "args_sha256": arguments_sha256(arguments),
         "success": True,
@@ -56,6 +57,7 @@ def test_valid_device_receipt_is_accepted():
     verify_receipt(receipt, public, {
         "account_id": "account-a", "device_id": "device-a",
         "task_id": "task-a", "step_id": "step-a",
+        "claim_attempt": 1,
         "capability": "device.app.launch",
         "args_sha256": arguments_sha256({"app": "notepad"}),
     }, now=1050)
@@ -66,7 +68,12 @@ def test_tampered_receipt_is_rejected():
     receipt = valid_receipt(private, 1000)
     receipt["evidence"] = {"process_name": "evil.exe"}
     with pytest.raises(ReceiptVerificationError):
-        verify_receipt(receipt, public, {}, now=1050)
+        verify_receipt(receipt, public, {
+            "account_id": "account-a", "device_id": "device-a",
+            "task_id": "task-a", "step_id": "step-a", "claim_attempt": 1,
+            "capability": "device.app.launch",
+            "args_sha256": arguments_sha256({"app": "notepad"}),
+        }, now=1050)
 
 
 def test_wrong_device_or_account_is_rejected():
@@ -75,6 +82,7 @@ def test_wrong_device_or_account_is_rejected():
     expected = {
         "account_id": "account-b", "device_id": "device-a",
         "task_id": "task-a", "step_id": "step-a",
+        "claim_attempt": 1,
         "capability": "device.app.launch",
         "args_sha256": arguments_sha256({"app": "notepad"}),
     }
@@ -86,7 +94,12 @@ def test_expired_receipt_is_rejected():
     private, public = key_pair()
     receipt = valid_receipt(private, 1000)
     with pytest.raises(ReceiptVerificationError):
-        verify_receipt(receipt, public, {}, now=1200)
+        verify_receipt(receipt, public, {
+            "account_id": "account-a", "device_id": "device-a",
+            "task_id": "task-a", "step_id": "step-a", "claim_attempt": 1,
+            "capability": "device.app.launch",
+            "args_sha256": arguments_sha256({"app": "notepad"}),
+        }, now=1200)
 
 
 def test_non_p256_key_is_rejected():
@@ -104,7 +117,12 @@ def test_invalid_signature_is_rejected():
     receipt = valid_receipt(private, 1000)
     receipt["signature"] = "bm90LWEtdmFsaWQtc2lnbmF0dXJl"
     with pytest.raises(ReceiptVerificationError):
-        verify_receipt(receipt, public, {}, now=1050)
+        verify_receipt(receipt, public, {
+            "account_id": "account-a", "device_id": "device-a",
+            "task_id": "task-a", "step_id": "step-a", "claim_attempt": 1,
+            "capability": "device.app.launch",
+            "args_sha256": arguments_sha256({"app": "notepad"}),
+        }, now=1050)
 
 
 
@@ -116,6 +134,7 @@ def test_receipt_rejects_wrong_device_task_step_capability_and_arguments():
         "device_id": "device-a",
         "task_id": "task-a",
         "step_id": "step-a",
+        "claim_attempt": 1,
         "capability": "device.app.launch",
         "args_sha256": arguments_sha256({"app": "notepad"}),
     }
@@ -123,6 +142,7 @@ def test_receipt_rejects_wrong_device_task_step_capability_and_arguments():
         ("device_id", "device-b"),
         ("task_id", "task-b"),
         ("step_id", "step-b"),
+        ("claim_attempt", 2),
         ("capability", "device.browser.open_url"),
         ("args_sha256", arguments_sha256({"app": "calculator"})),
     ):
@@ -144,7 +164,115 @@ def test_successful_but_not_independently_verified_receipt_is_still_signed():
         "device_id": "device-a",
         "task_id": "task-a",
         "step_id": "step-a",
+        "claim_attempt": 1,
         "capability": "device.app.launch",
         "args_sha256": arguments_sha256({"app": "notepad"}),
         "verified": False,
     })
+
+
+
+def test_receipt_rejects_extra_fields_and_boolean_version():
+    private, public = key_pair()
+    receipt = valid_receipt(private)
+    context = {
+        "account_id": "account-a", "device_id": "device-a",
+        "task_id": "task-a", "step_id": "step-a", "claim_attempt": 1,
+        "capability": "device.app.launch",
+        "args_sha256": arguments_sha256({"app": "notepad"}),
+    }
+    with pytest.raises(ReceiptVerificationError):
+        verify_receipt(dict(receipt, debug="unexpected"), public, context)
+    with pytest.raises(ReceiptVerificationError):
+        verify_receipt(dict(receipt, version=True), public, context)
+
+
+def test_expected_context_must_be_complete():
+    private, public = key_pair()
+    with pytest.raises(ReceiptVerificationError):
+        verify_receipt(valid_receipt(private), public, {"device_id": "device-a"})
+
+
+def test_canonical_json_rejects_non_string_keys_and_invalid_unicode():
+    from receipt_security import canonical_json
+
+    with pytest.raises(ReceiptVerificationError):
+        canonical_json({"evidence": {1: "invalid key"}})
+    with pytest.raises(ReceiptVerificationError):
+        canonical_json({"evidence": "\ud800"})
+
+
+
+def test_canonical_json_rejects_excessive_nesting_without_leaking_recursion_error():
+    from receipt_security import canonical_json
+
+    value = {}
+    cursor = value
+    for _ in range(1500):
+        child = {}
+        cursor["child"] = child
+        cursor = child
+    with pytest.raises(ReceiptVerificationError):
+        canonical_json(value)
+
+
+def test_canonical_json_rejects_cycles_and_excessive_width():
+    from receipt_security import canonical_json
+    cyclic = {}
+    cyclic["self"] = cyclic
+    with pytest.raises(ReceiptVerificationError):
+        canonical_json(cyclic)
+    with pytest.raises(ReceiptVerificationError):
+        canonical_json({"items": list(range(20_001))})
+
+
+def test_canonical_json_rejects_oversized_data_and_unsupported_values():
+    from receipt_security import canonical_json
+    with pytest.raises(ReceiptVerificationError):
+        canonical_json({"text": "x" * (64 * 1024)})
+    with pytest.raises(ReceiptVerificationError):
+        canonical_json({"value": object()})
+    with pytest.raises(ReceiptVerificationError):
+        canonical_json({"value": 1 << 300})
+
+
+def test_receipt_rejects_boolean_expected_claim_attempt():
+    private, public = key_pair()
+    receipt = valid_receipt(private)
+    expected = {
+        "account_id": "account-a", "device_id": "device-a",
+        "task_id": "task-a", "step_id": "step-a", "claim_attempt": True,
+        "capability": "device.app.launch",
+        "args_sha256": arguments_sha256({"app": "notepad"}),
+    }
+    with pytest.raises(ReceiptVerificationError):
+        verify_receipt(receipt, public, expected)
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"now": True}, {"max_age_seconds": True}, {"max_age_seconds": 0},
+    {"max_age_seconds": 3601}, {"clock_skew_seconds": -1},
+    {"clock_skew_seconds": 301}, {"clock_skew_seconds": True},
+])
+def test_receipt_rejects_invalid_time_policy_parameters(kwargs):
+    private, public = key_pair()
+    with pytest.raises(ReceiptVerificationError):
+        verify_receipt(valid_receipt(private), public, {
+            "account_id": "account-a", "device_id": "device-a",
+            "task_id": "task-a", "step_id": "step-a", "claim_attempt": 1,
+            "capability": "device.app.launch",
+            "args_sha256": arguments_sha256({"app": "notepad"}),
+        }, **kwargs)
+
+
+def test_receipt_rejects_noncanonical_or_oversized_signature_text():
+    private, public = key_pair()
+    receipt = valid_receipt(private)
+    receipt["signature"] += " "
+    with pytest.raises(ReceiptVerificationError):
+        verify_receipt(receipt, public, {
+            "account_id": "account-a", "device_id": "device-a",
+            "task_id": "task-a", "step_id": "step-a", "claim_attempt": 1,
+            "capability": "device.app.launch",
+            "args_sha256": arguments_sha256({"app": "notepad"}),
+        })

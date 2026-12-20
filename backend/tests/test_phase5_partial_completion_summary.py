@@ -34,6 +34,17 @@ def _task(runtime: AgentRuntime):
     )
 
 
+def _record_step_result(runtime, task_id, step_id, device_id, *args, **kwargs):
+    """Supply the active claim generation for legacy behavior-focused test calls."""
+    if "claim_attempt" not in kwargs:
+        step = next(
+            item for item in runtime.get_task(task_id)["steps"]
+            if item["step_id"] == step_id
+        )
+        kwargs["claim_attempt"] = step["attempt_count"]
+    return runtime.record_step_result(task_id, step_id, device_id, *args, **kwargs)
+
+
 def test_failed_step_marks_downstream_unstarted_steps_skipped(tmp_path):
     runtime = AgentRuntime(tmp_path / "agent.sqlite3")
     task = _task(runtime)
@@ -42,7 +53,7 @@ def test_failed_step_marks_downstream_unstarted_steps_skipped(tmp_path):
         task["task_id"], "desktop-worker", "desktop", {"device.app.launch"}
     )
     assert claimed and claimed["step_id"] == "launch"
-    runtime.record_step_result(
+    _record_step_result(runtime,
         task["task_id"],
         "launch",
         "desktop-worker",
@@ -79,7 +90,7 @@ def test_partial_completion_summary_preserves_completed_and_failed_evidence(tmp_
         task["task_id"], "desktop-worker", "desktop", {"device.app.launch"}
     )
     assert first and first["step_id"] == "launch"
-    runtime.record_step_result(
+    _record_step_result(runtime,
         task["task_id"], "launch", "desktop-worker",
         success=True, verified=True,
         receipt={"verification": {"verified": True, "method": "process_presence"}},
@@ -89,7 +100,7 @@ def test_partial_completion_summary_preserves_completed_and_failed_evidence(tmp_
         task["task_id"], "desktop-worker", "desktop", {"device.volume.set"}
     )
     assert second and second["step_id"] == "volume"
-    runtime.record_step_result(
+    _record_step_result(runtime,
         task["task_id"], "volume", "desktop-worker",
         success=False, verified=False,
         receipt={"verification": {"verified": False, "method": "volume_readback"}},

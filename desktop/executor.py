@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 import getpass
+import ipaddress
 import logging
 import os
 import re
@@ -52,6 +53,7 @@ def _is_windows_platform() -> bool:
 # Power actions, alarms, and demo-only timers remain intentionally unadvertised.
 SUPPORTED_CAPABILITIES = (
     "device.app.launch",
+    "device.app.wait_foreground",
     "device.browser.open_url",
     "device.volume.set",
     "device.volume.action",
@@ -106,6 +108,26 @@ BROWSER_PROCESS_NAMES = {
 RETRYABLE_CAPABILITIES = {"device.volume.set"}
 
 
+def validate_result_acknowledgement(response: Any, task_id: str, step_id: str) -> dict[str, Any]:
+    """Accept a result only when the backend explicitly acknowledges this task and step."""
+    if not isinstance(response, dict) or response.get("success") is not True:
+        raise ApiError("Backend did not explicitly acknowledge the execution result.")
+    task = response.get("task")
+    if not isinstance(task, dict) or task.get("task_id") != task_id:
+        raise ApiError("Backend result acknowledgement is missing the matching task.")
+    steps = task.get("steps")
+    if not isinstance(steps, list):
+        raise ApiError("Backend result acknowledgement is missing the task step list.")
+    matched = [item for item in steps if isinstance(item, dict) and item.get("step_id") == step_id]
+    if len(matched) != 1:
+        raise ApiError("Backend result acknowledgement does not identify exactly one submitted step.")
+    state = matched[0].get("state")
+    if not isinstance(state, str) or state not in {"pending", "awaiting_approval", "awaiting_verification", "ready", "running", "completed", "failed", "skipped"}:
+        raise ApiError("Backend result acknowledgement contains an unknown step state.")
+    if "duplicate" in response and type(response["duplicate"]) is not bool:
+        raise ApiError("Backend result acknowledgement has an invalid duplicate marker.")
+    return response
+
 class ExecutorError(RuntimeError):
     """Base error for executor configuration, API, and execution failures."""
 
@@ -120,6 +142,19 @@ class ApiError(ExecutorError):
 
 class UnsupportedCapability(ExecutorError):
     """Raised when a task requests an operation not implemented by this adapter."""
+
+
+def _load_p256_private_key(private_key_pem: str):
+    """Load only an unencrypted P-256 key suitable for device receipt signing."""
+    if not isinstance(private_key_pem, str) or not 100 <= len(private_key_pem) <= 4096:
+        raise ExecutorError("The stored device signing key is invalid or malformed.")
+    try:
+        key = serialization.load_pem_private_key(private_key_pem.encode("ascii"), password=None)
+    except (ValueError, TypeError, UnicodeError) as exc:
+        raise ExecutorError("The stored device signing key is invalid.") from exc
+    if not isinstance(key, ec.EllipticCurvePrivateKey) or not isinstance(key.curve, ec.SECP256R1):
+        raise ExecutorError("Only a P-256 device signing key is accepted.")
+    return key
 
 
 class WindowsCredentialStore:
@@ -152,13 +187,30 @@ class WindowsCredentialStore:
     def load(self) -> tuple[str | None, str | None]:
         token = self._keyring.get_password(self.service_name, TOKEN_ACCOUNT)
         device_id = self._keyring.get_password(self.service_name, DEVICE_ID_ACCOUNT)
-        if bool(token) != bool(device_id):
+        signing_key = self._keyring.get_password(self.service_name, SIGNING_KEY_ACCOUNT)
+        present = (bool(token), bool(device_id), bool(signing_key))
+        if any(present) and not all(present):
             self.clear()
             return None, None
+        if signing_key:
+            try:
+                _load_p256_private_key(signing_key)
+            except ExecutorError:
+                self.clear()
+                return None, None
         return token, device_id
 
     def load_signing_key(self) -> str | None:
-        return self._keyring.get_password(self.service_name, SIGNING_KEY_ACCOUNT)
+        value = self._keyring.get_password(self.service_name, SIGNING_KEY_ACCOUNT)
+        if value:
+            _load_p256_private_key(value)
+        return value
+
+    def clear_signing_key(self) -> None:
+        try:
+            self._keyring.delete_password(self.service_name, SIGNING_KEY_ACCOUNT)
+        except Exception:
+            pass
 
     def save_signing_key(self, private_key_pem: str) -> None:
         self._keyring.set_password(self.service_name, SIGNING_KEY_ACCOUNT, private_key_pem)
@@ -178,9 +230,12 @@ class WindowsCredentialStore:
             except Exception:
                 pass
             raise
-        if self._keyring.get_password(self.service_name, TOKEN_ACCOUNT) != token:
+        if (
+            self._keyring.get_password(self.service_name, TOKEN_ACCOUNT) != token
+            or self._keyring.get_password(self.service_name, DEVICE_ID_ACCOUNT) != device_id
+        ):
             self.clear()
-            raise ExecutorError("Windows Credential Manager did not verify the stored token.")
+            raise ExecutorError("Windows Credential Manager did not verify the stored device credentials.")
 
     def clear(self) -> None:
         for account in (TOKEN_ACCOUNT, DEVICE_ID_ACCOUNT, SIGNING_KEY_ACCOUNT):
@@ -235,6 +290,8 @@ class DesktopExecutor:
         parsed = urlsplit(value)
         if parsed.scheme not in {"http", "https"} or not parsed.hostname:
             raise ExecutorError("CHERRY_BACKEND_URL must be a valid HTTP or HTTPS URL.")
+        if parsed.username or parsed.password or parsed.query or parsed.fragment:
+            raise ExecutorError("CHERRY_BACKEND_URL must not contain credentials, a query, or a fragment.")
         if parsed.scheme == "http" and parsed.hostname not in {
             "127.0.0.1", "::1", "localhost"
         }:
@@ -260,6 +317,7 @@ class DesktopExecutor:
                 headers=headers,
                 json=payload,
                 timeout=self.request_timeout,
+                allow_redirects=False,
             )
         except requests.RequestException:
             raise
@@ -290,6 +348,10 @@ class DesktopExecutor:
         """Create a one-time pairing code, exchange it, and store only device credentials."""
         if not admin_token or not admin_token.strip():
             raise ExecutorError("An administrator token is required for initial pairing.")
+        if self.device_token or self.device_id:
+            raise ExecutorError("This desktop already has paired credentials. Revoke/disconnect it before pairing again.")
+        if not all(callable(getattr(self.credentials, name, None)) for name in ("save", "load", "load_signing_key", "save_signing_key", "clear_signing_key", "clear")):
+            raise ExecutorError("Credential store cannot securely persist the device token and signing key.")
         pairing_response = self._request(
             "POST",
             "/agent/devices/pairing",
@@ -299,6 +361,8 @@ class DesktopExecutor:
                 "label": (label or f"CHERRY AI Windows ({os.getenv('COMPUTERNAME', 'PC')})")[:80],
             },
         )
+        if pairing_response.get("success") is not True:
+            raise ApiError("The pairing endpoint did not explicitly confirm pairing-code creation.")
         pairing = pairing_response.get("pairing")
         code = pairing.get("pairing_code") if isinstance(pairing, dict) else None
         if not isinstance(code, str) or len(code) < 20:
@@ -315,34 +379,50 @@ class DesktopExecutor:
             serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo,
         ).decode("ascii")
 
-        # The pairing code is the one-time bootstrap credential. The admin token
-        # is deliberately not sent to the completion endpoint or stored anywhere.
-        completed = self._request(
-            "POST",
-            "/agent/devices/pair",
-            payload={
-                "pairing_code": code,
-                "capabilities": list(SUPPORTED_CAPABILITIES),
-                "public_key_pem": public_key_pem,
-            },
-        )
-        device = completed.get("device")
-        if not isinstance(device, dict):
-            raise ApiError("The pairing endpoint did not return a device object.")
-        token = device.get("device_token")
-        device_id = device.get("device_id")
-        self.credentials.save(str(token or ""), str(device_id or ""))
-        if not hasattr(self.credentials, "save_signing_key"):
-            self.credentials.clear()
-            raise ExecutorError("Credential store cannot securely persist the device signing key.")
+        # Stage and verify the private key before consuming the one-time pairing code.
         try:
             self.credentials.save_signing_key(private_key_pem)
+            if self.credentials.load_signing_key() != private_key_pem:
+                raise ExecutorError("Credential store did not verify the staged device signing key.")
+            completed = self._request(
+                "POST", "/agent/devices/pair",
+                payload={"pairing_code": code, "capabilities": list(SUPPORTED_CAPABILITIES), "public_key_pem": public_key_pem},
+            )
+            if completed.get("success") is not True:
+                raise ApiError("The pairing endpoint did not explicitly confirm device registration.")
+            device = completed.get("device")
+            if not isinstance(device, dict):
+                raise ApiError("The pairing endpoint did not return a device object.")
+            token = device.get("device_token")
+            device_id = device.get("device_id")
+            platform = device.get("platform")
+            capabilities = device.get("capabilities")
+            if not isinstance(device_id, str) or re.fullmatch(r"[0-9a-f]{32}", device_id) is None:
+                raise ApiError("The pairing endpoint returned an invalid desktop device ID.")
+            if (
+                not isinstance(token, str)
+                or not 32 <= len(token) <= 128
+                or re.fullmatch(r"[A-Za-z0-9_-]+", token) is None
+            ):
+                raise ApiError("The pairing endpoint returned an invalid device token.")
+            if platform != "desktop":
+                raise ApiError("The pairing endpoint returned a device for the wrong platform.")
+            if (
+                not isinstance(capabilities, list)
+                or any(not isinstance(item, str) for item in capabilities)
+                or len(capabilities) != len(set(capabilities))
+                or set(capabilities) != set(SUPPORTED_CAPABILITIES)
+            ):
+                raise ApiError("The pairing endpoint returned an unexpected desktop capability set.")
+            self.credentials.save(token, device_id)
+            if self.credentials.load() != (token, device_id):
+                raise ExecutorError("Credential store did not verify the paired device credentials.")
         except Exception:
             self.credentials.clear()
             raise
         self.signing_private_key_pem = private_key_pem
-        self.device_token = str(token)
-        self.device_id = str(device_id)
+        self.device_token = token
+        self.device_id = device_id
         LOGGER.info("Desktop device paired; device credentials saved to Windows Credential Manager.")
         return {
             "device_id": self.device_id,
@@ -418,18 +498,43 @@ class DesktopExecutor:
 
     @staticmethod
     def _safe_url(value: Any) -> str:
-        if not isinstance(value, str) or len(value) > 2048:
-            raise UnsupportedCapability("A valid HTTPS URL is required.")
-        value = value.strip()
-        parsed = urlsplit(value)
-        if (
-            parsed.scheme.lower() != "https"
-            or not parsed.hostname
-            or parsed.username
-            or parsed.password
-            or any(ord(char) < 32 for char in value)
-        ):
-            raise UnsupportedCapability("Only valid HTTPS URLs without embedded credentials are allowed.")
+        """Validate public HTTPS destinations again at the local OS dispatch boundary."""
+        if not isinstance(value, str) or not 1 <= len(value) <= 2048 or value != value.strip():
+            raise UnsupportedCapability("A valid public HTTPS URL is required.")
+        if any(ord(char) < 33 or ord(char) == 127 for char in value):
+            raise UnsupportedCapability("Browser URLs cannot contain whitespace or control characters.")
+        try:
+            parsed = urlsplit(value)
+            host = parsed.hostname
+            if (parsed.scheme.lower() != "https" or not host
+                    or parsed.username is not None or parsed.password is not None):
+                raise UnsupportedCapability("Only public HTTPS URLs without embedded credentials are allowed.")
+            port = parsed.port
+            if port is not None and not 1 <= port <= 65535:
+                raise UnsupportedCapability("Browser URL port is invalid.")
+            normalized = host.rstrip(".").lower()
+            if (not normalized or normalized == "localhost"
+                    or normalized.endswith((".localhost", ".local", ".internal", ".test"))):
+                raise UnsupportedCapability("Local and internal browser destinations are blocked.")
+            try:
+                address = ipaddress.ip_address(normalized)
+            except ValueError:
+                try:
+                    ascii_host = normalized.encode("idna").decode("ascii")
+                except UnicodeError as exc:
+                    raise UnsupportedCapability("Browser URL hostname is invalid.") from exc
+                labels = ascii_host.split(".")
+                if len(ascii_host) > 253 or len(labels) < 2:
+                    raise UnsupportedCapability("Browser URL must use a public fully qualified hostname.")
+                if re.fullmatch(r"(?:[0-9]+|0x[0-9a-f]+)", labels[-1]):
+                    raise UnsupportedCapability("Ambiguous numeric browser hostnames are blocked.")
+                if any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in labels):
+                    raise UnsupportedCapability("Browser URL hostname is invalid.")
+            else:
+                if not address.is_global:
+                    raise UnsupportedCapability("Private and non-global browser IP addresses are blocked.")
+        except ValueError as exc:
+            raise UnsupportedCapability("Browser URL is malformed.") from exc
         return value
 
     @staticmethod
@@ -463,6 +568,23 @@ class DesktopExecutor:
                 "kind": "process",
                 "process_name": process_name,
                 "app": app,
+            }
+
+        if capability == "device.app.wait_foreground":
+            if set(arguments) != {"app", "timeout_seconds"}:
+                raise UnsupportedCapability("Foreground wait requires only an allow-listed app and timeout_seconds.")
+            app = arguments.get("app")
+            timeout_seconds = arguments.get("timeout_seconds")
+            if (not isinstance(app, str) or app.strip().lower() not in SAFE_APP_ALIASES
+                    or app.strip().lower() not in APP_ALIASES
+                    or isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, int)
+                    or not 1 <= timeout_seconds <= 15):
+                raise UnsupportedCapability("Foreground wait requires an allow-listed app and a timeout from 1 to 15 seconds.")
+            app = app.strip().lower()
+            _, process_name = APP_ALIASES[app]
+            return f"wait up to {timeout_seconds}s for {app}", {
+                "kind": "process_wait", "process_name": process_name,
+                "app": app, "timeout_seconds": timeout_seconds,
             }
 
         if capability == "device.browser.open_url":
@@ -1092,6 +1214,27 @@ class DesktopExecutor:
             return None
 
     @staticmethod
+    def _foreground_process_matches(process_name: str | None) -> bool:
+        """Return true only when the current foreground window belongs to this process."""
+        if not process_name or os.name != "nt":
+            return False
+        try:
+            user32 = ctypes.WinDLL("user32", use_last_error=True)
+            user32.GetForegroundWindow.restype = ctypes.c_void_p
+            hwnd = user32.GetForegroundWindow()
+            if not hwnd:
+                return False
+            process_id = ctypes.c_ulong()
+            user32.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong)]
+            user32.GetWindowThreadProcessId.restype = ctypes.c_ulong
+            if not user32.GetWindowThreadProcessId(hwnd, ctypes.byref(process_id)) or not process_id.value:
+                return False
+            observed_name = psutil.Process(process_id.value).name().lower()
+            return observed_name == process_name.lower()
+        except (OSError, psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, AttributeError):
+            return False
+
+    @staticmethod
     def _process_exists(process_name: str | None, url: str | None = None) -> bool:
         if not process_name:
             return False
@@ -1106,8 +1249,18 @@ class DesktopExecutor:
                     continue
                 if url:
                     command_line = " ".join(info.get("cmdline") or [])
-                    host = urlsplit(url).hostname or ""
-                    if url not in command_line and host not in command_line:
+                    # Process presence is only supporting evidence when the exact
+                    # destination appears as a complete command-line argument.
+                    # Host-substring matching can falsely verify example.com.evil.
+                    exact_argument = re.search(
+                        r'(?<!\S)(?:"' + re.escape(url) + r'"|' + re.escape(url) + r')(?!\S)',
+                        command_line,
+                    )
+                    app_argument = re.search(
+                        r'(?<!\S)--app=(?:"' + re.escape(url) + r'"|' + re.escape(url) + r')(?!\S)',
+                        command_line,
+                    )
+                    if not exact_argument and not app_argument:
                         continue
                 return True
             except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError):
@@ -1117,6 +1270,15 @@ class DesktopExecutor:
     def _verify(self, specification: dict[str, Any], before_volume: float | None = None, local_result: dict[str, Any] | None = None) -> dict[str, Any]:
         kind = specification.get("kind")
         deadline = time.monotonic() + self.verification_timeout
+        if kind == "process_wait":
+            observed = bool(isinstance(local_result, dict) and local_result.get("foreground_process_observed"))
+            return {
+                "verified": observed,
+                "method": "bounded_process_presence_wait",
+                "process_name": specification.get("process_name"),
+                "detail": "The requested application process was detected." if observed else "The requested application process was not detected before the bounded timeout.",
+            }
+
         if kind == "process":
             process_name = specification.get("process_name")
             if not process_name:
@@ -1353,7 +1515,21 @@ class DesktopExecutor:
                     "retryable": False,
                 }
 
-            if specification.get("kind") == "keyboard_shortcut":
+            if specification.get("kind") == "process_wait":
+                deadline = time.monotonic() + specification["timeout_seconds"]
+                observed = False
+                while time.monotonic() < deadline and not self.stop_event.is_set():
+                    if self._foreground_process_matches(specification["process_name"]):
+                        observed = True
+                        break
+                    self.stop_event.wait(0.2)
+                local_result = {
+                    "success": observed,
+                    "foreground_process_observed": observed,
+                    "process_name": specification["process_name"],
+                    "app": specification["app"],
+                }
+            elif specification.get("kind") == "keyboard_shortcut":
                 local_result = self._dispatch_approved_keyboard("shortcut", specification["shortcut"])
             elif specification.get("kind") == "keyboard_text":
                 local_result = self._dispatch_approved_keyboard("text", specification["text"])
@@ -1574,39 +1750,131 @@ class DesktopExecutor:
         step: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         token, device_id = self._require_device_credentials()
-        success = bool(outcome.get("success"))
-        verified = bool(outcome.get("verified"))
+        raw_success = outcome.get("success")
+        raw_verified = outcome.get("verified")
+        if type(raw_success) is not bool or type(raw_verified) is not bool:
+            raise ExecutorError("Execution outcome success and verified flags must be explicit booleans.")
+        success = raw_success
+        verified = raw_verified
         evidence = outcome.get("receipt") if isinstance(outcome.get("receipt"), dict) else {}
         receipt: dict[str, Any] = {}
         if success:
             if not step or not self.signing_private_key_pem:
                 raise ExecutorError("A device signing key and claimed step context are required for verified completion.")
+            context = step.get("receipt_context")
+            attempt, capability, arguments = step.get("attempt_count"), step.get("capability"), step.get("arguments")
+            if (not isinstance(context, dict) or not isinstance(context.get("account_id"), str)
+                    or not context["account_id"].strip() or step.get("step_id") != step_id
+                    or isinstance(attempt, bool) or not isinstance(attempt, int) or attempt < 1
+                    or not isinstance(capability, str) or not capability.strip()
+                    or not isinstance(arguments, dict)):
+                raise ExecutorError("The claimed step is missing valid account, step, attempt, capability, or argument context.")
+            _load_p256_private_key(self.signing_private_key_pem)
             issued_at = int(time.time())
-            context = step.get("receipt_context") or {}
             receipt_payload = {
                 "version": 1, "receipt_id": str(uuid.uuid4()),
-                "account_id": str(context.get("account_id") or ""),
+                "account_id": context["account_id"],
                 "device_id": device_id, "task_id": task_id, "step_id": step_id,
-                "capability": str(step.get("capability") or ""),
-                "args_sha256": arguments_sha256(step.get("arguments") or {}),
+                "claim_attempt": attempt,
+                "capability": capability,
+                "args_sha256": arguments_sha256(arguments),
                 "success": True, "verified": verified,
                 "issued_at": issued_at, "expires_at": issued_at + 120,
                 "evidence": evidence,
             }
             receipt = sign_receipt(receipt_payload, self.signing_private_key_pem)
+        claim_attempt = step.get("attempt_count") if isinstance(step, dict) else None
+        if isinstance(claim_attempt, bool) or not isinstance(claim_attempt, int) or claim_attempt < 1:
+            raise ExecutorError("The claimed step is missing its execution attempt generation.")
         payload = {
             "success": success,
             "verified": verified,
+            "claim_attempt": claim_attempt,
             "receipt": receipt if success else evidence,
             "error": outcome.get("error"),
             "retryable": bool(outcome.get("retryable")),
         }
-        return self._request(
+        response = self._request(
             "POST",
             f"/agent/tasks/{task_id}/steps/{step_id}/result",
             token=token,
             payload=payload,
         )
+        return validate_result_acknowledgement(response, task_id, step_id)
+
+    def _renew_claim_once(self, task_id: str, step_id: str, claim_attempt: int) -> dict[str, Any]:
+        token, _ = self._require_device_credentials()
+        return self._request(
+            "POST",
+            f"/agent/tasks/{task_id}/steps/{step_id}/renew",
+            token=token,
+            payload={"claim_attempt": claim_attempt},
+        )
+
+    def _execute_with_claim_heartbeat(self, task_id: str, step: dict[str, Any]) -> dict[str, Any]:
+        """Keep a long-running desktop action leased; fail closed if renewal is lost."""
+        step_id = step.get("step_id") if isinstance(step, dict) else None
+        attempt = step.get("attempt_count") if isinstance(step, dict) else None
+        if (
+            not isinstance(task_id, str) or not task_id.strip()
+            or not isinstance(step_id, str) or not step_id.strip()
+            or isinstance(attempt, bool) or not isinstance(attempt, int) or attempt < 1
+        ):
+            # Never execute a claimed action without a valid claim generation:
+            # bypassing the heartbeat here could let an expired worker act.
+            return {
+                "success": False,
+                "verified": False,
+                "retryable": False,
+                "error": "The execution claim context is invalid; the action was not started.",
+                "receipt": {"claim_context_invalid": True},
+            }
+        stop_heartbeat = threading.Event()
+        lease_lost = threading.Event()
+
+        def renew_loop() -> None:
+            while not stop_heartbeat.wait(60):
+                try:
+                    result = self._renew_claim_once(task_id, step_id, attempt)
+                    claim = result.get("claim") if isinstance(result, dict) else None
+                    if result.get("success") is not True or not isinstance(claim, dict):
+                        raise ApiError("Backend did not confirm the active execution claim renewal.")
+                    if claim.get("claim_attempt") != attempt or claim.get("step_id") != step_id:
+                        raise ApiError("Backend returned a mismatched execution claim renewal.")
+                except Exception as exc:
+                    lease_lost.set()
+                    LOGGER.error(
+                        "Execution claim renewal failed; result will be treated as uncertain: task=%s step=%s error=%s",
+                        task_id, step_id, type(exc).__name__,
+                    )
+                    return
+
+        heartbeat = threading.Thread(
+            target=renew_loop, name=f"cherry-claim-{step_id[:24]}", daemon=True,
+        )
+        heartbeat.start()
+        try:
+            outcome = self.execute_step(step)
+        finally:
+            stop_heartbeat.set()
+            heartbeat.join(timeout=25)
+            # A timed-out renewal request may still be in flight. Do not submit
+            # a success receipt while its lease state is unknown.
+            is_alive = getattr(heartbeat, "is_alive", None)
+            if callable(is_alive) and is_alive():
+                lease_lost.set()
+        if lease_lost.is_set():
+            outcome = dict(outcome) if isinstance(outcome, dict) else {}
+            outcome["success"] = False
+            outcome["verified"] = False
+            outcome["retryable"] = False
+            outcome["error"] = "The execution lease could not be renewed; the action outcome is uncertain and was not reported as successful."
+            receipt = outcome.get("receipt")
+            if not isinstance(receipt, dict):
+                receipt = {}
+            receipt["claim_renewal_lost"] = True
+            outcome["receipt"] = receipt
+        return outcome
 
     def poll_once(self) -> int:
         tasks = self.list_available_tasks()
@@ -1626,19 +1894,20 @@ class DesktopExecutor:
                 LOGGER.error("Claim response for task %s did not contain a step ID.", task_id)
                 continue
 
-            # The available-task list is only a snapshot. Another worker or an
-            # approval/cancellation transition may change the eligible step
-            # before this device claims it. Never execute a different step from
-            # the one this poll cycle advertised.
+            # The available-task list is only a snapshot. The server's successful
+            # claim response is the authoritative, capability-checked assignment.
+            # If another worker or state transition changed the next eligible
+            # step between listing and claiming, execute the step actually
+            # claimed rather than abandoning a live claim until its lease expires.
             advertised_step_id = advertised.get("step_id")
             if advertised_step_id and advertised_step_id != step_id:
-                LOGGER.warning(
-                    "Skipping stale task advertisement: task=%s advertised_step=%s claimed_step=%s",
+                LOGGER.info(
+                    "Task snapshot changed before claim; processing authoritative claim: "
+                    "task=%s advertised_step=%s claimed_step=%s",
                     task_id,
                     advertised_step_id,
                     step_id,
                 )
-                continue
 
             # A stop request may arrive while the network claim is in flight.
             # Do not begin a new OS action after shutdown has been requested;
@@ -1662,7 +1931,7 @@ class DesktopExecutor:
                 cancel_watcher.start()
             remote_cancelled = False
             try:
-                outcome = self.execute_step(step)
+                outcome = self._execute_with_claim_heartbeat(task_id, step)
             finally:
                 remote_cancelled = bool(action_cancel_event and action_cancel_event.is_set())
                 if action_cancel_event:
@@ -1677,7 +1946,7 @@ class DesktopExecutor:
                 continue
             response = self.submit_result(task_id, step_id, outcome, step=step)
             task_result = response.get("task") if isinstance(response, dict) else None
-            if isinstance(task_result, dict) and task_result.get("state") in {"completed", "failed", "cancelled"}:
+            if isinstance(task_result, dict) and task_result.get("state") in {"completed", "failed", "cancelled", "skipped"}:
                 self._screen_change_baselines.pop(task_id, None)
                 self._screen_observation_sessions.clear_task(task_id)
             processed += 1

@@ -45,7 +45,7 @@ from companion import router as companion_router
 app.include_router(companion_router)
 from companion_core_api import router as companion_core_router
 app.include_router(companion_core_router)
-from agent_api import router as agent_router, devices as agent_devices, runtime as agent_runtime
+from agent_api import router as agent_router, devices as agent_devices, runtime as agent_runtime, specialist_work_orders as agent_specialist_work_orders
 from agent_runtime import AgentRuntimeError
 from local_command import route_local_command
 from voice_api import router as voice_router
@@ -66,6 +66,7 @@ from connectors_calendar_api import router as connectors_calendar_router
 from connectors_drive_api import router as connectors_drive_router
 from connectors_dispatch_api import router as connectors_dispatch_router
 from orchestration_api import router as orchestration_router
+from mcp_compat_api import router as mcp_compat_router
 app.include_router(agent_router)
 app.include_router(orchestration_router)
 app.include_router(voice_router)
@@ -84,6 +85,26 @@ app.include_router(connectors_gmail_router)
 app.include_router(connectors_calendar_router)
 app.include_router(connectors_drive_router)
 app.include_router(connectors_dispatch_router)
+app.include_router(mcp_compat_router)
+
+# Optional durable specialist polling; disabled unless explicitly enabled in .env.
+from specialist_supervisor import build_configured_supervisor
+_specialist_supervisor = build_configured_supervisor(
+    store=agent_specialist_work_orders,
+    runtime=agent_runtime,
+)
+
+
+@app.on_event("startup")
+def _start_specialist_supervisor():
+    if _specialist_supervisor is not None:
+        _specialist_supervisor.start()
+
+
+@app.on_event("shutdown")
+def _stop_specialist_supervisor():
+    if _specialist_supervisor is not None:
+        _specialist_supervisor.stop()
 GMAIL_READ_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
 GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"
 GMAIL_SCOPES = [GMAIL_READ_SCOPE, GMAIL_SEND_SCOPE]

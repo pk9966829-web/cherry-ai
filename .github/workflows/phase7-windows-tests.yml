@@ -2,17 +2,21 @@ name: CHERRY AI Full Repository Validation
 
 on:
   pull_request:
+  # PR branches use pull_request; direct push validation is reserved for shared branches.
   push:
     branches:
-      - "**"
+      - main
+      - integration/open-source-agent-upgrades
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# Latest-run-wins per branch/PR; stale runs must not exhaust Actions capacity.
 concurrency:
   group: cherry-ai-full-ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # Finish the active platform matrix instead of cancelling it on every new commit.
+  cancel-in-progress: false
 
 jobs:
   python-tests:
@@ -46,7 +50,7 @@ jobs:
 
       - name: Compile all Python application modules
         run: |
-          python -m compileall -q backend desktop
+          python -m compileall -q backend desktop scripts
 
   web-build:
     name: Windows / Node.js / Web + Tauri frontend build

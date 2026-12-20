@@ -24,6 +24,17 @@ def _steps():
     ]
 
 
+def _record_step_result(runtime, task_id, step_id, device_id, *args, **kwargs):
+    """Supply the active claim generation for legacy behavior-focused test calls."""
+    if "claim_attempt" not in kwargs:
+        step = next(
+            item for item in runtime.get_task(task_id)["steps"]
+            if item["step_id"] == step_id
+        )
+        kwargs["claim_attempt"] = step["attempt_count"]
+    return runtime.record_step_result(task_id, step_id, device_id, *args, **kwargs)
+
+
 def test_checkpoint_pauses_task_until_owner_resumes(tmp_path):
     runtime = AgentRuntime(tmp_path / "checkpoint.db")
     task = runtime.create_task(
@@ -32,7 +43,7 @@ def test_checkpoint_pauses_task_until_owner_resumes(tmp_path):
     )
     first = runtime.claim_next_step(task["task_id"], "desktop-a", "desktop", {"device.app.launch"})
     assert first["step_id"] == "launch"
-    paused = runtime.record_step_result(
+    paused = _record_step_result(runtime,
         task["task_id"], "launch", "desktop-a", True, False,
         {"executor_accepted": True},
     )
@@ -69,7 +80,7 @@ def test_checkpoint_api_rejects_non_origin_device(monkeypatch, tmp_path):
         origin_device_id="desktop-a", owner_user_id="account-a",
     )
     first = runtime.claim_next_step(task["task_id"], "desktop-a", "desktop", {"device.app.launch"})
-    runtime.record_step_result(task["task_id"], "launch", "desktop-a", True, False, {"executor_accepted": True})
+    _record_step_result(runtime,task["task_id"], "launch", "desktop-a", True, False, {"executor_accepted": True})
     monkeypatch.setattr(agent_api, "runtime", runtime)
     monkeypatch.setattr(
         agent_api, "_authorize_device",

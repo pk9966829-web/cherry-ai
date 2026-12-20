@@ -24,7 +24,8 @@ def _plan(capability="device.volume.set", platform="android"):
 
 def test_policy_assessment_never_authorizes_execution_and_blocks_unknown_capabilities():
     policy = {"device.volume.set": {
-        "platforms": ["android"], "requires_permission": True, "requires_approval": False,
+        "platforms": ["android"], "requires_permission": True, "risk": "low",
+        "requires_approval": False, "reversible": True,
     }}
     eligible = assess_plan(_plan(), policy)
     assert eligible["decision"] == "eligible_for_permission_checks"
@@ -39,7 +40,8 @@ def test_policy_assessment_never_authorizes_execution_and_blocks_unknown_capabil
 
 def test_policy_assessment_requires_approval_for_consequential_capability():
     policy = {"email.send": {
-        "platforms": ["desktop"], "requires_permission": True, "requires_approval": True,
+        "platforms": ["desktop"], "requires_permission": True, "risk": "high",
+        "requires_approval": True, "reversible": False,
     }}
     plan = _plan("email.send", "desktop")
     result = assess_plan(plan, policy)
@@ -52,7 +54,7 @@ def test_policy_assessment_requires_approval_for_consequential_capability():
     ("running", "network_timeout", False, "bounded_backoff"),
     ("running", "outcome_unknown", True, "stop_and_verify"),
     ("awaiting_approval", None, False, "wait_for_user_or_evidence"),
-    ("completed", "rate_limited", False, "bounded_backoff"),
+    ("completed", "rate_limited", False, "surface_failure"),
     ("failed", "bad_arguments", False, "surface_failure"),
 ])
 def test_recovery_guidance_is_deterministic_and_does_not_replay_ambiguous_actions(state,error,started,expected):

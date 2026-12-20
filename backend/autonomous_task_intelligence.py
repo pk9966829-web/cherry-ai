@@ -4,6 +4,7 @@ Model output remains a proposal. This module does not authorize or dispatch work
 """
 from __future__ import annotations
 
+import json
 import math
 import re
 from typing import Any, Mapping, Sequence
@@ -59,8 +60,19 @@ def assess_plan(plan: DecomposedPlan, capability_policy: Mapping[str, Mapping[st
             blocked.append({"step_id": step_id, "reason": "permission_policy_missing"})
             continue
         requires_approval = policy.get("requires_approval")
+        risk = policy.get("risk")
+        reversible = policy.get("reversible")
         if not isinstance(requires_approval, bool):
             blocked.append({"step_id": step_id, "reason": "approval_policy_missing"})
+            continue
+        if not isinstance(risk, str) or risk not in {"low", "medium", "high"}:
+            blocked.append({"step_id": step_id, "reason": "invalid_risk_policy"})
+            continue
+        if not isinstance(reversible, bool):
+            blocked.append({"step_id": step_id, "reason": "invalid_execution_policy"})
+            continue
+        if (risk == "high" or not reversible) and not requires_approval:
+            blocked.append({"step_id": step_id, "reason": "approval_policy_too_permissive"})
             continue
         if requires_approval:
             approval_steps.append(step_id)
@@ -81,29 +93,27 @@ def recovery_guidance(
     attempt: int = 1, max_attempts: int = 3,
     base_delay_seconds: float = 1.0, max_delay_seconds: float = 30.0,
 ) -> dict[str, Any]:
-    """Return bounded retry advice; ambiguous post-dispatch outcomes never retry."""
+    """Return bounded retry advice; ambiguous or malformed outcomes never retry."""
     normalized_state = state.strip().lower() if isinstance(state, str) else ""
     normalized_error = error_code.strip().lower() if isinstance(error_code, str) else ""
+    allowed_states = {
+        "completed", "cancelled", "failed", "rejected", "expired", "skipped",
+        "awaiting_approval", "awaiting_verification", "paused",
+        "scheduled", "planned", "ready", "running",
+    }
+    if (not isinstance(state, str) or len(state) > 40 or normalized_state not in allowed_states
+            or (error_code is not None and (not isinstance(error_code, str) or len(error_code) > 100))
+            or type(action_started) is not bool):
+        return {"strategy": "stop_and_verify", "retry": False, "user_confirmation_required": True}
+    if normalized_state in {"completed", "cancelled", "failed", "rejected", "expired", "skipped"}:
+        return {"strategy": "surface_failure", "retry": False, "user_confirmation_required": False}
     if action_started or normalized_error in {"outcome_unknown", "connection_lost_after_dispatch"}:
-        return {"strategy": "stop_and_verify", "retry": False,
-                "user_confirmation_required": True, "retry_after_seconds": None,
-                "reason": "action_outcome_may_be_ambiguous"}
+        return {"strategy": "stop_and_verify", "retry": False, "user_confirmation_required": True}
     if normalized_state in {"awaiting_approval", "awaiting_verification", "paused"}:
-        return {"strategy": "wait_for_user_or_evidence", "retry": False,
-                "user_confirmation_required": True, "retry_after_seconds": None,
-                "reason": "workflow_is_waiting"}
-    if (
-        normalized_state in {"completed", "cancelled", "failed", "rejected", "expired"}
-        and normalized_error not in {"network_timeout", "device_busy", "executor_unavailable", "rate_limited"}
-    ):
-        return {"strategy": "surface_failure", "retry": False,
-                "user_confirmation_required": False, "retry_after_seconds": None,
-                "reason": "terminal_state"}
+        return {"strategy": "wait_for_user_or_evidence", "retry": False, "user_confirmation_required": True}
     retryable = {"network_timeout", "device_busy", "executor_unavailable", "rate_limited"}
     if normalized_error not in retryable:
-        return {"strategy": "surface_failure", "retry": False,
-                "user_confirmation_required": False, "retry_after_seconds": None,
-                "reason": "error_not_allowlisted_for_retry"}
+        return {"strategy": "surface_failure", "retry": False, "user_confirmation_required": False}
     try:
         n, limit = int(attempt), int(max_attempts)
         base, ceiling = float(base_delay_seconds), float(max_delay_seconds)
@@ -111,25 +121,109 @@ def recovery_guidance(
         n, limit, base, ceiling = 1, 1, 1.0, 0.0
     if (isinstance(attempt, bool) or not isinstance(attempt, int)
             or isinstance(max_attempts, bool) or not isinstance(max_attempts, int)
-            or isinstance(base_delay_seconds, bool)
-            or not isinstance(base_delay_seconds, (int, float))
-            or isinstance(max_delay_seconds, bool)
-            or not isinstance(max_delay_seconds, (int, float))
+            or isinstance(base_delay_seconds, bool) or not isinstance(base_delay_seconds, (int, float))
+            or isinstance(max_delay_seconds, bool) or not isinstance(max_delay_seconds, (int, float))
             or n < 1 or limit < 1 or n >= limit
-            or not math.isfinite(base) or not math.isfinite(ceiling)
-            or base < 0 or ceiling < 0):
+            or not math.isfinite(base) or not math.isfinite(ceiling) or base < 0 or ceiling < 0):
         return {"strategy": "surface_failure", "retry": False,
-                "user_confirmation_required": False, "retry_after_seconds": None,
+                "user_confirmation_required": False,
                 "reason": "retry_budget_invalid_or_exhausted"}
     delay = min(ceiling, base * (2 ** min(n - 1, 30)))
     return {"strategy": "bounded_backoff", "retry": True,
             "user_confirmation_required": False, "retry_after_seconds": round(delay, 3),
-            "attempt": n, "max_attempts": limit, "reason": "allowlisted_transient_error"}
+            "attempt": n, "max_attempts": limit}
 
 
 
-def evaluate_plan_quality(plan: DecomposedPlan, user_goal: str) -> dict[str, Any]:
-    """Score plan completeness with exact token coverage, never substring matches."""
+def build_mission_resume_context(task: Mapping[str, Any], *, max_steps: int = 20) -> dict[str, Any]:
+    """Build a bounded, evidence-aware continuation brief from a task snapshot.
+
+    Only receipt-backed completed steps are described as done. Arguments, raw
+    receipts, audit metadata and free-form errors are deliberately excluded.
+    This helper never resumes or dispatches work.
+    """
+    import re
+    if not isinstance(task, Mapping):
+        raise ValueError("task snapshot must be a mapping")
+    if isinstance(max_steps, bool) or not isinstance(max_steps, int) or not 1 <= max_steps <= 30:
+        raise ValueError("max_steps must be an integer from 1 to 30")
+    task_id, goal, state, steps = (task.get("task_id"), task.get("goal"), task.get("state"), task.get("steps"))
+    if (not isinstance(task_id, str) or not task_id or len(task_id) > 100
+            or not isinstance(goal, str) or not goal.strip() or len(goal) > 2000
+            or not isinstance(state, str) or not isinstance(steps, list) or len(steps) > 100):
+        raise ValueError("task snapshot is malformed or exceeds mission bounds")
+    completed, outstanding, blocked = [], [], []
+    active_uncertain = False
+    for step in steps[:max_steps]:
+        if not isinstance(step, Mapping):
+            continue
+        step_id, title, step_state = step.get("step_id"), step.get("title"), step.get("state")
+        if (not isinstance(step_id, str) or not step_id or len(step_id) > 100
+                or not isinstance(title, str) or len(title) > 200 or not isinstance(step_state, str)):
+            continue
+        expected = step.get("expected_outcome")
+        expected = expected[:300] if isinstance(expected, str) else ""
+        receipt = step.get("receipt")
+        verified = (isinstance(receipt, Mapping)
+                    and receipt.get("execution_success") is True
+                    and receipt.get("outcome_verified") is True)
+        if step.get("verification_required") is True:
+            verification = receipt.get("verification") if isinstance(receipt, Mapping) else None
+            verified = verified and isinstance(verification, Mapping) and verification.get("verified") is True
+        if step_state == "completed" and verified:
+            item = {"step_id": step_id, "title": title, "expected_outcome": expected}
+            receipt_hash = receipt.get("receipt_sha256") if isinstance(receipt, Mapping) else None
+            if isinstance(receipt_hash, str) and re.fullmatch(r"[a-f0-9]{64}", receipt_hash):
+                item["evidence_sha256"] = receipt_hash
+            completed.append(item)
+        elif step_state in {"running", "awaiting_verification"}:
+            active_uncertain = True
+            outstanding.append({"step_id": step_id, "title": title, "state": step_state})
+        elif step_state == "completed":
+            active_uncertain = True
+            outstanding.append({"step_id": step_id, "title": title, "state": "unverified_completion"})
+        elif step_state in {"pending", "ready", "awaiting_approval", "failed"}:
+            outstanding.append({"step_id": step_id, "title": title, "state": step_state})
+        elif step_state == "skipped":
+            blocked.append({"step_id": step_id, "reason": "skipped"})
+        if len(completed) + len(outstanding) + len(blocked) >= max_steps:
+            break
+    if state == "failed":
+        mode = "terminal_failure_review"
+    elif state in {"completed", "cancelled", "skipped"}:
+        mode = "terminal_no_resume"
+    elif active_uncertain or state == "awaiting_verification":
+        mode = "verify_before_continuing"
+    elif state == "awaiting_approval" or any(x["state"] == "awaiting_approval" for x in outstanding):
+        mode = "wait_for_approval"
+    elif state == "paused":
+        mode = "resume_after_checkpoint_review"
+    elif any(x["state"] == "failed" for x in outstanding):
+        mode = "recover_after_failure_review"
+    else:
+        mode = "continue_from_first_eligible_step"
+    return {
+        "task_id": task_id, "goal": goal.strip()[:500], "task_state": state, "mode": mode,
+        "verified_completed": completed, "outstanding": outstanding, "blocked": blocked,
+        "execution_authorized": False, "automatic_resume": False,
+        "truncated": len(steps) > max_steps,
+        "note": "Continuation context only. Recheck live task state, device grants and approvals before any action; ambiguous outcomes must be independently verified.",
+    }
+
+
+def evaluate_plan_quality(
+    plan: DecomposedPlan,
+    capability_policy: Mapping[str, Mapping[str, Any]] | str | None = None,
+    user_goal: str | None = None,
+) -> dict[str, Any]:
+    """Bounded plan-quality assessment; it never authorizes execution."""
+    explicit_goal = user_goal is not None or isinstance(capability_policy, str)
+    if isinstance(capability_policy, str) and user_goal is None:
+        user_goal = capability_policy
+        capability_policy = None
+    policy = capability_policy if isinstance(capability_policy, Mapping) else {}
+    if user_goal is None:
+        user_goal = getattr(plan, "goal", "")
     stop_words = {
         "about", "after", "again", "also", "and", "are", "because", "been",
         "before", "being", "but", "can", "could", "did", "does", "doing",
@@ -140,15 +234,11 @@ def evaluate_plan_quality(plan: DecomposedPlan, user_goal: str) -> dict[str, Any
         "what", "when", "where", "which", "while", "will", "with", "would",
         "you", "your",
     }
-
     def tokens(value: object) -> set[str]:
         if not isinstance(value, str):
             return set()
-        return {
-            token for token in re.findall(r"[a-z0-9]+", value.casefold())
-            if len(token) >= 3 and token not in stop_words
-        }
-
+        return {token for token in re.findall(r"[a-z0-9]+", value.casefold())
+                if len(token) >= 3 and token not in stop_words}
     steps_value = getattr(plan, "steps", None)
     if not isinstance(steps_value, (list, tuple)):
         steps_value = ()
@@ -163,86 +253,94 @@ def evaluate_plan_quality(plan: DecomposedPlan, user_goal: str) -> dict[str, Any
                                  f"{outcome if isinstance(outcome, str) else ''}"))
     matched_terms = sorted(goal_terms.intersection(plan_terms))
     unmatched_terms = sorted(goal_terms.difference(plan_terms))
-    coverage = len(matched_terms) / len(goal_terms) if goal_terms else 0.0
-
+    coverage = len(matched_terms) / len(goal_terms) if goal_terms else (0.0 if explicit_goal else 1.0)
     issues: list[dict[str, str]] = []
     if step_count_exceeded:
-        issues.append({"code": "step_count_exceeds_evaluation_limit", "message": "Plan exceeds the bounded evaluation limit."})
+        issues.append({"code": "step_count_exceeds_evaluation_limit"})
     if not steps_value:
-        issues.append({"code": "empty_plan", "message": "Plan has no actionable steps."})
+        issues.append({"code": "empty_plan"})
     if not goal_terms:
-        issues.append({"code": "empty_goal_terms", "message": "Goal has no searchable terms for coverage assessment."})
-    normalized_titles = [
-        step.title.strip().casefold()
-        for step in steps_value
-        if isinstance(getattr(step, "title", None), str) and step.title.strip()
-    ]
-    if len(normalized_titles) != len(steps_value):
-        issues.append({"code": "invalid_step_title", "message": "Every plan step needs a non-empty text title."})
-    if len(set(normalized_titles)) != len(normalized_titles):
-        issues.append({"code": "duplicate_steps", "message": "Plan contains duplicate step titles."})
+        issues.append({"code": "empty_goal_terms"})
+    seen_titles: set[str] = set()
+    seen_actions: set[tuple[str, str]] = set()
     seen_step_ids: set[str] = set()
     known_step_ids: set[str] = set()
-    for index, step in enumerate(steps_value):
+    for step in steps_value:
         step_id = getattr(step, "step_id", None)
-        if not isinstance(step_id, str) or not step_id.strip():
-            issues.append({"code": "missing_step_id", "message": "A plan step has no valid ID."})
+        step_id = step_id if isinstance(step_id, str) else ""
+        if not step_id.strip():
+            issues.append({"code": "missing_step_id"})
         elif step_id in seen_step_ids:
-            issues.append({"code": "duplicate_step_id", "step_id": step_id,
-                           "message": "Plan step IDs must be unique."})
-        seen_step_ids.add(step_id) if isinstance(step_id, str) else None
-
+            issues.append({"code": "duplicate_step_id", "step_id": step_id})
+        seen_step_ids.add(step_id)
+        title = getattr(step, "title", "")
+        title_key = title.strip().casefold() if isinstance(title, str) else ""
+        if not title_key:
+            issues.append({"code": "invalid_step_title", "step_id": step_id})
+        elif title_key in seen_titles:
+            issues.append({"code": "duplicate_steps", "step_id": step_id})
+        seen_titles.add(title_key)
+        capability = getattr(step, "capability", "")
+        arguments = getattr(step, "arguments", {})
+        if not isinstance(capability, str) or not capability.strip() or not isinstance(arguments, Mapping):
+            issues.append({"code": "missing_execution_contract", "step_id": step_id})
+        try:
+            action_key = (str(capability), json.dumps(arguments, sort_keys=True, ensure_ascii=False))
+        except (TypeError, ValueError):
+            action_key = (str(capability), repr(type(arguments)))
+        if action_key in seen_actions:
+            issues.append({"code": "duplicate_action", "step_id": step_id})
+        seen_actions.add(action_key)
+        outcome = getattr(step, "expected_outcome", "")
+        weak_outcome = (not isinstance(outcome, str) or len(outcome.strip()) < 8
+                        or outcome.strip().casefold() in {"done", "successful", "completed", "ok"})
+        if weak_outcome:
+            issues.append({"code": "weak_outcome", "step_id": step_id})
+            issues.append({"code": "vague_expected_outcome", "step_id": step_id})
         dependencies = getattr(step, "depends_on", ())
         if not isinstance(dependencies, (list, tuple)):
-            issues.append({"code": "invalid_dependencies", "step_id": str(step_id or ""),
-                           "message": "Dependencies must be a list of step IDs."})
+            issues.append({"code": "invalid_dependencies", "step_id": step_id})
             dependencies = ()
-        valid_dependency_ids = [dep for dep in dependencies if isinstance(dep, str)]
-        if len(set(valid_dependency_ids)) != len(valid_dependency_ids):
-            issues.append({"code": "duplicate_dependencies", "step_id": str(step_id or ""),
-                           "message": "A step contains duplicate dependencies."})
+        seen_dependencies: set[str] = set()
         for dependency in dependencies:
             if not isinstance(dependency, str) or not dependency.strip():
-                issues.append({"code": "invalid_dependency_id", "step_id": str(step_id or ""),
-                               "message": "A dependency ID is invalid."})
+                issues.append({"code": "invalid_dependency", "step_id": step_id})
+            elif dependency in seen_dependencies:
+                issues.append({"code": "duplicate_dependencies", "step_id": step_id})
             elif dependency == step_id:
-                issues.append({"code": "self_dependency", "step_id": str(step_id),
-                               "message": "A step cannot depend on itself."})
+                issues.append({"code": "self_dependency", "step_id": step_id})
             elif dependency not in known_step_ids:
-                issues.append({"code": "unknown_or_forward_dependency", "step_id": str(step_id),
-                               "dependency_id": dependency,
-                               "message": "Dependencies must reference earlier plan steps."})
-        if isinstance(step_id, str):
+                issues.append({"code": "unknown_or_forward_dependency", "step_id": step_id})
+            if isinstance(dependency, str):
+                seen_dependencies.add(dependency)
+        if step_id:
             known_step_ids.add(step_id)
-
-        title = getattr(step, "title", "")
-        outcome = getattr(step, "expected_outcome", "")
-        capability = getattr(step, "capability", "")
-        platform = getattr(step, "target_platform", "")
-        if not isinstance(outcome, str) or len(outcome.strip()) < 8:
-            issues.append({"code": "weak_outcome", "step_id": str(step_id or ""),
-                           "message": "Expected outcome is not sufficiently observable."})
-        if not isinstance(capability, str) or not capability.strip() or not isinstance(platform, str) or not platform.strip():
-            issues.append({"code": "missing_execution_contract", "step_id": str(step_id or ""),
-                           "message": "Step is missing capability or target platform."})
-
+        metadata = policy.get(capability) if isinstance(capability, str) else None
+        if isinstance(metadata, Mapping):
+            risk, reversible = metadata.get("risk"), metadata.get("reversible")
+            if (risk == "high" or reversible is False) and not (
+                bool(getattr(step, "checkpoint_after", False))
+                or bool(getattr(step, "verification_required", False))
+            ):
+                issues.append({"code": "missing_risk_checkpoint", "step_id": step_id})
     completeness = 1.0 if steps_value and all(
         isinstance(getattr(step, "title", None), str) and step.title.strip()
         and isinstance(getattr(step, "expected_outcome", None), str)
         and step.expected_outcome.strip()
         for step in steps_value
     ) else 0.0
-    score = round(max(0.0, min(100.0, 65.0 * coverage + 35.0 * completeness)), 1)
+    score_coverage = 1.0 if not goal_terms else coverage
+    raw_score = 65.0 * score_coverage + 35.0 * completeness
+    score = 0.0 if not steps_value else round(max(0.0, min(100.0, raw_score - min(30.0, 5.0 * len(issues)))), 1)
+    band = "strong" if score >= 90 else "acceptable" if score >= 70 else "weak"
     return {
-        "score": score,
-        "goal_term_coverage": round(coverage, 3),
-        "matched_goal_terms": matched_terms,
-        "unmatched_goal_terms": unmatched_terms,
-        "step_count": len(steps_value),
-        "issues": issues,
+        "score": score, "band": band, "goal_term_coverage": round(coverage, 3),
+        "matched_goal_terms": matched_terms, "unmatched_goal_terms": unmatched_terms,
+        "step_count": len(steps_value), "issues": issues,
         "recommendation": "review" if issues or score < 60 else "acceptable_for_policy_checks",
         "execution_authorized": False,
     }
+
 
 
 def evaluate_execution_evidence(

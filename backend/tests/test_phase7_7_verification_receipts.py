@@ -24,6 +24,17 @@ def _steps():
     ]
 
 
+def _record_step_result(runtime, task_id, step_id, device_id, *args, **kwargs):
+    """Supply the active claim generation for legacy behavior-focused test calls."""
+    if "claim_attempt" not in kwargs:
+        step = next(
+            item for item in runtime.get_task(task_id)["steps"]
+            if item["step_id"] == step_id
+        )
+        kwargs["claim_attempt"] = step["attempt_count"]
+    return runtime.record_step_result(task_id, step_id, device_id, *args, **kwargs)
+
+
 def test_dependent_step_waits_until_required_outcome_is_independently_verified(tmp_path):
     runtime = AgentRuntime(tmp_path / "verification.db")
     task = runtime.create_task(
@@ -32,7 +43,7 @@ def test_dependent_step_waits_until_required_outcome_is_independently_verified(t
     )
     claimed = runtime.claim_next_step(task["task_id"], "pc-a", "desktop", {"device.app.launch"})
     assert claimed["step_id"] == "launch"
-    awaiting = runtime.record_step_result(
+    awaiting = _record_step_result(runtime,
         task["task_id"], "launch", "pc-a", True, False,
         {"executor_accepted": True},
     )
@@ -61,7 +72,7 @@ def test_verification_rejects_unapproved_method_or_missing_evidence(tmp_path):
     runtime = AgentRuntime(tmp_path / "bad_evidence.db")
     task = runtime.create_task("Verify an observable outcome", [_steps()[0]])
     runtime.claim_next_step(task["task_id"], "pc-a", "desktop", {"device.app.launch"})
-    runtime.record_step_result(task["task_id"], "launch", "pc-a", True, False, {"executor_accepted": True})
+    _record_step_result(runtime,task["task_id"], "launch", "pc-a", True, False, {"executor_accepted": True})
     with pytest.raises(AgentRuntimeError, match="not allow-listed"):
         runtime.record_step_verification(
             task["task_id"], "launch", "pc-a",
@@ -85,7 +96,7 @@ def test_final_completion_receipt_is_bound_to_task_and_audit_chain(tmp_path):
     runtime = AgentRuntime(tmp_path / "completion_receipt.db")
     task = runtime.create_task("Complete with a receipt", [_steps()[0]])
     runtime.claim_next_step(task["task_id"], "pc-a", "desktop", {"device.app.launch"})
-    runtime.record_step_result(task["task_id"], "launch", "pc-a", True, False, {"executor_accepted": True})
+    _record_step_result(runtime,task["task_id"], "launch", "pc-a", True, False, {"executor_accepted": True})
     completed = runtime.record_step_verification(
         task["task_id"], "launch", "pc-a",
         {
@@ -112,7 +123,7 @@ def test_verification_api_accepts_only_authenticated_claiming_device(monkeypatch
         origin_device_id="pc-a", owner_user_id="account-a",
     )
     runtime.claim_next_step(task["task_id"], "pc-a", "desktop", {"device.app.launch"})
-    runtime.record_step_result(
+    _record_step_result(runtime,
         task["task_id"], "launch", "pc-a", True, False,
         {"executor_accepted": True},
     )
@@ -140,7 +151,7 @@ def test_completion_receipt_remains_stable_after_sensitive_step_receipt_redactio
     runtime = AgentRuntime(tmp_path / "stable_receipt.db")
     task = runtime.create_task("Stable completion receipt", [_steps()[0]])
     runtime.claim_next_step(task["task_id"], "pc-a", "desktop", {"device.app.launch"})
-    runtime.record_step_result(task["task_id"], "launch", "pc-a", True, False, {"executor_accepted": True})
+    _record_step_result(runtime,task["task_id"], "launch", "pc-a", True, False, {"executor_accepted": True})
     completed = runtime.record_step_verification(
         task["task_id"], "launch", "pc-a",
         {
@@ -163,7 +174,7 @@ def test_untrusted_verified_boolean_or_receipt_cannot_bypass_required_verificati
     runtime = AgentRuntime(tmp_path / "verification_bypass.db")
     task = runtime.create_task("Require independent verification", [_steps()[0]])
     runtime.claim_next_step(task["task_id"], "pc-a", "desktop", {"device.app.launch"})
-    result = runtime.record_step_result(
+    result = _record_step_result(runtime,
         task["task_id"], "launch", "pc-a", True, True,
         {
             "executor_accepted": True,
@@ -209,7 +220,7 @@ def test_verification_rejects_stale_observation(tmp_path):
     runtime = AgentRuntime(tmp_path / "stale_evidence.db")
     task = runtime.create_task("Reject stale verification", [_steps()[0]])
     runtime.claim_next_step(task["task_id"], "pc-a", "desktop", {"device.app.launch"})
-    runtime.record_step_result(task["task_id"], "launch", "pc-a", True, False, {"executor_accepted": True})
+    _record_step_result(runtime,task["task_id"], "launch", "pc-a", True, False, {"executor_accepted": True})
     with pytest.raises(AgentRuntimeError, match="fresh"):
         runtime.record_step_verification(
             task["task_id"], "launch", "pc-a",
@@ -225,7 +236,7 @@ def test_verification_must_be_submitted_by_device_holding_claim(tmp_path):
     runtime = AgentRuntime(tmp_path / "wrong_device.db")
     task = runtime.create_task("Reject another device", [_steps()[0]])
     runtime.claim_next_step(task["task_id"], "pc-a", "desktop", {"device.app.launch"})
-    runtime.record_step_result(task["task_id"], "launch", "pc-a", True, False, {"executor_accepted": True})
+    _record_step_result(runtime,task["task_id"], "launch", "pc-a", True, False, {"executor_accepted": True})
     with pytest.raises(AgentRuntimeError, match="holding the step claim"):
         runtime.record_step_verification(
             task["task_id"], "launch", "phone-b",
@@ -241,7 +252,7 @@ def test_completion_receipt_not_issued_while_verification_is_pending(tmp_path):
     runtime = AgentRuntime(tmp_path / "pending_receipt.db")
     task = runtime.create_task("Wait for verification", [_steps()[0]])
     runtime.claim_next_step(task["task_id"], "pc-a", "desktop", {"device.app.launch"})
-    pending = runtime.record_step_result(
+    pending = _record_step_result(runtime,
         task["task_id"], "launch", "pc-a", True, False, {"executor_accepted": True}
     )
     assert pending["state"] == "awaiting_verification"
@@ -276,10 +287,10 @@ def test_checkpoint_blocks_new_claims_and_pauses_after_existing_work_settles(tmp
     assert first["step_id"] == "checkpoint"
     assert second["step_id"] == "already_running"
 
-    runtime.record_step_result(task["task_id"], "checkpoint", "pc-a", True, False, {"accepted": True})
+    _record_step_result(runtime,task["task_id"], "checkpoint", "pc-a", True, False, {"accepted": True})
     assert runtime.claim_next_step(task["task_id"], "pc-c", "desktop", {"device.app.launch"}) is None
 
-    paused = runtime.record_step_result(
+    paused = _record_step_result(runtime,
         task["task_id"], "already_running", "pc-b", True, False, {"accepted": True}
     )
     assert paused["state"] == "paused"
