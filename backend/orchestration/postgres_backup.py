@@ -10,6 +10,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -41,6 +42,41 @@ def _connection_details(dsn: str) -> tuple[str, dict[str, str | None]]:
         "user": details.get("user"),
         "password": password,
     }
+
+
+def _client_major(executable: str) -> int:
+    if shutil.which(executable) is None:
+        raise PostgresBackupError(
+            f"{executable} is required. Install PostgreSQL client utilities first."
+        )
+    try:
+        completed = subprocess.run(
+            [executable, "--version"], check=True, capture_output=True, text=True, timeout=10
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise PostgresBackupError(f"Could not determine the {executable} client version.") from exc
+    match = re.search(r"PostgreSQL\\)\\s+(\\d+)", completed.stdout)
+    if not match:
+        raise PostgresBackupError(f"Could not parse the {executable} client version.")
+    return int(match.group(1))
+
+
+def _ensure_client_compatibility(dsn: str) -> None:
+    """Require matching client/server major versions for reliable restore SQL."""
+    try:
+        with psycopg.connect(dsn) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute("SHOW server_version_num")
+                server_major = int(cursor.fetchone()[0]) // 10000
+    except Exception as exc:
+        raise PostgresBackupError("Could not determine the PostgreSQL server version.") from exc
+    for executable in ("pg_dump", "pg_restore"):
+        client_major = _client_major(executable)
+        if client_major != server_major:
+            raise PostgresBackupError(
+                f"{executable} major version {client_major} does not match PostgreSQL server major {server_major}; "
+                "install matching PostgreSQL client utilities."
+            )
 
 
 def _pgpass_escape(value: str) -> str:
@@ -112,7 +148,8 @@ def backup_postgres_database(
     overwrite: bool = False,
 ) -> dict[str, Any]:
     """Create an atomic custom-format archive and a checksum manifest."""
-    safe_dsn, details = _connection_details(dsn)
+    _ensure_client_compatibility(dsn)
+    _safe_dsn, details = _connection_details(dsn)
     output = Path(output_path).expanduser().resolve()
     manifest_path = Path(str(output) + ".manifest.json")
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -125,7 +162,7 @@ def backup_postgres_database(
     try:
         _run_client(
             "pg_dump",
-            ["--format=custom", "--no-owner", "--no-acl", "--file", str(temporary_archive), "--dbname", "__DSN__"],
+            ["--no-password", "--format=custom", "--no-owner", "--no-acl", "--file", str(temporary_archive), "--dbname", "__DSN__"],
             dsn=dsn,
         )
         _run_client("pg_restore", ["--list", str(temporary_archive)])
@@ -184,7 +221,8 @@ def restore_postgres_backup(
     """Restore into an empty target database and validate the mission schema."""
     archive = Path(archive_path).expanduser().resolve()
     verification = verify_postgres_backup(archive)
-    safe_dsn, _details = _connection_details(target_dsn)
+    _ensure_client_compatibility(target_dsn)
+    _safe_dsn, _details = _connection_details(target_dsn)
     try:
         with psycopg.connect(target_dsn) as connection:
             with connection.cursor() as cursor:
@@ -201,7 +239,7 @@ def restore_postgres_backup(
 
     _run_client(
         "pg_restore",
-        ["--exit-on-error", "--no-owner", "--no-acl", "--dbname", "__DSN__", str(archive)],
+        ["--no-password", "--exit-on-error", "--no-owner", "--no-acl", "--dbname", "__DSN__", str(archive)],
         dsn=target_dsn,
     )
     try:
