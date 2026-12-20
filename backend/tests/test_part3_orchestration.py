@@ -14,6 +14,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import orchestration_api
+import identity_api
 from orchestration import (
     IntelligentAllocator,
     MissionState,
@@ -586,11 +587,19 @@ def test_orchestration_api_surface(tmp_path: Path, monkeypatch):
     assert run_resp.status_code == 200
     assert run_resp.json()["mission"]["state"] == MissionState.COMPLETED.value
 
-    # A shared service token plus a caller-supplied account header is not
-    # sufficient identity proof for multi-tenant operation.
+    # Multi-tenant requests must bind to a real account session, not a caller-
+    # supplied account ID. The shared service bearer token remains separate.
     monkeypatch.setenv("VOSI_MULTI_TENANT", "true")
-    denied_multi_tenant = client.get("/orchestration/missions", headers=headers)
-    assert denied_multi_tenant.status_code == 503
+    monkeypatch.setattr(
+        identity_api.store,
+        "authenticate",
+        lambda token: {"user_id": "user_42"} if token == "valid-session" else {},
+    )
+    assert client.get("/orchestration/missions", headers=headers).status_code == 401
+    session_headers = {**headers, "X-VOSI-Account-Token": "valid-session"}
+    assert client.get("/orchestration/missions", headers=session_headers).status_code == 200
+    mismatched_headers = {**session_headers, "X-Cherry-Account-Id": "intruder"}
+    assert client.get("/orchestration/missions", headers=mismatched_headers).status_code == 403
     monkeypatch.setenv("VOSI_MULTI_TENANT", "false")
 
     # Cross-account isolation via API.
