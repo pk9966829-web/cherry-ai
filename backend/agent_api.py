@@ -353,7 +353,7 @@ def request_agent_task(
         supported_targets = {
             "browser": {"browser.search_products", "browser.research_public_web"},
             "desktop": {
-                "device.alarm.create", "device.volume.action", "device.timer.create", "device.app.launch", "device.app.wait_foreground", "device.explorer.open_known_folder", "device.browser.open_url",
+                "device.alarm.create", "device.volume.action", "device.timer.create", "device.app.launch", "device.app.wait_foreground", "device.browser.open_url",
                 "device.bluetooth.settings.open", "device.wifi.settings.open",
                 "device.pc.shutdown", "device.pc.restart", "device.keyboard.type_text", "device.keyboard.shortcut", "device.mouse.click", "device.mouse.scroll", "device.files.list", "device.files.preview", "device.files.create_text", "screen.observe", "screen.capture_ocr", "screen.inspect_elements", "device.ui.click_element", "device.ui.click_named_element",
             },
@@ -384,9 +384,6 @@ def request_agent_task(
                     or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in label)):
                 raise HTTPException(status_code=422, detail="Android app launch requires one exact visible app label of 1–80 plain-text characters.")
 
-        if target_platform == "desktop" and capability == "device.explorer.open_known_folder":
-            if not isinstance(arguments, dict) or arguments.get("folder") not in {"desktop", "documents", "downloads", "pictures", "music", "videos"}:
-                raise HTTPException(status_code=422, detail="Explorer folder must be one of the fixed Windows user folders.")
         if target_platform == "desktop" and capability == "device.app.wait_foreground":
             allowed_apps = {"calculator", "notepad", "file-explorer"}
             if not isinstance(arguments, dict) or arguments.get("app") not in allowed_apps or type(arguments.get("timeout_seconds")) is not int or not (1 <= arguments["timeout_seconds"] <= 15):

@@ -177,11 +177,6 @@ CAPABILITIES: dict[str, dict[str, Any]] = {
         "requires_approval": False, "reversible": True,
         "description": "Wait briefly until the requested allow-listed Windows app is the foreground window.",
     },
-    "device.explorer.open_known_folder": {
-        "platforms": ["desktop"], "risk": "low", "requires_permission": True,
-        "requires_approval": False, "reversible": True,
-        "description": "Open one fixed Windows user folder through a built-in Explorer shell location.",
-    },
     "device.mouse.click": {
         "platforms": ["desktop"], "risk": "medium", "requires_permission": True,
         "requires_approval": True, "reversible": False,
