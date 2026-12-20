@@ -75,6 +75,7 @@ def _record_learning_if_terminal(task: Mapping[str, Any]) -> None:
         _logger.exception("Mission learning capture failed for task %s", task_id)
 
 
+
 class AgentTaskCreateRequest(BaseModel):
     goal: str = Field(min_length=1, max_length=2000)
     steps: list[dict[str, Any]] = Field(min_length=1, max_length=30)
@@ -1001,6 +1002,7 @@ def record_agent_step_result(
     )
     _record_learning_if_terminal(task)
     return {"success": True, "task": task}
+
 
 @router.post("/tasks/{task_id}/steps/{step_id}/verify")
 def verify_agent_step_outcome(
