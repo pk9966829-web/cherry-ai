@@ -713,14 +713,17 @@ def answer_companion(
     initialize_companion_memory()
     memory_enabled = bool(user_id and get_memory_settings(user_id).get("enabled"))
     memory_records = get_companion_memories(user_id=user_id) if memory_enabled else []
+    recall_request = bool(re.search(r"\\b(remember|memories|memory|what do you know about me)\\b", message[:2000], re.I))
     memory_retrieval = {"memories": memory_records, "method": "disabled", "issues": []}
-    if memory_enabled and memory_records:
+    if memory_enabled and memory_records and not recall_request:
         embedding_adapter = configured_embedding_adapter()
         memory_retrieval = rank_hybrid_memories(
             message, memory_records, embedder=embedding_adapter,
             limit=min(12, max(0, task_resource_budget(classify_task(message))["max_memory_items"])),
         )
         memory_records = memory_retrieval["memories"]
+    elif memory_enabled and recall_request:
+        memory_retrieval["method"] = "explicit_recall"
     profile = classify_task(message)
     resource_budget = task_resource_budget(profile)
     providers = order_provider_candidates(_provider_candidates(), message)
