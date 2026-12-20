@@ -2350,7 +2350,6 @@
                     if (mode === 'handsfree' && document.getElementById('setting-hands-free')?.checked && vosiSettings.voiceInput) scheduleHandsFreeRetry(sessionGeneration);
                     return false;
                 }
-                catch (error) { voiceRecognition = null; recognitionMode = null; setVoiceStatus('Could not start voice input. Try again.'); return false; }
             }
             function speechPersona() { return document.getElementById('setting-voice-persona')?.value || vosiSettings.voicePersona || 'female'; }
             function chooseSpeechVoice() {

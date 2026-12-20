@@ -252,7 +252,7 @@ def evaluate_plan_quality(
                                  f"{outcome if isinstance(outcome, str) else ''}"))
     matched_terms = sorted(goal_terms.intersection(plan_terms))
     unmatched_terms = sorted(goal_terms.difference(plan_terms))
-    coverage = len(matched_terms) / len(goal_terms) if goal_terms else 1.0
+    coverage = len(matched_terms) / len(goal_terms) if goal_terms else 0.0
     issues: list[dict[str, str]] = []
     if step_count_exceeded:
         issues.append({"code": "step_count_exceeds_evaluation_limit"})
@@ -264,6 +264,10 @@ def evaluate_plan_quality(
     seen_actions: set[tuple[str, str]] = set()
     seen_step_ids: set[str] = set()
     known_step_ids: set[str] = set()
+    all_step_ids = {
+        step_id for step in steps_value
+        if isinstance((step_id := getattr(step, "step_id", None)), str) and step_id.strip()
+    }
     for step in steps_value:
         step_id = getattr(step, "step_id", None)
         step_id = step_id if isinstance(step_id, str) else ""
@@ -289,16 +293,26 @@ def evaluate_plan_quality(
             issues.append({"code": "duplicate_action", "step_id": step_id})
         seen_actions.add(action_key)
         outcome = getattr(step, "expected_outcome", "")
-        if (not isinstance(outcome, str) or len(outcome.strip()) < 8
-                or outcome.strip().casefold() in {"done", "successful", "completed", "ok"}):
+        weak_outcome = (not isinstance(outcome, str) or len(outcome.strip()) < 8
+                        or outcome.strip().casefold() in {"done", "successful", "completed", "ok"})
+        if weak_outcome:
+            issues.append({"code": "weak_outcome", "step_id": step_id})
             issues.append({"code": "vague_expected_outcome", "step_id": step_id})
         dependencies = getattr(step, "depends_on", ())
         if not isinstance(dependencies, (list, tuple)):
             issues.append({"code": "invalid_dependencies", "step_id": step_id})
             dependencies = ()
+        seen_dependencies: set[str] = set()
         for dependency in dependencies:
-            if not isinstance(dependency, str) or not dependency.strip() or dependency == step_id or dependency not in known_step_ids:
+            if not isinstance(dependency, str) or not dependency.strip():
                 issues.append({"code": "invalid_dependency", "step_id": step_id})
+            elif dependency == step_id:
+                issues.append({"code": "self_dependency", "step_id": step_id})
+            elif dependency in seen_dependencies:
+                issues.append({"code": "duplicate_dependencies", "step_id": step_id})
+            elif dependency not in known_step_ids:
+                issues.append({"code": "unknown_or_forward_dependency", "step_id": step_id})
+            seen_dependencies.add(dependency)
         if step_id:
             known_step_ids.add(step_id)
         metadata = policy.get(capability) if isinstance(capability, str) else None
@@ -315,9 +329,11 @@ def evaluate_plan_quality(
         and step.expected_outcome.strip()
         for step in steps_value
     ) else 0.0
-    score = round(max(0.0, min(100.0, 65.0 * coverage + 35.0 * completeness)), 1)
+    score_coverage = 1.0 if not goal_terms else coverage
+    score = round(max(0.0, min(100.0, 65.0 * score_coverage + 35.0 * completeness)), 1)
+    band = "excellent" if score >= 90 else "good" if score >= 75 else "fair" if score >= 60 else "poor"
     return {
-        "score": score, "goal_term_coverage": round(coverage, 3),
+        "score": score, "band": band, "goal_term_coverage": round(coverage, 3),
         "matched_goal_terms": matched_terms, "unmatched_goal_terms": unmatched_terms,
         "step_count": len(steps_value), "issues": issues,
         "recommendation": "review" if issues or score < 60 else "acceptable_for_policy_checks",
