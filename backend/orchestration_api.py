@@ -348,12 +348,28 @@ def run_mission(
             raise HTTPException(status_code=409, detail="This mission is already running.")
         _running_missions.add(key)
     try:
-        snapshot = orchestrator.run_mission(
-            mission_id,
-            account_id=account_id,
-            max_concurrency_override=request.max_concurrency_override if request else None,
-        )
+        execution_guard = getattr(store, "execution_guard", None)
+        if execution_guard is None:
+            snapshot = orchestrator.run_mission(
+                mission_id,
+                account_id=account_id,
+                max_concurrency_override=request.max_concurrency_override if request else None,
+            )
+        else:
+            # PostgreSQL session advisory lock prevents two API replicas from
+            # executing the same mission concurrently. The lock is released if
+            # this process exits or the database connection is lost.
+            with execution_guard(mission_id, account_id) as acquired:
+                if not acquired:
+                    raise HTTPException(status_code=409, detail="This mission is already running on another worker.")
+                snapshot = orchestrator.run_mission(
+                    mission_id,
+                    account_id=account_id,
+                    max_concurrency_override=request.max_concurrency_override if request else None,
+                )
         return {"success": True, "mission": snapshot}
+    except HTTPException:
+        raise
     except Exception as exc:
         raise _handle_error(exc) from exc
     finally:
