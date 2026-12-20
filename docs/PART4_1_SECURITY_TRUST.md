@@ -16,7 +16,7 @@
 
 For a single-tenant deployment, set `VOSI_ORCHESTRATION_ACCOUNT_ID` to the one account identity allowed to use orchestration. For multi-tenant deployments, set `VOSI_MULTI_TENANT=true` and continue using authenticated account sessions.
 
-Set `VOSI_ORCHESTRATION_ADMIN_TOKEN` to an independently generated random secret of at least 32 characters. Keep it in the server-side secret manager. Never place it in frontend files, desktop/mobile app configuration, logs, or source control. Rotate it independently from `VOSI_AGENT_TOKEN`.
+Set `VOSI_AGENT_TOKEN` to an independently generated high-diversity random secret of at least 32 characters. Set `VOSI_ORCHESTRATION_ADMIN_TOKEN` to an independently generated random secret of at least 32 characters. Keep it in the server-side secret manager. Never place it in frontend files, desktop/mobile app configuration, logs, or source control. Rotate it independently from `VOSI_AGENT_TOKEN`.
 
 ## Security boundaries and limitations
 
