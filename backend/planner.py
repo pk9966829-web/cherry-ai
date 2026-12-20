@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any, List, Mapping, Optional
 
 from companion_brain import _provider_candidates, _decode_model_json, _safe_task_plan
-from intelligence_policy import order_provider_candidates
+from model_routing import order_providers_for_task
 from goal_planner_contract import GoalPlanValidationError, validate_goal_plan
 from task_decomposition import DecompositionValidationError, decompose_goal_plan
 from autonomous_task_intelligence import assess_plan, evaluate_plan_quality
@@ -92,8 +92,8 @@ def _system_prompt(user_message: str = "") -> str:
 
 
 def _call_model(user_message: str) -> Optional[Mapping[str, Any]]:
-    """Use task-aware provider ordering and fail over on transport or JSON errors."""
-    providers = order_provider_candidates(_provider_candidates(), user_message)
+    """Route to the task-preferred provider and fail over through the remaining chain."""
+    providers, _, _ = order_providers_for_task(user_message, _provider_candidates())
     if not providers:
         return None
     from openai import OpenAI
@@ -112,6 +112,8 @@ def _call_model(user_message: str) -> Optional[Mapping[str, Any]]:
         except Exception:
             continue
     return None
+
+
 
 def _validate_phase72_alignment(normalized: Any, raw_decomposition: Any) -> Any:
     """Require the decomposition to describe exactly the already validated Phase 7.1 actions."""

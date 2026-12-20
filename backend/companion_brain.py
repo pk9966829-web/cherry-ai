@@ -668,115 +668,84 @@ def _safe_task_plan(
     user_id: str | None = None,
     max_steps: int = 10,
 ) -> dict[str, Any] | None:
-    """Validate model-generated plans against the runtime capability allow-list."""
+    """Validate model plans against live, complete capability policy and paired executors."""
     if not isinstance(plan, dict) or not isinstance(plan.get("steps"), list):
         return None
     goal = str(plan.get("goal") or user_message).strip()[:1200]
-    steps = plan["steps"]
-    if type(max_steps) is not int or not 1 <= max_steps <= 10:
+    raw_steps = plan["steps"]
+    if type(max_steps) is not int or not 1 <= max_steps <= 10 or not goal or not 1 <= len(raw_steps) <= max_steps:
         return None
-    if not goal or not 1 <= len(steps) <= max_steps:
-        return None
-    # Backward compatibility for trusted internal callers and planner payloads
-    # created before Phase 7.2 added dependency/outcome metadata. Older callers
-    # may already provide stable step IDs, so preserve them when present. Apply
-    # defaults only when BOTH new fields are absent from EVERY step; mixed or
-    # partially populated modern metadata remains invalid and is rejected by
-    # the decomposition contract.
-    legacy_decomposition = all(
-        isinstance(step, dict)
-        and "depends_on" not in step
-        and "expected_outcome" not in step
-        for step in steps
-    )
-    if legacy_decomposition:
-        legacy_steps = []
-        previous_step_id = None
-        for index, raw_step in enumerate(steps, start=1):
-            step_id = raw_step.get("step_id") or f"legacy-{index}"
-            title = str(raw_step.get("title") or "").strip()
-            legacy_steps.append({
-                **raw_step,
-                "step_id": step_id,
-                "depends_on": [previous_step_id] if previous_step_id else [],
-                "expected_outcome": (
-                    f"Requested action completed: {title}" if title
-                    else f"Requested action {index} completed"
-                ),
-            })
-            previous_step_id = step_id
-        steps = legacy_steps
+    legacy = all(isinstance(step, dict) and "depends_on" not in step and "expected_outcome" not in step for step in raw_steps)
+    if legacy:
+        legacy_steps, previous = [], None
+        for index, raw in enumerate(raw_steps, 1):
+            if not isinstance(raw, dict):
+                return None
+            step_id = raw.get("step_id") or f"legacy-{index}"
+            title = str(raw.get("title") or "").strip()
+            legacy_steps.append({**raw, "step_id": step_id,
+                "depends_on": [previous] if previous else [],
+                "expected_outcome": f"Requested action completed: {title}" if title else f"Requested action {index} completed"})
+            previous = step_id
+        raw_steps = legacy_steps
     try:
-        decomposition = decompose_goal_plan({
-            "goal": goal,
-            "intent": "actionable",
-            "steps": steps,
-        })
+        decomposition = decompose_goal_plan({"goal": goal, "intent": "actionable", "steps": raw_steps})
     except DecompositionValidationError:
         return None
-    steps = [{
-        "step_id": item.step_id,
-        "title": item.title,
-        "capability": item.capability,
-        "target_platform": item.target_platform,
-        "arguments": dict(item.arguments),
-        "depends_on": list(item.depends_on),
-        "expected_outcome": item.expected_outcome,
-        "checkpoint_after": item.checkpoint_after,
-        "verification_required": item.verification_required,
-    } for item in decomposition.steps]
-    allowed = {item["name"] for item in runtime.list_capabilities()}
+    capability_rows = runtime.list_capabilities()
+    if not isinstance(capability_rows, (list, tuple)):
+        return None
+    policy_by_name = {
+        row.get("name"): row for row in capability_rows
+        if isinstance(row, dict) and isinstance(row.get("name"), str) and row.get("name")
+    }
+    if not policy_by_name:
+        return None
+    assessment = assess_plan(decomposition, policy_by_name)
+    if assessment.get("decision") == "blocked":
+        return None
     normalized = []
-    for index, step in enumerate(steps):
-        if not isinstance(step, dict):
-            return None
-        capability = step.get("capability")
-        platform = step.get("target_platform")
-        title = str(step.get("title") or "").strip()[:200]
-        arguments = step.get("arguments", {})
-        metadata = next((item for item in runtime.list_capabilities() if item["name"] == capability), None)
-        if (capability not in allowed or not metadata or platform not in metadata.get("platforms", [])
+    for index, item in enumerate(decomposition.steps):
+        capability, platform = item.capability, item.target_platform
+        metadata = policy_by_name.get(capability)
+        arguments = dict(item.arguments)
+        title = str(item.title or "").strip()[:200]
+        if (not metadata or platform not in metadata.get("platforms", [])
                 or capability not in IMPLEMENTED_EXECUTORS.get(platform, set())
-                or not title or len(title) > 200 or not _validate_plan_arguments(capability, arguments)):
+                or not title or not _validate_plan_arguments(capability, arguments)):
             return None
-        registered_executor = any(
-            device.get("status") not in {"revoked", "offline"}
+        if capability == "device.ui.click_named_element" and platform == "android" and set(arguments) != {"name"}:
+            return None
+        registered = any(
+            isinstance(device, dict)
+            and device.get("status") not in {"revoked", "offline"}
             and device.get("platform") == platform
             and capability in (device.get("capabilities") or [])
+            and (user_id is None or device.get("user_id") == user_id)
             for device in (paired_devices or [])
-            if user_id is None or device.get("user_id") == user_id
         )
-        if not registered_executor:
+        if not registered:
             return None
         normalized.append({
-            "step_id": str(step.get("step_id") or f"brain-{index + 1}")[:100],
-            "capability": capability,
-            "target_platform": platform,
-            "title": title,
-            "arguments": arguments,
-            "depends_on": step.get("depends_on", []),
-            "expected_outcome": step.get("expected_outcome"),
-            "checkpoint_after": bool(step.get("checkpoint_after", False)),
-            "verification_required": bool(step.get("verification_required", False)),
+            "step_id": item.step_id, "capability": capability, "target_platform": platform,
+            "title": title, "arguments": arguments, "depends_on": list(item.depends_on),
+            "expected_outcome": item.expected_outcome,
+            "checkpoint_after": bool(item.checkpoint_after),
+            "verification_required": bool(item.verification_required),
         })
     try:
         return runtime.create_task(
-            goal=goal,
-            steps=normalized,
-            idempotency_key="brain-" + hashlib.sha256((user_message.strip().lower() + datetime.now(timezone.utc).strftime("%Y%m%d%H%M")).encode("utf-8")).hexdigest()[:48],
-            origin_device_id=origin_device_id,
-            scheduled_at=plan.get("scheduled_at"),
+            goal=goal, steps=normalized,
+            idempotency_key="brain-" + hashlib.sha256(
+                (user_message.strip().lower() + datetime.now(timezone.utc).strftime("%Y%m%d%H%M")).encode("utf-8")
+            ).hexdigest()[:48],
+            origin_device_id=origin_device_id, scheduled_at=plan.get("scheduled_at"),
             owner_user_id=user_id,
         )
     except Exception:
-        # An invalid or unsupported plan must never be represented as scheduled work.
         return None
 
 
-
-
-# Phase 3.7: bounded public-web research directly integrated into companion chat.
-_RESEARCH_INTENT = re.compile(r"\b(research|look\s+up|search\s+(?:the\s+)?web|find\s+(?:online|on\s+the\s+web)|web\s+search|compare\s+(?:online|from\s+web\s+sources))\b", re.I)
 
 def _companion_research_query(message: str) -> str | None:
     """Return a short query only for explicit web-research phrasing; ordinary chat is unchanged."""
