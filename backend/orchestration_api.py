@@ -1,0 +1,336 @@
+"""Authenticated HTTP API surface for CHERRY AI Part 3 Orchestration Engine.
+
+Mounts under ``/orchestration``. Reuses ``VOSI_AGENT_TOKEN`` authentication and
+enforces strict account scoping on every mission query and mutation.
+"""
+from __future__ import annotations
+
+import hmac
+import os
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, Header, HTTPException
+from pydantic import BaseModel, Field
+
+from orchestration import (
+    CONTRACT_VERSION,
+    SpecialistProfile,
+    TaskPackage,
+    create_default_registry,
+)
+from orchestration.contracts import OrchestrationError, PermissionDeniedError
+from orchestration.orchestrator import MissionOrchestrator
+from orchestration.store import MissionStore
+from orchestration.workflows import build_workflow_packages, list_workflows
+
+router = APIRouter(prefix="/orchestration", tags=["CHERRY AI Part 3 Orchestration"])
+
+_db_path = Path(os.getenv("VOSI_AGENT_DB_PATH", str(Path(__file__).with_name("vosi_agent.db"))))
+store = MissionStore(_db_path)
+registry = create_default_registry()
+orchestrator = MissionOrchestrator(store=store, registry=registry)
+
+
+def _bearer(authorization: str | None) -> str | None:
+    scheme, sep, supplied = (authorization or "").partition(" ")
+    return supplied.strip() if sep and scheme.lower() == "bearer" else None
+
+
+def _authorize(authorization: str | None) -> None:
+    expected = os.getenv("VOSI_AGENT_TOKEN", "").strip()
+    if not expected:
+        raise HTTPException(status_code=503, detail="Orchestration API is disabled until VOSI_AGENT_TOKEN is configured.")
+    supplied = _bearer(authorization)
+    if not supplied or not hmac.compare_digest(supplied, expected):
+        raise HTTPException(status_code=401, detail="Invalid agent bearer token.")
+
+
+def _require_account(account_id: str | None) -> str:
+    cleaned = (account_id or "").strip()
+    if not cleaned or len(cleaned) > 100:
+        raise HTTPException(status_code=400, detail="X-Cherry-Account-Id header is required.")
+    return cleaned
+
+
+def _handle_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, PermissionDeniedError):
+        return HTTPException(status_code=403, detail=str(exc))
+    if isinstance(exc, OrchestrationError):
+        msg = str(exc)
+        status = 404 if "not found" in msg.lower() else 422
+        return HTTPException(status_code=status, detail=msg)
+    return HTTPException(status_code=500, detail="Internal orchestration error.")
+
+
+class SpecialistRegisterRequest(BaseModel):
+    role: str
+    display_name: str
+    description: str
+    responsibilities: list[str] = Field(default_factory=list)
+    allowed_tools: list[str] = Field(default_factory=list)
+    default_task_category: str = "general"
+    max_concurrent: int = Field(default=2, ge=1, le=16)
+    default_timeout_seconds: float = Field(default=120.0, gt=0, le=3600)
+    max_tokens_per_task: int = Field(default=16_000, ge=100, le=2_000_000)
+    max_cost_usd_per_task: float = Field(default=0.50, ge=0.0, le=100.0)
+    verification_policy: str = "consistency"
+
+
+class MissionCreateRequest(BaseModel):
+    goal: str = Field(min_length=1, max_length=4000)
+    workflow_name: str | None = None
+    workflow_params: dict[str, Any] = Field(default_factory=dict)
+    packages: list[dict[str, Any]] | None = None
+    priority: int = Field(default=5, ge=1, le=10)
+    max_concurrency: int = Field(default=7, ge=1, le=16)
+    token_budget: int = Field(default=200_000, ge=1000, le=10_000_000)
+    cost_budget_usd: float = Field(default=5.0, ge=0.0, le=1000.0)
+    deadline_at: str | None = None
+
+
+class ApprovalDecisionRequest(BaseModel):
+    decision: str
+    confirmation_digest: str = Field(min_length=64, max_length=64)
+
+
+@router.get("/health")
+def orchestration_health():
+    return {
+        "status": "ok",
+        "contract_version": CONTRACT_VERSION,
+        "registered_specialists": len(registry.list_profiles()),
+    }
+
+
+@router.get("/workflows")
+def get_workflows(authorization: str | None = Header(default=None)):
+    _authorize(authorization)
+    return {"success": True, "contract_version": CONTRACT_VERSION, "workflows": list_workflows()}
+
+
+@router.get("/specialists")
+def list_specialists(authorization: str | None = Header(default=None)):
+    _authorize(authorization)
+    return {
+        "success": True,
+        "contract_version": CONTRACT_VERSION,
+        "specialists": [p.to_dict() for p in registry.list_profiles()],
+    }
+
+
+@router.post("/specialists")
+def register_specialist(
+    request: SpecialistRegisterRequest,
+    authorization: str | None = Header(default=None),
+):
+    _authorize(authorization)
+    try:
+        profile = SpecialistProfile(
+            role=request.role,
+            display_name=request.display_name,
+            description=request.description,
+            responsibilities=tuple(request.responsibilities),
+            allowed_tools=tuple(request.allowed_tools),
+            default_task_category=request.default_task_category,
+            max_concurrent=request.max_concurrent,
+            default_timeout_seconds=request.default_timeout_seconds,
+            max_tokens_per_task=request.max_tokens_per_task,
+            max_cost_usd_per_task=request.max_cost_usd_per_task,
+            verification_policy=request.verification_policy,
+        )
+        registry.register(profile)
+        return {"success": True, "specialist": profile.to_dict()}
+    except Exception as exc:
+        raise _handle_error(exc) from exc
+
+
+@router.post("/missions")
+def create_mission(
+    request: MissionCreateRequest,
+    authorization: str | None = Header(default=None),
+    x_cherry_account_id: str | None = Header(default=None),
+):
+    _authorize(authorization)
+    account_id = _require_account(x_cherry_account_id)
+    try:
+        if request.workflow_name:
+            packages = build_workflow_packages(request.workflow_name, request.goal, request.workflow_params)
+        elif request.packages:
+            packages = [
+                TaskPackage(
+                    package_id=p["package_id"],
+                    title=p["title"],
+                    description=p["description"],
+                    specialist_role=p["specialist_role"],
+                    depends_on=tuple(p.get("depends_on") or ()),
+                    priority=p.get("priority", 5),
+                    complexity=p.get("complexity", 3),
+                    required_tools=tuple(p.get("required_tools") or ()),
+                    resource_locks=tuple(p.get("resource_locks") or ()),
+                    expected_deliverables=tuple(p.get("expected_deliverables") or ("summary",)),
+                    input_context=p.get("input_context") or {},
+                    idempotent=p.get("idempotent", True),
+                    requires_approval=p.get("requires_approval", False),
+                    approval_action_summary=p.get("approval_action_summary", ""),
+                    verification_policy=p.get("verification_policy"),
+                    max_attempts=p.get("max_attempts", 2),
+                    timeout_seconds=p.get("timeout_seconds", 60.0),
+                    estimated_tokens=p.get("estimated_tokens", 2000),
+                    estimated_cost_usd=p.get("estimated_cost_usd", 0.02),
+                    dedup_key=p.get("dedup_key"),
+                )
+                for p in request.packages
+            ]
+        else:
+            raise OrchestrationError("Provide either workflow_name or a non-empty packages list.")
+        mission = orchestrator.create_mission(
+            account_id=account_id,
+            goal=request.goal,
+            packages=packages,
+            workflow_name=request.workflow_name,
+            priority=request.priority,
+            max_concurrency=request.max_concurrency,
+            token_budget=request.token_budget,
+            cost_budget_usd=request.cost_budget_usd,
+            deadline_at=request.deadline_at,
+        )
+        return {"success": True, "mission": mission}
+    except Exception as exc:
+        raise _handle_error(exc) from exc
+
+
+@router.get("/missions")
+def list_missions(
+    limit: int = 50,
+    authorization: str | None = Header(default=None),
+    x_cherry_account_id: str | None = Header(default=None),
+):
+    _authorize(authorization)
+    account_id = _require_account(x_cherry_account_id)
+    return {"success": True, "missions": store.list_missions(account_id=account_id, limit=limit)}
+
+
+@router.get("/missions/{mission_id}")
+def get_mission(
+    mission_id: str,
+    authorization: str | None = Header(default=None),
+    x_cherry_account_id: str | None = Header(default=None),
+):
+    _authorize(authorization)
+    account_id = _require_account(x_cherry_account_id)
+    try:
+        return {"success": True, "mission": orchestrator.get_mission_snapshot(mission_id, account_id=account_id)}
+    except Exception as exc:
+        raise _handle_error(exc) from exc
+
+
+@router.post("/missions/{mission_id}/cancel")
+def cancel_mission(
+    mission_id: str,
+    authorization: str | None = Header(default=None),
+    x_cherry_account_id: str | None = Header(default=None),
+):
+    _authorize(authorization)
+    account_id = _require_account(x_cherry_account_id)
+    try:
+        return {"success": True, "mission": orchestrator.cancel_mission(mission_id, account_id=account_id)}
+    except Exception as exc:
+        raise _handle_error(exc) from exc
+
+
+@router.post("/missions/{mission_id}/recover")
+def recover_mission(
+    mission_id: str,
+    authorization: str | None = Header(default=None),
+    x_cherry_account_id: str | None = Header(default=None),
+):
+    _authorize(authorization)
+    account_id = _require_account(x_cherry_account_id)
+    try:
+        return {"success": True, **orchestrator.recover_mission(mission_id, account_id=account_id)}
+    except Exception as exc:
+        raise _handle_error(exc) from exc
+
+
+@router.get("/missions/{mission_id}/checkpoints")
+def list_checkpoints(
+    mission_id: str,
+    authorization: str | None = Header(default=None),
+    x_cherry_account_id: str | None = Header(default=None),
+):
+    _authorize(authorization)
+    account_id = _require_account(x_cherry_account_id)
+    try:
+        return {"success": True, "checkpoints": store.list_checkpoints(mission_id, account_id=account_id)}
+    except Exception as exc:
+        raise _handle_error(exc) from exc
+
+
+@router.get("/missions/{mission_id}/artifacts")
+def list_artifacts(
+    mission_id: str,
+    role: str | None = None,
+    authorization: str | None = Header(default=None),
+    x_cherry_account_id: str | None = Header(default=None),
+):
+    _authorize(authorization)
+    account_id = _require_account(x_cherry_account_id)
+    try:
+        return {"success": True, "artifacts": store.list_artifacts(mission_id, account_id=account_id, role=role)}
+    except Exception as exc:
+        raise _handle_error(exc) from exc
+
+
+@router.get("/missions/{mission_id}/verifications")
+def list_verifications(
+    mission_id: str,
+    authorization: str | None = Header(default=None),
+    x_cherry_account_id: str | None = Header(default=None),
+):
+    _authorize(authorization)
+    account_id = _require_account(x_cherry_account_id)
+    try:
+        return {"success": True, "verifications": store.list_verifications(mission_id, account_id=account_id)}
+    except Exception as exc:
+        raise _handle_error(exc) from exc
+
+
+@router.get("/missions/{mission_id}/audit")
+def list_audit(
+    mission_id: str,
+    authorization: str | None = Header(default=None),
+    x_cherry_account_id: str | None = Header(default=None),
+):
+    _authorize(authorization)
+    account_id = _require_account(x_cherry_account_id)
+    try:
+        events = store.list_audit_events(mission_id, account_id=account_id)
+        integrity = store.verify_audit_chain(mission_id, account_id=account_id)
+        return {"success": True, "integrity": integrity, "events": events}
+    except Exception as exc:
+        raise _handle_error(exc) from exc
+
+
+@router.post("/missions/{mission_id}/approvals/{approval_id}")
+def decide_approval(
+    mission_id: str,
+    approval_id: str,
+    request: ApprovalDecisionRequest,
+    authorization: str | None = Header(default=None),
+    x_cherry_account_id: str | None = Header(default=None),
+):
+    _authorize(authorization)
+    account_id = _require_account(x_cherry_account_id)
+    try:
+        updated = store.decide_approval(
+            mission_id,
+            approval_id,
+            account_id=account_id,
+            decision=request.decision,
+            confirmation_digest=request.confirmation_digest,
+            decided_by=account_id,
+        )
+        return {"success": True, "approval": updated}
+    except Exception as exc:
+        raise _handle_error(exc) from exc
