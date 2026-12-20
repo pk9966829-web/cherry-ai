@@ -129,7 +129,9 @@ def build_mission_resume_context(task: Mapping[str, Any], *, max_steps: int = 20
             blocked.append({"step_id": step_id, "reason": "skipped"})
         if len(completed) + len(outstanding) + len(blocked) >= max_steps:
             break
-    if terminal:
+    if state == "failed":
+        mode = "terminal_failure_review"
+    elif state in {"completed", "cancelled", "skipped"}:
         mode = "terminal_no_resume"
     elif active_uncertain or state == "awaiting_verification":
         mode = "verify_before_continuing"
