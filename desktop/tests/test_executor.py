@@ -1186,3 +1186,79 @@ def test_invalid_claim_context_never_bypasses_desktop_heartbeat(monkeypatch, tas
     assert outcome["verified"] is False
     assert outcome["retryable"] is False
     assert outcome["receipt"]["claim_context_invalid"] is True
+
+
+
+def _result_ack(task_id="task-1", step_id="step-1", state="completed"):
+    return {
+        "success": True,
+        "task": {
+            "task_id": task_id,
+            "steps": [{"step_id": step_id, "state": state}],
+        },
+    }
+
+
+def test_result_acknowledgement_accepts_exact_task_and_step_binding():
+    from desktop.executor import validate_result_acknowledgement
+
+    response = _result_ack()
+    assert validate_result_acknowledgement(response, "task-1", "step-1") is response
+
+
+@pytest.mark.parametrize("response", [None, [], {"success": False}, {"success": 1}, {}])
+def test_result_acknowledgement_requires_explicit_success_object(response):
+    from desktop.executor import validate_result_acknowledgement
+
+    with pytest.raises(ApiError, match="explicitly acknowledge"):
+        validate_result_acknowledgement(response, "task-1", "step-1")
+
+
+def test_result_acknowledgement_rejects_task_id_mismatch():
+    from desktop.executor import validate_result_acknowledgement
+
+    with pytest.raises(ApiError, match="matching task"):
+        validate_result_acknowledgement(_result_ack(task_id="task-other"), "task-1", "step-1")
+
+
+@pytest.mark.parametrize("steps", [None, [], [{"step_id": "step-other", "state": "completed"}],
+                                    [{"step_id": "step-1", "state": "completed"},
+                                     {"step_id": "step-1", "state": "completed"}]])
+def test_result_acknowledgement_requires_exactly_one_matching_step(steps):
+    from desktop.executor import validate_result_acknowledgement
+
+    response = {"success": True, "task": {"task_id": "task-1", "steps": steps}}
+    with pytest.raises(ApiError, match="exactly one submitted step"):
+        validate_result_acknowledgement(response, "task-1", "step-1")
+
+
+def test_result_acknowledgement_rejects_unknown_step_state():
+    from desktop.executor import validate_result_acknowledgement
+
+    with pytest.raises(ApiError, match="unknown step state"):
+        validate_result_acknowledgement(_result_ack(state="finished-ish"), "task-1", "step-1")
+
+
+@pytest.mark.parametrize("duplicate", [None, 0, 1, "true", []])
+def test_result_acknowledgement_duplicate_marker_must_be_boolean_when_present(duplicate):
+    from desktop.executor import validate_result_acknowledgement
+
+    response = _result_ack()
+    response["duplicate"] = duplicate
+    with pytest.raises(ApiError, match="duplicate marker"):
+        validate_result_acknowledgement(response, "task-1", "step-1")
+
+
+@pytest.mark.parametrize("outcome", [
+    {"success": 1, "verified": True},
+    {"success": True, "verified": 1},
+    {"success": "false", "verified": False},
+    {"success": False, "verified": None},
+])
+def test_submit_result_rejects_coerced_execution_flags_before_network(outcome):
+    executor, session, _ = make_executor()
+    with pytest.raises(ExecutorError, match="explicit booleans"):
+        executor.submit_result("task-1", "step-1", outcome, step={
+            "attempt_count": 1, "step_id": "step-1",
+        })
+    assert session.calls == []

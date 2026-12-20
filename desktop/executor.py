@@ -108,6 +108,26 @@ BROWSER_PROCESS_NAMES = {
 RETRYABLE_CAPABILITIES = {"device.volume.set"}
 
 
+def validate_result_acknowledgement(response: Any, task_id: str, step_id: str) -> dict[str, Any]:
+    """Accept a result only when the backend explicitly acknowledges this task and step."""
+    if not isinstance(response, dict) or response.get("success") is not True:
+        raise ApiError("Backend did not explicitly acknowledge the execution result.")
+    task = response.get("task")
+    if not isinstance(task, dict) or task.get("task_id") != task_id:
+        raise ApiError("Backend result acknowledgement is missing the matching task.")
+    steps = task.get("steps")
+    if not isinstance(steps, list):
+        raise ApiError("Backend result acknowledgement is missing the task step list.")
+    matched = [item for item in steps if isinstance(item, dict) and item.get("step_id") == step_id]
+    if len(matched) != 1:
+        raise ApiError("Backend result acknowledgement does not identify exactly one submitted step.")
+    state = matched[0].get("state")
+    if state not in {"pending", "running", "awaiting_verification", "completed", "failed", "cancelled", "skipped"}:
+        raise ApiError("Backend result acknowledgement contains an unknown step state.")
+    if "duplicate" in response and type(response["duplicate"]) is not bool:
+        raise ApiError("Backend result acknowledgement has an invalid duplicate marker.")
+    return response
+
 class ExecutorError(RuntimeError):
     """Base error for executor configuration, API, and execution failures."""
 
@@ -1660,8 +1680,12 @@ class DesktopExecutor:
         step: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         token, device_id = self._require_device_credentials()
-        success = bool(outcome.get("success"))
-        verified = bool(outcome.get("verified"))
+        raw_success = outcome.get("success")
+        raw_verified = outcome.get("verified")
+        if type(raw_success) is not bool or type(raw_verified) is not bool:
+            raise ExecutorError("Execution outcome success and verified flags must be explicit booleans.")
+        success = raw_success
+        verified = raw_verified
         evidence = outcome.get("receipt") if isinstance(outcome.get("receipt"), dict) else {}
         receipt: dict[str, Any] = {}
         if success:
@@ -1700,12 +1724,13 @@ class DesktopExecutor:
             "error": outcome.get("error"),
             "retryable": bool(outcome.get("retryable")),
         }
-        return self._request(
+        response = self._request(
             "POST",
             f"/agent/tasks/{task_id}/steps/{step_id}/result",
             token=token,
             payload=payload,
         )
+        return validate_result_acknowledgement(response, task_id, step_id)
 
     def _renew_claim_once(self, task_id: str, step_id: str, claim_attempt: int) -> dict[str, Any]:
         token, _ = self._require_device_credentials()

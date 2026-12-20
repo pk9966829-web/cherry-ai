@@ -414,3 +414,11 @@ Schema-v2 evidence is validated consistently by the Python writer and the browse
 - Exposed the advisory quality report on successful planner results without modifying the action plan or changing authorization. The evaluator explicitly reports `execution_authorized=false`; runtime permission checks, live device grants, approvals and signed execution receipts remain authoritative.
 - Added regression tests for strong plans, vague outcomes, duplicate actions, high-risk checkpoint gaps and bounded scoring.
 - Verification status: source and tests committed; no local Python execution or fresh GitHub Actions run is available in this session. Do not treat the tests as passed until CI runs on the exact head.
+
+
+### Desktop execution receipt acknowledgement hardening
+- The Windows executor now requires literal boolean success and verified values from its local execution result; truthy strings, integers and nulls cannot be coerced into an execution outcome.
+- A successful HTTP response is not treated as a completed submission by itself. The acknowledgement must explicitly state success=true, identify the exact task, include exactly one matching step, and report a recognized step state.
+- Optional duplicate-replay metadata must be a real boolean. Malformed or mismatched acknowledgements raise a bounded API error so the polling loop retries rather than recording a false completion.
+- Added regression coverage for missing/false acknowledgement, task/step mismatch, duplicate step IDs, unknown states, malformed duplicate markers and coerced local outcome flags.
+- These are committed source changes; execute the desktop test workflow on the resulting commit before treating them as validated.
