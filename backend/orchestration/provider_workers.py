@@ -131,8 +131,8 @@ def build_provider_workers(
                 status="failed",
                 summary="No configured provider was selected for this task.",
                 error_code="provider_unavailable",
-                error_message="Configure an available OpenAI-compatible provider and retry.",
-                retryable=True,
+                error_message="No provider satisfies this specialist's task, modality, reasoning, availability, and cost constraints.",
+                retryable=False,
             )
 
         profile = registry.get(role)
