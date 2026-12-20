@@ -92,7 +92,6 @@ def build_mission_resume_context(task: Mapping[str, Any], *, max_steps: int = 20
             or not isinstance(goal, str) or not goal.strip() or len(goal) > 2000
             or not isinstance(state, str) or not isinstance(steps, list) or len(steps) > 100):
         raise ValueError("task snapshot is malformed or exceeds mission bounds")
-    terminal = state in {"completed", "failed", "cancelled", "skipped"}
     completed, outstanding, blocked = [], [], []
     active_uncertain = False
     for step in steps[:max_steps]:
