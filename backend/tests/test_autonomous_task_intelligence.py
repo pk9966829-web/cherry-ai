@@ -268,3 +268,38 @@ def test_failed_terminal_mission_requires_review_not_automatic_resume():
     assert result["mode"] == "terminal_failure_review"
     assert result["automatic_resume"] is False
     assert result["execution_authorized"] is False
+
+
+def test_recovery_wait_gates_override_transient_errors():
+    for state in ("awaiting_approval", "awaiting_verification", "paused"):
+        result = recovery_guidance(state, "network_timeout")
+        assert result == {
+            "strategy": "wait_for_user_or_evidence",
+            "retry": False,
+            "user_confirmation_required": True,
+        }
+
+
+def test_recovery_retries_only_known_nonterminal_execution_states():
+    for state in ("scheduled", "planned", "ready", "running"):
+        result = recovery_guidance(state, "device_busy")
+        assert result["strategy"] == "bounded_backoff"
+        assert result["retry"] is True
+    for state in ("", "unknown", "pending", "running" * 20):
+        result = recovery_guidance(state, "network_timeout")
+        assert result["retry"] is False
+
+
+def test_recovery_malformed_inputs_fail_closed_without_raising():
+    for state, error_code, action_started in (
+        ([], "network_timeout", False),
+        ("running", {"error": "network_timeout"}, False),
+        ("running", "network_timeout", "false"),
+        ("unknown-state", None, False),
+    ):
+        result = recovery_guidance(state, error_code, action_started=action_started)
+        assert result == {
+            "strategy": "stop_and_verify",
+            "retry": False,
+            "user_confirmation_required": True,
+        }
