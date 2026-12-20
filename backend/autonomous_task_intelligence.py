@@ -120,7 +120,10 @@ def build_mission_resume_context(task: Mapping[str, Any], *, max_steps: int = 20
         elif step_state in {"running", "awaiting_verification"}:
             active_uncertain = True
             outstanding.append({"step_id": step_id, "title": title, "state": step_state})
-        elif step_state in {"pending", "ready", "awaiting_approval", "failed", "completed"}:
+        elif step_state == "completed":
+            active_uncertain = True
+            outstanding.append({"step_id": step_id, "title": title, "state": "unverified_completion"})
+        elif step_state in {"pending", "ready", "awaiting_approval", "failed"}:
             outstanding.append({"step_id": step_id, "title": title, "state": step_state})
         elif step_state == "skipped":
             blocked.append({"step_id": step_id, "reason": "skipped"})
