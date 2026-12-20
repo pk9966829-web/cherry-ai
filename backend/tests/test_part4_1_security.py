@@ -6,6 +6,7 @@ from orchestration.security import (
     constant_time_secret_matches,
     resolve_single_tenant_account,
     validate_admin_secret,
+    validate_service_secret,
 )
 
 
@@ -50,3 +51,15 @@ def test_secret_comparison_requires_exact_secret():
     assert constant_time_secret_matches("expected", "expected")
     assert not constant_time_secret_matches("expected-extra", "expected")
     assert not constant_time_secret_matches(None, "expected")
+
+
+
+@pytest.mark.parametrize("secret", ["", "short", "x" * 40, "replace_with_a_real_secret" + "A" * 20])
+def test_service_secret_rejects_missing_weak_or_placeholder_values(secret):
+    with pytest.raises(SecurityPolicyError) as error:
+        validate_service_secret(secret)
+    assert error.value.status_code == 503
+
+
+def test_service_secret_accepts_a_distinct_high_diversity_value():
+    validate_service_secret("service-token-with-more-than-32-characters")
