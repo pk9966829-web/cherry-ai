@@ -1,5 +1,6 @@
 """Source contracts for the Windows WebView/native executor trust boundary."""
 
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -8,11 +9,13 @@ RUST = (ROOT / "screen ai" / "src-tauri" / "src" / "lib.rs").read_text(encoding=
 EXECUTOR = (ROOT / "desktop" / "executor.py").read_text(encoding="utf-8")
 
 
+
 def desktop_webview_script() -> str:
-    start = WEB.rfind("<script>", 218000)
-    end = WEB.find("</script>", start)
-    assert start >= 0 and end > start
-    return WEB[start:end + len("</script>")]
+    scripts = re.findall(r"<script\\b[^>]*>[\\s\\S]*?</script>", WEB, re.IGNORECASE)
+    for script in reversed(scripts):
+        if "load_agent_device_credential" in script:
+            return script
+    raise AssertionError("Could not find the desktop credential WebView script")
 
 
 def test_webview_does_not_pair_devices_directly():

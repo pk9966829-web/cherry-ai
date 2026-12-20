@@ -537,7 +537,8 @@ def resolve_report_destination(destination: Path) -> Path:
     root = ROOT.resolve()
     reports_root = root / "artifacts" / "selftest"
     resolved_reports_root = reports_root.resolve()
-    if not resolved_reports_root.is_relative_to(root):
+    if ((root / "artifacts").is_symlink() or reports_root.is_symlink()
+            or not resolved_reports_root.is_relative_to(root)):
         raise ValueError("SelfTest report directory must remain inside the repository")
     candidate = Path(destination).expanduser()
     if not candidate.is_absolute():

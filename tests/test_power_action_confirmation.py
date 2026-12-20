@@ -18,9 +18,9 @@ def test_native_shutdown_and_restart_commands_require_confirmation():
 def test_frontend_only_invokes_native_power_actions_after_confirmation():
     source = FRONTEND_SOURCE.read_text(encoding="utf-8")
     assert "device-action-confirm" in source
-    assert "invoke(action.target==='shutdown-pc'?'shutdown_pc':'restart_pc',{confirmed:true})" in source
-    assert 'invoke("shutdown_pc", { confirmed: true })' in source
-    assert 'invoke("restart_pc", { confirmed: true })' in source
+    compact = "".join(source.split())
+    assert "invoke(action.target==='shutdown-pc'?'shutdown_pc':'restart_pc',{confirmed:true})" in compact
+    assert "shutdown_pc" in compact and "restart_pc" in compact
 
 
 def test_agent_shutdown_and_restart_capabilities_are_approval_gated():

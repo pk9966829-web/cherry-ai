@@ -61,14 +61,16 @@ def environment_metadata(root: Path) -> dict[str, Any]:
     return metadata
 
 def _validate_timestamp(value: Any, field: str) -> datetime:
-    if not isinstance(value, str) or len(value) > 64 or not _TIMESTAMP_PATTERN.fullmatch(value):
-        raise ValueError(f"{field} must be a timezone-aware ISO-8601 timestamp")
+    if not isinstance(value, str) or len(value) > 64:
+        raise ValueError(f"{field} must be a bounded ISO-8601 timestamp")
     try:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError as exc:
-        raise ValueError(f"{field} must be a timezone-aware ISO-8601 timestamp") from exc
+        raise ValueError(f"{field} must be a valid timezone-aware ISO-8601 timestamp") from exc
     if parsed.tzinfo is None or parsed.utcoffset() is None:
         raise ValueError(f"{field} must include a timezone")
+    if not _TIMESTAMP_PATTERN.fullmatch(value):
+        raise ValueError(f"{field} must be a valid timezone-aware ISO-8601 timestamp")
     return parsed
 
 
@@ -132,7 +134,7 @@ def validate_report(report: dict[str, Any]) -> None:
             raise ValueError("Every evidence step must have a valid status")
         if (not isinstance(step.get("name"), str) or not step["name"].strip() or len(step["name"]) > 120
                 or any(ord(character) < 32 or ord(character) == 127 for character in step["name"])):
-            raise ValueError("Every evidence step must have a name")
+            raise ValueError("Evidence step name must be present, bounded plain text, and contain no control characters")
         if step["name"] in step_names:
             raise ValueError("Evidence step names must be unique")
         step_names.add(step["name"])
@@ -156,12 +158,12 @@ def validate_report(report: dict[str, Any]) -> None:
         exit_code = step.get("exit_code")
         if exit_code is not None and (type(exit_code) is not int or not -255 <= exit_code <= 255):
             raise ValueError("Evidence exit_code must be an integer between -255 and 255")
-        if exit_code is not None and ((step["status"] == "PASS" and exit_code != 0) or (step["status"] == "FAIL" and exit_code == 0)):
-            raise ValueError("Evidence exit_code conflicts with the step status")
         if failure_code == "NONZERO_EXIT" and (
             step["status"] != "FAIL" or (exit_code is not None and exit_code == 0)
         ):
             raise ValueError("NONZERO_EXIT requires a failed step and non-zero exit code")
+        if exit_code is not None and ((step["status"] == "PASS" and exit_code != 0) or (step["status"] == "FAIL" and exit_code == 0)):
+            raise ValueError("Evidence exit_code conflicts with the step status")
         if failure_code in {"MISSING_EXECUTABLE", "TIMEOUT", "PROCESS_START_ERROR"} and step["status"] != "BLOCKED":
             raise ValueError("Process-start failure codes require a BLOCKED step")
         for field in ("error", "output_summary", "command_label", "working_directory"):

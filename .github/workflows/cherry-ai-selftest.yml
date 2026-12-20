@@ -191,7 +191,7 @@ jobs:
           ram-size: 2048
           disable-animations: true
           script: |
-            set -o pipefail
+            set -eu
             wait_for_android_services() {
               adb wait-for-device
               for attempt in $(seq 1 60); do
@@ -210,10 +210,12 @@ jobs:
             }
 
             wait_for_android_services
-            set +e
-            gradle -p android --no-daemon :app:connectedDebugAndroidTest 2>&1 | tee /tmp/cherry-android-instrumentation.log
-            gradle_status=${PIPESTATUS[0]}
-            set -e
+            if gradle -p android --no-daemon :app:connectedDebugAndroidTest > /tmp/cherry-android-instrumentation.log 2>&1; then
+              gradle_status=0
+            else
+              gradle_status=$?
+            fi
+            cat /tmp/cherry-android-instrumentation.log
             if [ "$gradle_status" -ne 0 ] && grep -Eqi "Broken pipe|Failed to install split APK|Can't find service: (activity|package)" /tmp/cherry-android-instrumentation.log; then
               echo "Detected an emulator package-service failure; rebooting once and retrying instrumentation."
               adb reboot || true

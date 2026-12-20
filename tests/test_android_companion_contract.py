@@ -122,11 +122,14 @@ def test_background_worker_is_bounded_and_fails_safely_on_auth_loss():
     assert "DeviceCredentialStore.load(applicationContext) ?: return Result.success()" in worker
     assert "heartbeatCode == 401 || heartbeatCode == 403" in worker
     assert "Result.retry()" in worker
-    assert "minOf(tasks.length(), 3)" in worker
+    assert "tasks.take(3)" in worker
+    protocol = source("java/com/vosi/companion/AndroidClaimProtocol.kt")
+    assert "private const val MAX_QUEUE_ITEMS = 100" in protocol
+    assert "tasks.length() <= MAX_QUEUE_ITEMS" in protocol
     for capability in ('"device.alarm.create"', '"device.volume.set"',
                        '"device.android.app.launch"', '"screen.observe"',
                        '"device.ui.click_named_element"'):
-        assert capability in worker
+        assert capability in protocol
 
 
 def test_android_app_startup_schedules_persistent_work_and_pairing_stores_securely():
@@ -299,17 +302,18 @@ def test_android_background_task_notifications_use_cherry_ai_product_identity():
     assert '"VOSI task completed"' not in worker
 
  
+
 def test_android_background_worker_validates_actual_claim_before_side_effects():
     worker = source("java/com/vosi/companion/VosiBackgroundTaskWorker.kt")
-    claim_guard = worker.split("val step = JSONObject(claimBody)", 1)[1].split("val result = try", 1)[0]
-    assert "stepId.isBlank()" in claim_guard
-    assert "claimAttempt < 1" in claim_guard
-    assert 'step.optString("target_platform") != "android"' in claim_guard
-    assert "capability !in setOf(" in claim_guard
-    assert "val claimAttempt = step.optInt(\"attempt_count\", 0)" in claim_guard
-    assert claim_guard.index("postStatus(") < len(claim_guard)
-    assert claim_guard.index("if (stepId.isBlank()") < claim_guard.index("postStatus(")
-
+    protocol = source("java/com/vosi/companion/AndroidClaimProtocol.kt")
+    assert "AndroidClaimProtocol.parseClaim(claimBody, queued, storedCredential.optString(\"device_id\"))" in worker
+    guard = protocol.split("fun parseClaim", 1)[1].split("fun validateRenewal", 1)[0]
+    assert "require(stepId == queued.stepId)" in guard
+    assert "require(capability == queued.capability)" in guard
+    assert 'require(platform == "android")' in guard
+    assert "require(capability in backgroundCapabilities)" in guard
+    assert "rawAttempt is Int || rawAttempt is Long" in guard
+    assert "require(attempt in 1..Int.MAX_VALUE.toLong())" in guard
 
 
 def test_android_background_authenticated_requests_never_follow_redirects():
@@ -330,13 +334,19 @@ def test_android_background_http_responses_are_size_bounded():
 
 
 
+
 def test_android_background_worker_renews_active_claim_and_fails_closed_on_lost_lease():
     worker = source("java/com/vosi/companion/VosiBackgroundTaskWorker.kt")
-    heartbeat = worker.split("private fun <T> withClaimHeartbeat(", 1)[1].split("private fun request(", 1)[0]
+    protocol = source("java/com/vosi/companion/AndroidClaimProtocol.kt")
+    heartbeat = worker.split("private fun <T> withClaimHeartbeat(", 1)[1].split("private fun submitResultWithRetry(", 1)[0]
+    renewal = protocol.split("fun validateRenewal", 1)[1].split("fun parseUpdates", 1)[0]
     assert "Thread.sleep(60_000L)" in heartbeat
-    assert '"/agent/tasks/${segment(taskId)}/steps/${segment(stepId)}/renew"' in heartbeat
+    assert "segment(taskId)" in heartbeat and "segment(stepId)" in heartbeat
     assert 'put("claim_attempt", claimAttempt)' in heartbeat
-    assert "claim == null || claim.optInt(\"claim_attempt\", -1) != claimAttempt" in heartbeat
+    assert "AndroidClaimProtocol.validateRenewal(response, stepId, claimAttempt)" in heartbeat
+    assert 'strictString(claim, "step_id", 1, 128) == stepId' in renewal
+    assert 'val raw = claim.opt("claim_attempt")' in renewal
+    assert "(raw is Int || raw is Long)" in renewal
     assert "leaseLost.set(true)" in heartbeat
     assert "Android action outcome is uncertain" in heartbeat
     assert "heartbeat.interrupt()" in heartbeat

@@ -124,7 +124,27 @@ def failure_code_for(exc: BaseException) -> str:
 
 
 def build_evidence(steps: list[dict[str, Any]], status: str) -> dict[str, Any]:
-    started_at = steps[0].get("started_at", utc_now()) if steps else utc_now()
+    finished_at = utc_now()
+    safe_steps: list[dict[str, Any]] = []
+    for raw in steps:
+        step_started = raw.get("started_at", finished_at)
+        safe_step: dict[str, Any] = {
+            "name": str(raw.get("name") or "audio-hardware-check")[:120],
+            "status": raw.get("status", "BLOCKED"),
+            "started_at": step_started,
+            "finished_at": raw.get("finished_at", finished_at),
+        }
+        failure_code = raw.get("failure_code")
+        if failure_code:
+            safe_step["failure_code"] = failure_code
+        summary = raw.get("output_summary") or raw.get("summary") or raw.get("note")
+        if summary:
+            safe_step["output_summary"] = str(summary)[:2000]
+        duration = raw.get("duration_seconds")
+        if duration is not None:
+            safe_step["duration_seconds"] = duration
+        safe_steps.append(safe_step)
+    started_at = safe_steps[0]["started_at"] if safe_steps else finished_at
     return {
         "schema_version": 2,
         "run_id": make_run_id(),
@@ -134,8 +154,8 @@ def build_evidence(steps: list[dict[str, Any]], status: str) -> dict[str, Any]:
         "status": status,
         "environment": environment_metadata(ROOT),
         "started_at": started_at,
-        "finished_at": utc_now(),
-        "steps": steps,
+        "finished_at": finished_at,
+        "steps": safe_steps,
         "limitations": [
             "Audio samples are processed in memory and are never included in evidence.",
             "Speaker playback remains MANUAL REQUIRED until a person confirms audibility.",
