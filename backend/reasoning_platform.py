@@ -218,6 +218,7 @@ def build_evidence_ledger(sources: Sequence[Mapping[str, Any]],
                           claims: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """Create stable source fingerprints and require every claim reference to resolve."""
     source_map: dict[str, dict[str, Any]] = {}
+    conflicted_source_ids: set[str] = set()
     issues: list[str] = []
     if not isinstance(sources, Sequence) or isinstance(sources, (str, bytes)):
         sources = []
@@ -254,10 +255,13 @@ def build_evidence_ledger(sources: Sequence[Mapping[str, Any]],
         digest = hashlib.sha256((url.strip() + "\n" + snippet.strip()).encode("utf-8")).hexdigest()
         record = {"source_id": source_id, "url": url[:2048], "domain": hostname.lower(),
                   "snippet": snippet[:2000], "sha256": digest, "verified": source.get("verified") is True}
+        if source_id in conflicted_source_ids:
+            continue
         previous = source_map.get(source_id)
         if previous and previous["sha256"] != digest:
             issues.append("conflicting_source_id")
             source_map.pop(source_id, None)
+            conflicted_source_ids.add(source_id)
             continue
         if source_id not in source_map:
             source_map[source_id] = record
@@ -353,6 +357,8 @@ def evaluate_unified_mission_reasoning(goal: str, plan_steps: Sequence[Mapping[s
     contradictions = detect_cross_source_contradictions(assertions)
     blockers = []
     plan_ids = [step.get("step_id") for step in safe_steps if isinstance(step, Mapping)]
+    plan_ids_valid = (all(isinstance(item, str) and item.strip() for item in plan_ids)
+                      and len(set(plan_ids)) == len(plan_ids))
     expected_valid = (isinstance(expected_step_ids, Sequence) and not isinstance(expected_step_ids, (str, bytes))
                       and all(isinstance(item, str) and item.strip() for item in expected_step_ids)
                       and len(set(expected_step_ids)) == len(expected_step_ids))
@@ -360,7 +366,7 @@ def evaluate_unified_mission_reasoning(goal: str, plan_steps: Sequence[Mapping[s
         blockers.append("goal_coverage_incomplete")
     if not coherence.get("coherent"):
         blockers.append("plan_incoherent")
-    if not expected_valid or set(expected_step_ids) != set(plan_ids):
+    if not expected_valid or not plan_ids_valid or set(expected_step_ids) != set(plan_ids):
         blockers.append("expected_step_set_mismatch")
     if not ledger.get("all_claims_supported"):
         blockers.append("unsupported_claims")
