@@ -388,3 +388,27 @@ The reasoning evaluator also received stricter correctness rules:
 These stores are available adapters, not a new API or automatic mission
 persistence path. Callers must pass authenticated account IDs and choose when
 to persist/load each artifact. They do not authorize execution or prove truth.
+
+
+## Provider-backed hybrid memory and evidence grounding
+
+The companion now uses `backend/reasoning_runtime.py` for bounded memory retrieval.
+The feature is opt-in and requires a dedicated `VOSI_EMBEDDING_API_KEY`,
+`VOSI_EMBEDDING_BASE_URL`, and `VOSI_EMBEDDING_MODEL`; chat credentials are
+not silently reused for embeddings. When configured, one bounded embeddings
+request compares the current query with at most 50 account-owned memory records.
+Cosine similarity is blended with lexical overlap, then gently adjusted for
+record freshness. Duplicate content is collapsed, future-dated records are
+excluded, and malformed vectors/timeouts fall back to lexical retrieval.
+The existing explicit "remember/what do you know about me" recall path bypasses
+relevance pruning while remaining gated by account memory consent.
+
+The retrieval helper returns only records passed to it; callers must obtain
+those records from the authenticated account partition. It does not build a
+global index, cache cross-account vectors, or persist embeddings. No embedding
+network call occurs unless the separate settings are supplied.
+
+The same module exposes `assess_answer_grounding`, which checks claim citations
+against explicitly verified and non-stale source IDs and returns a conservative
+low/moderate/high review band. The band is a heuristic diagnostic, not a
+calibrated probability or truth guarantee. All outputs remain non-authorizing.
