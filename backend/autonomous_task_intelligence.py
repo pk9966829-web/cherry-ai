@@ -58,19 +58,62 @@ def assess_plan(plan: DecomposedPlan, capability_policy: Mapping[str, Mapping[st
 
 
 def recovery_guidance(state: str, error_code: str | None, *, action_started: bool = False) -> dict[str, Any]:
-    """Provide bounded advice without automatically replaying ambiguous outcomes."""
+    """Return fail-closed recovery advice; never authorizes or dispatches a retry."""
+    safe_stop = {
+        "strategy": "stop_and_verify",
+        "retry": False,
+        "user_confirmation_required": True,
+    }
+    terminal_states = {"completed", "cancelled", "failed", "skipped"}
+    waiting_states = {"awaiting_approval", "awaiting_verification", "paused"}
+    retryable_states = {"scheduled", "planned", "ready", "running"}
+
+    # Malformed caller state must not crash the planner or accidentally become
+    # eligible for retry. Unknown states are treated as ambiguous.
+    if not isinstance(state, str) or len(state) > 40 or state not in (
+        terminal_states | waiting_states | retryable_states
+    ):
+        return safe_stop
+    if error_code is not None and (
+        not isinstance(error_code, str) or len(error_code) > 100
+    ):
+        return safe_stop
+    if type(action_started) is not bool:
+        return safe_stop
+
+    # A terminal ledger state overrides stale caller-side execution signals.
+    if state in terminal_states:
+        return {
+            "strategy": "surface_failure",
+            "retry": False,
+            "user_confirmation_required": False,
+        }
     normalized = (error_code or "").strip().lower()
-    # Terminal task state is authoritative. A stale caller's action_started
-    # flag must not turn completed/cancelled work into a new confirmation flow.
-    if state in {"completed", "cancelled", "failed", "skipped"}:
-        return {"strategy": "surface_failure", "retry": False, "user_confirmation_required": False}
-    if action_started or normalized in {"outcome_unknown", "connection_lost_after_dispatch"}:
-        return {"strategy": "stop_and_verify", "retry": False, "user_confirmation_required": True}
-    if normalized in {"network_timeout", "device_busy", "executor_unavailable", "rate_limited"}:
-        return {"strategy": "bounded_backoff", "retry": state not in {"completed", "cancelled", "failed", "skipped"}, "user_confirmation_required": False}
-    if state in {"awaiting_approval", "awaiting_verification", "paused"}:
-        return {"strategy": "wait_for_user_or_evidence", "retry": False, "user_confirmation_required": True}
-    return {"strategy": "surface_failure", "retry": False, "user_confirmation_required": False}
+    if action_started or normalized in {
+        "outcome_unknown", "connection_lost_after_dispatch",
+    }:
+        return safe_stop
+    # Approval, verification and pause gates take precedence over transient
+    # transport errors; they must never be bypassed by a retry suggestion.
+    if state in waiting_states:
+        return {
+            "strategy": "wait_for_user_or_evidence",
+            "retry": False,
+            "user_confirmation_required": True,
+        }
+    if normalized in {
+        "network_timeout", "device_busy", "executor_unavailable", "rate_limited",
+    } and state in retryable_states:
+        return {
+            "strategy": "bounded_backoff",
+            "retry": True,
+            "user_confirmation_required": False,
+        }
+    return {
+        "strategy": "surface_failure",
+        "retry": False,
+        "user_confirmation_required": False,
+    }
 
 
 
