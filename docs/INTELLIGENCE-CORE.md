@@ -470,6 +470,19 @@ grant execution authority. The older /ask route remains compatible and does
 not opt into persistent clarification state.
 
 
+## Research citation and evidence handoff
+
+Public research synthesis now retains a bounded excerpt with each source ID.
+The context sanitizer accepts the research synthesizer's structured
+claim/description objects, preserves their cited source IDs in the model
+context, and normalizes source IDs/snippets into the evidence schema. This
+allows plan-scoped provenance persistence to receive the actual source
+identifiers and bounded excerpts instead of silently discarding research
+records because their field names differed. The excerpts remain untrusted
+reference data, and persisted records are always marked unverified. Citation
+presence is not source verification or proof of claim truth.
+
+
 ## Evidence-based mission learning
 
 The runtime now has a separate, account-scoped mission-learning ledger. A paired
