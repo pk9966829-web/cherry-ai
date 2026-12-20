@@ -1262,3 +1262,18 @@ def test_submit_result_rejects_coerced_execution_flags_before_network(outcome):
             "attempt_count": 1, "step_id": "step-1",
         })
     assert session.calls == []
+
+
+@pytest.mark.parametrize("state", ["pending", "awaiting_approval", "awaiting_verification", "ready", "running", "completed", "failed", "skipped"])
+def test_result_acknowledgement_accepts_backend_step_state_contract(state):
+    from desktop.executor import validate_result_acknowledgement
+
+    assert validate_result_acknowledgement(_result_ack(state=state), "task-1", "step-1")["success"] is True
+
+
+@pytest.mark.parametrize("state", [None, [], {}, 1, "cancelled", "unknown"])
+def test_result_acknowledgement_rejects_noncanonical_step_state(state):
+    from desktop.executor import validate_result_acknowledgement
+
+    with pytest.raises(ApiError, match="unknown step state"):
+        validate_result_acknowledgement(_result_ack(state=state), "task-1", "step-1")

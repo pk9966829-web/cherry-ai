@@ -422,3 +422,5 @@ Schema-v2 evidence is validated consistently by the Python writer and the browse
 - Optional duplicate-replay metadata must be a real boolean. Malformed or mismatched acknowledgements raise a bounded API error so the polling loop retries rather than recording a false completion.
 - Added regression coverage for missing/false acknowledgement, task/step mismatch, duplicate step IDs, unknown states, malformed duplicate markers and coerced local outcome flags.
 - These are committed source changes; execute the desktop test workflow on the resulting commit before treating them as validated.
+
+- Follow-up: aligned the acknowledgement state allowlist exactly with the backend `STEP_STATES` contract (`pending`, `awaiting_approval`, `awaiting_verification`, `ready`, `running`, `completed`, `failed`, `skipped`). Non-string state values are rejected without raising an unhandled type error.

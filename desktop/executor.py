@@ -122,7 +122,7 @@ def validate_result_acknowledgement(response: Any, task_id: str, step_id: str) -
     if len(matched) != 1:
         raise ApiError("Backend result acknowledgement does not identify exactly one submitted step.")
     state = matched[0].get("state")
-    if state not in {"pending", "running", "awaiting_verification", "completed", "failed", "cancelled", "skipped"}:
+    if not isinstance(state, str) or state not in {"pending", "awaiting_approval", "awaiting_verification", "ready", "running", "completed", "failed", "skipped"}:
         raise ApiError("Backend result acknowledgement contains an unknown step state.")
     if "duplicate" in response and type(response["duplicate"]) is not bool:
         raise ApiError("Backend result acknowledgement has an invalid duplicate marker.")
