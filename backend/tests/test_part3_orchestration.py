@@ -453,6 +453,8 @@ def test_workflow_templates_and_part1_seam(tmp_path: Path):
 
 def test_orchestration_api_surface(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("VOSI_AGENT_TOKEN", "test-secret-token")
+    monkeypatch.setenv("VOSI_MULTI_TENANT", "false")
+    monkeypatch.delenv("VOSI_ORCHESTRATION_ACCOUNT_ID", raising=False)
     test_store = MissionStore(tmp_path / "api_test.db")
     test_orch = MissionOrchestrator(store=test_store, registry=orchestration_api.registry)
     monkeypatch.setattr(orchestration_api, "store", test_store)
@@ -480,6 +482,48 @@ def test_orchestration_api_surface(tmp_path: Path, monkeypatch):
     fetched = client.get(f"/orchestration/missions/{mid}", headers=headers)
     assert fetched.status_code == 200
     assert fetched.json()["mission"]["total_packages"] == 5
+
+    # Execution is reachable through the API but fails closed until a provider worker is wired.
+    blocked_run = client.post(f"/orchestration/missions/{mid}/run", headers=headers, json={})
+    assert blocked_run.status_code == 503
+    assert "worker handlers" in blocked_run.json()["detail"].lower()
+
+    # A configured handler can execute a mission through the same authenticated route.
+    def api_worker(pkg, ctx, allocation):
+        return TaskResult(
+            package_id=pkg["package_id"],
+            worker_id="api-test-worker",
+            specialist_role=pkg["specialist_role"],
+            status="completed",
+            summary="API worker completed the task.",
+            deliverables={"summary": "verified API execution"},
+        )
+
+    test_orch._default_handler = api_worker
+    single = test_orch.create_mission(
+        account_id="user_42",
+        goal="Exercise mission run API",
+        packages=[TaskPackage(
+            package_id="api_run",
+            title="API run",
+            description="Run one writer package",
+            specialist_role="writer",
+        )],
+    )
+    run_resp = client.post(
+        f"/orchestration/missions/{single['mission_id']}/run",
+        headers=headers,
+        json={"max_concurrency_override": 2},
+    )
+    assert run_resp.status_code == 200
+    assert run_resp.json()["mission"]["state"] == MissionState.COMPLETED.value
+
+    # A shared service token plus a caller-supplied account header is not
+    # sufficient identity proof for multi-tenant operation.
+    monkeypatch.setenv("VOSI_MULTI_TENANT", "true")
+    denied_multi_tenant = client.get("/orchestration/missions", headers=headers)
+    assert denied_multi_tenant.status_code == 503
+    monkeypatch.setenv("VOSI_MULTI_TENANT", "false")
 
     # Cross-account isolation via API.
     other_headers = {"Authorization": "Bearer test-secret-token", "X-Cherry-Account-Id": "intruder"}
