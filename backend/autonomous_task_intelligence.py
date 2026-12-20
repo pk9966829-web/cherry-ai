@@ -105,7 +105,9 @@ def build_mission_resume_context(task: Mapping[str, Any], *, max_steps: int = 20
         expected = step.get("expected_outcome")
         expected = expected[:300] if isinstance(expected, str) else ""
         receipt = step.get("receipt")
-        verified = isinstance(receipt, Mapping) and receipt.get("execution_success") is True
+        verified = (isinstance(receipt, Mapping)
+                    and receipt.get("execution_success") is True
+                    and receipt.get("outcome_verified") is True)
         if step.get("verification_required") is True:
             verification = receipt.get("verification") if isinstance(receipt, Mapping) else None
             verified = verified and isinstance(verification, Mapping) and verification.get("verified") is True
