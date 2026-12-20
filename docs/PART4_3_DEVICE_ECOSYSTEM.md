@@ -7,7 +7,7 @@ Part 4.3 extends the existing identity, pairing, device registry, signed-receipt
 ## First implementation slice: account-scoped synchronization feed
 
 - Add an append-only, account-scoped change feed with opaque monotonically increasing cursors.
-- Publish only allow-listed metadata events for encrypted-profile revision changes and linked-device link/unlink changes.
+- Publish only allow-listed metadata events for encrypted-profile revision changes and linked-device link/unlink changes, in the same SQLite transaction as each identity mutation.
 - Use account-scoped idempotency keys; reusing a key for different content is rejected.
 - Clients pull bounded pages and acknowledge progress only with both the account session and a currently linked device credential.
 - Acknowledgements are monotonic and cannot move beyond the account's latest event cursor.
