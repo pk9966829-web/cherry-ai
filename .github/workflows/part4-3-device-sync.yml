@@ -11,6 +11,7 @@ on:
       - "desktop/device_sync.py"
       - "desktop/executor.py"
       - "desktop/tests/test_device_sync.py"
+      - "docs/PART4_3_DEVICE_ECOSYSTEM.md"
       - "android/**"
       - ".github/workflows/part4-3-device-sync.yml"
   pull_request:
