@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hmac
 import os
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -50,6 +51,16 @@ def _require_account(account_id: str | None) -> str:
     cleaned = (account_id or "").strip()
     if not cleaned or len(cleaned) > 100:
         raise HTTPException(status_code=400, detail="X-Cherry-Account-Id header is required.")
+    # A shared service bearer token does not establish an individual user identity.
+    # Do not trust a caller-controlled account header as authentication in multi-tenant mode.
+    if os.getenv("VOSI_MULTI_TENANT", "").strip().lower() in {"1", "true", "yes"}:
+        raise HTTPException(
+            status_code=503,
+            detail="Part 3 account-bound identity authentication is not configured; orchestration is disabled in multi-tenant mode.",
+        )
+    bound_account = os.getenv("VOSI_ORCHESTRATION_ACCOUNT_ID", "").strip()
+    if bound_account and not hmac.compare_digest(cleaned, bound_account):
+        raise HTTPException(status_code=403, detail="The requested orchestration account is not authorized.")
     return cleaned
 
 
@@ -92,6 +103,14 @@ class MissionCreateRequest(BaseModel):
 class ApprovalDecisionRequest(BaseModel):
     decision: str
     confirmation_digest: str = Field(min_length=64, max_length=64)
+
+
+class MissionRunRequest(BaseModel):
+    max_concurrency_override: int | None = Field(default=None, ge=1, le=16)
+
+
+_running_missions: set[tuple[str, str]] = set()
+_running_missions_lock = threading.Lock()
 
 
 @router.get("/health")
