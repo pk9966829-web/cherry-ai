@@ -178,61 +178,63 @@ def migrate_sqlite_missions_to_postgres(
         with psycopg.connect(postgres_dsn) as pg:
             try:
                 with pg.transaction():
-                with pg.cursor() as cur:
-                    cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ("cherry_ai_part3_sqlite_migration_v1",))
-                for table in tables:
                     with pg.cursor() as cur:
-                        cur.execute(_table_ddl(source, table))
-                for table in tables:
-                    info = source.execute(f"PRAGMA table_info({_quote_pragma_name(table)})").fetchall()
-                    columns = [str(row[1]) for row in info]
-                    pk_columns = [str(row[1]) for row in sorted(info, key=lambda row: int(row[5])) if int(row[5]) > 0]
-                    if not pk_columns:
-                        raise MissionMigrationError(f"Source table {table} has no primary key; safe idempotent copy is impossible.")
-                    rows = source.execute(f"SELECT * FROM {_quote_pragma_name(table)} ORDER BY " +
-                                           ", ".join(_quote_pragma_name(name) for name in pk_columns)).fetchall()
-                    placeholders = sql.SQL(", ").join(sql.Placeholder() for _ in columns)
-                    insert = sql.SQL("INSERT INTO {} ({}) VALUES ({}) ON CONFLICT DO NOTHING RETURNING 1").format(
-                        _quote_identifier(table),
-                        sql.SQL(", ").join(_quote_identifier(name) for name in columns),
-                        placeholders,
-                    )
-                    lookup = sql.SQL("SELECT {} FROM {} WHERE {}").format(
-                        sql.SQL(", ").join(_quote_identifier(name) for name in columns),
-                        _quote_identifier(table),
-                        sql.SQL(" AND ").join(
-                            sql.SQL("{} = {}").format(_quote_identifier(name), sql.Placeholder())
-                            for name in pk_columns
-                        ),
-                    )
-                    with pg.cursor() as cur:
-                        for row in rows:
-                            cur.execute(insert, row)
-                            inserted = cur.fetchone()
-                            if inserted is None:
-                                cur.execute(lookup, _row_key(columns, pk_columns, row))
-                                existing = cur.fetchone()
-                                if existing is None or tuple(existing) != tuple(row):
-                                    raise MissionMigrationError(
-                                        f"Target conflict in {table}; existing row differs from SQLite. No migration changes were committed."
-                                    )
-                    report[table] = len(rows)
-                for table in tables:
-                    _create_indexes(source, pg, table)
-                # Preserve the audit-event AUTOINCREMENT high-water mark.
-                if "p3_audit_events" in tables:
-                    with pg.cursor() as cur:
-                        cur.execute(
-                            "SELECT setval(pg_get_serial_sequence('p3_audit_events', 'seq'), "
-                            "GREATEST(COALESCE((SELECT MAX(seq) FROM p3_audit_events), 1), 1), "
-                            "EXISTS(SELECT 1 FROM p3_audit_events))"
+                        cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ("cherry_ai_part3_sqlite_migration_v1",))
+                    for table in tables:
+                        with pg.cursor() as cur:
+                            cur.execute(_table_ddl(source, table))
+                    for table in tables:
+                        info = source.execute(f"PRAGMA table_info({_quote_pragma_name(table)})").fetchall()
+                        columns = [str(row[1]) for row in info]
+                        pk_columns = [str(row[1]) for row in sorted(info, key=lambda row: int(row[5])) if int(row[5]) > 0]
+                        if not pk_columns:
+                            raise MissionMigrationError(f"Source table {table} has no primary key; safe idempotent copy is impossible.")
+                        rows = source.execute(
+                            f"SELECT * FROM {_quote_pragma_name(table)} ORDER BY " +
+                            ", ".join(_quote_pragma_name(name) for name in pk_columns)
+                        ).fetchall()
+                        placeholders = sql.SQL(", ").join(sql.Placeholder() for _ in columns)
+                        insert = sql.SQL("INSERT INTO {} ({}) VALUES ({}) ON CONFLICT DO NOTHING RETURNING 1").format(
+                            _quote_identifier(table),
+                            sql.SQL(", ").join(_quote_identifier(name) for name in columns),
+                            placeholders,
                         )
-                for table, expected in report.items():
-                    with pg.cursor() as cur:
-                        cur.execute(sql.SQL("SELECT COUNT(*) FROM {}").format(_quote_identifier(table)))
-                        actual = int(cur.fetchone()[0])
-                    if actual < expected:
-                        raise MissionMigrationError(f"Post-migration row count is short for {table}.")
+                        lookup = sql.SQL("SELECT {} FROM {} WHERE {}").format(
+                            sql.SQL(", ").join(_quote_identifier(name) for name in columns),
+                            _quote_identifier(table),
+                            sql.SQL(" AND ").join(
+                                sql.SQL("{} = {}").format(_quote_identifier(name), sql.Placeholder())
+                                for name in pk_columns
+                            ),
+                        )
+                        with pg.cursor() as cur:
+                            for row in rows:
+                                cur.execute(insert, row)
+                                inserted = cur.fetchone()
+                                if inserted is None:
+                                    cur.execute(lookup, _row_key(columns, pk_columns, row))
+                                    existing = cur.fetchone()
+                                    if existing is None or tuple(existing) != tuple(row):
+                                        raise MissionMigrationError(
+                                            f"Target conflict in {table}; existing row differs from SQLite. No migration changes were committed."
+                                        )
+                        report[table] = len(rows)
+                    for table in tables:
+                        _create_indexes(source, pg, table)
+                    # Preserve the audit-event AUTOINCREMENT high-water mark.
+                    if "p3_audit_events" in tables:
+                        with pg.cursor() as cur:
+                            cur.execute(
+                                "SELECT setval(pg_get_serial_sequence('p3_audit_events', 'seq'), "
+                                "GREATEST(COALESCE((SELECT MAX(seq) FROM p3_audit_events), 1), 1), "
+                                "EXISTS(SELECT 1 FROM p3_audit_events))"
+                            )
+                    for table, expected in report.items():
+                        with pg.cursor() as cur:
+                            cur.execute(sql.SQL("SELECT COUNT(*) FROM {}").format(_quote_identifier(table)))
+                            actual = int(cur.fetchone()[0])
+                        if actual < expected:
+                            raise MissionMigrationError(f"Post-migration row count is short for {table}.")
                     if dry_run:
                         raise _DryRunRollback()
             except _DryRunRollback:
