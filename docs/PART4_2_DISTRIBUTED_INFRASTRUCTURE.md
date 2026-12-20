@@ -72,3 +72,52 @@ resource-lock and audit operations and is explicitly selected by deployment
 configuration. Do not enable multiple API replicas based only on this helper.
 PostgreSQL integration tests cover tenant isolation, concurrent quota
 admission, rolling budget limits and malformed reservations.
+
+
+## Native PostgreSQL MissionStore — opt-in runtime integration
+
+The follow-up adds `orchestration.postgres_store.PostgresMissionStore`, a drop-in
+implementation of the existing Part 3 MissionStore interface. It uses the same
+mission, package, approval, checkpoint, artifact, verification, resource-lock,
+outbox and hash-chained audit operations, with PostgreSQL transactions and
+hybrid mapping/indexed rows. Mission admission calls the PostgreSQL advisory-lock
+quota primitive and inserts the mission/packages/approvals/audit/outbox records
+in the same transaction. Write transactions take row locks on the mission,
+package and approval rows they transition. Mission execution also holds a
+session advisory lock keyed by account and mission, preventing two API replicas
+from running the same mission concurrently. The orchestrator polls persisted
+mission state so cancellation from another API replica is observed.
+
+### Controlled enablement
+
+1. Take and verify a backup of the SQLite mission database.
+2. Run the existing migration utility in dry-run mode against the target
+   PostgreSQL database, inspect the table/row verification report, and only
+   then run the real migration.
+3. Set `VOSI_ORCHESTRATION_STORE=postgres` and
+   `VOSI_ORCHESTRATION_POSTGRES_DSN` (or reuse
+   `VOSI_DISTRIBUTED_DATABASE_URL`) in the backend deployment environment.
+4. Restart one API instance and verify `GET /orchestration/health` reports
+   `mission_store_backend: postgres`; verify mission listing, creation,
+   approvals, artifacts, audit integrity, cancellation and recovery before
+   scaling any deployment.
+5. To run the outbox dispatcher against the PostgreSQL repository, set the same
+   store variable or pass `--store-backend postgres` and the PostgreSQL DSN.
+
+The default remains SQLite. Selecting PostgreSQL does not automatically copy
+or delete data; schema migration is an explicit operator action. If the
+PostgreSQL schema is missing or incomplete, startup fails closed rather than
+silently creating an empty mission database. The original SQLite database is
+left untouched for rollback.
+
+### Remaining production gates
+
+The repository integration and concurrency tests are automated, but this
+change alone does not authorize a production multi-replica rollout. A staged
+deployment must still verify provider handler idempotency, worker/API shared
+configuration, backup restoration, database failover, queue replay, real
+approval/denial and cancellation under load, and Windows/Android physical
+device workflows. The distributed worker queue remains a separate execution
+plane; `mission.created` still has `execution_requested=false` and must never
+be interpreted as permission to execute. Do not start multiple API replicas
+until those operational drills and the worker execution handoff are complete.
