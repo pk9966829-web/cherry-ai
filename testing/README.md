@@ -377,3 +377,4 @@ Schema-v2 evidence is validated consistently by the Python writer and the browse
 
 - An empty command array is accepted only for a `BLOCKED` step carrying `INVALID_TEST_CONFIGURATION`, matching the runner's intentional representation when it refuses malformed local configuration. Empty commands remain invalid for all other evidence.
 - The browser importer validates real calendar dates, clock ranges and timezone-offset ranges rather than relying on permissive JavaScript date normalization. It also distinguishes an absent optional field from an explicitly supplied `null`, matching Python validation.
+- Timeline comparisons retain all six fractional-second digits in the browser importer, so sub-millisecond ordering is not lost to JavaScript's millisecond-only `Date.parse` result.
