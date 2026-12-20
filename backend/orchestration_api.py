@@ -30,8 +30,15 @@ from orchestration.workflows import build_workflow_packages, list_workflows
 
 router = APIRouter(prefix="/orchestration", tags=["CHERRY AI Part 3 Orchestration"])
 
-_db_path = Path(os.getenv("VOSI_AGENT_DB_PATH", str(Path(__file__).with_name("vosi_agent.db"))))
-store = MissionStore(_db_path)
+_store_backend = os.getenv("VOSI_AGENT_STORE_BACKEND", "sqlite").strip().lower()
+if _store_backend == "postgres":
+    from orchestration.postgres_store import PostgresMissionStore
+    store = PostgresMissionStore()
+elif _store_backend == "sqlite":
+    _db_path = Path(os.getenv("VOSI_AGENT_DB_PATH", str(Path(__file__).with_name("vosi_agent.db"))))
+    store = MissionStore(_db_path)
+else:
+    raise RuntimeError("VOSI_AGENT_STORE_BACKEND must be either 'sqlite' or 'postgres'.")
 registry = create_default_registry()
 _provider_candidates, _provider_worker = build_provider_workers(registry)
 orchestrator = MissionOrchestrator(
@@ -157,6 +164,7 @@ _running_missions_lock = threading.Lock()
 def orchestration_health():
     return {
         "status": "ok",
+        "store_backend": getattr(store, "backend_name", "sqlite"),
         "contract_version": CONTRACT_VERSION,
         "registered_specialists": len(registry.list_profiles()),
     }
