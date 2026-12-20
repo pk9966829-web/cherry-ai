@@ -156,6 +156,11 @@ class VosiBackgroundTaskWorker(
             val resultPath = "/agent/tasks/${segment(taskId)}/steps/${segment(stepId)}/result"
             if (result.optBoolean("success") && result.optJSONObject("receipt") != null) {
                 val receiptId = result.getJSONObject("receipt").getString("receipt_id")
+                // Pairing responses intentionally keep only token/device metadata.
+                // Bind the first server-issued claim account to this encrypted credential
+                // so restart recovery can reject a receipt from another account.
+                storedCredential.put("account_id", claimed.accountId)
+                DeviceCredentialStore.save(applicationContext, storedCredential.toString())
                 DeviceCredentialStore.savePendingReceipt(
                     applicationContext, resultPath, result, claimed.accountId,
                     storedCredential.optString("device_id"), taskId, stepId, claimAttempt, receiptId

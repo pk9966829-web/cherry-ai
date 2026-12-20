@@ -230,3 +230,12 @@ def test_android_pending_receipt_storage_is_bounded_and_authenticated():
     assert "16_384" in store
     assert "Pending Android receipt failed authenticated decryption" in store
     assert "PENDING_AAD" in store
+
+
+def test_android_worker_persists_server_claim_account_before_receipt_recovery():
+    worker = _read(WORKER)
+    bind = worker.index('storedCredential.put("account_id", claimed.accountId)')
+    credential_write = worker.index("DeviceCredentialStore.save(applicationContext, storedCredential.toString())", bind)
+    receipt_write = worker.index("DeviceCredentialStore.savePendingReceipt(", credential_write)
+    assert bind < credential_write < receipt_write
+    assert 'credential.optString("user_id", credential.optString("account_id", ""))' in worker
