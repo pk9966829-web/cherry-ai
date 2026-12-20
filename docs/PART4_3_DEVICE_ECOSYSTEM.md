@@ -1,0 +1,39 @@
+# CHERRY AI Part 4.3 — Device Ecosystem & Integration Engine
+
+## Scope and compatibility
+
+Part 4.3 extends the existing identity, pairing, device registry, signed-receipt, connector, Android, and Windows executor foundations. It must not create a second identity system, a second task lifecycle, or a parallel execution authority. Existing CHERRY AI branding, Android application ID, approval gates, capability grants, and receipt verification remain unchanged.
+
+## First implementation slice: account-scoped synchronization feed
+
+- Add an append-only, account-scoped change feed with opaque monotonically increasing cursors.
+- Publish only allow-listed metadata events for encrypted-profile revision changes and linked-device link/unlink changes.
+- Use account-scoped idempotency keys; reusing a key for different content is rejected.
+- Clients pull bounded pages and acknowledge progress only with both the account session and a currently linked device credential.
+- Acknowledgements are monotonic and cannot move beyond the account's latest event cursor.
+- Event payload schemas are closed and small. No passwords, bearer tokens, connector credentials, profile ciphertext, screenshots, task arguments, transcripts, or execution receipts are synchronized.
+- Device unlink events are retained as tombstones in the feed so a client that reconnects later can converge its linked-device list.
+
+## Explicit boundaries
+
+This feed is a metadata synchronization primitive, not an offline action queue. It does not replay commands, approve actions, or authorize execution. Existing task claims, device capability grants, approval records, signed receipts, and server-side verification remain authoritative.
+
+The current Part 4.2 durable queue is at-least-once and remains distinct from this client change feed. Multi-replica mission execution is not claimed while the MissionStore and quota transaction path remain SQLite-backed.
+
+## Follow-on implementation gates
+
+1. Integrate pull/ack clients in Android and Windows using their existing secure credential stores.
+2. Add replay-safe task status/event projections without accepting client-authored execution outcomes.
+3. Add deletion propagation for account-owned syncable records with explicit tombstone retention and restore semantics.
+4. Add reconnect, duplicate delivery, stale cursor, account switching, revoked device, and offline/online transition tests.
+5. Validate actual Android and Windows clients on physical devices; hosted CI is not a substitute.
+
+## Acceptance criteria
+
+- Cross-account reads and acknowledgements are impossible.
+- A revoked or unlinked device cannot acknowledge new changes.
+- Duplicate publication is idempotent; conflicting idempotency-key reuse fails.
+- Cursors are strictly monotonic per device and cannot exceed the account feed head.
+- Page sizes and payloads are bounded.
+- Event schemas reject arbitrary keys and secret-bearing payloads.
+- Existing profile revision conflicts and account identity behavior remain unchanged.
