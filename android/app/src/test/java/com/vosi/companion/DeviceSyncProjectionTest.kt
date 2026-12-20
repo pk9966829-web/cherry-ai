@@ -10,10 +10,10 @@ class DeviceSyncProjectionTest {
     @Test
     fun appliesProfileAndDeviceMetadataInCursorOrder() {
         val events = JSONArray()
-            .put(JSONObject().put("cursor", 2).put("event_type", "device.linked")
+            .put(JSONObject().put("cursor", 2).put("event_id", "event-2").put("created_at", "2026-12-20T00:00:00+00:00").put("event_type", "device.linked")
                 .put("entity_id", "device-a")
                 .put("payload", JSONObject().put("platform", "android").put("label", "Phone")))
-            .put(JSONObject().put("cursor", 4).put("event_type", "profile.updated")
+            .put(JSONObject().put("cursor", 4).put("event_id", "event-4").put("created_at", "2026-12-20T00:00:00+00:00").put("event_type", "profile.updated")
                 .put("entity_id", "profile").put("payload", JSONObject().put("revision", 3)))
         val result = DeviceSyncProjection.applyPage(events, 1, 2, JSONObject())
         assertEquals(4L, result.cursor)
@@ -25,7 +25,7 @@ class DeviceSyncProjectionTest {
     fun unlinkTombstoneRemovesDevice() {
         val initial = JSONObject().put("device-a",
             JSONObject().put("platform", "desktop").put("label", "PC"))
-        val event = JSONArray().put(JSONObject().put("cursor", 8).put("event_type", "device.unlinked")
+        val event = JSONArray().put(JSONObject().put("cursor", 8).put("event_id", "event-8").put("created_at", "2026-12-20T00:00:00+00:00").put("event_type", "device.unlinked")
             .put("entity_id", "device-a")
             .put("payload", JSONObject().put("platform", "desktop").put("label", "PC")))
         val result = DeviceSyncProjection.applyPage(event, 7, 0, initial)
@@ -35,7 +35,7 @@ class DeviceSyncProjectionTest {
     @Test
     fun rejectsDuplicateOrOutOfOrderCursor() {
         val events = JSONArray()
-            .put(JSONObject().put("cursor", 2).put("event_type", "profile.updated")
+            .put(JSONObject().put("cursor", 2).put("event_id", "event-2").put("created_at", "2026-12-20T00:00:00+00:00").put("event_type", "profile.updated")
                 .put("entity_id", "profile").put("payload", JSONObject().put("revision", 1)))
             .put(JSONObject().put("cursor", 2).put("event_type", "profile.updated")
                 .put("entity_id", "profile").put("payload", JSONObject().put("revision", 2)))
@@ -46,13 +46,13 @@ class DeviceSyncProjectionTest {
 
     @Test
     fun rejectsSecretFieldsAndUnknownEvents() {
-        val secret = JSONArray().put(JSONObject().put("cursor", 1).put("event_type", "profile.updated")
+        val secret = JSONArray().put(JSONObject().put("cursor", 1).put("event_id", "event-1").put("created_at", "2026-12-20T00:00:00+00:00").put("event_type", "profile.updated")
             .put("entity_id", "profile")
             .put("payload", JSONObject().put("revision", 1).put("ciphertext", "secret")))
         assertThrows(IllegalArgumentException::class.java) {
             DeviceSyncProjection.applyPage(secret, 0, 0, JSONObject())
         }
-        val unknown = JSONArray().put(JSONObject().put("cursor", 1).put("event_type", "task.execute")
+        val unknown = JSONArray().put(JSONObject().put("cursor", 1).put("event_id", "event-1").put("created_at", "2026-12-20T00:00:00+00:00").put("event_type", "task.execute")
             .put("entity_id", "task").put("payload", JSONObject()))
         assertThrows(IllegalArgumentException::class.java) {
             DeviceSyncProjection.applyPage(unknown, 0, 0, JSONObject())
