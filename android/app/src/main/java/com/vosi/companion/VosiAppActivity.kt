@@ -243,7 +243,7 @@ class VosiAppActivity : ComponentActivity() {
     }
 }
 
-private enum class CherryTab(val label: String) { HOME("Home"), CHAT("Chat"), TASKS("Tasks"), DEVICES("Devices"), PROFILE("Profile") }
+private enum class CherryTab(val label: String) { HOME("Home"), CHAT("Chat"), TASKS("Tasks"), DEVICES("Devices"), QR_PAIRING("QR Pairing"), PROFILE("Profile") }
 
 @Composable
 private fun CherryMobileRoot(onOpenCompanion: () -> Unit, onOpenProfileSetup: () -> Unit, onOpenCallAssistant: () -> Unit, onScanQr: () -> Unit, qrPairingStatus: String) {
@@ -292,7 +292,8 @@ private fun CherryMobileRoot(onOpenCompanion: () -> Unit, onOpenProfileSetup: ()
                     )
                     CherryTab.CHAT -> SharedCompanionChatScreen(initialDraft = chatDraft)
                     CherryTab.TASKS -> TasksScreen()
-                    CherryTab.DEVICES -> DevicesScreen(onOpenCompanion, onScanQr, qrPairingStatus)
+                    CherryTab.DEVICES -> DevicesScreen(onOpenCompanion)
+                    CherryTab.QR_PAIRING -> QrPairingScreen(onScanQr, qrPairingStatus)
                     CherryTab.PROFILE -> ProfileScreen(
                         loggedIn, accountEmail, accountStatus, accountBusy, authMode, password,
                         verificationCode, backend, showServerSettings,
@@ -407,6 +408,7 @@ private fun CherryMobileRoot(onOpenCompanion: () -> Unit, onOpenProfileSetup: ()
                         "chat" -> CherryTab.CHAT
                         "tasks" -> CherryTab.TASKS
                         "devices" -> CherryTab.DEVICES
+                        "qr-pairing" -> CherryTab.QR_PAIRING
                         else -> CherryTab.HOME
                     }
                     settingsOpen = false
@@ -975,19 +977,29 @@ private fun TasksScreen() {
 }
 
 @Composable
-private fun DevicesScreen(onOpenCompanion: () -> Unit, onScanQr: () -> Unit, qrPairingStatus: String) {
+private fun DevicesScreen(onOpenCompanion: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(22.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         PageHeader("Your devices", "Bring your digital world together.")
-        InfoTile(Icons.Outlined.PhoneAndroid, "This Android phone", "Scan the QR code shown on your signed-in CHERRY AI web account. Email approval is required before this phone is linked.")
-        Button(onClick = onScanQr, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(16.dp)) {
-            Icon(Icons.Outlined.QrCodeScanner, null); Spacer(Modifier.width(8.dp)); Text("Scan web QR code")
-        }
-        Text(qrPairingStatus, color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
+        InfoTile(Icons.Outlined.PhoneAndroid, "This Android phone", "Manage your phone, desktop and browser connections here.")
         InfoTile(Icons.Outlined.Computer, "Windows computer", "Send tasks to your paired desktop and receive completion updates.")
         InfoTile(Icons.Outlined.Language, "Browser", "Connect the CHERRY AI browser companion for supported page and product tasks.")
         Button(onClick = onOpenCompanion, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(16.dp)) {
             Icon(Icons.Outlined.Link, null); Spacer(Modifier.width(8.dp)); Text("Open device pairing & controls")
         }
+    }
+}
+
+@Composable
+private fun QrPairingScreen(onScanQr: () -> Unit, qrPairingStatus: String) {
+    Column(Modifier.fillMaxSize().padding(22.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        PageHeader("Connect with QR code", "A dedicated place to link this phone to your CHERRY AI web account.")
+        InfoTile(Icons.Outlined.PhoneAndroid, "Secure phone pairing", "Open CHERRY AI on your computer, sign in, display the phone-pairing QR code, then scan it here. Email approval is required before linking.")
+        Button(onClick = onScanQr, modifier = Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(16.dp)) {
+            Icon(Icons.Outlined.QrCodeScanner, null)
+            Spacer(Modifier.width(8.dp))
+            Text("Scan CHERRY AI QR code")
+        }
+        Text(qrPairingStatus, color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
     }
 }
 
