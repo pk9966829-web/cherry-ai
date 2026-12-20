@@ -7,6 +7,7 @@ and execution adapters remain explicit caller dependencies.
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import math
 import re
@@ -48,9 +49,11 @@ def match_requirements_with_embeddings(
     call; vectors are finite, same-dimension and bounded. A sync adapter must
     honor timeout_seconds itself. No model names or credentials are inferred.
     """
-    safe_requirements = [x.strip()[:1000] for x in requirements[:50]
-                         if isinstance(x, str) and x.strip()] if isinstance(requirements, Sequence) else []
-    safe_steps = [dict(x) for x in plan_steps[:50] if isinstance(x, Mapping)] if isinstance(plan_steps, Sequence) else []
+    safe_requirements = ([x.strip()[:1000] for x in requirements[:50]
+                          if isinstance(x, str) and x.strip()]
+                         if isinstance(requirements, Sequence) and not isinstance(requirements, (str, bytes)) else [])
+    safe_steps = ([dict(x) for x in plan_steps[:50] if isinstance(x, Mapping)]
+                  if isinstance(plan_steps, Sequence) and not isinstance(plan_steps, (str, bytes)) else [])
     fallback = _lexical_fallback(safe_requirements, safe_steps)
     if embedder is None:
         return fallback
@@ -189,7 +192,12 @@ def refine_plan_with_history(
     old, new = index(current), index(proposed)
     if old is None or new is None:
         return {"accepted": False, "reason": "invalid_step_identity", "execution_authorized": False}
-    completed = set(completed_step_ids) if isinstance(completed_step_ids, Sequence) and not isinstance(completed_step_ids, (str, bytes)) else set()
+    if (not isinstance(completed_step_ids, Sequence) or isinstance(completed_step_ids, (str, bytes))
+            or any(not isinstance(item, str) or not item.strip() for item in completed_step_ids)):
+        return {"accepted": False, "reason": "invalid_completed_step_ids", "execution_authorized": False}
+    completed = set(completed_step_ids)
+    if not completed.issubset(old):
+        return {"accepted": False, "reason": "unknown_completed_step_id", "execution_authorized": False}
     for sid in completed:
         if sid not in old or new.get(sid) != old[sid]:
             return {"accepted": False, "reason": "completed_step_mutation", "execution_authorized": False}
@@ -220,7 +228,17 @@ def build_evidence_ledger(sources: Sequence[Mapping[str, Any]],
             continue
         try:
             parsed = urlsplit(url)
-            if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+            hostname = parsed.hostname
+            port = parsed.port
+            if (parsed.scheme.lower() != "https" or not hostname or parsed.username or parsed.password
+                    or port not in {None, 443} or hostname.lower() == "localhost"
+                    or hostname.lower().endswith(".local")):
+                continue
+            try:
+                address = ipaddress.ip_address(hostname)
+            except ValueError:
+                address = None
+            if address is not None and not address.is_global:
                 continue
         except ValueError:
             continue
