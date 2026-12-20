@@ -521,7 +521,7 @@ def test_provider_worker_is_disabled_without_credentials(monkeypatch):
 
 
 def test_orchestration_api_surface(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("VOSI_AGENT_TOKEN", "test-secret-token")
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "test-service-token-with-more-than-32-characters")
     monkeypatch.setenv("VOSI_MULTI_TENANT", "false")
     monkeypatch.setenv("VOSI_ORCHESTRATION_ACCOUNT_ID", "user_42")
     test_store = MissionStore(tmp_path / "api_test.db")
@@ -532,7 +532,7 @@ def test_orchestration_api_surface(tmp_path: Path, monkeypatch):
     app = FastAPI()
     app.include_router(orchestration_api.router)
     client = TestClient(app)
-    headers = {"Authorization": "Bearer test-secret-token", "X-Cherry-Account-Id": "user_42"}
+    headers = {"Authorization": "Bearer test-service-token-with-more-than-32-characters", "X-Cherry-Account-Id": "user_42"}
 
     assert client.get("/orchestration/health").status_code == 200
     assert client.get("/orchestration/specialists").status_code == 401
@@ -604,7 +604,7 @@ def test_orchestration_api_surface(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("VOSI_MULTI_TENANT", "false")
 
     # Cross-account isolation via API.
-    other_headers = {"Authorization": "Bearer test-secret-token", "X-Cherry-Account-Id": "intruder"}
+    other_headers = {"Authorization": "Bearer test-service-token-with-more-than-32-characters", "X-Cherry-Account-Id": "intruder"}
     assert client.get(f"/orchestration/missions/{mid}", headers=other_headers).status_code == 403
 
     audit = client.get(f"/orchestration/missions/{mid}/audit", headers=headers)
@@ -685,7 +685,7 @@ def test_orchestration_single_tenant_fails_closed_without_server_account_binding
 
 
 def test_global_specialist_registration_requires_distinct_admin_secret(monkeypatch):
-    monkeypatch.setenv("VOSI_AGENT_TOKEN", "test-service-token")
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "test-service-token-with-more-than-32-characters")
     monkeypatch.setenv("VOSI_ORCHESTRATION_ADMIN_TOKEN", "a-distinct-admin-token-that-is-long-enough-123456")
     payload = {
         "role": "test_security_admin",
