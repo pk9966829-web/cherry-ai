@@ -1,4 +1,9 @@
-"""Authenticated account/device synchronization feed."""
+"""Device-authenticated account synchronization feed.
+
+Background clients authenticate with their paired device token. The registry resolves
+that token to its currently linked account; an unlinked or revoked device cannot read
+or acknowledge account changes.
+"""
 from __future__ import annotations
 
 import os
@@ -7,9 +12,9 @@ from pathlib import Path
 from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel, Field, StrictInt
 
+from agent_runtime import AgentRuntimeError
 from device_registry import DeviceRegistry
 from device_sync_store import DeviceSyncError, DeviceSyncStore
-from identity_api import _account
 
 router = APIRouter(prefix="/identity/sync", tags=["CHERRY AI Device Synchronization"])
 _db_path = Path(os.getenv("VOSI_AGENT_DB_PATH", str(Path(__file__).with_name("vosi_agent.db"))))
@@ -21,38 +26,44 @@ class SyncAcknowledgeRequest(BaseModel):
     cursor: StrictInt = Field(ge=0)
 
 
+def _linked_device(token: str | None) -> dict:
+    try:
+        device = devices.authenticate(token)
+    except AgentRuntimeError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    user_id = device.get("user_id")
+    if not isinstance(user_id, str) or not user_id:
+        raise HTTPException(status_code=403, detail="This device is not linked to an account.")
+    return device
+
+
 def _sync_error(exc: DeviceSyncError):
-    raise HTTPException(status_code=409 if "ahead" in str(exc) or "backwards" in str(exc) else 422,
-                        detail=str(exc)) from exc
+    message = str(exc)
+    status = 409 if "ahead" in message or "backwards" in message else 422
+    raise HTTPException(status_code=status, detail=message) from exc
 
 
 @router.get("/changes")
-def get_sync_changes(after: int = Query(default=0, ge=0),
-                     limit: int = Query(default=100, ge=1, le=100),
-                     authorization: str | None = Header(default=None)):
-    account = _account(authorization)
+def get_sync_changes(
+    after: int = Query(default=0, ge=0),
+    limit: int = Query(default=100, ge=1, le=100),
+    x_vosi_device_token: str | None = Header(default=None),
+):
+    device = _linked_device(x_vosi_device_token)
     try:
-        return {"success": True, **sync_store.changes(account["user_id"], after, limit)}
+        return {"success": True, **sync_store.changes(device["user_id"], after, limit)}
     except DeviceSyncError as exc:
         _sync_error(exc)
 
 
 @router.post("/ack")
-def acknowledge_sync(request: SyncAcknowledgeRequest,
-                     authorization: str | None = Header(default=None),
-                     x_vosi_device_token: str | None = Header(default=None)):
-    account = _account(authorization)
-    try:
-        device = devices.authenticate(x_vosi_device_token)
-    except Exception as exc:
-        from agent_runtime import AgentRuntimeError
-        if isinstance(exc, AgentRuntimeError):
-            raise HTTPException(status_code=401, detail=str(exc)) from exc
-        raise
-    if device.get("user_id") != account["user_id"]:
-        raise HTTPException(status_code=403, detail="This device is not linked to the authenticated account.")
+def acknowledge_sync(
+    request: SyncAcknowledgeRequest,
+    x_vosi_device_token: str | None = Header(default=None),
+):
+    device = _linked_device(x_vosi_device_token)
     try:
         return {"success": True, **sync_store.acknowledge(
-            account["user_id"], device["device_id"], request.cursor)}
+            device["user_id"], device["device_id"], request.cursor)}
     except DeviceSyncError as exc:
         _sync_error(exc)
