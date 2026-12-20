@@ -21,7 +21,7 @@ external actions. All worker proposals carry `execution_authority="none"` and
 | **Part 1** | Reasoning, model routing, memory, mission intelligence | `Part1RoutingAdapter` delegates profiling/ranking to `intelligence_policy` when present. |
 | **Part 2** | Screen observation, device actions, signed execution receipts | `device_operator` emits bounded, approval-gated action proposals for `AgentRuntime`. |
 | **Part 3** | Mission coordination, specialist workforce, parallel scheduling, verification | `backend/orchestration/*` and `/orchestration/*` HTTP API. |
-| **Part 4** | Infrastructure, identity, deployment, quotas, telemetry | Bearer auth (`VOSI_AGENT_TOKEN`), account scoping (`X-Cherry-Account-Id`), rate-limit override hooks. |
+| **Part 4** | Infrastructure, identity, deployment, quotas, telemetry | Service bearer auth (`VOSI_AGENT_TOKEN`) plus authenticated account-session binding (`X-VOSI-Account-Token`) in multi-tenant mode. |
 
 ## Core Components (`backend/orchestration/`)
 
