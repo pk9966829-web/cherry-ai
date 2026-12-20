@@ -170,6 +170,18 @@ def test_failed_outbox_dispatch_remains_pending_for_retry(tmp_path, postgres_dsn
 
     result = dispatch_pending_outbox(store, FailingQueue())
     assert result == {"examined": 1, "published": 0, "failed": 1}
-    pending = store.list_pending_outbox_events()
-    assert len(pending) == 1
-    assert pending[0]["attempts"] == 1
+    assert store.list_pending_outbox_events() == []
+    with sqlite3.connect(sqlite_path) as source:
+        row = source.execute(
+            "SELECT attempts, last_error, next_attempt_at FROM p3_outbox_events"
+        ).fetchone()
+        assert row[0] == 1
+        assert "temporary queue outage" in row[1]
+        assert row[2] is not None
+        source.execute("UPDATE p3_outbox_events SET next_attempt_at='2000-01-01T00:00:00+00:00'")
+    class SuccessfulQueue:
+        def enqueue(self, **_kwargs):
+            return {"job_id": "job-after-retry"}
+    retried = dispatch_pending_outbox(store, SuccessfulQueue())
+    assert retried == {"examined": 1, "published": 1, "failed": 0}
+    assert store.list_pending_outbox_events() == []
