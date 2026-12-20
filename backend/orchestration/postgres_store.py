@@ -59,6 +59,10 @@ class _CursorAdapter:
     def rowcount(self) -> int:
         return self._cursor.rowcount
 
+    def execute(self, statement: str, parameters: Any = ()) -> "_CursorAdapter":
+        self._cursor.execute(statement, parameters)
+        return self
+
     def _row(self, values: tuple[Any, ...] | None) -> _HybridRow | None:
         if values is None:
             return None
