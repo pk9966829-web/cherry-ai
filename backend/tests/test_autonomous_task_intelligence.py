@@ -204,7 +204,8 @@ def test_mission_resume_context_only_marks_receipt_backed_completion():
     result = build_mission_resume_context(task)
     assert [item["step_id"] for item in result["verified_completed"]] == ["verified"]
     assert {item["step_id"] for item in result["outstanding"]} == {"unverified", "pending"}
-    assert result["mode"] == "resume_after_checkpoint_review"
+    assert next(item for item in result["outstanding"] if item["step_id"] == "unverified")["state"] == "unverified_completion"
+    assert result["mode"] == "verify_before_continuing"
     assert result["execution_authorized"] is False
     assert result["automatic_resume"] is False
 
