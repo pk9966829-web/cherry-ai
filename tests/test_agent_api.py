@@ -344,6 +344,40 @@ def test_phone_can_request_supported_android_tasks_and_read_its_task_updates(mon
         },
     )
     assert result.status_code == 200
+
+    # The server may commit successfully but lose the response in transit.
+    # Replaying the exact signed receipt must return an acknowledgement without
+    # attempting a second runtime transition or consuming the receipt again.
+    duplicate = client.post(
+        f"/agent/tasks/{task_id}/steps/phone-volume/result",
+        headers=headers,
+        json={
+            "success": True,
+            "verified": True,
+            "claim_attempt": claimed_step["attempt_count"],
+            "receipt": signed_receipt,
+        },
+    )
+    assert duplicate.status_code == 200
+    assert duplicate.json()["duplicate"] is True
+    assert duplicate.json()["task"]["state"] == "completed"
+
+    # A different, correctly signed receipt for the same settled claim is not
+    # an acknowledgement replay and must not be allowed to overwrite history.
+    replacement_payload = {**receipt_payload, "receipt_id": uuid.uuid4().hex}
+    replacement_receipt = sign_receipt(replacement_payload, private_key_pem)
+    replacement = client.post(
+        f"/agent/tasks/{task_id}/steps/phone-volume/result",
+        headers=headers,
+        json={
+            "success": True,
+            "verified": True,
+            "claim_attempt": claimed_step["attempt_count"],
+            "receipt": replacement_receipt,
+        },
+    )
+    assert replacement.status_code == 409
+
     updates = client.get("/agent/tasks/updates", headers=headers).json()["updates"]
     assert updates[0]["state"] == "completed"
     assert updates[0]["steps"][0]["receipt"]["evidence"]["confirmation"] == "Phone volume set to 70%."
