@@ -76,9 +76,9 @@ def enforce_postgres_mission_quota(
     since = _window_start(now, policy.window_hours)
     cursor.execute(
         """
-        SELECT COUNT(*),
-               COALESCE(SUM(token_budget), 0),
-               COALESCE(SUM(cost_budget_usd), 0.0)
+        SELECT COUNT(*) AS mission_count,
+               COALESCE(SUM(token_budget), 0) AS reserved_tokens,
+               COALESCE(SUM(cost_budget_usd), 0.0) AS reserved_cost
         FROM p3_missions
         WHERE account_id = %s AND created_at >= %s
         """,
