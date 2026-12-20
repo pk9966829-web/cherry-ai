@@ -51,7 +51,7 @@ jobs:
 
       - name: Compile all Python application modules
         run: |
-          python -m compileall -q backend desktop
+          python -m compileall -q backend desktop scripts
 
   web-build:
     name: Windows / Node.js / Web + Tauri frontend build

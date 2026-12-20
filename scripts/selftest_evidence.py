@@ -166,7 +166,11 @@ def validate_report(report: dict[str, Any]) -> None:
             raise ValueError("Process-start failure codes require a BLOCKED step")
         for field in ("error", "output_summary", "command_label", "working_directory"):
             value = step.get(field)
-            if (value is not None and (not isinstance(value, str) or len(value) > MAX_TEXT_FIELD\n                                      or any(ord(character) < 32 or ord(character) == 127 for character in value))):
+            if value is not None and (
+                not isinstance(value, str)
+                or len(value) > MAX_TEXT_FIELD
+                or any(ord(character) < 32 or ord(character) == 127 for character in value)
+            ):
                 raise ValueError(f"Evidence step {field} must be a bounded string")
         command = step.get("command")
         empty_command_allowed = failure_code == "INVALID_TEST_CONFIGURATION" and step["status"] == "BLOCKED"
