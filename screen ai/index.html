@@ -2161,13 +2161,10 @@
                 if (voiceSettingStatus) voiceSettingStatus.textContent = text;
                 const speaking = !!window.speechSynthesis?.speaking || /speaking/i.test(text);
                 const listening = !!recognitionMode || /listening/i.test(text);
-                const listening = !!recognitionMode || /listening|speaking/i.test(text);
                 const dot = document.getElementById('voice-status-dot'); const label = document.getElementById('voice-status-label');
                 const pauseButton = document.getElementById('voice-pause-button');
                 dot?.classList.toggle('is-listening', listening || speaking);
                 if (label) label.textContent = speaking ? 'CHERRY AI speaking' : (listening ? 'Microphone listening' : (text.toLowerCase().includes('off') ? 'Voice is off' : 'Voice is ready'));
-                dot?.classList.toggle('is-listening', listening);
-                if (label) label.textContent = listening ? 'Microphone listening' : (text.toLowerCase().includes('off') ? 'Voice is off' : 'Voice is ready');
                 if (pauseButton) {
                     pauseButton.textContent = recognitionMode === 'handsfree' ? 'Pause wake listening' : (document.getElementById('setting-hands-free')?.checked ? 'Resume wake listening' : 'Enable wake listening');
                     pauseButton.disabled = !document.getElementById('setting-voice-input')?.checked;
