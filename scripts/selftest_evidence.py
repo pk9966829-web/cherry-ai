@@ -113,7 +113,8 @@ def validate_report(report: dict[str, Any]) -> None:
         if commit is not None and (not isinstance(commit, str) or not re.fullmatch(r"[0-9a-fA-F]{40}", commit)):
             raise ValueError("Evidence commit_sha must be a 40-character Git SHA")
         for key, value in environment.items():
-            if (not isinstance(value, str) or not value.strip() or len(value) > 200\n                    or any(ord(character) < 32 or ord(character) == 127 for character in value)):
+            if (not isinstance(value, str) or not value.strip() or len(value) > 200
+                    or any(ord(character) < 32 or ord(character) == 127 for character in value)):
                 raise ValueError(f"Evidence environment field {key} is invalid")
     report_started = _validate_timestamp(report["started_at"], "started_at") if "started_at" in report else None
     report_finished = _validate_timestamp(report["finished_at"], "finished_at") if "finished_at" in report else None
