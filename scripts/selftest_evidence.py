@@ -168,8 +168,9 @@ def validate_report(report: dict[str, Any]) -> None:
             if (value is not None and (not isinstance(value, str) or len(value) > MAX_TEXT_FIELD\n                                      or any(ord(character) < 32 or ord(character) == 127 for character in value))):
                 raise ValueError(f"Evidence step {field} must be a bounded string")
         command = step.get("command")
+        empty_command_allowed = failure_code == "INVALID_TEST_CONFIGURATION" and step["status"] == "BLOCKED"
         if command is not None and (
-            not isinstance(command, list) or not command or len(command) > 64
+            not isinstance(command, list) or (not command and not empty_command_allowed) or len(command) > 64
             or any(
                 not isinstance(argument, str) or not argument or len(argument) > 500
                 or any(ord(character) < 32 or ord(character) == 127 for character in argument)
