@@ -108,3 +108,56 @@ def test_signed_run_request_expires_after_authority_window():
     )
     with pytest.raises(OrchestrationError, match="has expired"):
         verify_mission_run_request(payload, secret=SECRET)
+
+
+def test_authenticated_api_enqueues_signed_background_run(monkeypatch):
+    import orchestration_api as api
+    import orchestration.distributed_queue as distributed_queue
+
+    captured = {}
+    secret = SECRET
+
+    class FakeStore:
+        backend_name = "postgres"
+        dsn = "postgresql://test-only"
+
+        def get_mission(self, mission_id, *, account_id):
+            assert mission_id == "msn_test"
+            assert account_id == "tenant-a"
+            return {"mission_id": mission_id, "account_id": account_id, "state": "planned", "version": 7}
+
+    class FakeOrchestrator:
+        def get_mission_snapshot(self, mission_id, *, account_id):
+            return {"mission_id": mission_id, "account_id": account_id, "state": "planned"}
+
+    class FakeQueue:
+        def __init__(self, dsn):
+            assert dsn == "postgresql://test-only"
+
+        def enqueue(self, **kwargs):
+            captured.update(kwargs)
+            return {"job_id": "job_signed_run", "status": "pending"}
+
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "service-token")
+    monkeypatch.setenv("VOSI_ORCHESTRATION_ASYNC_EXECUTION", "true")
+    monkeypatch.setenv("VOSI_MISSION_RUN_SIGNING_KEY", secret)
+    monkeypatch.setattr(api, "store", FakeStore())
+    monkeypatch.setattr(api, "orchestrator", FakeOrchestrator())
+    monkeypatch.setattr(api, "_require_account", lambda account_id, token=None: account_id)
+    monkeypatch.setattr(distributed_queue, "PostgresJobQueue", FakeQueue)
+
+    response = api.run_mission(
+        "msn_test",
+        request=None,
+        authorization="Bearer service-token",
+        x_cherry_account_id="tenant-a",
+        x_vosi_account_token=None,
+    )
+
+    assert response["success"] is True
+    assert response["queued"] is True
+    assert captured["tenant_id"] == "tenant-a"
+    assert captured["job_type"] == "mission.run_requested"
+    assert captured["payload"]["execution_requested"] is True
+    verified = verify_mission_run_request(captured["payload"], secret=secret)
+    assert verified["mission_version"] == 7
