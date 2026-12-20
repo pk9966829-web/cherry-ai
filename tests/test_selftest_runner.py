@@ -967,3 +967,30 @@ def test_selftest_dashboard_enforces_closed_schema_and_timestamp_parity():
     assert "canonical timezone-aware ISO timestamp" in dashboard
     assert "The report contains unsupported fields" in dashboard
     assert "A test step contains unsupported fields" in dashboard
+
+
+def test_evidence_allows_empty_command_only_for_blocked_invalid_configuration():
+    from scripts.selftest_evidence import validate_report
+
+    blocked = {
+        "schema_version": 2, "run_id": "blocked-config", "product": "CHERRY AI",
+        "profile": "backend", "status": "BLOCKED",
+        "steps": [{
+            "name": "invalid-step", "status": "BLOCKED",
+            "failure_code": "INVALID_TEST_CONFIGURATION", "command": [],
+        }],
+    }
+    validate_report(blocked)
+    invalid = {
+        **blocked,
+        "steps": [{"name": "invalid-step", "status": "BLOCKED", "command": []}],
+    }
+    with pytest.raises(ValueError, match="command"):
+        validate_report(invalid)
+
+
+def test_selftest_dashboard_preserves_blocked_invalid_config_evidence():
+    from scripts.selftest import ROOT
+
+    dashboard = (ROOT / "screen ai" / "selftest.html").read_text(encoding="utf-8")
+    assert 'step.failure_code === "INVALID_TEST_CONFIGURATION" && step.status === "BLOCKED"' in dashboard
