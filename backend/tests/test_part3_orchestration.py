@@ -673,3 +673,98 @@ def test_unauthorized_cancel_does_not_signal_another_accounts_mission(tmp_path: 
     assert event.is_set() is False
     assert orch.get_mission_snapshot(mission_id, account_id="owner")["state"] == MissionState.PLANNED.value
 
+
+def test_mission_quotas_are_account_scoped_and_atomic(tmp_path: Path):
+    from orchestration.quotas import MissionQuotaPolicy, MissionQuotaExceededError
+
+    store = MissionStore(tmp_path / "quota_test.db")
+    policy = MissionQuotaPolicy(max_active_missions=1, max_daily_missions=5,
+                                 max_daily_token_budget=10000, max_daily_cost_budget_usd=2.0)
+    package = TaskPackage(package_id="quota_job", title="Quota job",
+                          description="A bounded quota test task.", specialist_role="writer")
+    store.create_mission(account_id="tenant_a", goal="First mission", packages=[package],
+                         token_budget=1000, cost_budget_usd=0.5, quota_policy=policy)
+    with pytest.raises(MissionQuotaExceededError, match="Active mission quota"):
+        store.create_mission(account_id="tenant_a", goal="Second mission", packages=[package],
+                             token_budget=1000, cost_budget_usd=0.5, quota_policy=policy)
+    other = store.create_mission(account_id="tenant_b", goal="Independent tenant", packages=[package],
+                                 token_budget=1000, cost_budget_usd=0.5, quota_policy=policy)
+    assert other["account_id"] == "tenant_b"
+    usage = store.get_account_usage(account_id="tenant_a", policy=policy)
+    assert usage["active_missions"] == 1
+    assert usage["missions_in_window"] == 1
+    assert usage["reserved_token_budget"] == 1000
+    assert usage["reserved_cost_budget_usd"] == 0.5
+
+
+def test_rolling_token_and_cost_quotas_fail_closed(tmp_path: Path):
+    from orchestration.quotas import MissionQuotaPolicy, MissionQuotaExceededError
+
+    store = MissionStore(tmp_path / "quota_budget_test.db")
+    policy = MissionQuotaPolicy(max_active_missions=5, max_daily_missions=5,
+                                 max_daily_token_budget=1500, max_daily_cost_budget_usd=1.0)
+    package = TaskPackage(package_id="budget_job", title="Budget job",
+                          description="A bounded quota budget test.", specialist_role="writer")
+    store.create_mission(account_id="tenant", goal="Reserve budget", packages=[package],
+                         token_budget=1000, cost_budget_usd=0.75, quota_policy=policy)
+    with pytest.raises(MissionQuotaExceededError, match="token reservation"):
+        store.create_mission(account_id="tenant", goal="Exceed token budget", packages=[package],
+                             token_budget=600, cost_budget_usd=0.1, quota_policy=policy)
+    with pytest.raises(MissionQuotaExceededError, match="cost reservation"):
+        store.create_mission(account_id="tenant", goal="Exceed cost budget", packages=[package],
+                             token_budget=100, cost_budget_usd=0.3, quota_policy=policy)
+
+
+def test_quota_configuration_rejects_invalid_values(monkeypatch):
+    from orchestration.quotas import MissionQuotaPolicy
+
+    monkeypatch.setenv("VOSI_ORCHESTRATION_MAX_ACTIVE_MISSIONS", "0")
+    with pytest.raises(ValueError, match="positive integer"):
+        MissionQuotaPolicy.from_env()
+    monkeypatch.setenv("VOSI_ORCHESTRATION_MAX_ACTIVE_MISSIONS", "3")
+    monkeypatch.setenv("VOSI_ORCHESTRATION_DAILY_COST_USD", "nan")
+    with pytest.raises(ValueError, match="finite positive"):
+        MissionQuotaPolicy.from_env()
+
+
+def test_specialist_registry_mutation_requires_dedicated_admin_secret(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "test-service-token")
+    monkeypatch.setenv("VOSI_MULTI_TENANT", "false")
+    monkeypatch.delenv("VOSI_ORCHESTRATION_ADMIN_TOKEN", raising=False)
+    test_store = MissionStore(tmp_path / "admin_gate.db")
+    monkeypatch.setattr(orchestration_api, "store", test_store)
+    monkeypatch.setattr(orchestration_api, "orchestrator",
+                        MissionOrchestrator(store=test_store, registry=orchestration_api.registry))
+    app = FastAPI()
+    app.include_router(orchestration_api.router)
+    client = TestClient(app)
+    headers = {"Authorization": "Bearer test-service-token", "X-Cherry-Account-Id": "tenant"}
+    payload = {"role": "custom_admin_test", "display_name": "Custom",
+               "description": "Test specialist", "responsibilities": ["test"]}
+    assert client.post("/orchestration/specialists", headers=headers, json=payload).status_code == 503
+    monkeypatch.setenv("VOSI_ORCHESTRATION_ADMIN_TOKEN", "a" * 40)
+    assert client.post("/orchestration/specialists", headers=headers, json=payload).status_code == 403
+    admin_headers = {**headers, "X-VOSI-Admin-Token": "a" * 40}
+    assert client.post("/orchestration/specialists", headers=admin_headers, json=payload).status_code == 200
+
+
+def test_usage_endpoint_is_account_scoped_and_reports_only_aggregates(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "test-service-token")
+    monkeypatch.setenv("VOSI_MULTI_TENANT", "false")
+    monkeypatch.delenv("VOSI_ORCHESTRATION_ACCOUNT_ID", raising=False)
+    test_store = MissionStore(tmp_path / "usage_api.db")
+    monkeypatch.setattr(orchestration_api, "store", test_store)
+    monkeypatch.setattr(orchestration_api, "orchestrator",
+                        MissionOrchestrator(store=test_store, registry=orchestration_api.registry))
+    app = FastAPI()
+    app.include_router(orchestration_api.router)
+    client = TestClient(app)
+    headers = {"Authorization": "Bearer test-service-token", "X-Cherry-Account-Id": "tenant"}
+    response = client.get("/orchestration/usage", headers=headers)
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["usage"]["active_missions"] == 0
+    assert payload["quotas"]["max_active_missions"] >= 1
+    assert "goal" not in payload["usage"]
+    assert client.get("/orchestration/usage",
+                      headers={"Authorization": "Bearer test-service-token"}).status_code == 400

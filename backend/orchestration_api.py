@@ -25,6 +25,7 @@ from orchestration.provider_workers import build_provider_workers
 from orchestration.contracts import OrchestrationError, PermissionDeniedError
 from orchestration.orchestrator import MissionOrchestrator
 from orchestration.store import MissionStore
+from orchestration.quotas import MissionQuotaPolicy, MissionQuotaExceededError
 from orchestration.workflows import build_workflow_packages, list_workflows
 
 router = APIRouter(prefix="/orchestration", tags=["CHERRY AI Part 3 Orchestration"])
@@ -53,6 +54,22 @@ def _authorize(authorization: str | None) -> None:
     supplied = _bearer(authorization)
     if not supplied or not hmac.compare_digest(supplied, expected):
         raise HTTPException(status_code=401, detail="Invalid agent bearer token.")
+
+
+def _authorize_admin(authorization: str | None, admin_token: str | None) -> None:
+    _authorize(authorization)
+    expected = os.getenv("VOSI_ORCHESTRATION_ADMIN_TOKEN", "").strip()
+    if len(expected) < 32:
+        raise HTTPException(status_code=503, detail="Specialist registry mutation is disabled until a dedicated VOSI_ORCHESTRATION_ADMIN_TOKEN (32+ characters) is configured.")
+    if not admin_token or not hmac.compare_digest(admin_token, expected):
+        raise HTTPException(status_code=403, detail="Orchestration administrator authorization is required.")
+
+
+def _quota_policy() -> MissionQuotaPolicy:
+    try:
+        return MissionQuotaPolicy.from_env()
+    except ValueError as exc:
+        raise HTTPException(status_code=503, detail="Orchestration quota configuration is invalid. Check the VOSI_ORCHESTRATION_* quota settings.") from exc
 
 
 def _require_account(account_id: str | None, account_token: str | None = None) -> str:
@@ -85,6 +102,8 @@ def _require_account(account_id: str | None, account_token: str | None = None) -
 
 
 def _handle_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, MissionQuotaExceededError):
+        return HTTPException(status_code=429, detail=str(exc))
     if isinstance(exc, PermissionDeniedError):
         return HTTPException(status_code=403, detail=str(exc))
     if isinstance(exc, OrchestrationError):
@@ -142,6 +161,23 @@ def orchestration_health():
     }
 
 
+@router.get("/usage")
+def get_account_usage(
+    authorization: str | None = Header(default=None),
+    x_cherry_account_id: str | None = Header(default=None),
+    x_vosi_account_token: str | None = Header(default=None),
+):
+    """Return bounded account-scoped mission usage and configured quota ceilings."""
+    _authorize(authorization)
+    account_id = _require_account(x_cherry_account_id, x_vosi_account_token)
+    policy = _quota_policy()
+    return {
+        "success": True,
+        "usage": store.get_account_usage(account_id=account_id, policy=policy),
+        "quotas": policy.public_dict(),
+    }
+
+
 @router.get("/workflows")
 def get_workflows(authorization: str | None = Header(default=None)):
     _authorize(authorization)
@@ -162,8 +198,9 @@ def list_specialists(authorization: str | None = Header(default=None)):
 def register_specialist(
     request: SpecialistRegisterRequest,
     authorization: str | None = Header(default=None),
+    x_vosi_admin_token: str | None = Header(default=None),
 ):
-    _authorize(authorization)
+    _authorize_admin(authorization, x_vosi_admin_token)
     try:
         profile = SpecialistProfile(
             role=request.role,
@@ -234,6 +271,7 @@ def create_mission(
             token_budget=request.token_budget,
             cost_budget_usd=request.cost_budget_usd,
             deadline_at=request.deadline_at,
+            quota_policy=_quota_policy(),
         )
         return {"success": True, "mission": mission}
     except Exception as exc:
