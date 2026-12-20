@@ -415,6 +415,7 @@ class MissionStore:
                     "account_id": account_id,
                     "mission_id": mid,
                     "event_type": "mission.created",
+                    "execution_requested": False,
                 }
                 conn.execute(
                     """
