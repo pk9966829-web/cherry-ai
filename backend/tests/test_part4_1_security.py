@@ -63,3 +63,30 @@ def test_service_secret_rejects_missing_weak_or_placeholder_values(secret):
 
 def test_service_secret_accepts_a_distinct_high_diversity_value():
     validate_service_secret("service-token-with-more-than-32-characters")
+
+
+def test_security_audit_records_privileged_registry_changes_without_credentials(tmp_path):
+    from security_audit import SecurityAudit
+
+    audit = SecurityAudit(tmp_path / "security-audit.db")
+    audit.record("orchestration.specialist_registered", subject_id="research_helper")
+    audit.record("orchestration.admin_access_denied", outcome="denied")
+
+    events = audit.list_events()
+    assert [event["event_type"] for event in events] == [
+        "orchestration.admin_access_denied",
+        "orchestration.specialist_registered",
+    ]
+    assert events[0]["outcome"] == "denied"
+    assert events[1]["subject_id"] == "research_helper"
+    assert all("token" not in str(event).lower() for event in events)
+
+
+def test_security_audit_rejects_unapproved_event_and_unbounded_identifiers(tmp_path):
+    from security_audit import SecurityAudit
+
+    audit = SecurityAudit(tmp_path / "security-audit.db")
+    with pytest.raises(ValueError):
+        audit.record("orchestration.raw_request_logged")
+    with pytest.raises(ValueError):
+        audit.record("orchestration.specialist_registered", subject_id="x" * 81)
