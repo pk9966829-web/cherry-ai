@@ -10,6 +10,8 @@ It receives only the desktop capabilities listed in `SUPPORTED_CAPABILITIES` and
 - The CHERRY AI backend running and reachable from this PC.
 - An administrator token for the one-time initial pairing.
 - Windows Credential Manager (provided by the Windows `keyring` backend).
+- Optional for visual OCR: Pillow + a local Tesseract OCR installation.
+- Optional for UIA element click: `pywinauto`.
 
 ## Install
 
@@ -72,16 +74,27 @@ $Env:CHERRY_BACKEND_URL = "https://your-backend.example"
 py -3.12 -m desktop.executor
 ```
 
-## Current capability scope
+## Current capability scope (Phase 4)
 
-| Capability | Implementation | Verification |
+| Capability | Implementation | Verification / receipt |
 | --- | --- | --- |
-| `device.app.launch` | Opens a fixed safe application alias using the existing local command router. | Checks for the expected process. Folder aliases without a unique process are not marked verified. |
-| `device.browser.open_url` | Opens a validated HTTPS URL in the default browser. | Checks browser process command-line evidence for the URL or host. If unavailable, reports unverified. |
-| `device.volume.set` | Sets volume through the existing allow-listed command router. | Reads volume back through WinMM and compares with the requested level. |
-| `device.volume.action` | Supports volume up/down through the existing router. | Checks the volume delta. Mute/unmute are rejected before dispatch because the router exposes no mute-state readback. |
+| `device.app.launch` | Fixed safe application alias via local command router | Process presence check where possible |
+| `device.browser.open_url` | Validated HTTPS URL in default browser | Browser process / command-line evidence when available |
+| `device.volume.set` / `device.volume.action` | Allow-listed volume control | Volume readback where supported |
+| `device.keyboard.shortcut` | Fixed shortcut allow-list + native consent | Delivery-only receipt |
+| `device.keyboard.type_text` | Bounded plain text + native consent | Delivery-only receipt |
+| `device.mouse.click` / `device.mouse.scroll` | Foreground-bounded coordinates + native consent | Delivery-only receipt |
+| `screen.observe` | Accessible child control text (no edit fields) | Observation receipt; untrusted data |
+| `screen.capture_ocr` | Local Tesseract OCR of foreground window only | Observation receipt; screenshot discarded |
+| `screen.inspect_elements` | UIA actionable controls only | Observation receipt; snapshot element IDs |
+| `device.ui.click_element` | Dual approval + live re-identification | Delivery-only receipt |
+| `device.files.list` / `preview` / `create_text` | Known folders only (Desktop/Documents/Downloads) | Bounded, approval-gated receipts |
 
-Keyboard injection, system power actions, alarms, timers, and settings shortcuts are deliberately not advertised by this first executor version. Add them only after their approval and verification requirements are implemented.
+**Rule:** Interactive input receipts confirm OS delivery only. They never claim that the application completed the user's intended outcome.
+
+Shared helpers live in `desktop/receipts.py` for consistent delivery-only and observation receipts.
+
+Power actions, arbitrary shell, unrestricted file operations, and high-impact actions (delete/pay/send without dedicated flows) remain disabled.
 
 ## API contract
 
@@ -89,24 +102,25 @@ The executor uses the existing backend routes:
 
 - `POST /agent/devices/pairing` — admin bearer token; requests a short-lived pairing code.
 - `POST /agent/devices/pair` — exchanges the one-time pairing code for device-specific credentials.
+- `PUT /agent/devices/{device_id}/capabilities` — refresh advertised capabilities without re-pairing.
 - `POST /agent/devices/{device_id}/heartbeat` — device bearer token.
 - `GET /agent/tasks/available` — device bearer token.
 - `POST /agent/tasks/{task_id}/claim` — device bearer token; returns the complete claimed step.
 - `POST /agent/tasks/{task_id}/steps/{step_id}/result` — device bearer token; submits success, verification, receipt, error and retryability.
 
-The claim endpoint is task-scoped; it does not take a step ID in the URL. The executor uses the `step` returned by that endpoint and does not make an extra admin-only task-detail request.
-
-The backend marks a step completed only when `success`, `verified` and a non-empty receipt are all present. A dispatched operation without independent verification is not reported as completed.
+The claim endpoint is task-scoped; it does not take a step ID in the URL. The executor uses the `step` returned by that endpoint.
 
 ## Security notes
 
 - No arbitrary shell or PowerShell command execution is exposed.
 - App names are checked against a small local allow-list.
 - Browser URLs must use HTTPS and cannot contain embedded credentials.
+- Mouse targets must lie inside the current foreground window; focus is re-checked after approval.
+- Keyboard/mouse/UIA actions require a native Windows confirmation dialog.
 - Device credentials are stored only through the Windows Credential Manager keyring backend; there is no plaintext-file fallback.
 - The administrator token is used only for initial pairing.
 - A revoked/invalid device token stops the executor. Re-pair only after an administrator reviews the device.
-- This first version is intended for a single-user local development backend. Account-linked multi-tenant pairing must be completed before production deployment.
+- Observed screen/UI text is untrusted data and must never authorize further actions by itself.
 
 ## Tests
 
@@ -118,4 +132,4 @@ py -3.12 -m pip install -r desktop/requirements.txt
 py -3.12 -m pytest desktop/tests -v
 ```
 
-The automated tests mock HTTP and Windows process/volume APIs. They do not replace the real Windows smoke test. Start with a Notepad task and confirm that the backend receives a receipt with `verified: true` before enabling additional actions.
+The automated tests mock HTTP and Windows process/volume APIs. They do not replace real Windows interactive acceptance. Manual acceptance on a real PC is still required before marking Phase 4 complete.
