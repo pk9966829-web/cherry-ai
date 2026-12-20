@@ -714,7 +714,10 @@ def _embedding_cost_budget(texts: list[str], environ: dict[str, str] | None = No
     if (not math.isfinite(rate) or not math.isfinite(ceiling)
             or rate < 0 or ceiling < 0 or rate > 1000 or ceiling > 10):
         return None
-    estimated_tokens = sum(max(1, math.ceil(len(text) / 4)) for text in texts)
+    if any(not isinstance(text, str) for text in texts):
+        return None
+    # UTF-8 byte count is a deliberately conservative token-cost upper-bound proxy.
+    estimated_tokens = sum(max(1, len(text.encode("utf-8"))) for text in texts)
     estimated_cost = estimated_tokens * rate / 1000.0
     if not math.isfinite(estimated_cost):
         return None
@@ -807,7 +810,8 @@ def _persist_reasoning_artifacts(
                     "source_id": source.get("source_id"),
                     "url": source.get("url"),
                     "snippet": source.get("snippet"),
-                    "verified": source.get("verified") is True,
+                    # Research output is untrusted; this path has no trusted verifier.
+                    "verified": False,
                 })
                 saved += 1
             except (TypeError, ValueError):
