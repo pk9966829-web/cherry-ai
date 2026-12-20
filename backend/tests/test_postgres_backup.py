@@ -8,6 +8,7 @@ import pytest
 
 from orchestration.contracts import TaskPackage
 from orchestration.postgres_backup import (
+    PostgresBackupError,
     backup_postgres_database,
     restore_postgres_backup,
     verify_postgres_backup,
@@ -63,6 +64,8 @@ def test_postgres_backup_restore_round_trip(tmp_path):
     try:
         backup = backup_postgres_database(base_dsn, archive)
         assert backup["success"] is True
+        assert archive.stat().st_mode & 0o777 == 0o600
+        assert (tmp_path / "cherry-missions.dump.manifest.json").stat().st_mode & 0o777 == 0o600
         verified = verify_postgres_backup(archive)
         assert verified["valid"] is True
         assert verified["sha256"] == backup["sha256"]
@@ -75,6 +78,12 @@ def test_postgres_backup_restore_round_trip(tmp_path):
             dbname=target_database,
             options=f"-c search_path={schema}",
         )
+        with psycopg.connect(target_dsn) as conn:
+            conn.execute("CREATE TABLE restore_guard (id INTEGER PRIMARY KEY)")
+        with pytest.raises(PostgresBackupError, match="not empty"):
+            restore_postgres_backup(archive, target_dsn)
+        with psycopg.connect(target_dsn) as conn:
+            conn.execute("DROP TABLE restore_guard")
         restored = restore_postgres_backup(archive, target_dsn)
         assert restored["success"] is True
         assert restored["missions_restored"] >= 1
