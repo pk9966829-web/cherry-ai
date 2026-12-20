@@ -69,7 +69,7 @@ def extract_goal_requirements(goal: str, *, max_requirements: int = 30) -> dict[
     """Split explicit goal clauses into bounded, typed requirements without inventing details."""
     text = _bounded_text(goal)
     limit = max(0, min(max_requirements, 50)) if type(max_requirements) is int else 30
-    clauses = re.split(r"[\\n\\r;]+|(?<=[.!?])\\s+", text)
+    clauses = re.split(r"[\n\r;]+|(?<=[.!?])\s+", text)
     all_requirements: list[dict[str, str]] = []
     seen: set[str] = set()
     for clause in clauses:
@@ -102,7 +102,7 @@ def evaluate_goal_coverage(
     extracted = extract_goal_requirements(goal)
     if not isinstance(plan_steps, Sequence) or isinstance(plan_steps, (str, bytes)):
         return {"coverage_ratio": 0.0, "covered": [], "uncovered": extracted["requirements"],
-                "issues": ["invalid_plan_steps"], "coverage_complete": False}
+                "issues": ["invalid_plan_steps"], "coverage_complete": False, "success_claim_allowed": False}
     steps = [_step_fields(step, index) for index, step in enumerate(plan_steps[:1000])]
     step_tokens = [(step_id, title, _tokens(title)) for step_id, title, _, _ in steps if title]
     covered: list[dict[str, str]] = []
@@ -138,7 +138,8 @@ def evaluate_goal_coverage(
     if len(plan_steps) > 1000:
         issues.append("plan_step_limit_exceeded")
     return {"coverage_ratio": round(ratio, 3), "covered": covered, "uncovered": uncovered,
-            "issues": issues, "coverage_complete": bool(total and not uncovered and not issues)}
+            "issues": issues, "coverage_complete": bool(total and not uncovered and not issues),
+            "success_claim_allowed": bool(total and not uncovered and not issues)}
 
 
 def detect_instruction_conflicts(text: str) -> dict[str, Any]:
