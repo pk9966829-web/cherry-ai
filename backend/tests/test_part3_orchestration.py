@@ -768,3 +768,52 @@ def test_usage_endpoint_is_account_scoped_and_reports_only_aggregates(tmp_path: 
     assert "goal" not in payload["usage"]
     assert client.get("/orchestration/usage",
                       headers={"Authorization": "Bearer test-service-token"}).status_code == 400
+
+
+def test_api_quota_exhaustion_returns_429_and_usage_is_consistent(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "test-service-token")
+    monkeypatch.setenv("VOSI_MULTI_TENANT", "false")
+    monkeypatch.setenv("VOSI_ORCHESTRATION_MAX_ACTIVE_MISSIONS", "1")
+    monkeypatch.setenv("VOSI_ORCHESTRATION_MAX_DAILY_MISSIONS", "5")
+    monkeypatch.setenv("VOSI_ORCHESTRATION_DAILY_TOKEN_BUDGET", "10000")
+    monkeypatch.setenv("VOSI_ORCHESTRATION_DAILY_COST_USD", "2.0")
+    test_store = MissionStore(tmp_path / "quota_api.db")
+    test_orch = MissionOrchestrator(store=test_store, registry=orchestration_api.registry)
+    monkeypatch.setattr(orchestration_api, "store", test_store)
+    monkeypatch.setattr(orchestration_api, "orchestrator", test_orch)
+    app = FastAPI()
+    app.include_router(orchestration_api.router)
+    client = TestClient(app)
+    headers = {"Authorization": "Bearer test-service-token", "X-Cherry-Account-Id": "tenant"}
+    payload = {
+        "goal": "Create a bounded mission",
+        "packages": [{
+            "package_id": "quota_api_job", "title": "Quota API job",
+            "description": "Verify admission control", "specialist_role": "writer",
+        }],
+    }
+    first = client.post("/orchestration/missions", headers=headers, json=payload)
+    assert first.status_code == 200
+    blocked = client.post("/orchestration/missions", headers=headers, json=payload)
+    assert blocked.status_code == 429
+    usage = client.get("/orchestration/usage", headers=headers)
+    assert usage.status_code == 200
+    assert usage.json()["usage"]["active_missions"] == 1
+
+
+def test_invalid_quota_configuration_disables_usage_without_leaking_values(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "test-service-token")
+    monkeypatch.setenv("VOSI_MULTI_TENANT", "false")
+    monkeypatch.setenv("VOSI_ORCHESTRATION_MAX_ACTIVE_MISSIONS", "not-a-number")
+    test_store = MissionStore(tmp_path / "bad_quota_config.db")
+    monkeypatch.setattr(orchestration_api, "store", test_store)
+    monkeypatch.setattr(orchestration_api, "orchestrator",
+                        MissionOrchestrator(store=test_store, registry=orchestration_api.registry))
+    app = FastAPI()
+    app.include_router(orchestration_api.router)
+    response = TestClient(app).get(
+        "/orchestration/usage",
+        headers={"Authorization": "Bearer test-service-token", "X-Cherry-Account-Id": "tenant"},
+    )
+    assert response.status_code == 503
+    assert "not-a-number" not in response.text
