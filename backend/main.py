@@ -57,6 +57,7 @@ import identity_api
 from personal_memory_api import router as personal_memory_router
 from ecosystem_api import router as ecosystem_router
 from identity_api import router as identity_router
+from device_sync_api import router as device_sync_router
 from pairing_api import router as pairing_router
 from browser_agent_api import router as browser_agent_router
 from connectors_api import router as connectors_router
@@ -74,6 +75,7 @@ app.include_router(call_summary_router)
 app.include_router(call_followups_router)
 app.include_router(cloud_worker_router)
 app.include_router(identity_router)
+app.include_router(device_sync_router)
 app.include_router(personal_memory_router)
 app.include_router(ecosystem_router)
 app.include_router(pairing_router)
