@@ -37,13 +37,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install focused PostgreSQL test dependencies
+      - name: Install locked backend and test dependencies
+        working-directory: backend
         run: |
           python -m pip install --upgrade pip
-          python -m pip install pytest "psycopg[binary,pool]==3.2.9"
+          python -m pip install -r requirements-test-lock.txt
       - name: Run PostgreSQL MissionStore, quota and SQLite regression suites
+        working-directory: backend
         env:
-          PYTHONPATH: backend
+          PYTHONPATH: .
           VOSI_TEST_POSTGRES_URL: postgresql://cherry_test:ci-only-password@localhost:5432/cherry_ai_test
         run: |
-          python -m pytest -q backend/tests/test_postgres_mission_store.py backend/tests/test_postgres_mission_quota.py backend/tests/test_part3_orchestration.py
+          python -m pytest -q tests/test_postgres_mission_store.py tests/test_postgres_mission_quota.py tests/test_part3_orchestration.py
