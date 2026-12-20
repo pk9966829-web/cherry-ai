@@ -117,6 +117,60 @@ def _quote_pragma_name(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
 
 
+def _validate_target_table(source: sqlite3.Connection, pg: psycopg.Connection[Any], table: str) -> None:
+    """Refuse pre-existing target tables whose columns, primary keys or FK count differ."""
+    info = source.execute(f"PRAGMA table_info({_quote_pragma_name(table)})").fetchall()
+    expected_columns = []
+    expected_pk = [
+        str(row[1]) for row in sorted(info, key=lambda row: int(row[5])) if int(row[5]) > 0
+    ]
+    type_map = {
+        "INTEGER": "bigint", "INT": "bigint", "BIGINT": "bigint",
+        "REAL": "double precision", "FLOAT": "double precision", "DOUBLE": "double precision",
+        "TEXT": "text", "VARCHAR": "text", "CHAR": "text", "BLOB": "bytea", "BYTEA": "bytea",
+    }
+    for row in info:
+        name, declared_type, not_null, pk_order = str(row[1]), (row[2] or "TEXT").upper().strip(), bool(row[3]), int(row[5])
+        pg_type = "bigint" if table == "p3_audit_events" and name == "seq" and pk_order == 1 else type_map.get(declared_type)
+        if pg_type is None:
+            raise MissionMigrationError(f"Unsupported source type {declared_type!r} in {table}.{name}.")
+        nullable = "NO" if not_null or pk_order > 0 else "YES"
+        expected_columns.append((name, pg_type, nullable))
+    with pg.cursor() as cur:
+        cur.execute(
+            "SELECT column_name, data_type, is_nullable FROM information_schema.columns "
+            "WHERE table_schema = current_schema() AND table_name = %s ORDER BY ordinal_position",
+            (table,),
+        )
+        actual_columns = cur.fetchall()
+        if [tuple(row) for row in actual_columns] != expected_columns:
+            raise MissionMigrationError(f"Target schema mismatch in {table}; refusing to append data.")
+        cur.execute(
+            "SELECT array_agg(att.attname ORDER BY key.ordinality) "
+            "FROM pg_constraint con "
+            "CROSS JOIN LATERAL unnest(con.conkey) WITH ORDINALITY AS key(attnum, ordinality) "
+            "JOIN pg_attribute att ON att.attrelid = con.conrelid AND att.attnum = key.attnum "
+            "WHERE con.contype = 'p' AND con.conrelid = to_regclass(%s) GROUP BY con.oid",
+            (table,),
+        )
+        actual_pk_row = cur.fetchone()
+        actual_pk = list(actual_pk_row[0]) if actual_pk_row else []
+        if actual_pk != expected_pk:
+            raise MissionMigrationError(f"Target primary-key mismatch in {table}; refusing to append data.")
+        expected_fk_count = len({
+            int(row[0]) for row in source.execute(
+                f"PRAGMA foreign_key_list({_quote_pragma_name(table)})"
+            ).fetchall()
+        })
+        cur.execute(
+            "SELECT COUNT(*) FROM pg_constraint WHERE contype='f' AND conrelid=to_regclass(%s)",
+            (table,),
+        )
+        actual_fk_count = int(cur.fetchone()[0])
+        if actual_fk_count != expected_fk_count:
+            raise MissionMigrationError(f"Target foreign-key mismatch in {table}; refusing to append data.")
+
+
 def _create_indexes(source: sqlite3.Connection, pg: psycopg.Connection[Any], table: str) -> None:
     """Rebuild simple indexes from SQLite metadata; never execute source-stored SQL."""
     indexes = source.execute(
@@ -180,6 +234,7 @@ def migrate_sqlite_missions_to_postgres(
                     for table in tables:
                         with pg.cursor() as cur:
                             cur.execute(_table_ddl(source, table))
+                        _validate_target_table(source, pg, table)
                     for table in tables:
                         info = source.execute(f"PRAGMA table_info({_quote_pragma_name(table)})").fetchall()
                         columns = [str(row[1]) for row in info]
