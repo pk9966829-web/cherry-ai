@@ -401,6 +401,16 @@ class DesktopExecutor:
                     reset_attempted = True
                     continue
                 raise
+            account_id = data.get("account_id")
+            if not isinstance(account_id, str) or not account_id or len(account_id) > 128:
+                raise ApiError("The device synchronization response has an invalid account scope.")
+            if state["account_id"] != account_id:
+                # A paired device may be linked to a different account. Never reuse
+                # the previous account's cursor or metadata projection.
+                state = state_store.empty_state()
+                state["account_id"] = account_id
+                state_store.save(state)
+                continue
             events = data.get("events")
             next_cursor = data.get("next_cursor")
             acknowledged_cursor = data.get("acknowledged_cursor")
