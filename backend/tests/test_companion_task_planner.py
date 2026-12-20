@@ -307,6 +307,33 @@ def test_visual_ui_inspection_and_element_click_plans_are_bounded():
     assert "device.ui.click_element" in IMPLEMENTED_EXECUTORS["desktop"]
 
 
+def test_safe_task_plan_respects_adaptive_maximum_step_budget():
+    runtime = FakeRuntime()
+    plan = {
+        "goal": "Set volume and create alarm",
+        "steps": [
+            {"step_id": "volume", "title": "Set volume",
+             "capability": "device.volume.set", "target_platform": "android",
+             "arguments": {"volume": 30}, "depends_on": [],
+             "expected_outcome": "Volume is set to 30 percent"},
+            {"step_id": "alarm", "title": "Create alarm",
+             "capability": "device.alarm.create", "target_platform": "android",
+             "arguments": {"hour": 8, "minute": 0}, "depends_on": ["volume"],
+             "expected_outcome": "Alarm exists at 8 AM"},
+        ],
+    }
+    paired_devices = [{
+        "device_id": "phone-1", "platform": "android", "status": "online",
+        "capabilities": ["device.volume.set", "device.alarm.create"],
+    }]
+    assert _safe_task_plan(plan, "Set volume and create alarm", runtime,
+                           paired_devices=paired_devices, max_steps=1) is None
+    assert _safe_task_plan(plan, "Set volume and create alarm", runtime,
+                           paired_devices=paired_devices, max_steps=2) is not None
+    assert _safe_task_plan(plan, "Set volume and create alarm", runtime,
+                           paired_devices=paired_devices, max_steps=True) is None
+
+
 def test_generic_ui_element_click_is_high_risk_and_approval_gated():
     details = CAPABILITIES["device.ui.click_element"]
     assert details["risk"] == "high"

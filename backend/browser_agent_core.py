@@ -305,7 +305,8 @@ def synthesize_research(evidence: dict) -> dict:
         "summary": "Collected source evidence is available below. AI synthesis was unavailable, so no cross-source conclusions were generated.",
         "summary_source_ids": [], "key_findings": [{"claim": "Evidence was collected from this source; review it directly before drawing conclusions.", "source_ids": [s["id"]]} for s in bounded],
         "conflicts": [], "limitations": ["AI synthesis unavailable; evidence is presented without independent conclusion."],
-        "sources": [{"id":s["id"],"title":s["title"],"url":s["url"]} for s in bounded],
+        "sources": [{"id":s["id"],"source_id":s["id"],"title":s["title"],"url":s["url"],
+                     "snippet":s["evidence"][:800]} for s in bounded],
         "synthesis_status": "evidence_only"
     }
     try:

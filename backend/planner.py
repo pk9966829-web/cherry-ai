@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any, List, Mapping, Optional
 
 from companion_brain import _provider_candidates, _decode_model_json, _safe_task_plan
+from intelligence_policy import order_provider_candidates
 from goal_planner_contract import GoalPlanValidationError, validate_goal_plan
 from task_decomposition import DecompositionValidationError, decompose_goal_plan
 from autonomous_task_intelligence import assess_plan, evaluate_plan_quality
@@ -91,39 +92,26 @@ def _system_prompt(user_message: str = "") -> str:
 
 
 def _call_model(user_message: str) -> Optional[Mapping[str, Any]]:
-    """Try configured providers in order; one unavailable or malformed provider
-    must not prevent CHERRY AI from using the next configured fallback.
-    """
-    providers = _provider_candidates()
-    providers, _route_category, _routed_provider = order_providers_for_task(user_message, providers)
+    """Use task-aware provider ordering and fail over on transport or JSON errors."""
+    providers = order_provider_candidates(_provider_candidates(), user_message)
     if not providers:
         return None
     from openai import OpenAI
-
     for provider in providers:
         try:
-            client = OpenAI(
-                api_key=provider["api_key"],
-                base_url=provider["base_url"],
-                timeout=25,
-                max_retries=0,
-            )
+            client = OpenAI(api_key=provider["api_key"], base_url=provider["base_url"],
+                            timeout=35, max_retries=0)
             response = client.chat.completions.create(
                 model=provider["model"],
-                messages=[
-                    {"role": "system", "content": _system_prompt(user_message)},
-                    {"role": "user", "content": user_message},
-                ],
+                messages=[{"role": "system", "content": _system_prompt(user_message)},
+                          {"role": "user", "content": user_message}],
             )
-            parsed = _decode_model_json(response.choices[0].message.content)
-            if isinstance(parsed, Mapping):
-                return parsed
+            payload = _decode_model_json(response.choices[0].message.content)
+            if isinstance(payload, Mapping):
+                return payload
         except Exception:
-            # Provider errors and invalid JSON are recoverable by trying the
-            # next configured endpoint. No provider response authorizes actions.
             continue
     return None
-
 
 def _validate_phase72_alignment(normalized: Any, raw_decomposition: Any) -> Any:
     """Require the decomposition to describe exactly the already validated Phase 7.1 actions."""
