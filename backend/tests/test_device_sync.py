@@ -1,6 +1,8 @@
 import pytest
 
 from device_sync_store import DeviceSyncError, DeviceSyncStore
+from device_registry import DeviceRegistry
+from identity_store import IdentityStore
 
 
 def test_change_feed_is_account_scoped_and_ordered(tmp_path):
@@ -59,3 +61,31 @@ def test_profile_event_contains_revision_not_ciphertext(tmp_path):
     event = store.publish("a", "profile.updated", "profile", "p1", {"revision": 7})
     assert event["payload"] == {"revision": 7}
     assert "ciphertext" not in str(event)
+
+
+def test_identity_mutations_publish_only_metadata_events(tmp_path):
+    database = tmp_path / "identity-sync.db"
+    identity = IdentityStore(database)
+    registry = DeviceRegistry(database)
+    sync = DeviceSyncStore(database)
+    account, _ = identity.create_account("owner@example.com", "correct-horse-battery", "x" * 32)
+
+    pairing = registry.create_pairing("desktop", "Windows PC")
+    paired = registry.complete_pairing(pairing["pairing_code"], [])
+    identity.link_device(account["user_id"], paired["device_id"])
+    linked = sync.changes(account["user_id"], after=0)
+    assert linked["events"][0]["event_type"] == "device.linked"
+    assert linked["events"][0]["payload"] == {"label": "Windows PC", "platform": "desktop"}
+
+    identity.put_profile(account["user_id"], 0, {
+        "version": 1, "algorithm": "AES-256-GCM", "nonce": "opaque", "ciphertext": "never-in-feed"
+    })
+    profile = sync.changes(account["user_id"], after=linked["next_cursor"])
+    assert profile["events"][0]["event_type"] == "profile.updated"
+    assert profile["events"][0]["payload"] == {"revision": 1}
+    assert "never-in-feed" not in str(profile)
+
+    identity.revoke_linked_device(account["user_id"], paired["device_id"])
+    tombstone = sync.changes(account["user_id"], after=profile["next_cursor"])
+    assert tombstone["events"][0]["event_type"] == "device.unlinked"
+    assert tombstone["events"][0]["entity_id"] == paired["device_id"]
