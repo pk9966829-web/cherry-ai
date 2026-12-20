@@ -246,3 +246,49 @@ def test_postgres_outbox_publication_is_idempotent(postgres_store):
     assert postgres_store.mark_outbox_event_published(event["event_id"], queue_job_id="job_stable_001") is True
     assert postgres_store.mark_outbox_event_published(event["event_id"], queue_job_id="job_other") is False
     assert all(item["event_id"] != event["event_id"] for item in postgres_store.list_pending_outbox_events())
+
+
+def test_postgres_resource_locks_are_serialized_across_workers(postgres_store):
+    mission = postgres_store.create_mission(
+        account_id="resource_account",
+        goal="Protect shared resources between worker processes.",
+        packages=[_package("resource_a"), _package("resource_b")],
+    )
+    mission_id = mission["mission_id"]
+    assert postgres_store.acquire_resource_locks(
+        mission_id, "resource_a", "worker_a", ["repo:/workspace/project"]
+    ) is True
+    assert postgres_store.acquire_resource_locks(
+        mission_id, "resource_b", "worker_b", ["repo:/workspace/project"]
+    ) is False
+    postgres_store.release_resource_locks(mission_id, "resource_a")
+    assert postgres_store.acquire_resource_locks(
+        mission_id, "resource_b", "worker_b", ["repo:/workspace/project"]
+    ) is True
+
+
+def test_postgres_outbox_publication_is_single_audited_event_under_race(postgres_store):
+    mission = postgres_store.create_mission(
+        account_id="outbox_race_account",
+        goal="Concurrent dispatchers must agree on one stable receipt.",
+        packages=[_package("outbox_race_pkg")],
+    )
+    event = next(
+        item for item in postgres_store.list_pending_outbox_events()
+        if item["mission_id"] == mission["mission_id"]
+    )
+
+    def publish(_index: int) -> bool:
+        return postgres_store.mark_outbox_event_published(
+            event["event_id"], queue_job_id="stable_queue_job"
+        )
+
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        results = list(pool.map(publish, range(10)))
+
+    assert all(results)
+    audit = postgres_store.list_audit_events(
+        mission["mission_id"], account_id="outbox_race_account"
+    )
+    published = [item for item in audit if item["event_type"] == "outbox_event_published"]
+    assert len(published) == 1
