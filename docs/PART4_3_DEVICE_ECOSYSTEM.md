@@ -9,7 +9,7 @@ Part 4.3 extends the existing identity, pairing, device registry, signed-receipt
 - Add an append-only, account-scoped change feed with opaque monotonically increasing cursors.
 - Publish only allow-listed metadata events for encrypted-profile revision changes and linked-device link/unlink changes, in the same SQLite transaction as each identity mutation.
 - Use account-scoped idempotency keys; reusing a key for different content is rejected.
-- Clients pull bounded pages and acknowledge progress only with both the account session and a currently linked device credential.
+- Android and Windows background clients pull bounded pages and acknowledge progress with their device credential; the backend resolves that credential to its currently linked account, so no separate interactive account session is required.
 - Acknowledgements are monotonic and cannot move beyond the account's latest event cursor.
 - Event payload schemas are closed and small. No passwords, bearer tokens, connector credentials, profile ciphertext, screenshots, task arguments, transcripts, or execution receipts are synchronized.
 - Device unlink events are retained as tombstones in the feed so a client that reconnects later can converge its linked-device list.
@@ -22,7 +22,7 @@ The current Part 4.2 durable queue is at-least-once and remains distinct from th
 
 ## Follow-on implementation gates
 
-1. Integrate pull/ack clients in Android and Windows using their existing secure credential stores.
+1. Extend the Android and Windows pull/ack clients with replay-safe local metadata projections and durable checkpoints.
 2. Add replay-safe task status/event projections without accepting client-authored execution outcomes.
 3. Add deletion propagation for account-owned syncable records with explicit tombstone retention and restore semantics.
 4. Add reconnect, duplicate delivery, stale cursor, account switching, revoked device, and offline/online transition tests.
