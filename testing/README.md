@@ -435,3 +435,6 @@ Schema-v2 evidence is validated consistently by the Python writer and the browse
 - The brief omits action arguments, raw receipts, audit payloads and free-form errors, and is capped at 20 steps by default (30 maximum).
 - The field is advisory only: it never resumes, retries, approves or dispatches work. The caller must re-read live state and preserve existing device permission, approval and signed-receipt gates.
 - Regression tests cover receipt-backed progress, verification-required steps, ambiguous outcomes, terminal tasks, bounded context and sensitive-field omission. Run backend tests/CI on the exact commit before treating these tests as passed.
+
+
+- A failed terminal mission is reported as `terminal_failure_review`, distinct from ordinary completed/cancelled/skipped missions. It is not automatically resumed or retried; recovery must be planned as a new, reviewed operation after inspecting the failure evidence.
