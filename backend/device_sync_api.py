@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 
 from fastapi import APIRouter, Header, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictInt
 
 from device_registry import DeviceRegistry
 from device_sync_store import DeviceSyncError, DeviceSyncStore
@@ -18,7 +18,7 @@ sync_store = DeviceSyncStore(_db_path)
 
 
 class SyncAcknowledgeRequest(BaseModel):
-    cursor: int = Field(ge=0)
+    cursor: StrictInt = Field(ge=0)
 
 
 def _sync_error(exc: DeviceSyncError):
