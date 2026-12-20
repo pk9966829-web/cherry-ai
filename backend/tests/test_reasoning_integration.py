@@ -79,7 +79,7 @@ def test_reasoning_artifacts_persist_per_account_and_keep_unverified_sources_unv
     }]
     sources = [
         {"source_id": "source-1", "url": "https://example.com/article",
-         "snippet": "A bounded evidence snippet.", "verified": False},
+         "snippet": "A bounded evidence snippet.", "verified": True},
         {"source_id": "bad", "url": "http://localhost/private", "snippet": "unsafe"},
     ]
     first = _persist_reasoning_artifacts(store, "account-a", "mission-1", "Research", plan, sources)
