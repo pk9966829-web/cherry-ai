@@ -20,6 +20,7 @@ from typing import Any
 
 from openai import OpenAI
 from agent_skills import relevant_skill_instructions, select_specialist_profiles
+from autonomous_task_intelligence import assess_plan, evaluate_plan_quality, recovery_guidance, build_mission_resume_context
 from task_decomposition import DecompositionValidationError, decompose_goal_plan
 from intelligence_policy import (
     assemble_context_bundle, order_provider_candidates, sanitize_research_context,
@@ -746,6 +747,8 @@ def _safe_task_plan(
         return None
 
 
+
+_RESEARCH_INTENT = re.compile(r"\b(research|look\s+up|search\s+(?:the\s+)?web|find\s+(?:online|on\s+the\s+web)|web\s+search|compare\s+(?:online|from\s+web\s+sources))\b", re.I)
 
 def _companion_research_query(message: str) -> str | None:
     """Return a short query only for explicit web-research phrasing; ordinary chat is unchanged."""
