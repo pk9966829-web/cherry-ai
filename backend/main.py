@@ -17,6 +17,7 @@ from docx import Document
 from docx.shared import Inches, Pt
 
 from request_limits import RequestBodyTooLarge, RequestSizeLimitMiddleware
+from operational_runtime import metrics as operational_metrics, authorize_metrics_access
 
 MAX_REQUEST_BODY_BYTES = 16 * 1024 * 1024
 app = FastAPI(title="VOSI Screen AI")
@@ -648,13 +649,18 @@ async def operational_request_log(request: Request, call_next):
     finally:
         route = request.scope.get("route")
         route_template = getattr(route, "path", "unmatched")
+        duration_ms = round((time.perf_counter() - started) * 1000, 2)
+        try:
+            operational_metrics.record_request(route_template, status_code, duration_ms)
+        except Exception:
+            _operational_logger.exception("Operational metrics recording failed.")
         _operational_logger.info(json.dumps({
             "event": "http_request",
             "request_id": request_id,
             "method": request.method,
             "route": route_template,
             "status_code": status_code,
-            "duration_ms": round((time.perf_counter() - started) * 1000, 2),
+            "duration_ms": duration_ms,
         }, separators=(",", ":"), sort_keys=True))
 
 UPLOAD_DIR = Path("uploads")
@@ -758,6 +764,21 @@ def root():
         "ai": "OpenAI Responses API",
         "endpoints": ["GET /", "GET /state", "GET /workflow", "GET /history", "POST /screen", "POST /ask", "POST /letter/draft", "GET /letter/file/{filename}", "POST /task", "POST /awareness", "GET /companion/memories", "DELETE /companion/memories/{memory_id}", "POST /companion/voice"],
     }
+
+
+@app.get("/ops/metrics")
+def operational_metrics_snapshot(
+    authorization: str | None = Header(default=None),
+    x_vosi_admin_token: str | None = Header(default=None),
+):
+    """Return privacy-safe process metrics to a separately authenticated operator."""
+    service_secret = os.getenv("VOSI_AGENT_TOKEN", "").strip()
+    admin_secret = os.getenv("VOSI_ORCHESTRATION_ADMIN_TOKEN", "").strip()
+    if len(service_secret) < 32 or len(admin_secret) < 32 or service_secret == admin_secret:
+        raise HTTPException(status_code=503, detail="Operator diagnostics require distinct 32+ character service and admin secrets.")
+    if not authorize_metrics_access(authorization, service_secret, x_vosi_admin_token, admin_secret):
+        raise HTTPException(status_code=401, detail="Valid service and operator authentication are required.")
+    return {"success": True, "metrics": operational_metrics.snapshot()}
 
 
 @app.get("/health/live")
