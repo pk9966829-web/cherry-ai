@@ -83,8 +83,22 @@ class _ConnectionAdapter:
         normalized = statement.strip()
         if normalized.upper() == "BEGIN IMMEDIATE":
             return "BEGIN"
+        # Serialize read/modify/write decisions on the row being transitioned.
+        # SQLite BEGIN IMMEDIATE serialized all writers; PostgreSQL uses row locks
+        # so unrelated missions/accounts can continue concurrently.
+        upper = normalized.upper()
+        if upper.startswith("SELECT ") and " FOR UPDATE" not in upper:
+            guarded_tables = (
+                "FROM P3_MISSIONS ",
+                "FROM P3_WORK_PACKAGES ",
+                "FROM P3_APPROVALS ",
+            )
+            if any(table in upper for table in guarded_tables) and (
+                "SELECT * " in upper or upper.startswith("SELECT STATUS ")
+            ):
+                normalized = normalized.rstrip().rstrip(";") + " FOR UPDATE"
         # MissionStore SQL contains no question marks inside SQL string literals.
-        return statement.replace("?", "%s")
+        return normalized.replace("?", "%s")
 
     def cursor(self) -> _CursorAdapter:
         return _CursorAdapter(self._connection.cursor())
@@ -152,6 +166,29 @@ class PostgresMissionStore(MissionStore):
             raise OrchestrationError(
                 "Could not validate the PostgreSQL mission schema or connect to the configured database."
             ) from exc
+
+    @contextmanager
+    def execution_guard(self, mission_id: str, account_id: str):
+        """Hold a cross-process session lock for one mission's active execution."""
+        lock_key = f"cherry-mission-run:{account_id}:{mission_id}"
+        with psycopg.connect(self.dsn, autocommit=True) as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT pg_try_advisory_lock(hashtextextended(%s, 0))",
+                    (lock_key,),
+                )
+                acquired = bool(cursor.fetchone()[0])
+            if not acquired:
+                yield False
+                return
+            try:
+                yield True
+            finally:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "SELECT pg_advisory_unlock(hashtextextended(%s, 0))",
+                        (lock_key,),
+                    )
 
     def _enforce_quota(
         self, conn, *, account_id, now, token_budget, cost_budget_usd, policy, terminal_states
