@@ -20,6 +20,18 @@ def postgres_dsn():
     return value
 
 
+@pytest.fixture(autouse=True)
+def clean_postgres_part3_tables(postgres_dsn):
+    with psycopg.connect(postgres_dsn) as pg:
+        with pg.cursor() as cur:
+            cur.execute(
+                "SELECT tablename FROM pg_tables WHERE schemaname=current_schema() AND tablename LIKE 'p3\\_%' ESCAPE '\\\\'"
+            )
+            names = [row[0] for row in cur.fetchall()]
+            for name in names:
+                cur.execute(psycopg.sql.SQL("DROP TABLE IF EXISTS {} CASCADE").format(psycopg.sql.Identifier(name)))
+
+
 def _source_database(path):
     store = MissionStore(path)
     mission = store.create_mission(
