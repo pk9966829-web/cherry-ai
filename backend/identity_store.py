@@ -310,10 +310,27 @@ class IdentityStore:
         self.audit.record("device.linked", actor_id=user_id, subject_id=device_id)
 
     def unlink_device(self, user_id: str, device_id: str) -> None:
+        now = _iso(_now())
         with self._connect() as db:
-            cursor = db.execute("DELETE FROM identity_device_links WHERE user_id = ? AND device_id = ?", (user_id, device_id))
+            db.execute("BEGIN IMMEDIATE")
+            device = db.execute(
+                "SELECT platform, label FROM paired_devices WHERE device_id = ?", (device_id,)
+            ).fetchone()
+            if not device:
+                db.rollback()
+                raise IdentityError("Paired device record was not found.", 404)
+            cursor = db.execute(
+                "DELETE FROM identity_device_links WHERE user_id = ? AND device_id = ?",
+                (user_id, device_id),
+            )
             if cursor.rowcount == 0:
+                db.rollback()
                 raise IdentityError("This device is not linked to your account.", 404)
+            self._append_sync_event_locked(
+                db, user_id, "device.unlinked", device_id, f"device.unlinked:{device_id}:{now}",
+                {"platform": device["platform"], "label": device["label"]}, now,
+            )
+            db.commit()
         self.audit.record("device.unlinked", actor_id=user_id, subject_id=device_id)
 
     def revoke_linked_device(self, user_id: str, device_id: str) -> None:
