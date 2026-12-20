@@ -31,10 +31,11 @@ from reasoning_assessment import (
     detect_memory_instruction_conflicts, evaluate_evidence_quality,
     evaluate_semantic_requirement_matching,
 )
-from reasoning_evolution import rank_memory_conflicts_by_provenance
+from reasoning_evolution import rank_memory_conflicts_by_provenance, update_clarification_context
 from reasoning_runtime import configured_embedding_adapter, rank_hybrid_memories
 from reasoning_platform import match_requirements_with_embeddings
-from reasoning_store import SQLiteReasoningStore
+from reasoning_store import SQLiteClarificationRepository, SQLiteReasoningStore
+from reasoning_platform import load_clarification_session, save_clarification_session
 
 BACKEND_DIR = Path(__file__).resolve().parent
 MEMORY_DB = Path(os.getenv("VOSI_COMPANION_DB_PATH", str(BACKEND_DIR / "vosi_companion.sqlite3")))
@@ -821,6 +822,78 @@ def _persist_reasoning_artifacts(
             "evidence_truth_guaranteed": False, "execution_authorized": False}
 
 
+
+def _load_clarification_context(
+    account_id: str | None,
+    session_id: str | None,
+    memory_enabled: bool,
+    recent_interactions: Any,
+    current_message: str,
+) -> tuple[dict[str, Any], Any, dict[str, Any], bool]:
+    """Load account/session clarification state only with explicit memory consent."""
+    empty = {"turns": [], "unresolved_fields": [], "updated_at": None}
+    if (not memory_enabled or not isinstance(account_id, str) or not account_id.strip()
+            or not isinstance(session_id, str) or not session_id.strip() or len(session_id) > 128):
+        return empty, None, {"status": "not_persisted", "reason": "consent_or_session_unavailable"}, False
+    try:
+        repository = SQLiteClarificationRepository(MEMORY_DB)
+        state = load_clarification_session(repository, account_id, session_id)
+        appended = False
+        if isinstance(recent_interactions, list) and recent_interactions:
+            previous = recent_interactions[-1]
+            previous_answer = previous.get("answer") if isinstance(previous, dict) else None
+            if isinstance(previous_answer, str) and "?" in previous_answer[-2000:]:
+                updated = update_clarification_context(
+                    state, question=previous_answer[-500:], answer=current_message[:500],
+                )
+                if updated.get("valid") is True:
+                    state = updated
+                    appended = True
+        return state, repository, {"status": "loaded", "turn_count": len(state.get("turns", [])),
+                                   "unresolved_count": len(state.get("unresolved_fields", []))}, appended
+    except Exception as exc:
+        return empty, None, {"status": "error", "error_type": type(exc).__name__}, False
+
+
+def _save_clarification_context(
+    repository: Any,
+    account_id: str | None,
+    session_id: str | None,
+    state: dict[str, Any],
+    clarification: Any,
+    *,
+    dirty: bool,
+) -> dict[str, Any]:
+    """Persist bounded clarification turns and blockers under the authenticated session."""
+    if repository is None or not isinstance(account_id, str) or not account_id.strip():
+        return {"status": "not_persisted", "reason": "consent_or_session_unavailable"}
+    if not dirty and not isinstance(clarification, dict):
+        return {"status": "unchanged", "persisted": False}
+    updated = dict(state) if isinstance(state, dict) else {"turns": [], "unresolved_fields": []}
+    unresolved = updated.get("unresolved_fields", [])
+    unresolved = [item for item in unresolved if isinstance(item, str)][:30] if isinstance(unresolved, list) else []
+    if isinstance(clarification, dict):
+        decision = clarification.get("decision")
+        if decision == "continue_reasoning":
+            unresolved = []
+        elif decision in {"ask_user", "review_before_action"}:
+            blockers = clarification.get("blocking_questions", [])
+            reasons = clarification.get("reasons", [])
+            for item in (blockers if isinstance(blockers, list) else []) + (reasons if isinstance(reasons, list) else []):
+                if isinstance(item, str) and item.strip() and item not in unresolved:
+                    unresolved.append(item.strip()[:100])
+        updated["unresolved_fields"] = unresolved[:30]
+    try:
+        saved = save_clarification_session(repository, account_id, session_id, updated)
+        return {"status": "saved", "persisted": True,
+                "turn_count": len(saved.get("turns", [])),
+                "unresolved_count": len(saved.get("unresolved_fields", [])),
+                "consent_required": True, "execution_authorized": False}
+    except Exception as exc:
+        return {"status": "error", "error_type": type(exc).__name__,
+                "persisted": False, "execution_authorized": False}
+
+
 def answer_companion(
     message: str,
     recent_interactions: list[dict[str, Any]] | None = None,
@@ -829,10 +902,15 @@ def answer_companion(
     paired_devices: list[dict[str, Any]] | None = None,
     origin_device_id: str | None = None,
     user_id: str | None = None,
+    reasoning_session_id: str | None = None,
 ) -> dict[str, Any]:
     """Generate a conversational answer, update safe memories, and optionally queue a validated plan."""
     initialize_companion_memory()
     memory_enabled = bool(user_id and get_memory_settings(user_id).get("enabled"))
+    clarification_state, clarification_repository, clarification_context_status, clarification_context_dirty = (
+        _load_clarification_context(user_id, reasoning_session_id, memory_enabled,
+                                    recent_interactions, message)
+    )
     memory_records = get_companion_memories(user_id=user_id) if memory_enabled else []
     recall_request = bool(re.search(r"\b(remember|memories|memory|what do you know about me)\b", message[:2000], re.I))
     memory_retrieval = {"memories": memory_records, "method": "disabled", "issues": []}
@@ -1023,6 +1101,13 @@ Do not put markdown fences around JSON."""
                         answer += "\n\nI've queued the task for a paired device that supports it. It will run when that device is connected and authorized."
                 else:
                     answer += "\n\nI couldn't safely queue that action, so I haven't executed it."
+            clarification_decision = (reasoning_quality.get("clarification")
+                                       if isinstance(reasoning_quality, dict) else None)
+            clarification_context_status = _save_clarification_context(
+                clarification_repository, user_id, reasoning_session_id,
+                clarification_state, clarification_decision,
+                dirty=clarification_context_dirty,
+            )
             reasoning_persistence = {"status": "not_applicable", "plan_revision_saved": False,
                                      "evidence_saved": 0, "evidence_rejected": 0}
             if (planned_task and isinstance(user_id, str) and user_id.strip()
@@ -1056,6 +1141,7 @@ Do not put markdown fences around JSON."""
                 "task_plan": planned_task,
                 "reasoning_quality": reasoning_quality,
                 "reasoning_persistence": reasoning_persistence,
+                "clarification_context": clarification_context_status,
                 "workflow_update": {},
             }
         except Exception as exc:

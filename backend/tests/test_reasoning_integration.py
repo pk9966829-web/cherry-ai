@@ -104,3 +104,59 @@ def test_reasoning_artifact_persistence_requires_account_and_mission_identity(tm
     )
     assert result["status"] == "skipped"
     assert result["plan_revision_saved"] is False
+
+
+def test_clarification_context_is_persisted_only_with_memory_consent(tmp_path, monkeypatch):
+    import companion_brain
+
+    monkeypatch.setattr(companion_brain, "MEMORY_DB", tmp_path / "companion.db")
+    disabled = companion_brain._load_clarification_context(
+        "account-a", "shared-chat", False,
+        [{"question": "What app?", "answer": "Which one should I use?"}],
+        "Calculator",
+    )
+    assert disabled[1] is None
+    assert disabled[2]["status"] == "not_persisted"
+
+    state, repository, status, dirty = companion_brain._load_clarification_context(
+        "account-a", "shared-chat", True,
+        [{"question": "What app?", "answer": "Which one should I use?"}],
+        "Calculator",
+    )
+    assert status["status"] == "loaded"
+    assert dirty is True
+    assert state["turns"] == [{"question": "Which one should I use?",
+                               "answer": "Calculator"}]
+
+    saved = companion_brain._save_clarification_context(
+        repository, "account-a", "shared-chat", state,
+        {"decision": "ask_user", "blocking_questions": ["target application"],
+         "reasons": ["required_information_missing"]},
+        dirty=dirty,
+    )
+    assert saved["status"] == "saved"
+    assert saved["unresolved_count"] == 2
+
+    other = companion_brain.load_clarification_session if hasattr(companion_brain, "load_clarification_session") else None
+    assert other is not None
+    other_state = other(repository, "account-a", "shared-chat")
+    assert other_state["unresolved_fields"] == ["target application", "required_information_missing"]
+    assert other(repository, "account-b", "shared-chat")["turns"] == []
+
+
+def test_clarification_context_does_not_clear_blockers_without_reassessment(tmp_path, monkeypatch):
+    import companion_brain
+
+    monkeypatch.setattr(companion_brain, "MEMORY_DB", tmp_path / "companion.db")
+    state, repository, _, _ = companion_brain._load_clarification_context(
+        "account-a", "session-a", True, [], "Need help",
+    )
+    saved = companion_brain._save_clarification_context(
+        repository, "account-a", "session-a",
+        {"turns": [{"question": "Which target?", "answer": "Browser"}],
+         "unresolved_fields": ["target application"]},
+        None, dirty=True,
+    )
+    assert saved["persisted"] is True
+    loaded = companion_brain.load_clarification_session(repository, "account-a", "session-a")
+    assert loaded["unresolved_fields"] == ["target application"]
