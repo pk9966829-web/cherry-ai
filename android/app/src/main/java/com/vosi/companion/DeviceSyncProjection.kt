@@ -35,6 +35,7 @@ internal object DeviceSyncProjection {
             val createdAt = event.opt("created_at") as? String
             require(!eventId.isNullOrBlank() && eventId.length <= 64) { "Synchronization event ID is invalid." }
             require(!createdAt.isNullOrBlank() && createdAt.length <= 40) { "Synchronization event timestamp is invalid." }
+            require(eventId.matches(Regex("[a-fA-F0-9]{32}"))) { "Synchronization event ID is invalid." }
             val eventType = event.opt("event_type") as? String
                 ?: throw IllegalArgumentException("Synchronization event type is invalid.")
             val entityId = event.opt("entity_id") as? String
