@@ -95,10 +95,10 @@ def _call_model(user_message: str) -> Optional[Mapping[str, Any]]:
     providers, _, _ = order_providers_for_task(user_message, _provider_candidates())
     if not providers:
         return None
-    from openai import OpenAI
+    import openai
     for provider in providers:
         try:
-            client = OpenAI(api_key=provider["api_key"], base_url=provider["base_url"],
+            client = openai.OpenAI(api_key=provider["api_key"], base_url=provider["base_url"],
                             timeout=25, max_retries=0)
             response = client.chat.completions.create(
                 model=provider["model"],

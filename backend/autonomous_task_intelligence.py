@@ -264,10 +264,6 @@ def evaluate_plan_quality(
     seen_actions: set[tuple[str, str]] = set()
     seen_step_ids: set[str] = set()
     known_step_ids: set[str] = set()
-    all_step_ids = {
-        step_id for step in steps_value
-        if isinstance((step_id := getattr(step, "step_id", None)), str) and step_id.strip()
-    }
     for step in steps_value:
         step_id = getattr(step, "step_id", None)
         step_id = step_id if isinstance(step_id, str) else ""
@@ -312,7 +308,8 @@ def evaluate_plan_quality(
                 issues.append({"code": "duplicate_dependencies", "step_id": step_id})
             elif dependency not in known_step_ids:
                 issues.append({"code": "unknown_or_forward_dependency", "step_id": step_id})
-            seen_dependencies.add(dependency)
+            if isinstance(dependency, str):
+                seen_dependencies.add(dependency)
         if step_id:
             known_step_ids.add(step_id)
         metadata = policy.get(capability) if isinstance(capability, str) else None
@@ -330,8 +327,9 @@ def evaluate_plan_quality(
         for step in steps_value
     ) else 0.0
     score_coverage = 1.0 if not goal_terms else coverage
-    score = round(max(0.0, min(100.0, 65.0 * score_coverage + 35.0 * completeness)), 1)
-    band = "excellent" if score >= 90 else "good" if score >= 75 else "fair" if score >= 60 else "poor"
+    raw_score = 65.0 * score_coverage + 35.0 * completeness
+    score = 0.0 if not steps_value else round(max(0.0, min(100.0, raw_score - min(30.0, 5.0 * len(issues)))), 1)
+    band = "strong" if score >= 90 else "acceptable" if score >= 70 else "weak"
     return {
         "score": score, "band": band, "goal_term_coverage": round(coverage, 3),
         "matched_goal_terms": matched_terms, "unmatched_goal_terms": unmatched_terms,
