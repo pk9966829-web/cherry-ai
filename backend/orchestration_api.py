@@ -20,6 +20,8 @@ from orchestration import (
     TaskPackage,
     create_default_registry,
 )
+from orchestration.allocator import IntelligentAllocator
+from orchestration.provider_workers import build_provider_workers
 from orchestration.contracts import OrchestrationError, PermissionDeniedError
 from orchestration.orchestrator import MissionOrchestrator
 from orchestration.store import MissionStore
@@ -30,7 +32,13 @@ router = APIRouter(prefix="/orchestration", tags=["CHERRY AI Part 3 Orchestratio
 _db_path = Path(os.getenv("VOSI_AGENT_DB_PATH", str(Path(__file__).with_name("vosi_agent.db"))))
 store = MissionStore(_db_path)
 registry = create_default_registry()
-orchestrator = MissionOrchestrator(store=store, registry=registry)
+_provider_candidates, _provider_worker = build_provider_workers(registry)
+orchestrator = MissionOrchestrator(
+    store=store,
+    registry=registry,
+    allocator=IntelligentAllocator(providers=_provider_candidates),
+    default_handler=_provider_worker,
+)
 
 
 def _bearer(authorization: str | None) -> str | None:
@@ -242,6 +250,40 @@ def get_mission(
         return {"success": True, "mission": orchestrator.get_mission_snapshot(mission_id, account_id=account_id)}
     except Exception as exc:
         raise _handle_error(exc) from exc
+
+
+@router.post("/missions/{mission_id}/run")
+def run_mission(
+    mission_id: str,
+    request: MissionRunRequest | None = None,
+    authorization: str | None = Header(default=None),
+    x_cherry_account_id: str | None = Header(default=None),
+):
+    """Execute a planned mission with configured specialist provider workers."""
+    _authorize(authorization)
+    account_id = _require_account(x_cherry_account_id)
+    if orchestrator._default_handler is None and not orchestrator._role_handlers:
+        raise HTTPException(
+            status_code=503,
+            detail="No specialist provider workers are configured. Set VOSI_PROVIDER_CHAIN or OPENAI_API_KEY and restart CHERRY AI.",
+        )
+    key = (account_id, mission_id)
+    with _running_missions_lock:
+        if key in _running_missions:
+            raise HTTPException(status_code=409, detail="This mission is already running.")
+        _running_missions.add(key)
+    try:
+        snapshot = orchestrator.run_mission(
+            mission_id,
+            account_id=account_id,
+            max_concurrency_override=request.max_concurrency_override if request else None,
+        )
+        return {"success": True, "mission": snapshot}
+    except Exception as exc:
+        raise _handle_error(exc) from exc
+    finally:
+        with _running_missions_lock:
+            _running_missions.discard(key)
 
 
 @router.post("/missions/{mission_id}/cancel")
