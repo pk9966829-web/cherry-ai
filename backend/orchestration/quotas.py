@@ -23,6 +23,8 @@ class MissionQuotaPolicy:
             value = getattr(self, name)
             if type(value) is not int or value < 1:
                 raise ValueError(f"{name} must be a positive integer.")
+        if isinstance(self.max_daily_cost_budget_usd, bool) or not isinstance(self.max_daily_cost_budget_usd, (int, float)):
+            raise ValueError("max_daily_cost_budget_usd must be a finite positive number.")
         if not math.isfinite(self.max_daily_cost_budget_usd) or self.max_daily_cost_budget_usd <= 0:
             raise ValueError("max_daily_cost_budget_usd must be a finite positive number.")
 
@@ -64,6 +66,13 @@ def _window_start(now, hours):
     return (current.astimezone(timezone.utc) - timedelta(hours=hours)).isoformat()
 
 def enforce_mission_quota(conn: sqlite3.Connection, *, account_id, now, token_budget, cost_budget_usd, policy, terminal_states):
+    # Reject malformed reservations before they can reduce account usage.
+    if type(token_budget) is not int or token_budget < 1:
+        raise OrchestrationError("Mission token_budget must be a positive integer.")
+    if isinstance(cost_budget_usd, bool) or not isinstance(cost_budget_usd, (int, float)):
+        raise OrchestrationError("Mission cost_budget_usd must be a finite non-negative number.")
+    if not math.isfinite(cost_budget_usd) or cost_budget_usd < 0:
+        raise OrchestrationError("Mission cost_budget_usd must be a finite non-negative number.")
     marks = ",".join("?" for _ in terminal_states)
     active = conn.execute(
         f"SELECT COUNT(*) FROM p3_missions WHERE account_id = ? AND state NOT IN ({marks})",

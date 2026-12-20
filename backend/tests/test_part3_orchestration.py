@@ -865,3 +865,31 @@ def test_quota_admission_is_atomic_across_independent_store_instances(tmp_path: 
     usage = stores[0].get_account_usage(account_id="same_tenant", policy=policy)
     assert usage["active_missions"] == 1
     assert usage["missions_in_window"] == 1
+
+
+def test_invalid_reservations_cannot_reduce_or_bypass_quota_usage(tmp_path: Path):
+    from orchestration.contracts import OrchestrationError
+    from orchestration.quotas import MissionQuotaPolicy
+
+    store = MissionStore(tmp_path / "invalid_reservation.db")
+    policy = MissionQuotaPolicy(max_active_missions=5, max_daily_missions=5,
+                                 max_daily_token_budget=10000, max_daily_cost_budget_usd=2.0)
+    package = TaskPackage(package_id="invalid_reservation", title="Reservation",
+                          description="Reject malformed reservation values.", specialist_role="writer")
+    for token_budget, cost_budget in [(-1, 0.1), (1000, -0.1), (1000, float("nan")), (True, 0.1)]:
+        with pytest.raises(OrchestrationError, match="budget"):
+            store.create_mission(account_id="tenant", goal="Invalid reservation",
+                                 packages=[package], token_budget=token_budget,
+                                 cost_budget_usd=cost_budget, quota_policy=policy)
+    usage = store.get_account_usage(account_id="tenant", policy=policy)
+    assert usage["missions_in_window"] == 0
+    assert usage["reserved_token_budget"] == 0
+    assert usage["reserved_cost_budget_usd"] == 0.0
+
+
+def test_quota_policy_rejects_boolean_and_non_numeric_cost_ceilings():
+    from orchestration.quotas import MissionQuotaPolicy
+
+    for value in (True, "50", float("nan"), float("inf"), 0, -1):
+        with pytest.raises(ValueError, match="finite positive"):
+            MissionQuotaPolicy(max_daily_cost_budget_usd=value)
