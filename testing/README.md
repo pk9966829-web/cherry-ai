@@ -378,3 +378,10 @@ Schema-v2 evidence is validated consistently by the Python writer and the browse
 - An empty command array is accepted only for a `BLOCKED` step carrying `INVALID_TEST_CONFIGURATION`, matching the runner's intentional representation when it refuses malformed local configuration. Empty commands remain invalid for all other evidence.
 - The browser importer validates real calendar dates, clock ranges and timezone-offset ranges rather than relying on permissive JavaScript date normalization. It also distinguishes an absent optional field from an explicitly supplied `null`, matching Python validation.
 - Timeline comparisons retain all six fractional-second digits in the browser importer, so sub-millisecond ordering is not lost to JavaScript's millisecond-only `Date.parse` result.
+
+
+### Signed receipt verifier strictness follow-up
+- Backend receipt verification now requires the exact signed field set and a complete server-derived execution context; extra signed fields and partial expected-context callers fail closed.
+- JSON canonicalization rejects non-string object keys, malformed Unicode and excessive nesting as receipt-domain errors rather than leaking encoder exceptions into an HTTP 500.
+- Receipt version validation rejects booleans even though Python treats True as equal to integer 1; receipt IDs also reject control characters.
+- Python and Android regression tests cover strict version typing and Unicode code-point ordering. GitHub Actions must run before this change is treated as CI-verified.

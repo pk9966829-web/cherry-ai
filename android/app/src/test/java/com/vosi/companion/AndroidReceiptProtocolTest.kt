@@ -108,3 +108,16 @@ class AndroidReceiptProtocolTest {
         }
     }
 }
+
+
+    @Test fun rejectsBooleanReceiptVersion() {
+        val receipt = validReceipt().put("version", true)
+        assertThrows(IllegalArgumentException::class.java) {
+            AndroidReceiptProtocol.validateReceiptPayload(receipt)
+        }
+    }
+
+    @Test fun sortsSupplementaryUnicodeKeysByCodePointLikePython() {
+        val value = JSONObject().put("𐀀", "supplementary").put("", "bmp")
+        assertEquals("""{"":"bmp","𐀀":"supplementary"}""", AndroidReceiptProtocol.canonicalJson(value))
+    }

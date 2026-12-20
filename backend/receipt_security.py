@@ -22,12 +22,32 @@ class ReceiptVerificationError(ValueError):
 
 def canonical_json(value: Mapping[str, Any]) -> bytes:
     """Serialize a JSON mapping deterministically for hashing and signatures."""
+    if not isinstance(value, Mapping):
+        raise ReceiptVerificationError("Receipt must be a JSON object.")
     try:
+        stack: list[Any] = [value]
+        visited: set[int] = set()
+        while stack:
+            item = stack.pop()
+            if isinstance(item, Mapping):
+                identity = id(item)
+                if identity in visited:
+                    continue
+                visited.add(identity)
+                if any(not isinstance(key, str) for key in item):
+                    raise TypeError("JSON object keys must be strings.")
+                stack.extend(item.values())
+            elif isinstance(item, (list, tuple)):
+                identity = id(item)
+                if identity in visited:
+                    continue
+                visited.add(identity)
+                stack.extend(item)
         return json.dumps(
             value, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
             allow_nan=False,
         ).encode("utf-8")
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, UnicodeError, RecursionError, OverflowError) as exc:
         raise ReceiptVerificationError("Receipt contains non-canonical JSON values.") from exc
 
 
@@ -84,22 +104,34 @@ def verify_receipt(
     expected should include account_id, device_id, task_id, step_id, claim_attempt,
     capability, and args_sha256. Raises ReceiptVerificationError on any failure.
     """
-    if not isinstance(receipt, Mapping) or len(canonical_json(receipt)) > 10_000:
-        raise ReceiptVerificationError("Execution receipt must be an object under 10 KB.")
     required = {
         "version", "receipt_id", "account_id", "device_id", "task_id", "step_id",
         "claim_attempt", "capability", "args_sha256", "success", "verified", "issued_at",
         "expires_at", "evidence", "signature",
     }
-    if not required.issubset(receipt):
-        raise ReceiptVerificationError("Execution receipt is missing required fields.")
-    if receipt.get("version") != 1:
+    expected_fields = {
+        "account_id", "device_id", "task_id", "step_id", "claim_attempt",
+        "capability", "args_sha256",
+    }
+    if not isinstance(receipt, Mapping):
+        raise ReceiptVerificationError("Execution receipt must be a JSON object.")
+    if set(receipt) != required:
+        raise ReceiptVerificationError("Execution receipt fields are incomplete or unexpected.")
+    encoded = canonical_json(receipt)
+    if len(encoded) > 10_000:
+        raise ReceiptVerificationError("Execution receipt must be an object under 10 KB.")
+    if not isinstance(expected, Mapping) or (
+        set(expected) != expected_fields and set(expected) != expected_fields | {"verified"}
+    ):
+        raise ReceiptVerificationError("Expected execution context is incomplete or malformed.")
+    if type(receipt.get("version")) is not int or receipt.get("version") != 1:
         raise ReceiptVerificationError("Unsupported execution receipt version.")
     claim_attempt = receipt.get("claim_attempt")
     if isinstance(claim_attempt, bool) or not isinstance(claim_attempt, int) or claim_attempt < 1:
         raise ReceiptVerificationError("Execution receipt claim attempt is invalid.")
     receipt_id = receipt.get("receipt_id")
-    if not isinstance(receipt_id, str) or not 16 <= len(receipt_id) <= 128:
+    if (not isinstance(receipt_id, str) or not 16 <= len(receipt_id) <= 128
+            or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in receipt_id)):
         raise ReceiptVerificationError("Execution receipt ID is invalid.")
     for field, value in expected.items():
         if receipt.get(field) != value:
