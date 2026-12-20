@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from desktop.ui_automation import element_identity
+from desktop.ui_automation import element_identity, is_safe_click_label
 
 
 def test_element_identity_is_stable_for_same_live_control():
@@ -9,6 +9,7 @@ def test_element_identity_is_stable_for_same_live_control():
     second = element_identity(123, "Button", "Save", "saveButton", (1, 2, 3), dict(bounds))
     assert first == second
     assert len(first) == 20
+    assert all(c in "0123456789abcdef" for c in first)
 
 
 def test_element_identity_changes_when_window_or_target_changes():
@@ -22,19 +23,25 @@ def test_element_identity_changes_when_window_or_target_changes():
 
 
 def test_consequential_control_labels_are_excluded_from_generic_clicking():
-    from desktop.ui_automation import is_safe_click_label
-
     assert is_safe_click_label("Settings")
     assert is_safe_click_label("Open menu")
+    assert is_safe_click_label("Next")
     assert not is_safe_click_label("Delete account")
     assert not is_safe_click_label("Submit")
     assert not is_safe_click_label("Sign out")
     assert not is_safe_click_label("Publish video")
 
-def test_payment_and_confirmation_labels_are_blocked():
-    from desktop.ui_automation import is_safe_click_label
 
+def test_payment_and_confirmation_labels_are_blocked():
     assert not is_safe_click_label("Place order")
     assert not is_safe_click_label("Payment")
     assert not is_safe_click_label("Install extension")
     assert not is_safe_click_label("Confirm")
+    assert not is_safe_click_label("Transfer funds")
+    assert not is_safe_click_label("Buy now")
+    assert not is_safe_click_label("Log out")
+
+
+def test_empty_or_blank_labels_are_not_safe_click_targets():
+    assert not is_safe_click_label("")
+    assert not is_safe_click_label("   ")
