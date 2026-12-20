@@ -60,7 +60,6 @@ class FakeSession:
         self.calls = []
 
     def request(self, method, url, headers=None, json=None, timeout=None, allow_redirects=True):
-    def request(self, method, url, headers=None, json=None, timeout=None):
         self.calls.append({
             "method": method,
             "url": url,
@@ -101,8 +100,6 @@ def test_pairing_uses_admin_only_for_pairing_code_and_saves_device_token():
         FakeResponse(200, {"success": True, "device": {
             "device_id": "a" * 32,
             "device_token": "d" * 43,
-            "device_id": "desktop-123",
-            "device_token": "device-secret",
             "platform": "desktop",
             "capabilities": list(SUPPORTED_CAPABILITIES),
         }}),
@@ -118,9 +115,6 @@ def test_pairing_uses_admin_only_for_pairing_code_and_saves_device_token():
     assert device["device_id"] == "a" * 32
     assert credentials.token == "d" * 43
     assert credentials.device_id == "a" * 32
-    assert device["device_id"] == "desktop-123"
-    assert credentials.token == "device-secret"
-    assert credentials.device_id == "desktop-123"
     assert credentials.signing_key
     assert session.calls[1]["json"]["public_key_pem"].startswith("-----BEGIN PUBLIC KEY-----")
     assert session.calls[0]["headers"]["Authorization"] == "Bearer admin-secret"
@@ -269,7 +263,6 @@ def test_available_claim_and_result_use_actual_backend_routes(monkeypatch):
             "receipt_context": {"account_id": "account-1"},
         }}),
         FakeResponse(200, {"success": True, "task": {"task_id": "task-1", "steps": [{"step_id": "step-1", "state": "completed"}]}}),
-        FakeResponse(200, {"success": True, "task": {"state": "completed"}}),
     ])
     monkeypatch.setattr(
         "desktop.executor.route_local_command",
@@ -480,7 +473,6 @@ def test_browser_and_power_capabilities_are_not_over_advertised():
 
 
 def test_poll_uses_authoritative_claim_when_advertisement_is_stale(monkeypatch):
-def test_poll_skips_claimed_step_when_advertisement_is_stale(monkeypatch):
     executor, session, _ = make_executor([
         FakeResponse(200, {"success": True, "tasks": [{
             "task_id": "task-1", "step_id": "step-advertised"
@@ -508,9 +500,6 @@ def test_poll_skips_claimed_step_when_advertisement_is_stale(monkeypatch):
     assert executor.poll_once() == 1
     assert called is True
     # The executor uses the actual claim and does not abandon its lease.
-    assert executor.poll_once() == 0
-    assert called is False
-    # The executor must not submit a receipt for a different step.
     assert len(session.calls) == 2
 
 
@@ -649,6 +638,7 @@ def test_keyboard_native_dispatch_rejects_non_windows_without_sending(monkeypatc
         executor._dispatch_approved_keyboard("shortcut", "CTRL+S")
 
 
+
 def test_remote_task_cancellation_is_checked_by_desktop_executor(monkeypatch):
     executor, _, _ = make_executor()
     calls = []
@@ -670,7 +660,6 @@ def test_cancelled_remote_task_blocks_the_next_keyboard_batch():
     executor._active_action_cancel_event = threading.Event()
     executor._active_action_cancel_event.set()
     assert executor._action_stop_requested() is True
-
 
 
 def test_mouse_capabilities_are_bounded_and_require_explicit_targets():
