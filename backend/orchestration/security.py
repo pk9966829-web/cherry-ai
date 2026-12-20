@@ -10,10 +10,10 @@ import re
 
 
 _OPAQUE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,99}$")
-_PLACEHOLDER_SECRETS = {
-    "changeme", "change-me", "replace_me", "replace-with-a-secret",
-    "your-secret-here", "secret", "password",
-}
+_PLACEHOLDER_MARKERS = (
+    "changeme", "change-me", "replace_me", "replace-with",
+    "your-secret", "placeholder", "example-secret",
+)
 
 
 class SecurityPolicyError(ValueError):
@@ -29,6 +29,20 @@ def constant_time_secret_matches(supplied: str | None, expected: str) -> bool:
     return isinstance(supplied, str) and bool(supplied) and hmac.compare_digest(supplied, expected)
 
 
+def validate_service_secret(service_secret: str) -> None:
+    """Reject absent, short, placeholder, or low-diversity service credentials."""
+    if not isinstance(service_secret, str) or len(service_secret) < 32:
+        raise SecurityPolicyError(
+            "Orchestration is disabled until VOSI_AGENT_TOKEN is configured with at least 32 characters.",
+            503,
+        )
+    lowered = service_secret.strip().lower()
+    if service_secret != service_secret.strip() or any(marker in lowered for marker in _PLACEHOLDER_MARKERS):
+        raise SecurityPolicyError("The orchestration service token is not a valid production secret.", 503)
+    if len(set(service_secret)) < 12:
+        raise SecurityPolicyError("The orchestration service token has insufficient diversity.", 503)
+
+
 def validate_admin_secret(service_secret: str, admin_secret: str) -> None:
     """Require a strong, separately configured secret for global admin operations."""
     if not isinstance(admin_secret, str) or len(admin_secret) < 32:
@@ -36,7 +50,12 @@ def validate_admin_secret(service_secret: str, admin_secret: str) -> None:
             "Global administrator operations are disabled until a distinct 32+ character admin secret is configured.",
             503,
         )
-    if admin_secret.strip().lower() in _PLACEHOLDER_SECRETS or len(set(admin_secret)) < 12:
+    lowered = admin_secret.strip().lower()
+    if (
+        admin_secret != admin_secret.strip()
+        or any(marker in lowered for marker in _PLACEHOLDER_MARKERS)
+        or len(set(admin_secret)) < 12
+    ):
         raise SecurityPolicyError("The administrator secret is not sufficiently strong.", 503)
     if constant_time_secret_matches(admin_secret, service_secret):
         raise SecurityPolicyError("The administrator secret must be different from the service bearer token.", 503)
