@@ -187,3 +187,152 @@ def test_receipt_tampering_after_task_completion_is_detected_by_audit_hash(tmp_p
 def test_completed_task_without_completion_audit_is_unverified():
     task = _task()
     assert classify_task_outcome(task, _ledger(), [])["state"] == "unverified"
+
+
+def test_strategy_feedback_is_append_only_account_scoped_and_does_not_change_evidence(tmp_path):
+    store = MissionLearningStore(tmp_path / "learning.sqlite3")
+    _record(store, "account-a", _task())
+    _record(store, "account-a", _task("mission-2"))
+    key = store.list_strategies("account-a")["strategies"][0]["strategy_key"]
+    before = store.list_strategies("account-a")["strategies"][0]
+    store.set_strategy_feedback("account-a", key, "accepted")
+    store.set_strategy_feedback("account-a", key, "rejected")
+    after = store.list_strategies("account-a")["strategies"][0]
+    assert after["status"] == "user_rejected"
+    assert after["feedback"]["decision"] == "rejected"
+    assert after["verified_successes"] == before["verified_successes"] == 2
+    assert len(store.list_strategies("account-a")["recent_feedback"]) == 2
+    assert store.list_strategies("account-b")["strategies"] == []
+
+
+def test_strategy_feedback_rejects_unknown_strategy_and_invalid_decision(tmp_path):
+    store = MissionLearningStore(tmp_path / "learning.sqlite3")
+    import pytest
+    with pytest.raises(KeyError):
+        store.set_strategy_feedback("account-a", "missing", "accepted")
+    _record(store, "account-a", _task())
+    key = store.list_strategies("account-a")["strategies"][0]["strategy_key"]
+    with pytest.raises(ValueError):
+        store.set_strategy_feedback("account-a", key, "execute")
+
+
+def test_recommendations_require_exact_intent_two_successes_acceptance_and_device_support(tmp_path):
+    store = MissionLearningStore(tmp_path / "learning.sqlite3")
+    goal = _task()["goal"]
+    _record(store, "account-a", _task())
+    _record(store, "account-a", _task("mission-2"))
+    key = store.list_strategies("account-a")["strategies"][0]["strategy_key"]
+    assert store.recommend_strategies(
+        "account-a", goal, "desktop", ["device.explorer.open_known_folder"]
+    )["recommendations"] == []
+    store.set_strategy_feedback("account-a", key, "accepted")
+    compatible = store.recommend_strategies(
+        "account-a", goal, "desktop", ["device.explorer.open_known_folder"]
+    )
+    assert len(compatible["recommendations"]) == 1
+    assert compatible["recommendations"][0]["requires_fresh_plan_and_user_approval"] is True
+    assert compatible["automatic_execution"] is False
+    assert store.recommend_strategies(
+        "account-a", goal, "android", ["device.explorer.open_known_folder"]
+    )["recommendations"] == []
+    assert store.recommend_strategies(
+        "account-a", goal + " extra", "desktop", ["device.explorer.open_known_folder"]
+    )["recommendations"] == []
+
+
+def test_rejected_strategy_never_appears_in_recommendations(tmp_path):
+    store = MissionLearningStore(tmp_path / "learning.sqlite3")
+    goal = _task()["goal"]
+    _record(store, "account-a", _task())
+    _record(store, "account-a", _task("mission-2"))
+    key = store.list_strategies("account-a")["strategies"][0]["strategy_key"]
+    store.set_strategy_feedback("account-a", key, "accepted")
+    store.set_strategy_feedback("account-a", key, "rejected")
+    result = store.recommend_strategies(
+        "account-a", goal, "desktop", ["device.explorer.open_known_folder"]
+    )
+    assert result["recommendations"] == []
+
+
+def test_recommendations_fail_closed_without_supported_capabilities(tmp_path):
+    store = MissionLearningStore(tmp_path / "learning.sqlite3")
+    result = store.recommend_strategies("account-a", "goal", "desktop", [])
+    assert result["recommendations"] == []
+    assert result["reason"] == "no_supported_device_capabilities"
+
+
+def test_clear_feedback_restores_evidence_status_but_does_not_boost_it(tmp_path):
+    store = MissionLearningStore(tmp_path / "learning.sqlite3")
+    _record(store, "account-a", _task())
+    _record(store, "account-a", _task("mission-2"))
+    key = store.list_strategies("account-a")["strategies"][0]["strategy_key"]
+    store.set_strategy_feedback("account-a", key, "rejected")
+    store.set_strategy_feedback("account-a", key, "clear")
+    strategy = store.list_strategies("account-a")["strategies"][0]
+    assert strategy["status"] == "usable"
+    assert strategy["feedback"]["decision"] == "cleared"
+    assert strategy["verified_successes"] == 2
+
+
+def test_learning_feedback_recommendation_api_is_account_scoped_and_non_executing(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    import agent_api
+    store = MissionLearningStore(tmp_path / "learning.sqlite3")
+    _record(store, "account-a", _task())
+    _record(store, "account-a", _task("mission-2"))
+    key = store.list_strategies("account-a")["strategies"][0]["strategy_key"]
+    monkeypatch.setattr(agent_api, "mission_learning", store)
+    actor = {"user_id": "account-a", "device_id": "desktop-a", "platform": "desktop",
+             "capabilities": ["device.explorer.open_known_folder"]}
+    monkeypatch.setattr(agent_api, "_authorize_device", lambda _authorization: dict(actor))
+    app = FastAPI()
+    app.include_router(agent_api.router)
+    client = TestClient(app)
+    headers = {"Authorization": "Bearer paired-device"}
+    feedback = client.post(f"/agent/learning/strategies/{key}/feedback",
+                           headers=headers, json={"decision": "accepted"})
+    assert feedback.status_code == 200
+    goal = _task()["goal"]
+    response = client.get("/agent/learning/recommendations",
+                          headers=headers, params={"goal": goal})
+    assert response.status_code == 200
+    assert response.json()["recommendations"][0]["strategy_key"] == key
+    assert response.json()["automatic_execution"] is False
+    actor["user_id"] = "account-b"
+    denied = client.post(f"/agent/learning/strategies/{key}/feedback",
+                         headers=headers, json={"decision": "rejected"})
+    assert denied.status_code == 404
+
+
+def test_corrupt_strategy_descriptor_is_reported_but_never_recommended(tmp_path):
+    store = MissionLearningStore(tmp_path / "learning.sqlite3")
+    _record(store, "account-a", _task())
+    _record(store, "account-a", _task("mission-2"))
+    listing = store.list_strategies("account-a")
+    key = listing["strategies"][0]["strategy_key"]
+    with store._connect() as db:
+        db.execute(
+            "UPDATE mission_learning_strategies SET descriptor_json = ? WHERE user_id = ? AND strategy_key = ?",
+            ("not-json", "account-a", key),
+        )
+    store.set_strategy_feedback("account-a", key, "accepted")
+    result = store.list_strategies("account-a")["strategies"][0]
+    assert result["status"] == "invalid_descriptor"
+    assert result["strategy"] == {}
+    assert store.recommend_strategies(
+        "account-a", _task()["goal"], "desktop", ["device.explorer.open_known_folder"]
+    )["recommendations"] == []
+
+
+def test_feedback_history_is_bounded_per_account(tmp_path, monkeypatch):
+    import mission_learning as learning
+    monkeypatch.setattr(learning, "MAX_FEEDBACK_PER_ACCOUNT", 2)
+    store = MissionLearningStore(tmp_path / "learning.sqlite3")
+    _record(store, "account-a", _task())
+    key = store.list_strategies("account-a")["strategies"][0]["strategy_key"]
+    for decision in ("accepted", "rejected", "clear", "accepted"):
+        store.set_strategy_feedback("account-a", key, decision)
+    history = store.list_strategies("account-a")["recent_feedback"]
+    assert len(history) == 2
+    assert [item["decision"] for item in history] == ["accepted", "cleared"]
