@@ -10,6 +10,8 @@ import pytest
 
 from orchestration.contracts import TaskPackage
 from orchestration.postgres_migration import MissionMigrationError, migrate_sqlite_missions_to_postgres
+from orchestration.distributed_queue import PostgresJobQueue
+from orchestration.outbox_dispatcher import dispatch_pending_outbox
 from orchestration.store import MissionStore
 
 
@@ -117,3 +119,57 @@ def test_conflicting_target_row_aborts_without_overwriting_it(tmp_path, postgres
         with pg.cursor() as cur:
             cur.execute("SELECT goal FROM p3_missions WHERE mission_id=%s", (mission["mission_id"],))
             assert cur.fetchone()[0] == "target-owned conflicting value"
+
+
+
+def test_transactional_outbox_dispatch_is_idempotent_after_publish_crash(tmp_path, postgres_dsn):
+    sqlite_path = tmp_path / "part3-outbox.db"
+    mission = _source_database(sqlite_path)
+    store = MissionStore(sqlite_path)
+    events = store.list_pending_outbox_events()
+    assert len(events) == 1
+    event = events[0]
+    assert event["mission_id"] == mission["mission_id"]
+    assert event["payload"]["account_id"] == "migration-test-account"
+
+    queue = PostgresJobQueue(postgres_dsn)
+    queue.initialize()
+    # Simulate a process crash after queue commit but before the SQLite receipt update.
+    first = queue.enqueue(
+        tenant_id=event["account_id"],
+        queue_name="missions",
+        job_type=event["event_type"],
+        payload=event["payload"],
+        idempotency_key=event["event_id"],
+        max_attempts=10,
+    )
+    result = dispatch_pending_outbox(store, queue)
+    assert result == {"examined": 1, "published": 1, "failed": 0}
+    assert store.list_pending_outbox_events() == []
+
+    with psycopg.connect(postgres_dsn) as pg:
+        with pg.cursor() as cur:
+            cur.execute(
+                "SELECT COUNT(*), MIN(job_id::text) FROM cherry_distributed_jobs "
+                "WHERE tenant_id=%s AND queue_name='missions' AND idempotency_key=%s",
+                (event["account_id"], event["event_id"]),
+            )
+            count, job_id = cur.fetchone()
+    assert count == 1
+    assert job_id == first["job_id"]
+
+
+def test_failed_outbox_dispatch_remains_pending_for_retry(tmp_path, postgres_dsn):
+    sqlite_path = tmp_path / "part3-outbox-retry.db"
+    _source_database(sqlite_path)
+    store = MissionStore(sqlite_path)
+
+    class FailingQueue:
+        def enqueue(self, **_kwargs):
+            raise RuntimeError("temporary queue outage")
+
+    result = dispatch_pending_outbox(store, FailingQueue())
+    assert result == {"examined": 1, "published": 0, "failed": 1}
+    pending = store.list_pending_outbox_events()
+    assert len(pending) == 1
+    assert pending[0]["attempts"] == 1
