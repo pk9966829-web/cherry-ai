@@ -379,6 +379,8 @@ def run_mission(
         except HTTPException:
             raise
         except OrchestrationError as exc:
+            if "not found" in str(exc).lower():
+                raise _handle_error(exc) from exc
             raise HTTPException(status_code=503, detail=str(exc)) from exc
         except Exception as exc:
             raise HTTPException(
