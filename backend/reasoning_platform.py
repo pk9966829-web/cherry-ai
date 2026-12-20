@@ -216,115 +216,173 @@ def refine_plan_with_history(
 
 def build_evidence_ledger(sources: Sequence[Mapping[str, Any]],
                           claims: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """Create stable source fingerprints and verify claim-to-source references."""
+    """Create stable source fingerprints and require every claim reference to resolve."""
     source_map: dict[str, dict[str, Any]] = {}
+    conflicted_source_ids: set[str] = set()
+    issues: list[str] = []
     if not isinstance(sources, Sequence) or isinstance(sources, (str, bytes)):
         sources = []
+        issues.append("invalid_source_collection")
+    if len(sources) > 100:
+        issues.append("source_limit_applied")
     for source in sources[:100]:
         if not isinstance(source, Mapping):
+            issues.append("invalid_source_record")
             continue
         source_id, url, snippet = source.get("source_id"), source.get("url"), source.get("snippet")
         if not all(isinstance(x, str) and x.strip() for x in (source_id, url, snippet)):
+            issues.append("invalid_source_metadata")
             continue
+        source_id = source_id.strip()[:80]
         try:
             parsed = urlsplit(url)
-            hostname = parsed.hostname
-            port = parsed.port
+            hostname, port = parsed.hostname, parsed.port
             if (parsed.scheme.lower() != "https" or not hostname or parsed.username or parsed.password
                     or port not in {None, 443} or hostname.lower() == "localhost"
                     or hostname.lower().endswith(".local")):
+                issues.append("unsafe_source_authority")
                 continue
             try:
                 address = ipaddress.ip_address(hostname)
             except ValueError:
                 address = None
             if address is not None and not address.is_global:
+                issues.append("unsafe_source_authority")
                 continue
         except ValueError:
+            issues.append("invalid_source_url")
             continue
         digest = hashlib.sha256((url.strip() + "\n" + snippet.strip()).encode("utf-8")).hexdigest()
-        source_map[source_id[:80]] = {"source_id": source_id[:80], "url": url[:2048],
-                                     "domain": parsed.hostname.lower(), "snippet": snippet[:2000],
-                                     "sha256": digest, "verified": source.get("verified") is True}
+        record = {"source_id": source_id, "url": url[:2048], "domain": hostname.lower(),
+                  "snippet": snippet[:2000], "sha256": digest, "verified": source.get("verified") is True}
+        if source_id in conflicted_source_ids:
+            continue
+        previous = source_map.get(source_id)
+        if previous and previous["sha256"] != digest:
+            issues.append("conflicting_source_id")
+            source_map.pop(source_id, None)
+            conflicted_source_ids.add(source_id)
+            continue
+        if source_id not in source_map:
+            source_map[source_id] = record
     reviewed, unsupported = [], []
     if not isinstance(claims, Sequence) or isinstance(claims, (str, bytes)):
         claims = []
+        issues.append("invalid_claim_collection")
+    if len(claims) > 100:
+        issues.append("claim_limit_applied")
     for claim in claims[:100]:
         if not isinstance(claim, Mapping):
+            unsupported.append("")
+            issues.append("invalid_claim_record")
             continue
-        text = claim.get("text")
-        refs = claim.get("source_ids")
-        if not isinstance(text, str) or not text.strip() or not isinstance(refs, Sequence) or isinstance(refs, (str, bytes)):
-            unsupported.append(str(text)[:300] if isinstance(text, str) else "")
+        claim_text, refs = claim.get("text"), claim.get("source_ids")
+        if (not isinstance(claim_text, str) or not claim_text.strip()
+                or not isinstance(refs, Sequence) or isinstance(refs, (str, bytes))
+                or not refs or len(refs) > 10
+                or any(not isinstance(ref, str) or not ref.strip() for ref in refs)
+                or len(set(refs)) != len(refs)):
+            unsupported.append(str(claim_text)[:300] if isinstance(claim_text, str) else "")
             continue
-        linked = [source_map[x] for x in refs[:10] if isinstance(x, str) and x in source_map and source_map[x]["verified"]]
-        record = {"text": text.strip()[:1000], "source_ids": [x["source_id"] for x in linked],
-                  "supported": bool(linked), "source_hashes": [x["sha256"] for x in linked]}
-        reviewed.append(record)
-        if not record["supported"]:
-            unsupported.append(record["text"])
+        linked = [source_map.get(ref) for ref in refs]
+        if any(item is None or item["verified"] is not True for item in linked):
+            unsupported.append(claim_text.strip()[:1000])
+            continue
+        reviewed.append({"text": claim_text.strip()[:1000],
+                         "source_ids": [item["source_id"] for item in linked],
+                         "supported": True, "source_hashes": [item["sha256"] for item in linked]})
     return {"sources": list(source_map.values()), "claims": reviewed,
-            "unsupported_claims": unsupported, "all_claims_supported": not unsupported,
-            "truth_guaranteed": False}
-
+            "unsupported_claims": unsupported, "all_claims_supported": not unsupported and not issues,
+            "issues": sorted(set(issues)), "truth_guaranteed": False}
 
 def detect_cross_source_contradictions(assertions: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """Flag opposing source positions on the same caller-normalized topic.
-
-    Domain diversity is reported, not treated as proof of independence. Topic
-    normalization is explicit to avoid pretending this is open-domain NLI.
-    """
+    """Detect opposing positions only when distinct source IDs support each side."""
     grouped: dict[str, list[dict[str, str]]] = {}
     if not isinstance(assertions, Sequence) or isinstance(assertions, (str, bytes)):
-        return {"contradictions": [], "review_required": True}
+        return {"contradictions": [], "self_conflicts": [], "review_required": True,
+                "issues": ["invalid_assertion_collection"]}
+    issues = []
+    if len(assertions) > 200:
+        issues.append("assertion_limit_applied")
     for item in assertions[:200]:
         if not isinstance(item, Mapping):
+            issues.append("invalid_assertion")
             continue
         topic, stance, source, domain = (item.get(k) for k in ("topic", "stance", "source_id", "domain"))
         if not all(isinstance(x, str) and x.strip() for x in (topic, stance, source, domain)):
+            issues.append("invalid_assertion_fields")
             continue
         stance = stance.strip().lower()
         if stance not in {"supports", "opposes"}:
+            issues.append("invalid_assertion_stance")
             continue
         grouped.setdefault(topic.strip().casefold()[:160], []).append(
-            {"stance": stance, "source_id": source[:80], "domain": domain.casefold()[:255]})
-    contradictions = []
+            {"stance": stance, "source_id": source.strip()[:80], "domain": domain.casefold()[:255]})
+    contradictions, self_conflicts = [], []
     for topic, records in grouped.items():
-        supports = [x for x in records if x["stance"] == "supports"]
-        opposes = [x for x in records if x["stance"] == "opposes"]
+        by_source: dict[str, set[str]] = {}
+        domains: dict[str, str] = {}
+        for record in records:
+            by_source.setdefault(record["source_id"], set()).add(record["stance"])
+            domains[record["source_id"]] = record["domain"]
+        self_conflicting = sorted(source for source, stances in by_source.items() if len(stances) > 1)
+        supports = sorted(source for source, stances in by_source.items()
+                          if "supports" in stances and "opposes" not in stances)
+        opposes = sorted(source for source, stances in by_source.items()
+                         if "opposes" in stances and "supports" not in stances)
+        if self_conflicting:
+            self_conflicts.append({"topic": topic, "sources": self_conflicting, "review_required": True})
         if supports and opposes:
-            contradictions.append({"topic": topic, "supporting_sources": sorted({x["source_id"] for x in supports}),
-                                    "opposing_sources": sorted({x["source_id"] for x in opposes}),
-                                    "distinct_domains": len({x["domain"] for x in records}),
-                                    "review_required": True})
-    return {"contradictions": contradictions, "review_required": bool(contradictions),
+            contradictions.append({"topic": topic, "supporting_sources": supports,
+                                   "opposing_sources": opposes,
+                                   "distinct_domains": len({domains[source] for source in supports + opposes}),
+                                   "review_required": True})
+    return {"contradictions": contradictions, "self_conflicts": self_conflicts,
+            "review_required": bool(contradictions or self_conflicts), "issues": sorted(set(issues)),
             "independence_proven": False, "truth_guaranteed": False}
-
 
 def evaluate_unified_mission_reasoning(goal: str, plan_steps: Sequence[Mapping[str, Any]], *,
                                        expected_step_ids: Sequence[str],
                                        receipts: Sequence[Mapping[str, Any]],
                                        claims: Sequence[Mapping[str, Any]] = (),
                                        evidence_sources: Sequence[Mapping[str, Any]] = (),
-                                       memory_conflicts: Sequence[Mapping[str, Any]] = ()) -> dict[str, Any]:
-    """Combine requirements, plan integrity, claim provenance and execution receipts."""
-    coverage = evaluate_goal_coverage(goal, plan_steps)
-    coherence = evaluate_plan_coherence(plan_steps)
+                                       memory_conflicts: Sequence[Mapping[str, Any]] = (),
+                                       assertions: Sequence[Mapping[str, Any]] = ()) -> dict[str, Any]:
+    """Combine requirement coverage, exact plan/receipt identity and evidence review."""
+    safe_steps = plan_steps if isinstance(plan_steps, Sequence) and not isinstance(plan_steps, (str, bytes)) else []
+    coverage = evaluate_goal_coverage(goal, safe_steps)
+    coherence = evaluate_plan_coherence(safe_steps)
     ledger = build_evidence_ledger(evidence_sources, claims)
     satisfaction = evaluate_goal_satisfaction(expected_step_ids, receipts)
+    contradictions = detect_cross_source_contradictions(assertions)
     blockers = []
+    plan_ids = [step.get("step_id") for step in safe_steps if isinstance(step, Mapping)]
+    plan_ids_valid = (all(isinstance(item, str) and item.strip() for item in plan_ids)
+                      and len(set(plan_ids)) == len(plan_ids))
+    expected_valid = (isinstance(expected_step_ids, Sequence) and not isinstance(expected_step_ids, (str, bytes))
+                      and all(isinstance(item, str) and item.strip() for item in expected_step_ids)
+                      and len(set(expected_step_ids)) == len(expected_step_ids))
     if not coverage.get("coverage_complete"):
         blockers.append("goal_coverage_incomplete")
     if not coherence.get("coherent"):
         blockers.append("plan_incoherent")
+    if not expected_valid or not plan_ids_valid or set(expected_step_ids) != set(plan_ids):
+        blockers.append("expected_step_set_mismatch")
     if not ledger.get("all_claims_supported"):
         blockers.append("unsupported_claims")
-    if memory_conflicts:
-        blockers.append("memory_conflicts_need_review")
-    if not satisfaction.get("goal_satisfied"):
+    if not isinstance(memory_conflicts, Sequence) or isinstance(memory_conflicts, (str, bytes)):
+        blockers.append("invalid_memory_conflicts")
+        conflict_count = 0
+    else:
+        conflict_count = min(len(memory_conflicts), 100)
+        if conflict_count:
+            blockers.append("memory_conflicts_need_review")
+    if contradictions.get("review_required"):
+        blockers.append("source_contradictions_need_review")
+    if not satisfaction.get("satisfied"):
         blockers.append("execution_receipts_incomplete")
     return {"status": "verified" if not blockers else "review_required",
             "blockers": blockers, "goal_coverage": coverage, "plan_coherence": coherence,
             "evidence_ledger": ledger, "goal_satisfaction": satisfaction,
-            "memory_conflict_count": min(len(memory_conflicts), 100),
+            "source_contradictions": contradictions, "memory_conflict_count": conflict_count,
             "execution_authorized": False, "truth_guaranteed": False}
