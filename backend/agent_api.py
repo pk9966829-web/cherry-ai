@@ -1038,8 +1038,8 @@ def record_agent_step_result(
         if public_key:
             receipt = request.receipt
             claimed_step = next((item for item in existing_task.get("steps", []) if item.get("step_id") == step_id), None)
-            if not claimed_step or claimed_step.get("claimed_by") != device["device_id"] or claimed_step.get("state") != "running":
-                raise HTTPException(status_code=409, detail="The device does not hold the active claim for this step.")
+            if not claimed_step:
+                raise HTTPException(status_code=404, detail="Step not found.")
             expected = {
                 "account_id": existing_task.get("owner_user_id") or "",
                 "device_id": device["device_id"],
@@ -1055,6 +1055,27 @@ def record_agent_step_result(
             except ReceiptVerificationError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
             receipt_id = receipt["receipt_id"]
+
+            # The server may commit a receipt while its HTTP response is lost.
+            # A retry is an acknowledgement replay only when the same signed
+            # receipt already settled this exact step/claim on this device.
+            stored_receipt = claimed_step.get("receipt")
+            if (
+                request.success is True
+                and claimed_step.get("state") in {"completed", "awaiting_verification"}
+                and isinstance(stored_receipt, dict)
+                and stored_receipt.get("execution_success") is True
+                and stored_receipt.get("receipt_id") == receipt_id
+                and claimed_step.get("attempt_count") == request.claim_attempt
+            ):
+                return {"success": True, "task": existing_task, "duplicate": True}
+
+            if (
+                claimed_step.get("claimed_by") != device["device_id"]
+                or claimed_step.get("state") != "running"
+                or claimed_step.get("attempt_count") != request.claim_attempt
+            ):
+                raise HTTPException(status_code=409, detail="The device does not hold the active claim for this step.")
 
     task = _runtime_call(
         runtime.record_step_result,
