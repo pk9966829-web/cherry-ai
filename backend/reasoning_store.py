@@ -217,3 +217,16 @@ class SQLiteReasoningStore:
         return [{"source_id": r["source_id"], "content_hash": r["content_hash"], "url": r["url"],
                  "domain": r["domain"], "snippet": r["snippet"], "verified": bool(r["verified"]),
                  "created_at": r["created_at"]} for r in rows]
+
+
+class SQLiteClarificationRepository:
+    """Adapter matching reasoning_platform.ClarificationRepository's load/save contract."""
+
+    def __init__(self, path: str | Path = DEFAULT_DB):
+        self.store = SQLiteReasoningStore(path)
+
+    def load(self, account_id: str, session_id: str) -> dict[str, Any] | None:
+        return self.store.load_clarification(account_id, session_id)
+
+    def save(self, account_id: str, session_id: str, state: Mapping[str, Any]) -> None:
+        self.store.save_clarification(account_id, session_id, state)
