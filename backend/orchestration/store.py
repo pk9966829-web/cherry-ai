@@ -230,6 +230,12 @@ class MissionStore:
                 """
             )
 
+    def _lock_audit_chain(self, conn, mission_id: str) -> None:
+        """Backend hook for serializing append-only audit chain updates."""
+
+    def _lock_resource_keys(self, conn, mission_id: str, resources: Sequence[str]) -> None:
+        """Backend hook for serializing claims on the same mission resources."""
+
     def _append_audit_locked(
         self,
         conn: sqlite3.Connection,
@@ -240,6 +246,7 @@ class MissionStore:
         package_id: str | None = None,
         payload: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
+        self._lock_audit_chain(conn, mission_id)
         row = conn.execute(
             "SELECT event_hash FROM p3_audit_events WHERE mission_id = ? ORDER BY seq DESC LIMIT 1",
             (mission_id,),
@@ -630,6 +637,7 @@ class MissionStore:
         with self._lock, self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
+                self._lock_resource_keys(conn, mission_id, resources)
                 # Prune expired locks first.
                 conn.execute(
                     "DELETE FROM p3_resource_locks WHERE mission_id = ? AND expires_at <= ?",
@@ -714,6 +722,7 @@ class MissionStore:
                 # Check resource locks atomically
                 resources = json.loads(row["resource_locks_json"])
                 if resources:
+                    self._lock_resource_keys(conn, mission_id, resources)
                     conn.execute(
                         "DELETE FROM p3_resource_locks WHERE mission_id = ? AND expires_at <= ?",
                         (mission_id, now_iso),
