@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 import orchestration_api
@@ -679,7 +679,7 @@ def test_unauthorized_cancel_does_not_signal_another_accounts_mission(tmp_path: 
 def test_orchestration_single_tenant_fails_closed_without_server_account_binding(monkeypatch):
     monkeypatch.setenv("VOSI_MULTI_TENANT", "false")
     monkeypatch.delenv("VOSI_ORCHESTRATION_ACCOUNT_ID", raising=False)
-    with pytest.raises(Exception) as error:
+    with pytest.raises(HTTPException) as error:
         orchestration_api._require_account("client-selected-account")
     assert getattr(error.value, "status_code", None) == 503
 
