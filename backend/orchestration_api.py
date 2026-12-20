@@ -57,7 +57,7 @@ def _bearer(authorization: str | None) -> str | None:
 
 
 def _authorize(authorization: str | None) -> None:
-    expected = os.getenv("VOSI_AGENT_TOKEN", "").strip()
+    expected = os.getenv("VOSI_AGENT_TOKEN", "")
     try:
         validate_service_secret(expected)
     except SecurityPolicyError as exc:
