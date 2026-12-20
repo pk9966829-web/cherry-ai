@@ -346,3 +346,45 @@ The new `reasoning_platform` module closes six explicit intelligence seams:
 6. **Unified mission reasoning:** combines goal coverage, plan coherence, evidence-linked claims, memory conflict flags, and exact verified receipt evaluation. It never authorizes execution.
 
 All six are advisory intelligence contracts. Provider credentials, durable repository deployment, executor authorization, and receipt acquisition remain outside Part 1.
+
+
+## Durable reasoning artifacts and stricter evidence review
+
+The intelligence core now has an optional SQLite persistence adapter in
+`backend/reasoning_store.py`. It shares the existing companion database by
+default (or accepts an injected path) and keeps every query/write explicitly
+partitioned by account:
+
+- Clarification sessions persist bounded question/answer turns and unresolved
+  fields under an account/session composite key. The
+  `SQLiteClarificationRepository` adapter implements the reasoning-platform
+  repository contract. It does not silently enable memory consent.
+- Mission plan revisions are append-only, unique by account/mission/revision,
+  and retain a bounded latest history. A duplicate revision cannot overwrite
+  the earlier snapshot.
+- Evidence records are append-only by source ID and content fingerprint. If
+  the same source ID later refers to changed content, both versions remain
+  distinguishable; records from another account or mission are not returned.
+- JSON artifacts reject non-finite values and enforce serialized byte budgets.
+  Evidence URLs must be HTTPS and reject credentials, local hosts, unexpected
+  ports and non-public IP literals.
+
+The reasoning evaluator also received stricter correctness rules:
+
+- A claim is supported only when every unique cited source ID exists and is
+  explicitly verified. A valid citation cannot mask a missing or unverified
+  second citation.
+- Reusing one source ID with conflicting content invalidates that ID for the
+  current ledger instead of silently overwriting provenance.
+- Opposing positions from the same source are reported as a source self-conflict,
+  not falsely described as independent-source contradiction. Cross-source
+  contradictions require distinct source IDs; source independence is still
+  not proven.
+- Unified mission evaluation requires the expected receipt IDs to match the
+  exact plan step-ID set, in addition to requiring one verified receipt per step.
+  Malformed memory-conflict collections and source contradictions block a
+  verified status.
+
+These stores are available adapters, not a new API or automatic mission
+persistence path. Callers must pass authenticated account IDs and choose when
+to persist/load each artifact. They do not authorize execution or prove truth.
