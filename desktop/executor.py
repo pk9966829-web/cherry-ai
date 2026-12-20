@@ -253,6 +253,8 @@ class DesktopExecutor:
         bearer = token or admin_token
         if bearer:
             headers["Authorization"] = f"Bearer {bearer}"
+            if path.startswith("/identity/sync/") and token:
+                headers["X-Vosi-Device-Token"] = token
         try:
             response = self.session.request(
                 method,
@@ -370,6 +372,65 @@ class DesktopExecutor:
             raise ApiError("Backend did not confirm the desktop capability refresh.")
         LOGGER.info("Paired desktop capabilities synchronized.")
         return device
+
+    def sync_metadata_once(self) -> dict[str, Any]:
+        """Pull and durably apply account-scoped metadata without executing remote actions."""
+        from desktop.device_sync import DeviceSyncStateStore, SyncProtocolError
+
+        token, device_id = self._require_device_credentials()
+        state_store = DeviceSyncStateStore(device_id)
+        state = state_store.load()
+        reset_attempted = False
+        for _ in range(20):
+            try:
+                data = self._request(
+                    "GET",
+                    f"/identity/sync/changes?after={state['cursor']}&limit=100",
+                    token=token,
+                )
+            except ApiError as exc:
+                message = str(exc).lower()
+                if not reset_attempted and "http 409" in message and "ahead" in message:
+                    state = state_store.empty_state()
+                    state_store.save(state)
+                    reset_attempted = True
+                    continue
+                raise
+            events = data.get("events")
+            next_cursor = data.get("next_cursor")
+            acknowledged_cursor = data.get("acknowledged_cursor")
+            if (
+                not isinstance(events, list)
+                or type(next_cursor) is not int
+                or type(acknowledged_cursor) is not int
+                or next_cursor < state["cursor"]
+                or acknowledged_cursor < 0
+            ):
+                raise ApiError("The device synchronization response has an invalid cursor or event page.")
+            try:
+                updated = state_store.apply_page(state, events)
+            except SyncProtocolError as exc:
+                raise ApiError("The device synchronization event page failed strict validation.") from exc
+            if updated["cursor"] != next_cursor:
+                raise ApiError("The device synchronization cursor does not match its event page.")
+            if not events and next_cursor != state["cursor"]:
+                raise ApiError("An empty device synchronization page advanced its cursor.")
+            state_store.save(updated)
+            state = updated
+            if state["cursor"] >= acknowledged_cursor:
+                ack = self._request(
+                    "POST", "/identity/sync/ack", token=token,
+                    payload={"cursor": state["cursor"]},
+                )
+                if ack.get("acknowledged_cursor") != state["cursor"]:
+                    raise ApiError("The backend did not confirm the device synchronization acknowledgement.")
+                if not data.get("has_more"):
+                    break
+            elif not data.get("has_more"):
+                raise ApiError("The previous server acknowledgement is beyond the retained change feed.")
+        else:
+            LOGGER.warning("Device synchronization reached its per-cycle page limit; remaining events will resume next cycle.")
+        return state
 
     def heartbeat_once(self) -> dict[str, Any]:
         token, device_id = self._require_device_credentials()
@@ -1695,6 +1756,8 @@ class DesktopExecutor:
         token, _ = self._require_device_credentials()
         del token
         last_heartbeat = 0.0
+        last_sync = 0.0
+        sync_interval = max(15.0, float(os.getenv("CHERRY_SYNC_INTERVAL", "60")))
         LOGGER.info("CHERRY AI desktop executor started.")
         capabilities_synced = False
         while not self.stop_event.is_set():
@@ -1706,6 +1769,9 @@ class DesktopExecutor:
                 if now - last_heartbeat >= self.heartbeat_interval:
                     self.heartbeat_once()
                     last_heartbeat = now
+                if now - last_sync >= sync_interval:
+                    self.sync_metadata_once()
+                    last_sync = now
                 self.poll_once()
             except AuthenticationError:
                 LOGGER.exception(
@@ -1749,6 +1815,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.once:
             executor.sync_capabilities_once()
             executor.heartbeat_once()
+            executor.sync_metadata_once()
             count = executor.poll_once()
             LOGGER.info("Single poll finished; processed %d task step(s).", count)
         else:
