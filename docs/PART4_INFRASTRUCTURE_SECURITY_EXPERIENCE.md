@@ -1,7 +1,7 @@
 # CHERRY AI Part 4 — Infrastructure, Security & Experience
 
 **Branch:** `feature/part4-infrastructure-security-experience`  
-**Base:** Part 3 multi-agent orchestration head  
+**Base:** `main` after Part 3 was merged  
 **Contract:** Part 3 orchestration contract `1.0.0`
 
 Part 4 supplies production guardrails around Parts 1–3. It does not replace the existing interface, rename CHERRY AI, or claim unsupported horizontal scaling.
@@ -11,9 +11,9 @@ Part 4 supplies production guardrails around Parts 1–3. It does not replace th
 1. **Tenant-scoped admission quotas.** Mission creation reserves requested token and cost budgets against a rolling account window and enforces active-mission and mission-count ceilings. Checks run inside the same SQLite `BEGIN IMMEDIATE` transaction as mission creation, preventing concurrent requests from racing past account ceilings.
 2. **Configurable resource policy.** Operators can tune active missions, rolling mission count, reserved token budget, reserved cost budget, and window duration through validated environment variables. Invalid values fail closed with a sanitized 503.
 3. **Safe usage visibility.** `GET /orchestration/usage` returns only account-scoped aggregate counts, reserved/used budgets, and quota ceilings. It does not return goals, prompts, artifacts, credentials, or other tenants' data.
-4. **Administrator-only global registry mutation.** The specialist registry is process-global, so a normal service bearer token is no longer sufficient to mutate it. `POST /orchestration/specialists` also requires a separate 32+ character `VOSI_ORCHESTRATION_ADMIN_TOKEN` supplied as `X-VOSI-Admin-Token`.
+4. **Administrator-only global registry mutation.** The specialist registry is process-global, so a normal service bearer token is no longer sufficient to mutate it. `POST /orchestration/specialists` also requires a separate 32+ character `VOSI_ORCHESTRATION_ADMIN_TOKEN` supplied as `X-VOSI-Admin-Token`. The admin secret is rejected if it matches `VOSI_AGENT_TOKEN`.
 5. **Deterministic quota responses.** Exhausted admission budgets return HTTP 429; identity/admin failures retain 401/403 semantics; invalid operator quota configuration returns sanitized 503.
-6. **Regression coverage.** Tests cover account isolation, active-mission and rolling token/cost limits, invalid configuration, admin-secret separation, and aggregate-only usage output.
+6. **Regression coverage.** Tests cover account isolation, active-mission and rolling mission/token/cost limits, invalid configuration, admin-secret separation, aggregate-only usage output, invalid reservation values, and concurrent admission across independent store instances.
 
 ## Configuration
 
