@@ -713,7 +713,7 @@ def answer_companion(
     initialize_companion_memory()
     memory_enabled = bool(user_id and get_memory_settings(user_id).get("enabled"))
     memory_records = get_companion_memories(user_id=user_id) if memory_enabled else []
-    recall_request = bool(re.search(r"\\b(remember|memories|memory|what do you know about me)\\b", message[:2000], re.I))
+    recall_request = bool(re.search(r"\b(remember|memories|memory|what do you know about me)\b", message[:2000], re.I))
     memory_retrieval = {"memories": memory_records, "method": "disabled", "issues": []}
     if memory_enabled and memory_records and not recall_request:
         embedding_adapter = configured_embedding_adapter()
