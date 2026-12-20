@@ -58,7 +58,8 @@ class AndroidReceiptProtocolTest {
     }
 
     @Test fun rejectsMissingAndUnexpectedReceiptFields() {
-        val missing = validReceipt().remove("step_id")
+        val missing = validReceipt()
+        missing.remove("step_id")
         assertThrows(IllegalArgumentException::class.java) {
             AndroidReceiptProtocol.validateReceiptPayload(missing)
         }
@@ -107,8 +108,6 @@ class AndroidReceiptProtocolTest {
             AndroidReceiptProtocol.validateReceiptPayload(tooLong)
         }
     }
-}
-
 
     @Test fun rejectsBooleanReceiptVersion() {
         val receipt = validReceipt().put("version", true)
@@ -121,3 +120,4 @@ class AndroidReceiptProtocolTest {
         val value = JSONObject().put("𐀀", "supplementary").put("", "bmp")
         assertEquals("""{"":"bmp","𐀀":"supplementary"}""", AndroidReceiptProtocol.canonicalJson(value))
     }
+}
