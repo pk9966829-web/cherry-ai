@@ -190,7 +190,6 @@ jobs:
           emulator-boot-timeout: 1200
           ram-size: 2048
           disable-animations: true
-          script: gradle -p android --no-daemon :app:connectedDebugAndroidTest
           script: |
             set -eu
             wait_for_android_services() {
