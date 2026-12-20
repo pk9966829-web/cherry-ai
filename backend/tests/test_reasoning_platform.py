@@ -99,3 +99,50 @@ def test_unified_mission_evaluator_never_claims_success_without_receipts_and_evi
     assert result["status"] == "review_required"
     assert "execution_receipts_incomplete" in result["blockers"]
     assert result["execution_authorized"] is False
+
+
+def test_claim_requires_every_unique_reference_to_be_verified():
+    sources = [{"source_id": "s1", "url": "https://example.org/a", "snippet": "Verified", "verified": True}]
+    result = build_evidence_ledger(sources, [
+        {"text": "Claim with a missing citation", "source_ids": ["s1", "missing"]},
+        {"text": "Claim with duplicate citations", "source_ids": ["s1", "s1"]},
+    ])
+    assert result["all_claims_supported"] is False
+    assert result["unsupported_claims"]
+
+
+def test_conflicting_reuse_of_source_id_is_not_silently_overwritten():
+    sources = [
+        {"source_id": "same", "url": "https://example.org/a", "snippet": "A", "verified": True},
+        {"source_id": "same", "url": "https://example.org/b", "snippet": "B", "verified": True},
+    ]
+    result = build_evidence_ledger(sources, [{"text": "Claim", "source_ids": ["same"]}])
+    assert result["all_claims_supported"] is False
+    assert "conflicting_source_id" in result["issues"]
+
+
+def test_same_source_disagreement_is_not_misreported_as_independent_contradiction():
+    result = detect_cross_source_contradictions([
+        {"topic": "claim X", "stance": "supports", "source_id": "one", "domain": "a.example"},
+        {"topic": "claim X", "stance": "opposes", "source_id": "one", "domain": "a.example"},
+    ])
+    assert result["contradictions"] == []
+    assert result["self_conflicts"][0]["sources"] == ["one"]
+    assert result["review_required"] is True
+
+
+def test_unified_evaluator_requires_exact_plan_receipt_identity_and_reviews_contradictions():
+    result = evaluate_unified_mission_reasoning(
+        "Build service. Verify service.",
+        [_step("a", "Build service"), _step("b", "Verify service", ["a"])],
+        expected_step_ids=["a"],
+        receipts=[{"step_id": "a", "status": "completed", "verified": True}],
+        assertions=[
+            {"topic": "service is ready", "stance": "supports", "source_id": "s1", "domain": "a.example"},
+            {"topic": "service is ready", "stance": "opposes", "source_id": "s2", "domain": "b.example"},
+        ],
+    )
+    assert result["status"] == "review_required"
+    assert "expected_step_set_mismatch" in result["blockers"]
+    assert "source_contradictions_need_review" in result["blockers"]
+    assert result["execution_authorized"] is False

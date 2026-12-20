@@ -347,6 +347,73 @@ The new `reasoning_platform` module closes six explicit intelligence seams:
 
 All six are advisory intelligence contracts. Provider credentials, durable repository deployment, executor authorization, and receipt acquisition remain outside Part 1.
 
+
+## Durable reasoning artifacts and stricter evidence review
+
+The intelligence core now has an optional SQLite persistence adapter in
+`backend/reasoning_store.py`. It shares the existing companion database by
+default (or accepts an injected path) and keeps every query/write explicitly
+partitioned by account:
+
+- Clarification sessions persist bounded question/answer turns and unresolved
+  fields under an account/session composite key. The
+  `SQLiteClarificationRepository` adapter implements the reasoning-platform
+  repository contract. It does not silently enable memory consent.
+- Mission plan revisions are append-only, unique by account/mission/revision,
+  and retain a bounded latest history. A duplicate revision cannot overwrite
+  the earlier snapshot.
+- Evidence records are append-only by source ID and content fingerprint. If
+  the same source ID later refers to changed content, both versions remain
+  distinguishable; records from another account or mission are not returned.
+- JSON artifacts reject non-finite values and enforce serialized byte budgets.
+  Evidence URLs must be HTTPS and reject credentials, local hosts, unexpected
+  ports and non-public IP literals.
+
+The reasoning evaluator also received stricter correctness rules:
+
+- A claim is supported only when every unique cited source ID exists and is
+  explicitly verified. A valid citation cannot mask a missing or unverified
+  second citation.
+- Reusing one source ID with conflicting content invalidates that ID for the
+  current ledger instead of silently overwriting provenance.
+- Opposing positions from the same source are reported as a source self-conflict,
+  not falsely described as independent-source contradiction. Cross-source
+  contradictions require distinct source IDs; source independence is still
+  not proven.
+- Unified mission evaluation requires the expected receipt IDs to match the
+  exact plan step-ID set, in addition to requiring one verified receipt per step.
+  Malformed memory-conflict collections and source contradictions block a
+  verified status.
+
+These stores are available adapters, not a new API or automatic mission
+persistence path. Callers must pass authenticated account IDs and choose when
+to persist/load each artifact. They do not authorize execution or prove truth.
+
+
+## Provider-backed hybrid memory and evidence grounding
+
+The companion now uses `backend/reasoning_runtime.py` for bounded memory retrieval.
+The feature is opt-in and requires a dedicated `VOSI_EMBEDDING_API_KEY`,
+`VOSI_EMBEDDING_BASE_URL`, and `VOSI_EMBEDDING_MODEL`; chat credentials are
+not silently reused for embeddings. When configured, one bounded embeddings
+request compares the current query with at most 50 account-owned memory records.
+Cosine similarity is blended with lexical overlap, then gently adjusted for
+record freshness. Duplicate content is collapsed, future-dated records are
+excluded, and malformed vectors/timeouts fall back to lexical retrieval.
+The existing explicit "remember/what do you know about me" recall path bypasses
+relevance pruning while remaining gated by account memory consent.
+
+The retrieval helper returns only records passed to it; callers must obtain
+those records from the authenticated account partition. It does not build a
+global index, cache cross-account vectors, or persist embeddings. No embedding
+network call occurs unless the separate settings are supplied.
+
+The same module exposes `assess_answer_grounding`, which checks claim citations
+against explicitly verified and non-stale source IDs and returns a conservative
+low/moderate/high review band. The band is a heuristic diagnostic, not a
+calibrated probability or truth guarantee. All outputs remain non-authorizing.
+
+
 ## Evidence-based mission learning
 
 The runtime now has a separate, account-scoped mission-learning ledger. A paired
@@ -404,7 +471,6 @@ complete capability/platform match against the currently authenticated paired
 device. The recommendation response contains only capability/platform descriptors,
 never prior arguments or receipts. Every suggestion requires a fresh plan and
 the ordinary permission/approval path; no learned strategy is replayed.
-
 
 ## Mission-learning evolution policies
 

@@ -75,8 +75,10 @@ def _record_learning_if_terminal(task: Mapping[str, Any]) -> None:
         _logger.exception("Mission learning capture failed for task %s", task_id)
 
 
+
 class StrategyFeedbackRequest(BaseModel):
     decision: str = Field(min_length=1, max_length=16)
+
 
 
 class AgentTaskCreateRequest(BaseModel):
@@ -658,6 +660,7 @@ def list_agent_learning_strategies(limit: int = 30, authorization: str | None = 
         raise HTTPException(status_code=403, detail="Mission learning requires an account-linked paired device.")
     return {"success": True, **mission_learning.list_strategies(user_id, limit=limit)}
 
+
 @router.post("/learning/strategies/{strategy_key}/feedback")
 def set_agent_strategy_feedback(
     strategy_key: str,
@@ -1044,6 +1047,7 @@ def record_agent_step_result(
     )
     _record_learning_if_terminal(task)
     return {"success": True, "task": task}
+
 
 @router.post("/tasks/{task_id}/steps/{step_id}/verify")
 def verify_agent_step_outcome(
