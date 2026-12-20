@@ -33,7 +33,7 @@ class DeviceSyncStateStore:
 
     @staticmethod
     def empty_state() -> dict[str, Any]:
-        return {"cursor": 0, "profile_revision": 0, "linked_devices": {}}
+        return {"account_id": "", "cursor": 0, "profile_revision": 0, "linked_devices": {}}
 
     def load(self) -> dict[str, Any]:
         if not self.path.exists():
@@ -46,8 +46,10 @@ class DeviceSyncStateStore:
             raise
         except (OSError, UnicodeError, json.JSONDecodeError) as exc:
             raise SyncProtocolError("Local device synchronization state is unreadable.") from exc
-        if not isinstance(raw, dict) or set(raw) != {"cursor", "profile_revision", "linked_devices"}:
+        if not isinstance(raw, dict) or set(raw) != {"account_id", "cursor", "profile_revision", "linked_devices"}:
             raise SyncProtocolError("Local device synchronization state has an invalid schema.")
+        if not isinstance(raw["account_id"], str) or len(raw["account_id"]) > 128:
+            raise SyncProtocolError("Local synchronization account scope is invalid.")
         if not _integer(raw["cursor"]) or not _integer(raw["profile_revision"]):
             raise SyncProtocolError("Local device synchronization checkpoint is invalid.")
         if not isinstance(raw["linked_devices"], dict) or len(raw["linked_devices"]) > 500:
@@ -71,6 +73,7 @@ class DeviceSyncStateStore:
         if not isinstance(events, list) or len(events) > 100:
             raise SyncProtocolError("Synchronization event page is invalid.")
         next_state = {
+            "account_id": state["account_id"],
             "cursor": state["cursor"],
             "profile_revision": state["profile_revision"],
             "linked_devices": dict(state["linked_devices"]),
@@ -120,6 +123,8 @@ class DeviceSyncStateStore:
         # Validate persisted state through the same strict loader schema.
         if not isinstance(state, dict) or set(state) != {"cursor", "profile_revision", "linked_devices"}:
             raise SyncProtocolError("Refusing to persist invalid synchronization state.")
+        if not isinstance(state["account_id"], str) or len(state["account_id"]) > 128:
+            raise SyncProtocolError("Refusing to persist invalid synchronization account scope.")
         if not _integer(state["cursor"]) or not _integer(state["profile_revision"]):
             raise SyncProtocolError("Refusing to persist invalid synchronization checkpoint.")
         if not isinstance(state["linked_devices"], dict) or len(state["linked_devices"]) > 500:
