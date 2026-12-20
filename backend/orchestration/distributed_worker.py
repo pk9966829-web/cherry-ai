@@ -7,7 +7,7 @@ import os
 import signal
 import threading
 import time
-from typing import Any, Callable, Mapping
+from typing import Callable, Mapping
 
 from .distributed_queue import JobLease, LeaseLost, PostgresJobQueue
 
@@ -50,11 +50,13 @@ def run_worker(
 ) -> int:
     """Run until stopped or max_jobs have been claimed; returns completed count."""
     completed = 0
-    while not _STOP.is_set() and (max_jobs <= 0 or completed < max_jobs):
+    claimed_count = 0
+    while not _STOP.is_set() and (max_jobs <= 0 or claimed_count < max_jobs):
         lease = queue.claim(queue_name=queue_name, worker_id=worker_id, lease_seconds=lease_seconds)
         if lease is None:
             _STOP.wait(poll_seconds)
             continue
+        claimed_count += 1
         heartbeat_done = threading.Event()
         heartbeat = threading.Thread(
             target=_heartbeat_loop,
