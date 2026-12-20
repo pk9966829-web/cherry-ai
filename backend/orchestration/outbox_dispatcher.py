@@ -87,7 +87,7 @@ def main() -> int:
         print(json.dumps(result, sort_keys=True))
         if args.once or stopping:
             return 0 if result["failed"] == 0 else 1
-        if result["examined"] == 0:
+        if result["examined"] == 0 or result["failed"] > 0:
             time.sleep(args.poll_seconds)
 
 
