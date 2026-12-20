@@ -1,7 +1,7 @@
-"""Preferred CHERRY AI desktop executor entry (Part 2 hardened mouse path).
+"""Preferred CHERRY AI desktop executor entry (Part 2 hardened input paths).
 
-Applies the mouse_safety dual-recheck + delivery-only receipt path onto
-DesktopExecutor, then starts the normal paired executor loop.
+Applies mouse_safety + keyboard_safety dual-recheck / delivery-only receipt
+paths onto DesktopExecutor, then starts the normal paired executor loop.
 
 Usage (from repository root):
 
@@ -9,15 +9,13 @@ Usage (from repository root):
     py -3.12 -m desktop.run_executor --pair
     py -3.12 -m desktop.run_executor
     py -3.12 -m desktop.run_executor --once
-
-The classic `python -m desktop.executor` entry still works but uses the
-inline mouse implementation until that method is wired the same way.
 """
 from __future__ import annotations
 
 import sys
 from typing import Any
 
+from desktop.keyboard_safety import KeyboardSafetyError, dispatch_approved_keyboard
 from desktop.mouse_safety import MouseSafetyError, dispatch_approved_mouse
 from desktop import executor as ex
 
@@ -31,12 +29,18 @@ def _patched_dispatch_approved_mouse(
         raise ex.UnsupportedCapability(str(err)) from err
 
 
-# Apply once at import time so every DesktopExecutor instance uses the hardened path.
+def _patched_dispatch_approved_keyboard(kind: str, value: str) -> dict[str, Any]:
+    try:
+        return dispatch_approved_keyboard(kind, value)
+    except KeyboardSafetyError as err:
+        raise ex.UnsupportedCapability(str(err)) from err
+
+
 ex.DesktopExecutor._dispatch_approved_mouse = staticmethod(_patched_dispatch_approved_mouse)
+ex.DesktopExecutor._dispatch_approved_keyboard = staticmethod(_patched_dispatch_approved_keyboard)
 
 
 def main(argv: list[str] | None = None) -> int:
-    # Forward CLI args (--pair, --once, --base-url) to the underlying executor.
     return ex.main(argv if argv is not None else sys.argv[1:])
 
 
