@@ -167,6 +167,16 @@ class DeviceSyncStore:
         return {"events": events, "next_cursor": next_cursor, "has_more": has_more,
                 "latest_cursor": latest}
 
+    def acknowledged_cursor(self, user_id: str, device_id: str) -> int:
+        if not isinstance(device_id, str) or not device_id or len(device_id) > 128:
+            raise DeviceSyncError("Invalid device identifier.")
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT acknowledged_seq FROM device_sync_cursors WHERE user_id = ? AND device_id = ?",
+                (user_id, device_id),
+            ).fetchone()
+        return int(row["acknowledged_seq"]) if row else 0
+
     def acknowledge(self, user_id: str, device_id: str, cursor: int) -> dict[str, Any]:
         if not isinstance(device_id, str) or not device_id or len(device_id) > 128:
             raise DeviceSyncError("Invalid device identifier.")
