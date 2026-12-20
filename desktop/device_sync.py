@@ -83,6 +83,12 @@ class DeviceSyncStateStore:
             cursor = event["cursor"]
             if not _integer(cursor, minimum=1) or cursor <= next_state["cursor"]:
                 raise SyncProtocolError("Synchronization event cursors must strictly increase.")
+            event_id = event["event_id"]
+            created_at = event["created_at"]
+            if not isinstance(event_id, str) or not event_id or len(event_id) > 64:
+                raise SyncProtocolError("Synchronization event ID is invalid.")
+            if not isinstance(created_at, str) or not created_at or len(created_at) > 40:
+                raise SyncProtocolError("Synchronization event timestamp is invalid.")
             entity_id = event["entity_id"]
             if not isinstance(entity_id, str) or not entity_id or len(entity_id) > 128:
                 raise SyncProtocolError("Synchronization entity ID is invalid.")
