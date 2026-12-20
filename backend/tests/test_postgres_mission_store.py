@@ -126,3 +126,50 @@ def test_postgres_store_execution_guard_is_shared_across_connections(postgres_st
 
     with postgres_store.execution_guard(mission_id, account_id) as after_release:
         assert after_release is True
+
+
+def test_postgres_store_serializes_competing_resource_claims(postgres_store):
+    suffix = uuid.uuid4().hex[:16]
+    mission = _create(postgres_store, "tenant-resource", MissionQuotaPolicy(), suffix)
+    mission_id = mission["mission_id"]
+
+    def claim(index: int) -> bool:
+        return postgres_store.acquire_resource_locks(
+            mission_id,
+            "pkg_" + str(index),
+            "worker_" + str(index),
+            ["shared-browser-session"],
+            lease_seconds=30,
+        )
+
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        results = list(pool.map(claim, range(10)))
+
+    assert sum(results) == 1
+
+
+def test_postgres_store_keeps_audit_hash_chain_under_concurrent_appends(postgres_store):
+    suffix = uuid.uuid4().hex[:16]
+    mission = _create(postgres_store, "tenant-audit", MissionQuotaPolicy(), suffix)
+    mission_id = mission["mission_id"]
+
+    def append(index: int) -> None:
+        with postgres_store._connect() as conn:
+            conn.execute("BEGIN")
+            postgres_store._append_audit_locked(
+                conn,
+                mission_id=mission_id,
+                event_type="concurrent_test_event",
+                actor="test-worker-" + str(index),
+                payload={"index": index},
+            )
+            conn.execute("COMMIT")
+
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        list(pool.map(append, range(24)))
+
+    integrity = postgres_store.verify_audit_chain(
+        mission_id, account_id="tenant-audit"
+    )
+    assert integrity["valid"] is True
+    assert integrity["event_count"] == 25
