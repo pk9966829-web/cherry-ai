@@ -9,6 +9,7 @@ import hmac
 import os
 import threading
 from pathlib import Path
+from uuid import uuid4
 from typing import Any
 
 from fastapi import APIRouter, Header, HTTPException
@@ -337,6 +338,54 @@ def run_mission(
     """Execute a planned mission with configured specialist provider workers."""
     _authorize(authorization)
     account_id = _require_account(x_cherry_account_id, x_vosi_account_token)
+    async_execution = os.getenv("VOSI_ORCHESTRATION_ASYNC_EXECUTION", "").strip().lower() in {"1", "true", "yes"}
+    if async_execution:
+        if getattr(store, "backend_name", "sqlite") != "postgres":
+            raise HTTPException(
+                status_code=503,
+                detail="Background mission execution requires the PostgreSQL mission store.",
+            )
+        try:
+            from orchestration.distributed_queue import PostgresJobQueue
+            from orchestration.mission_run_authority import sign_mission_run_request
+
+            mission = store.get_mission(mission_id, account_id=account_id)
+            if mission["state"] in {"completed", "failed", "cancelled"}:
+                raise HTTPException(status_code=409, detail="A terminal mission cannot be run again.")
+            request_id = "run_" + uuid4().hex
+            signed_request = sign_mission_run_request(
+                account_id=account_id,
+                mission_id=mission_id,
+                mission_version=int(mission["version"]),
+                request_id=request_id,
+                max_concurrency_override=request.max_concurrency_override if request else None,
+            )
+            queue = PostgresJobQueue(store.dsn)
+            job = queue.enqueue(
+                tenant_id=account_id,
+                queue_name="missions",
+                job_type="mission.run_requested",
+                payload=signed_request,
+                idempotency_key=request_id,
+                priority=8,
+                max_attempts=5,
+            )
+            return {
+                "success": True,
+                "queued": True,
+                "mission": orchestrator.get_mission_snapshot(mission_id, account_id=account_id),
+                "job": job,
+            }
+        except HTTPException:
+            raise
+        except OrchestrationError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="The PostgreSQL mission queue is unavailable; the run request was not accepted.",
+            ) from exc
+
     if orchestrator._default_handler is None and not orchestrator._role_handlers:
         raise HTTPException(
             status_code=503,
