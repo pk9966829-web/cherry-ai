@@ -366,3 +366,11 @@ The supervisor reports recovered and exhausted leases separately from dispatcher
 ## SelfTest evidence validation boundary (2026-12-19)
 
 Schema-v2 evidence is validated consistently by the Python writer and the browser-only dashboard importer. Run/profile identifiers and step names reject control characters and enforce their documented lengths; descriptions and limitations are bounded; command metadata is an argument array of bounded plain strings; step durations cannot exceed 24 hours; and step timestamps must remain inside the enclosing report timeline. The dashboard treats imported evidence as untrusted local data and renders it as text only. These checks improve evidence integrity but do not authenticate a report: always compare its commit SHA with the corresponding GitHub Actions run.
+
+
+### Closed SelfTest evidence schema and parser parity
+- Schema version 2 accepts only documented report and step keys; unexpected keys are rejected rather than silently carried through the evidence pipeline.
+- Timestamps must use the same explicit timezone-aware ISO-8601 shape in Python and the browser importer, with at most six fractional-second digits.
+- Environment metadata and displayed step text reject control characters. Environment keys remain allowlisted and must not contain credentials or raw process environment data.
+- A `NONZERO_EXIT` failure cannot be paired with a successful zero exit code.
+- These constraints protect the integrity and privacy of imported reports; they do not cryptographically authenticate a report or prove that its claimed test process ran. Verify the report commit SHA against the actual CI run.
