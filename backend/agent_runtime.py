@@ -14,6 +14,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from autonomous_task_intelligence import build_mission_resume_context
+
 
 CAPABILITIES: dict[str, dict[str, Any]] = {
     "screen.observe": {
@@ -1844,6 +1846,10 @@ class AgentRuntime:
             "scheduled_at": task["scheduled_at"],
             "checkpoint_step_id": task["checkpoint_step_id"],
             "completion_receipt": completion_receipt,
+            "mission_resume": build_mission_resume_context({
+                "task_id": task["task_id"], "goal": task["goal"],
+                "state": task["state"], "steps": step_items,
+            }),
             "error": task_error,
             "progress": {
                 "completed": completed_count,
