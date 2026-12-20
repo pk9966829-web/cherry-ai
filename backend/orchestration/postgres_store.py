@@ -77,6 +77,7 @@ class PostgresMissionStore(MissionStore):
         min_pool_size: int | None = None,
         max_pool_size: int | None = None,
         open_timeout: float = 10.0,
+        connect_options: str | None = None,
     ) -> None:
         dsn = (database_url or os.getenv("VOSI_AGENT_DATABASE_URL", "")).strip()
         if not dsn:
@@ -88,12 +89,15 @@ class PostgresMissionStore(MissionStore):
         maximum = max_pool_size if max_pool_size is not None else int(os.getenv("VOSI_AGENT_PG_POOL_MAX", "10"))
         if minimum < 1 or maximum < minimum or maximum > 100:
             raise ValueError("PostgreSQL pool bounds must satisfy 1 <= min <= max <= 100.")
+        pool_kwargs: dict[str, Any] = {"autocommit": True, "row_factory": dict_row}
+        if connect_options:
+            pool_kwargs["options"] = connect_options
         self._pool = ConnectionPool(
             conninfo=dsn,
             min_size=minimum,
             max_size=maximum,
             timeout=open_timeout,
-            kwargs={"autocommit": True, "row_factory": dict_row},
+            kwargs=pool_kwargs,
             open=True,
         )
         try:
