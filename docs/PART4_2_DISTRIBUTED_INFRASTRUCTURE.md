@@ -47,3 +47,28 @@ py -3.12 -m pytest backend/tests/test_distributed_queue.py backend/tests/test_po
 ```
 
 Hosted CI runs the queue and mission-migration integration suites against an ephemeral PostgreSQL 16 service. To migrate a real database, first create and verify backups, then run the command in dry-run mode with the exact source and target DSN; only then omit `--dry-run`. Start the outbox dispatcher only after PostgreSQL is reachable and the trusted `mission.created` worker handler has been deployed. Do not put DSNs or passwords in shell history, issue comments or logs. Physical production scaling, failover, backup/restore and load tests remain deployment verification tasks.
+
+
+## PostgreSQL quota transaction primitive — incremental migration work
+
+The new orchestration.postgres_mission_quota.enforce_postgres_mission_quota
+helper adds the PostgreSQL half of account-scoped admission control. It takes a
+transaction-scoped advisory lock derived from the account ID, then evaluates
+active-mission, rolling mission-count, token-reservation and cost-reservation
+limits against the migrated p3_missions table. The lock is held until the
+caller commits or rolls back, so concurrent API transactions for the same
+account cannot both pass the same remaining quota. Different accounts do not
+share a global lock.
+
+**Integration contract:** call the helper and insert the new p3_missions row in
+the same PostgreSQL transaction. Do not call it in a separate transaction and
+do not commit between the check and insert. A transaction-level advisory lock
+is automatically released on rollback and process disconnect.
+
+This is a tested migration primitive, not yet a replacement MissionStore. The
+current API continues to use SQLite until the PostgreSQL repository implements
+the complete mission, package, approval, checkpoint, artifact, verification,
+resource-lock and audit operations and is explicitly selected by deployment
+configuration. Do not enable multiple API replicas based only on this helper.
+PostgreSQL integration tests cover tenant isolation, concurrent quota
+admission, rolling budget limits and malformed reservations.
