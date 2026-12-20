@@ -294,3 +294,79 @@ def test_postgres_outbox_publication_is_single_audited_event_under_race(postgres
     )
     published = [item for item in audit if item["event_type"] == "outbox_event_published"]
     assert len(published) == 1
+
+
+def test_postgres_worker_lease_retry_completion_and_unknown_outcome_recovery(postgres_store):
+    retryable = TaskPackage(
+        package_id="retryable",
+        title="Retryable worker task",
+        description="Idempotent work can be retried after a lease loss.",
+        specialist_role="researcher",
+        idempotent=True,
+        max_attempts=3,
+    )
+    non_idempotent = TaskPackage(
+        package_id="non_idempotent",
+        title="Non-idempotent worker task",
+        description="External side effects must not be replayed automatically.",
+        specialist_role="device_operator",
+        idempotent=False,
+        max_attempts=3,
+    )
+    mission = postgres_store.create_mission(
+        account_id="lease_account",
+        goal="Validate lease renewal, retry and crash recovery.",
+        packages=[retryable, non_idempotent],
+    )
+    mission_id = mission["mission_id"]
+
+    first = postgres_store.claim_package(
+        mission_id, "retryable", account_id="lease_account", worker_id="worker_1"
+    )
+    assert first is not None
+    assert postgres_store.renew_lease(
+        mission_id,
+        "retryable",
+        worker_id="worker_1",
+        lease_token=first["lease_token"],
+    ) is True
+    assert postgres_store.requeue_package(
+        mission_id,
+        "retryable",
+        account_id="lease_account",
+        lease_token=first["lease_token"],
+        error_code="temporary",
+        error_message="Retry after transient worker failure.",
+    ) is True
+
+    second = postgres_store.claim_package(
+        mission_id, "retryable", account_id="lease_account", worker_id="worker_2"
+    )
+    assert second is not None
+    assert postgres_store.complete_package(
+        mission_id,
+        "retryable",
+        account_id="lease_account",
+        lease_token=second["lease_token"],
+        final_state="completed",
+        result={"summary": "completed after retry"},
+        verification_status="verified",
+    ) is True
+
+    unknown = postgres_store.claim_package(
+        mission_id, "non_idempotent", account_id="lease_account", worker_id="worker_3"
+    )
+    assert unknown is not None
+    recovered = postgres_store.recover_expired_leases(
+        mission_id,
+        account_id="lease_account",
+        force_recover_all_running=True,
+    )
+    assert recovered == {"requeued": 0, "failed_unknown": 1}
+
+    states = {item["package_id"]: item["state"] for item in postgres_store.list_packages(
+        mission_id, account_id="lease_account"
+    )}
+    assert states["retryable"] == "completed"
+    assert states["non_idempotent"] == "failed"
+    assert postgres_store.verify_audit_chain(mission_id, account_id="lease_account")["valid"] is True
