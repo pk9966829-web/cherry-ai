@@ -555,7 +555,8 @@ def test_orchestration_api_surface(tmp_path: Path, monkeypatch):
     # Execution is reachable through the API but fails closed until a provider worker is wired.
     blocked_run = client.post(f"/orchestration/missions/{mid}/run", headers=headers, json={})
     assert blocked_run.status_code == 503
-    assert "worker handlers" in blocked_run.json()["detail"].lower()
+    assert "provider workers are configured" in blocked_run.json()["detail"].lower()
+    assert "vosi_provider_chain" in blocked_run.json()["detail"].lower()
 
     # A configured handler can execute a mission through the same authenticated route.
     def api_worker(pkg, ctx, allocation):
