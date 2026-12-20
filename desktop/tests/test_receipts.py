@@ -19,7 +19,7 @@ def test_delivery_receipt_never_claims_outcome_verified() -> None:
         detail="OS accepted the input events.",
         target_window="Notepad",
         target={"x": 10, "y": 20, "coordinate_space": "absolute_screen_pixels"},
-        accepted_events": 2,
+        accepted_events=2,
     )
     assert receipt["success"] is True
     assert receipt["application_outcome_verified"] is False
