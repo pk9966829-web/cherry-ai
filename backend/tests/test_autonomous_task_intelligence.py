@@ -180,3 +180,78 @@ def test_plan_quality_is_bounded_and_handles_empty_goal_terms():
     result = evaluate_plan_quality(plan)
     assert 0 <= result["score"] <= 100
     assert result["goal_term_coverage"] == 1.0
+
+
+
+def _mission_step(step_id, state, *, receipt=None, verification_required=False):
+    return {
+        "step_id": step_id, "title": f"Step {step_id}", "state": state,
+        "expected_outcome": f"{step_id} result is visible",
+        "receipt": receipt, "verification_required": verification_required,
+    }
+
+
+def test_mission_resume_context_only_marks_receipt_backed_completion():
+    from autonomous_task_intelligence import build_mission_resume_context
+    task = {
+        "task_id": "mission-1", "goal": "Prepare and verify the report", "state": "paused",
+        "steps": [
+            _mission_step("verified", "completed", receipt={"execution_success": True}),
+            _mission_step("unverified", "completed", receipt={"execution_success": False}),
+            _mission_step("pending", "pending"),
+        ],
+    }
+    result = build_mission_resume_context(task)
+    assert [item["step_id"] for item in result["verified_completed"]] == ["verified"]
+    assert {item["step_id"] for item in result["outstanding"]} == {"unverified", "pending"}
+    assert result["mode"] == "resume_after_checkpoint_review"
+    assert result["execution_authorized"] is False
+    assert result["automatic_resume"] is False
+
+
+def test_mission_resume_context_requires_independent_verification_when_required():
+    from autonomous_task_intelligence import build_mission_resume_context
+    task = {
+        "task_id": "mission-2", "goal": "Verify the result", "state": "running",
+        "steps": [
+            _mission_step("check", "completed", receipt={
+                "execution_success": True, "verification": {"verified": False},
+            }, verification_required=True),
+            _mission_step("next", "pending"),
+        ],
+    }
+    result = build_mission_resume_context(task)
+    assert result["verified_completed"] == []
+    assert result["outstanding"][0]["step_id"] == "check"
+
+
+def test_mission_resume_context_stops_on_ambiguous_active_work_and_terminal_state():
+    from autonomous_task_intelligence import build_mission_resume_context
+    active = {
+        "task_id": "mission-3", "goal": "Run a task", "state": "running",
+        "steps": [_mission_step("active", "awaiting_verification")],
+    }
+    terminal = {**active, "state": "completed"}
+    assert build_mission_resume_context(active)["mode"] == "verify_before_continuing"
+    assert build_mission_resume_context(terminal)["mode"] == "terminal_no_resume"
+
+
+def test_mission_resume_context_is_bounded_and_omits_arguments_and_raw_errors():
+    import pytest
+    from autonomous_task_intelligence import build_mission_resume_context
+    task = {
+        "task_id": "mission-4", "goal": "A" * 1000, "state": "paused",
+        "steps": [{
+            **_mission_step("one", "pending"),
+            "arguments": {"secret": "must-not-appear"},
+            "error": "private raw error",
+        }],
+    }
+    result = build_mission_resume_context(task, max_steps=1)
+    rendered = repr(result)
+    assert len(result["goal"]) == 500
+    assert "secret" not in rendered
+    assert "must-not-appear" not in rendered
+    assert "private raw error" not in rendered
+    with pytest.raises(ValueError):
+        build_mission_resume_context(task, max_steps=0)
