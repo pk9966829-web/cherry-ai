@@ -114,6 +114,7 @@ class MissionOrchestrator:
         token_budget: int = 200_000,
         cost_budget_usd: float = 5.0,
         deadline_at: str | None = None,
+        quota_policy: MissionQuotaPolicy | None = None,
     ) -> dict[str, Any]:
         require_strict_int(max_concurrency, "max_concurrency", minimum=1, maximum=MAX_WORK_CONCURRENCY)
         validate_dag(packages)
@@ -129,6 +130,7 @@ class MissionOrchestrator:
             token_budget=token_budget,
             cost_budget_usd=cost_budget_usd,
             deadline_at=deadline_at,
+            quota_policy=quota_policy,
         )
         self._notify(mission["mission_id"], "mission_created", f"Created mission with {len(packages)} work packages.")
         return mission
