@@ -53,8 +53,10 @@ def test_secret_comparison_requires_exact_secret():
     assert not constant_time_secret_matches(None, "expected")
 
 
-
-@pytest.mark.parametrize("secret", ["", "short", "x" * 40, "replace_with_a_real_secret" + "A" * 20])
+@pytest.mark.parametrize(
+    "secret",
+    ["", "short", "x" * 40, "replace_with_a_real_secret" + "A" * 20, " " + "aB3!" * 10],
+)
 def test_service_secret_rejects_missing_weak_or_placeholder_values(secret):
     with pytest.raises(SecurityPolicyError) as error:
         validate_service_secret(secret)
@@ -82,11 +84,20 @@ def test_security_audit_records_privileged_registry_changes_without_credentials(
     assert all("token" not in str(event).lower() for event in events)
 
 
-def test_security_audit_rejects_unapproved_event_and_unbounded_identifiers(tmp_path):
+@pytest.mark.parametrize("identifier", ["", "contains whitespace", "line\nbreak", "x" * 81, "ümlaut"])
+def test_security_audit_rejects_unsafe_identifiers(tmp_path, identifier):
+    from security_audit import SecurityAudit
+
+    audit = SecurityAudit(tmp_path / "security-audit.db")
+    with pytest.raises(ValueError):
+        audit.record("orchestration.specialist_registered", subject_id=identifier)
+
+
+def test_security_audit_rejects_unapproved_event_and_invalid_outcome(tmp_path):
     from security_audit import SecurityAudit
 
     audit = SecurityAudit(tmp_path / "security-audit.db")
     with pytest.raises(ValueError):
         audit.record("orchestration.raw_request_logged")
     with pytest.raises(ValueError):
-        audit.record("orchestration.specialist_registered", subject_id="x" * 81)
+        audit.record("orchestration.admin_access_denied", outcome="secret")
