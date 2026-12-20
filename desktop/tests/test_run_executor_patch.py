@@ -1,24 +1,31 @@
-"""Verify desktop.run_executor patches the mouse dispatcher."""
+"""Verify desktop.run_executor patches mouse and keyboard dispatchers."""
 from __future__ import annotations
 
 
-def test_run_executor_replaces_mouse_dispatcher() -> None:
+def test_run_executor_replaces_mouse_and_keyboard_dispatchers() -> None:
     from desktop import executor as ex
-    from desktop.mouse_safety import dispatch_approved_mouse
 
-    # Importing run_executor applies the patch at module load.
-    import desktop.run_executor  # noqa: F401
+    import desktop.run_executor  # noqa: F401  # applies patches at import
 
-    patched = ex.DesktopExecutor._dispatch_approved_mouse
-    assert patched is not None
-    # The patched staticmethod should call into mouse_safety (same failure on bad coords).
+    mouse = ex.DesktopExecutor._dispatch_approved_mouse
+    keyboard = ex.DesktopExecutor._dispatch_approved_keyboard
+    assert callable(mouse)
+    assert callable(keyboard)
+
+    # Invalid coordinates must fail closed via UnsupportedCapability
     try:
-        patched("click", -1, 0, "left")
-        raised = False
+        mouse("click", -1, 0, "left")
+        mouse_raised = False
     except ex.UnsupportedCapability as err:
-        raised = True
-        assert "coordinates" in str(err).lower() or "outside" in str(err).lower()
-    assert raised, "patched mouse dispatcher must reject invalid coordinates"
+        mouse_raised = True
+        assert "coordinate" in str(err).lower() or "outside" in str(err).lower()
+    assert mouse_raised
 
-    # Sanity: underlying helper still exists
-    assert callable(dispatch_approved_mouse)
+    # Unknown shortcut must fail closed
+    try:
+        keyboard("shortcut", "CTRL+ALT+DEL")
+        keyboard_raised = False
+    except ex.UnsupportedCapability as err:
+        keyboard_raised = True
+        assert "allow-list" in str(err).lower() or "shortcut" in str(err).lower()
+    assert keyboard_raised
