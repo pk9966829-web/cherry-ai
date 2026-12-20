@@ -134,6 +134,7 @@ def test_receipt_rejects_wrong_device_task_step_capability_and_arguments():
         "device_id": "device-a",
         "task_id": "task-a",
         "step_id": "step-a",
+        "claim_attempt": 1,
         "capability": "device.app.launch",
         "args_sha256": arguments_sha256({"app": "notepad"}),
     }
