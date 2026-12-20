@@ -229,9 +229,9 @@ def restore_postgres_backup(
                 cursor.execute(
                     "SELECT "
                     "(SELECT COUNT(*) FROM information_schema.tables "
-                    " WHERE table_schema NOT IN ('pg_catalog', 'information_schema')) + "
+                    " WHERE table_schema NOT LIKE 'pg_%' AND table_schema <> 'information_schema') + "
                     "(SELECT COUNT(*) FROM information_schema.schemata "
-                    " WHERE schema_name NOT IN ('pg_catalog', 'information_schema', 'public'))"
+                    " WHERE schema_name NOT LIKE 'pg_%' " + " AND schema_name NOT IN ('information_schema', 'public'))"
                 )
                 existing_objects = int(cursor.fetchone()[0])
     except Exception as exc:
