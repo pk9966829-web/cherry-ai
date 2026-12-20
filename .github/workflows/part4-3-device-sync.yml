@@ -3,7 +3,7 @@ name: CHERRY AI Part 4.3 Device Sync Validation
 on:
   push:
     branches:
-      - feature/part4-3-device-ecosystem-integration-v2
+      - feature/part4-3-device-ecosystem-integration-v3
     paths:
       - "backend/device_sync_*.py"
       - "backend/identity_store.py"
