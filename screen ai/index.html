@@ -2252,7 +2252,7 @@
                     setVoiceStatus('Browser could not initialize speech recognition. Check Chrome or Edge microphone permissions and available input devices.');
                     return false;
                 }
-                const recognition = new SpeechRecognitionAPI();
+                recognition = new SpeechRecognitionAPI();
                 voiceRecognition = recognition;
                 recognitionMode = mode;
                 recognition.lang = recognitionLanguage();
