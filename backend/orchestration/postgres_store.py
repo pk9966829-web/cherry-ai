@@ -77,17 +77,23 @@ class _ConnectionAdapter:
 
     def __init__(self, connection: Any) -> None:
         self._connection = connection
+        self._explicit_transaction = False
 
     def _sql(self, statement: str) -> str:
         normalized = statement.strip()
-        if normalized.upper() == "BEGIN IMMEDIATE":
+        command = normalized.upper()
+        if command == "BEGIN IMMEDIATE":
+            self._explicit_transaction = True
             return "BEGIN"
+        if command == "BEGIN":
+            self._explicit_transaction = True
+        elif command in {"COMMIT", "ROLLBACK"}:
+            self._explicit_transaction = False
         # Serialize read/modify/write decisions on the row being transitioned.
         # SQLite BEGIN IMMEDIATE serialized all writers; PostgreSQL uses row locks
         # so unrelated missions/accounts can continue concurrently.
         upper = normalized.upper()
-        in_transaction = self._connection.info.transaction_status == psycopg.pq.TransactionStatus.INTRANS
-        if in_transaction and upper.startswith("SELECT ") and " FOR UPDATE" not in upper:
+        if self._explicit_transaction and upper.startswith("SELECT ") and " FOR UPDATE" not in upper:
             guarded_tables = (
                 "FROM P3_MISSIONS ",
                 "FROM P3_WORK_PACKAGES ",
