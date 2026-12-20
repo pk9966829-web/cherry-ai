@@ -160,3 +160,43 @@ def test_clarification_context_does_not_clear_blockers_without_reassessment(tmp_
     assert saved["persisted"] is True
     loaded = companion_brain.load_clarification_session(repository, "account-a", "session-a")
     assert loaded["unresolved_fields"] == ["target application"]
+
+
+def test_research_synthesis_preserves_bounded_source_snippets(monkeypatch):
+    import companion_brain
+    from browser_agent_core import synthesize_research
+
+    monkeypatch.setattr(companion_brain, "_provider_candidates", lambda: [])
+    result = synthesize_research({
+        "query": "evidence",
+        "sources": [{
+            "title": "Example article",
+            "url": "https://example.com/article",
+            "evidence": "A source excerpt that can be reviewed.",
+        }],
+    })
+    assert result["synthesis_status"] == "evidence_only"
+    assert result["sources"][0]["source_id"] == "S1"
+    assert result["sources"][0]["snippet"] == "A source excerpt that can be reviewed."
+
+
+def test_research_sanitizer_preserves_claim_citations_and_normalizes_source_fields():
+    from intelligence_policy import sanitize_research_context
+
+    result = sanitize_research_context({
+        "query": "research query",
+        "summary": "Evidence summary",
+        "synthesis_status": "ai_synthesized",
+        "key_findings": [{"claim": "Finding one", "source_ids": ["S1"]}],
+        "conflicts": [{"description": "Sources disagree", "source_ids": ["S1", "S2"]}],
+        "sources": [{
+            "id": "S1", "title": "Example", "url": "https://example.com/article",
+            "evidence": "Bounded source evidence snippet.",
+        }],
+    })
+    assert result["key_findings"] == ["Finding one [sources: S1]"]
+    assert result["conflicts"] == ["Sources disagree [sources: S1, S2]"]
+    assert result["sources"] == [{
+        "source_id": "S1", "title": "Example", "url": "https://example.com/article",
+        "snippet": "Bounded source evidence snippet.",
+    }]

@@ -79,6 +79,7 @@ def _record_learning_if_terminal(task: Mapping[str, Any]) -> None:
 
 
 
+
 class AgentTaskCreateRequest(BaseModel):
     goal: str = Field(min_length=1, max_length=2000)
     steps: list[dict[str, Any]] = Field(min_length=1, max_length=30)
