@@ -1031,3 +1031,11 @@ def test_selftest_dashboard_uses_field_presence_for_optional_timestamps():
     assert 'hasOwnProperty.call(report, "finished_at")' in dashboard
     assert 'hasOwnProperty.call(step, "started_at")' in dashboard
     assert 'hasOwnProperty.call(report, "environment")' in dashboard
+
+
+def test_selftest_dashboard_preserves_microsecond_timestamp_ordering():
+    from scripts.selftest import ROOT
+
+    dashboard = (ROOT / "screen ai" / "selftest.html").read_text(encoding="utf-8")
+    assert "fractionalMicros" in dashboard
+    assert "BigInt(parsed) * 1000n" in dashboard
