@@ -131,6 +131,7 @@ def test_transactional_outbox_dispatch_is_idempotent_after_publish_crash(tmp_pat
     event = events[0]
     assert event["mission_id"] == mission["mission_id"]
     assert event["payload"]["account_id"] == "migration-test-account"
+    assert event["payload"]["execution_requested"] is False
 
     queue = PostgresJobQueue(postgres_dsn)
     queue.initialize()
