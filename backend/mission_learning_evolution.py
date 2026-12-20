@@ -284,11 +284,17 @@ def mission_learning_diagnostics(
     sample = list(strategies[:100])
     counts = {"mature": 0, "candidate": 0, "suppressed": 0, "stale": 0, "invalid": 0}
     total_successes = total_failures = 0
+    aliases = {
+        "usable": "mature",
+        "insufficient_evidence": "candidate",
+        "invalid_descriptor": "invalid",
+        "user_rejected": "suppressed",
+    }
     for item in sample:
         if not isinstance(item, Mapping):
             counts["invalid"] += 1
             continue
-        status = item.get("status")
+        status = aliases.get(item.get("status"), item.get("status"))
         if status not in counts:
             counts["invalid"] += 1
         else:

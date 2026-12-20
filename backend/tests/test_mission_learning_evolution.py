@@ -185,3 +185,16 @@ def test_policy_rejects_invalid_reference_times_and_sample_thresholds():
     )
     assert result["flagged"] is False
     assert result["reason_codes"] == ["invalid_sample_threshold"]
+
+
+
+def test_diagnostics_normalize_existing_mission_learning_statuses():
+    result = mission_learning_diagnostics([
+        {"status": "usable", "verified_successes": 3, "verified_failures": 0},
+        {"status": "insufficient_evidence", "verified_successes": 1, "verified_failures": 0},
+        {"status": "user_rejected", "verified_successes": 3, "verified_failures": 0},
+        {"status": "invalid_descriptor", "verified_successes": 0, "verified_failures": 0},
+    ], now=NOW)
+    assert result["status_counts"] == {
+        "mature": 1, "candidate": 1, "suppressed": 1, "stale": 0, "invalid": 1
+    }
