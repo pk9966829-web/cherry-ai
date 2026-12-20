@@ -140,6 +140,8 @@ class PostgresJobQueue:
         )
         with self._connect(self.dsn) as conn:
             with conn.cursor() as cur:
+                # Serialize first-time schema creation when many workers start together.
+                cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ("cherry_distributed_jobs_schema_v1",))
                 for statement in statements:
                     cur.execute(statement)
 
@@ -218,6 +220,7 @@ class PostgresJobQueue:
                     SET status = CASE WHEN attempts >= max_attempts THEN 'dead' ELSE 'pending' END,
                         lease_owner = NULL, lease_token = NULL, lease_until = NULL,
                         last_error = COALESCE(last_error, 'worker lease expired'),
+                        completed_at = CASE WHEN attempts >= max_attempts THEN NOW() ELSE NULL END,
                         updated_at = NOW()
                     WHERE status = 'leased' AND lease_until < NOW()
                     """
