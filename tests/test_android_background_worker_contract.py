@@ -172,3 +172,22 @@ def test_android_immediate_sync_does_not_replace_active_execution():
     source = _read(WORKER)
     assert '"vosi-background-task-immediate", ExistingWorkPolicy.KEEP, request' in source
     assert '"vosi-background-task-immediate", ExistingWorkPolicy.REPLACE, request' not in source
+
+
+
+def test_signed_receipt_submission_retries_same_payload_with_bounded_attempts():
+    source = _read(WORKER)
+    assert "RESULT_SUBMISSION_ATTEMPTS = 3" in source
+    assert "submitResultWithRetry(" in source
+    assert "request(baseUrl, path, \"POST\", token, body)" in source
+    assert "code !in setOf(408, 425, 429) && code < 500" in source
+    assert "Thread.currentThread().interrupt()" in source
+    assert "RECEIPT_LIFETIME_SECONDS = 300" in source
+
+
+def test_android_worker_validates_success_after_retryable_receipt_acknowledgement():
+    source = _read(WORKER)
+    submission = source.index("submitResultWithRetry(")
+    acknowledgement = source.index("validateSuccessEnvelope(resultBody)", submission)
+    assert submission < acknowledgement
+    assert "Could not save the task receipt" in source
