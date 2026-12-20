@@ -78,8 +78,7 @@ class _ConnectionAdapter:
     def __init__(self, connection: Any) -> None:
         self._connection = connection
 
-    @staticmethod
-    def _sql(statement: str) -> str:
+    def _sql(self, statement: str) -> str:
         normalized = statement.strip()
         if normalized.upper() == "BEGIN IMMEDIATE":
             return "BEGIN"
@@ -87,7 +86,8 @@ class _ConnectionAdapter:
         # SQLite BEGIN IMMEDIATE serialized all writers; PostgreSQL uses row locks
         # so unrelated missions/accounts can continue concurrently.
         upper = normalized.upper()
-        if upper.startswith("SELECT ") and " FOR UPDATE" not in upper:
+        in_transaction = self._connection.info.transaction_status == psycopg.pq.TransactionStatus.INTRANS
+        if in_transaction and upper.startswith("SELECT ") and " FOR UPDATE" not in upper:
             guarded_tables = (
                 "FROM P3_MISSIONS ",
                 "FROM P3_WORK_PACKAGES ",
