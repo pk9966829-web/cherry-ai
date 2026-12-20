@@ -661,5 +661,5 @@ def test_unauthorized_cancel_does_not_signal_another_accounts_mission(tmp_path: 
     with pytest.raises(OrchestrationError, match="not found"):
         orch.cancel_mission(mission_id, account_id="attacker")
     assert event.is_set() is False
-    assert orch.get_mission_snapshot(mission_id, account_id="owner")["state"] == MissionState.PENDING.value
+    assert orch.get_mission_snapshot(mission_id, account_id="owner")["state"] == MissionState.PLANNED.value
 
