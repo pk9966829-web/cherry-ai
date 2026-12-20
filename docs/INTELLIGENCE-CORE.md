@@ -426,7 +426,7 @@ addition to the existing curated-concept matcher. It is enabled only when the
 separate embedding endpoint credentials/model are configured AND both
 VOSI_EMBEDDING_COST_PER_1K_TOKENS_USD and
 VOSI_EMBEDDING_MAX_REQUEST_COST_USD are explicitly set. The estimated request
-uses a bounded character-to-token approximation. If pricing is missing, invalid,
+uses the UTF-8 byte count as a deliberately conservative token-cost proxy. If pricing is missing, invalid,
 or above the ceiling, the provider is not called and the diagnostic reports a
 local fallback. Embedding similarity remains a review signal, never proof that
 a plan fulfills a requirement.
