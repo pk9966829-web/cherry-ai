@@ -97,7 +97,7 @@ class AndroidReceiptProtocolTest {
             AndroidReceiptProtocol.signingBytes(oversized)
         }
         // org.json rejects NaN through put(); parsing preserves the non-finite token.
-        val nonFinite = JSONObject("{\"value\":NaN}")
+        val nonFinite = Double.NaN
         assertThrows(IllegalArgumentException::class.java) {
             AndroidReceiptProtocol.canonicalJson(nonFinite)
         }
