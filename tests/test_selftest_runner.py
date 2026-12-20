@@ -924,7 +924,7 @@ def test_evidence_requires_canonical_timezone_aware_timestamps():
         "steps": [{"name": "check", "status": "PASS"}],
     }
     validate_report(base)
-    for invalid in ("2026-12-19", "2026-12-19T01:00:00", "2026-12-19T01:00:00.1234567Z"):
+    for invalid in ("2026-12-19", "2026-12-19T01:00:00", "2026-12-19T01:00:00.1234567Z", "2026-02-30T01:00:00Z", "2026-12-19T01:00:00+24:00"):
         with pytest.raises(ValueError, match="timezone-aware ISO-8601"):
             validate_report({**base, "started_at": invalid})
 
@@ -994,3 +994,12 @@ def test_selftest_dashboard_preserves_blocked_invalid_config_evidence():
 
     dashboard = (ROOT / "screen ai" / "selftest.html").read_text(encoding="utf-8")
     assert 'step.failure_code === "INVALID_TEST_CONFIGURATION" && step.status === "BLOCKED"' in dashboard
+
+
+def test_selftest_dashboard_rejects_impossible_calendar_and_timezone_values():
+    from scripts.selftest import ROOT
+
+    dashboard = (ROOT / "screen ai" / "selftest.html").read_text(encoding="utf-8")
+    assert "monthLengths" in dashboard
+    assert "invalid calendar or clock value" in dashboard
+    assert "invalid timezone offset" in dashboard
