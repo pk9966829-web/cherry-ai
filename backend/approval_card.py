@@ -26,8 +26,22 @@ def _next_decision(task: dict[str, Any]) -> dict[str, Any] | None:
             "capability": capability,
             "title": title.strip()[:180] if isinstance(title, str) else capability,
             "confirmation_digest": approval_digest(task_id, step),
+            "target": _target_marker(step),
         }
     return None
+
+
+def _target_marker(step: dict[str, Any]) -> dict[str, Any] | None:
+    try:
+        import sys
+        from pathlib import Path
+        root = str(Path(__file__).resolve().parents[1])
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        from desktop.target_marker import target_marker
+        return target_marker(step)
+    except Exception:
+        return None
 
 
 def approval_card(task: dict[str, Any] | None) -> dict[str, Any] | None:

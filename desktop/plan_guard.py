@@ -246,6 +246,16 @@ def _validate_step_shape(
                     )
                 )
         if capability == "device.mouse.scroll":
+            anchor = args.get("anchor")
+            if anchor is not None and (anchor != "foreground_center" or "x" in args or "y" in args):
+                issues.append(
+                    PlanIssue(
+                        step_index=index,
+                        code="scroll_anchor",
+                        message="A scroll can use a fresh foreground-window center or explicit coordinates, not both.",
+                        risk=risk,
+                    )
+                )
             axis = str(args.get("axis") or "vertical").strip().lower()
             if axis not in ALLOWED_SCROLL_AXES:
                 issues.append(
