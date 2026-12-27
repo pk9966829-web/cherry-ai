@@ -11,6 +11,14 @@ import uuid
 from typing import Any
 
 
+def bind_executor_allowlists() -> bool:
+    """Point desktop.executor at the shared Phase D lists, if that module is loaded."""
+    if "desktop.executor" not in sys.modules:
+        return False
+    from desktop.apply_phase_d_wiring import apply
+    return apply(sys.modules["desktop.executor"])
+
+
 class ScreenObservationSessionStore:
     def __init__(self, *, ttl_seconds: int = 30, max_sessions: int = 8) -> None:
         if isinstance(ttl_seconds, bool) or not isinstance(ttl_seconds, int) or not 1 <= ttl_seconds <= 120:
@@ -20,6 +28,7 @@ class ScreenObservationSessionStore:
         self.ttl_seconds = ttl_seconds
         self.max_sessions = max_sessions
         self._sessions: dict[str, dict[str, Any]] = {}
+        bind_executor_allowlists()
 
     @staticmethod
     def _now(now: datetime | None) -> datetime:
@@ -164,14 +173,3 @@ class ScreenObservationSessionStore:
         for key in expired:
             self._sessions.pop(key, None)
         return len(expired)
-
-
-def bind_executor_allowlists() -> bool:
-    """Point desktop.executor at the shared Phase D lists, if that module is loaded."""
-    if "desktop.executor" not in sys.modules:
-        return False
-    from desktop.apply_phase_d_wiring import apply
-    return apply(sys.modules["desktop.executor"])
-
-
-bind_executor_allowlists()
