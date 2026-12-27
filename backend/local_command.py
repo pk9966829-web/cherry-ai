@@ -139,7 +139,7 @@ def route_local_command(message: str) -> dict[str, Any] | None:
             return {"success": False, "local_command": True, "understanding": "Please tell me what to search for on YouTube."}
         url = "https://www.youtube.com/results?search_query=" + urllib.parse.quote_plus(query)
         opened = _open_target(url)
-        return {"success": opened, "local_command": True, "understanding": f"Opened YouTube search for \u201c{query}\u201d in your browser." if opened else "Could not open the browser."}
+        return {"success": opened, "local_command": True, "understanding": f"Opened YouTube search for “{query}” in your browser." if opened else "Could not open the browser."}
 
     for pattern, site in SEARCH_PATTERNS:
         match = pattern.match(low)
@@ -150,7 +150,7 @@ def route_local_command(message: str) -> dict[str, Any] | None:
             elif site == "google": url = "https://www.google.com/search?q=" + urllib.parse.quote_plus(query)
             else: url = SITE_URLS[site] + "/search?q=" + urllib.parse.quote_plus(query)
             opened = _open_target(url)
-            return {"success": opened, "local_command": True, "understanding": f"Opened {site.title()} search for \u201c{query}\u201d in your browser." if opened else "Could not open the browser."}
+            return {"success": opened, "local_command": True, "understanding": f"Opened {site.title()} search for “{query}” in your browser." if opened else "Could not open the browser."}
 
     open_match = re.match(r"^(?:open|launch|start)\s+(.+)$", low)
     if open_match:
