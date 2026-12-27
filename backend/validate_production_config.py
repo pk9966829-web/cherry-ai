@@ -120,13 +120,17 @@ def validate_environment(environ: dict[str, str] | None = None) -> list[str]:
         if not worker_id or len(worker_id) > 80:
             errors.append("VOSI_CLOUD_WORKER_ID must contain between 1 and 80 characters.")
 
-    provider_key = env.get("OPENAI_API_KEY", "").strip()
-    if not _present_real_value(provider_key):
-        errors.append("OPENAI_API_KEY must contain a configured provider credential.")
-    if not _https_url(env.get("OPENAI_BASE_URL", "").strip(), allow_path=True):
-        errors.append("OPENAI_BASE_URL must use HTTPS and contain a valid host.")
-    if not _present_real_value(env.get("VOSI_MODEL", "")):
-        errors.append("VOSI_MODEL must be configured.")
+    from local_model import provider_from_env
+    local = provider_from_env(env)
+    local_only_requested = str(env.get("VOSI_LOCAL_ONLY", "")).strip().lower() in {"1", "true", "yes", "on"}
+    if not (local_only_requested and local is not None):
+        provider_key = env.get("OPENAI_API_KEY", "").strip()
+        if not _present_real_value(provider_key):
+            errors.append("OPENAI_API_KEY must contain a configured provider credential.")
+        if not _https_url(env.get("OPENAI_BASE_URL", "").strip(), allow_path=True):
+            errors.append("OPENAI_BASE_URL must use HTTPS and contain a valid host.")
+        if not _present_real_value(env.get("VOSI_MODEL", "")):
+            errors.append("VOSI_MODEL must be configured.")
 
     smtp_required = ("VOSI_SMTP_HOST", "VOSI_SMTP_USERNAME", "VOSI_SMTP_PASSWORD", "VOSI_SMTP_FROM")
     for key in smtp_required:

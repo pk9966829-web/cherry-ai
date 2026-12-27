@@ -311,6 +311,7 @@ def synthesize_research(evidence: dict) -> dict:
     }
     try:
         from companion_brain import _provider_candidates
+        from local_model import json_response_format
         from openai import OpenAI
         providers = _provider_candidates()
     except Exception:
@@ -324,7 +325,7 @@ def synthesize_research(evidence: dict) -> dict:
             response=client.chat.completions.create(model=provider["model"],messages=[
                 {"role":"system","content":system},
                 {"role":"user","content":json.dumps(payload,ensure_ascii=False)}
-            ],response_format={"type":"json_object"})
+            ],**json_response_format(provider))
             from companion_brain import _decode_model_json
             parsed=_decode_model_json(response.choices[0].message.content or "")
             findings=[]

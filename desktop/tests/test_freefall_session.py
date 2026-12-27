@@ -143,6 +143,21 @@ def test_readiness_drops_secrets_and_names_the_missing_check():
     assert report["model_key_present"] is True
 
 
+def test_local_model_satisfies_the_model_check_without_showing_a_key():
+    report = readiness_report({
+        "screen_recording": True,
+        "ui_automation": True,
+        "microphone": True,
+        "model_key_present": False,
+        "local_model_configured": True,
+        "OPENAI_API_KEY": "sk-hidden-key",
+    })
+    assert report["ready"] is True
+    assert report["local_model"] is True
+    assert report["model_key_present"] is True
+    assert "sk-hidden-key" not in str(report)
+
+
 def test_local_commands_do_not_invent_points():
     RECENT_SCROLL._last = None
     scroll = propose_voice_desktop_steps("scroll down a bit")

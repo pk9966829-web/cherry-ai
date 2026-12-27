@@ -50,6 +50,7 @@ def configured_specialist_runner(
             client=client,
             model=provider["model"],
             lease_seconds=120,
+            json_mode=provider.get("local") != "true",
             task_loader=lambda: runtime.get_task(str(work_order.get("task_id") or task.get("task_id"))),
         )
 

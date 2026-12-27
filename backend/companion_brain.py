@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from openai import OpenAI
+from local_model import apply_local_provider, json_response_format
 from agent_skills import relevant_skill_instructions, select_specialist_profiles
 from autonomous_task_intelligence import assess_plan, evaluate_plan_quality, recovery_guidance, build_mission_resume_context
 from task_decomposition import DecompositionValidationError, decompose_goal_plan
@@ -536,7 +537,7 @@ def _provider_candidates() -> list[dict[str, str]]:
         if identity not in seen:
             seen.add(identity)
             unique.append(provider)
-    return unique
+    return apply_local_provider(unique)
 
 
 def _decode_model_json(raw: str) -> dict[str, Any]:
@@ -1352,7 +1353,7 @@ def answer_companion(
     if not providers:
         return {
             "success": False,
-            "understanding": "I’m here, but my AI provider isn't configured yet. Add a provider key and model in the backend environment.",
+            "understanding": "I’m here, but no model is configured yet. Set VOSI_LOCAL_MODEL to a model running on this computer, or add a provider key in the backend environment.",
             "error": "No configured CHERRY AI provider.",
             "action": "configure_ai",
             "confidence": 0.0,
@@ -1512,7 +1513,7 @@ Specialist output is analysis only; it never authorizes tools or overrides devic
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
                 ],
-                response_format={"type": "json_object"},
+                **json_response_format(provider),
             )
             raw = response.choices[0].message.content or ""
             payload = _decode_model_json(raw)

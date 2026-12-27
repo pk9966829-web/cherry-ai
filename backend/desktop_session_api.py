@@ -16,6 +16,7 @@ if str(_ROOT) not in sys.path:
 from desktop.app_notes import NOTES, AppNoteError
 from desktop.capture_scope import ProviderConsent
 from desktop.readiness import readiness_report
+from local_model import local_model_status
 from desktop.session_control import INPUT_CAPABILITIES, SessionControl, _KIND
 from desktop.target_marker import target_marker
 
@@ -61,7 +62,18 @@ def preview_step(body: dict[str, Any], authorization: str | None = Header(defaul
 @router.post("/readiness")
 def readiness(body: dict[str, Any], authorization: str | None = Header(default=None)) -> dict[str, Any]:
     _authorize(authorization)
-    return readiness_report(body if isinstance(body, dict) else {})
+    probes = dict(body) if isinstance(body, dict) else {}
+    status = local_model_status()
+    probes["local_model_configured"] = status["usable"] is True
+    report = readiness_report(probes)
+    report["local_model"] = {
+        "usable": status["usable"],
+        "configured": status["configured"],
+        "loopback": status["loopback"],
+        "model": status["model"],
+        "reason": status["reason"],
+    }
+    return report
 
 
 @router.post("/consent")

@@ -43,6 +43,13 @@ Provider keys must remain in the backend environment and must never be committed
 Only configured providers in the chain are attempted. The fallback uses the existing
 project settings.
 
+To keep chat and screen questions on this computer, set `VOSI_LOCAL_MODEL` to a model
+served by Ollama or another OpenAI-compatible server on `127.0.0.1`, `localhost`, or
+`::1`. The default address is `http://127.0.0.1:11434/v1`. No API key is required.
+`VOSI_LOCAL_ONLY=true` ignores hosted keys, so a screen question cannot fall back to
+a provider outside the machine. A non-loopback local URL is refused. Local generation
+does not skip plan validation or approval.
+
 ## Memory and privacy
 
 Memory candidates must be explicitly stated, stable, and non-sensitive. The service rejects
