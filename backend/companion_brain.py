@@ -884,6 +884,8 @@ def _safe_task_plan(
             "expected_outcome": item.expected_outcome,
             "checkpoint_after": bool(item.checkpoint_after),
             "verification_required": bool(item.verification_required),
+            # App launch is otherwise claimable immediately. Voice and chat must wait.
+            "approval_required": capability == "device.app.launch",
         })
     normalized = _insert_desktop_observation_barriers(normalized, paired_devices, user_id, max_steps=max_steps)
     if not _desktop_plan_allowed(normalized):
