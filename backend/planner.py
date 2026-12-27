@@ -11,6 +11,7 @@ from agent_runtime import CAPABILITIES
 from agent_skills import relevant_skill_instructions, select_specialist_profiles
 from model_routing import order_providers_for_task
 from desktop_plan_safety import assess_desktop_steps, format_desktop_block_error
+from desktop_verification_policy import assess_verification_requirements, format_verification_block_error
 
 
 class PlannerResult:
@@ -85,7 +86,9 @@ def _system_prompt(user_message: str = "") -> str:
         "downloads, and credential entry are disabled. Do not plan phone calls, WhatsApp sends, email sends, "
         "account actions, checkout/order submission, or capabilities without a concrete registered executor. "
         "Only plan steps supported by a paired, non-revoked, online device and exact capability/platform match. "
-        "High-risk actions remain approval-gated by the task runtime. JSON only. "
+        "High-risk actions remain approval-gated by the task runtime. "
+        "For medium-risk desktop mouse, keyboard, and UI click steps set verification_required true and plan a "
+        "follow-up screen.verify_change or screen.observe; never treat input delivery as task success. JSON only. "
         + "\n\n" + specialist_context
         + ("\n\n" + skill_context if skill_context else "")
     )
@@ -168,8 +171,6 @@ def plan_from_nl(request: str, runtime: Any, devices: List[dict[str, Any]],
     except DecompositionValidationError as exc:
         return PlannerResult(error=f"Task decomposition validation failed: {exc}",
                              model_response=model_output, intent=normalized.intent)
-    # Deterministic policy assessment is a proposal gate only. The runtime retains
-    # final argument validation, live device grants, approvals, and dispatch authority.
     quality = evaluate_plan_quality(decomposed, CAPABILITIES)
     assessment = assess_plan(decomposed, CAPABILITIES)
     if assessment["decision"] == "blocked":
@@ -178,8 +179,6 @@ def plan_from_nl(request: str, runtime: Any, devices: List[dict[str, Any]],
             model_response=model_output, intent=normalized.intent,
             decomposition=decomposed,
         )
-    # Phase 4 desktop safety: Opensky-inspired batch checks on desktop-targeted steps only.
-    # Does not authorize execution; only rejects unsafe sequences before the task ledger.
     desktop_capability_names = [
         name for name, meta in CAPABILITIES.items()
         if isinstance(meta, dict)
@@ -198,7 +197,14 @@ def plan_from_nl(request: str, runtime: Any, devices: List[dict[str, Any]],
             intent=normalized.intent,
             decomposition=decomposed,
         )
-    # Dependencies are validated here; the ordered list is passed unchanged in sequence.
+    verification_assessment = assess_verification_requirements(decomposed.steps)
+    if verification_assessment.get("decision") == "blocked":
+        return PlannerResult(
+            error=format_verification_block_error(verification_assessment),
+            model_response=model_output,
+            intent=normalized.intent,
+            decomposition=decomposed,
+        )
     safe_plan = {
         "goal": normalized.goal,
         "steps": [{
