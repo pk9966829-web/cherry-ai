@@ -10,6 +10,7 @@ from autonomous_task_intelligence import assess_plan, evaluate_plan_quality
 from agent_runtime import CAPABILITIES
 from agent_skills import relevant_skill_instructions, select_specialist_profiles
 from model_routing import order_providers_for_task
+from desktop_plan_safety import assess_desktop_steps, format_desktop_block_error
 
 
 class PlannerResult:
@@ -175,6 +176,26 @@ def plan_from_nl(request: str, runtime: Any, devices: List[dict[str, Any]],
         return PlannerResult(
             error="Plan policy assessment blocked unsupported capabilities or platform targets.",
             model_response=model_output, intent=normalized.intent,
+            decomposition=decomposed,
+        )
+    # Phase 4 desktop safety: Opensky-inspired batch checks on desktop-targeted steps only.
+    # Does not authorize execution; only rejects unsafe sequences before the task ledger.
+    desktop_capability_names = [
+        name for name, meta in CAPABILITIES.items()
+        if isinstance(meta, dict)
+        and isinstance(meta.get("platforms"), (list, tuple))
+        and any(str(p).casefold() in {"desktop", "windows", "win32", "macos", "linux"} for p in meta["platforms"])
+    ]
+    desktop_assessment = assess_desktop_steps(
+        decomposed.steps,
+        allowed_capabilities=desktop_capability_names or None,
+        enforce_observation_barriers=True,
+    )
+    if desktop_assessment.get("decision") == "blocked":
+        return PlannerResult(
+            error=format_desktop_block_error(desktop_assessment),
+            model_response=model_output,
+            intent=normalized.intent,
             decomposition=decomposed,
         )
     # Dependencies are validated here; the ordered list is passed unchanged in sequence.
