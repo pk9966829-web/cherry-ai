@@ -6,17 +6,17 @@ an executor task, and expires quickly or is explicitly cleared on task terminal.
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-import sys
 import uuid
 from typing import Any
 
 
 def bind_executor_allowlists() -> bool:
-    """Point desktop.executor at the shared Phase D lists, if that module is loaded."""
-    if "desktop.executor" not in sys.modules:
-        return False
+    """Point the running executor module at the shared Phase D lists.
+
+    Covers both ``import desktop.executor`` and ``python -m desktop.executor``.
+    """
     from desktop.apply_phase_d_wiring import apply
-    return apply(sys.modules["desktop.executor"])
+    return apply()
 
 
 class ScreenObservationSessionStore:

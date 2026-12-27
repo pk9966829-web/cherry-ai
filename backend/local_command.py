@@ -38,6 +38,7 @@ APP_ALIASES = {
     "wordpad": ("write", "wordpad.exe"),
     "snipping tool": ("snippingtool", "SnippingTool.exe"),
     "photos": ("ms-photos:", None),
+    "sticky notes": ("ms-sticky-notes:", None),
 }
 SITE_URLS = {
     "google": "https://www.google.com",
@@ -59,7 +60,7 @@ SEARCH_PATTERNS = [
 
 def _open_target(target: str) -> bool:
     if platform.system() == "Windows":
-        if target.startswith("ms-settings:"):
+        if target.startswith(("ms-settings:", "ms-photos:", "ms-sticky-notes:", "ms-clock:")):
             os.startfile(target)  # type: ignore[attr-defined]
         elif Path(target).exists():
             os.startfile(target)  # type: ignore[attr-defined]
