@@ -114,6 +114,132 @@ IMPLEMENTED_EXECUTORS = {
 }
 
 
+
+_LEGACY_DESKTOP_APPS = {
+    "chrome", "google chrome", "edge", "microsoft edge", "vscode",
+    "visual studio code", "notepad", "calculator", "file explorer",
+    "explorer", "task manager",
+}
+_LEGACY_DESKTOP_SHORTCUTS = {
+    "CTRL+A", "CTRL+C", "CTRL+V", "CTRL+X", "CTRL+Z", "CTRL+Y", "CTRL+S",
+    "CTRL+F", "CTRL+L", "CTRL+W", "CTRL+SHIFT+T", "ESC", "TAB", "BACKSPACE",
+}
+
+
+def _desktop_policy():
+    """Shared allow-list helpers. Missing desktop package keeps the old fixed sets."""
+    try:
+        import sys
+        root = str(BACKEND_DIR.parent)
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        from desktop.local_allowlist import is_allowed_shortcut, is_safe_app_alias
+        return is_allowed_shortcut, is_safe_app_alias
+    except Exception:
+        return None, None
+
+
+def _desktop_app_allowed(app: Any) -> bool:
+    if not isinstance(app, str):
+        return False
+    _, app_ok = _desktop_policy()
+    if app_ok is not None:
+        return bool(app_ok(app))
+    return app in _LEGACY_DESKTOP_APPS
+
+
+def _desktop_shortcut_allowed(shortcut: Any) -> bool:
+    if not isinstance(shortcut, str):
+        return False
+    shortcut_ok, _ = _desktop_policy()
+    if shortcut_ok is not None:
+        return bool(shortcut_ok(shortcut))
+    return shortcut in _LEGACY_DESKTOP_SHORTCUTS
+
+
+def _desktop_plan_allowed(steps: list[dict[str, Any]]) -> bool:
+    """Fail closed when a desktop batch violates the plan guard."""
+    desktop_steps = [step for step in steps if step.get("target_platform") == "desktop"]
+    if not desktop_steps:
+        return True
+    try:
+        import sys
+        root = str(BACKEND_DIR.parent)
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        from desktop.plan_guard import validate_desktop_plan
+    except Exception:
+        return True
+    try:
+        result = validate_desktop_plan(
+            desktop_steps,
+            allowed_capabilities=IMPLEMENTED_EXECUTORS.get("desktop", ()),
+        )
+    except Exception:
+        return False
+    return bool(result.ok)
+
+
+def _desktop_voice_turn(
+    message: str,
+    *,
+    runtime: Any,
+    paired_devices: list[dict[str, Any]] | None,
+    origin_device_id: str | None,
+    user_id: str | None,
+) -> dict[str, Any] | None:
+    """Queue a spoken desktop command for approval, or refuse it. Never executes it."""
+    try:
+        from voice_desktop_gate import prepare_voice_desktop_plan
+    except Exception:
+        return None
+    prepared = prepare_voice_desktop_plan(message)
+    if prepared is None:
+        return None
+    if prepared.get("status") != "plan" or runtime is None:
+        return {
+            "success": True,
+            "understanding": str(prepared.get("answer") or "That desktop command was not run."),
+            "action": "desktop_voice_blocked",
+            "confidence": 1.0,
+            "provider": "desktop-voice-policy",
+            "memory_count": 0,
+            "task_plan": None,
+            "execution_authorized": False,
+        }
+    planned = _safe_task_plan(
+        prepared["plan"],
+        message,
+        runtime,
+        paired_devices,
+        origin_device_id,
+        user_id,
+        max_steps=8,
+    )
+    note = str(prepared.get("note") or "")
+    if not planned:
+        answer = (
+            "I recognized that desktop command, but it was not queued. "
+            "A paired Windows device that supports it is required. Nothing was executed."
+        )
+    else:
+        answer = (
+            "I queued this for approval on your paired Windows device. "
+            "Nothing runs until you approve it."
+            + note
+        )
+    return {
+        "success": True,
+        "understanding": answer,
+        "action": "planned" if planned else "desktop_voice_blocked",
+        "confidence": 1.0,
+        "provider": "desktop-voice-policy",
+        "memory_count": 0,
+        "task_plan": planned,
+        "execution_authorized": False,
+    }
+
+
 def _connect():
     MEMORY_DB.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(str(MEMORY_DB), timeout=10)
@@ -445,19 +571,12 @@ def _validate_plan_arguments(capability: str, arguments: dict[str, Any]) -> bool
                 and 1 <= len(label.strip()) <= 80
                 and not any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in label))
     if capability == "device.app.launch":
-        return set(arguments) == {"app"} and arguments.get("app") in {
-            "chrome", "google chrome", "edge", "microsoft edge", "vscode",
-            "visual studio code", "notepad", "calculator", "file explorer",
-            "explorer", "task manager",
-        }
+        app = arguments.get("app")
+        return set(arguments) == {"app"} and _desktop_app_allowed(app)
     if capability == "device.app.wait_foreground":
         return (
             set(arguments) == {"app", "timeout_seconds"}
-            and arguments.get("app") in {
-                "chrome", "google chrome", "edge", "microsoft edge", "vscode",
-                "visual studio code", "notepad", "calculator", "file explorer",
-                "explorer", "task manager",
-            }
+            and _desktop_app_allowed(arguments.get("app"))
             and integer("timeout_seconds", 1, 15)
         )
     # These capabilities have metadata but no concrete desktop adapter yet.
@@ -480,7 +599,7 @@ def _validate_plan_arguments(capability: str, arguments: dict[str, Any]) -> bool
             and delta != 0 and abs(delta) <= 1200 and delta % 120 == 0
         )
     if capability == "device.keyboard.shortcut":
-        return arguments.get("shortcut") in {"CTRL+A", "CTRL+C", "CTRL+V", "CTRL+X", "CTRL+Z", "CTRL+Y", "CTRL+S", "CTRL+F", "CTRL+L", "CTRL+W", "CTRL+SHIFT+T", "ESC", "TAB", "BACKSPACE"}
+        return _desktop_shortcut_allowed(arguments.get("shortcut"))
     if capability == "device.keyboard.type_text":
         value = arguments.get("text")
         return isinstance(value, str) and 1 <= len(value) <= 500 and not any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in value)
@@ -736,6 +855,8 @@ def _safe_task_plan(
             "checkpoint_after": bool(item.checkpoint_after),
             "verification_required": bool(item.verification_required),
         })
+    if not _desktop_plan_allowed(normalized):
+        return None
     try:
         return runtime.create_task(
             goal=goal, steps=normalized,
@@ -1165,6 +1286,15 @@ def answer_companion(
     request_id: str | None = None,
 ) -> dict[str, Any]:
     """Generate a conversational answer, update safe memories, and optionally queue a validated plan."""
+    desktop_voice = _desktop_voice_turn(
+        message,
+        runtime=runtime,
+        paired_devices=paired_devices,
+        origin_device_id=origin_device_id,
+        user_id=user_id,
+    )
+    if desktop_voice is not None:
+        return desktop_voice
     initialize_companion_memory()
     memory_enabled = bool(user_id and get_memory_settings(user_id).get("enabled"))
     clarification_state, clarification_repository, clarification_context_status, clarification_context_dirty = (
