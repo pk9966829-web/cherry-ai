@@ -24,6 +24,8 @@ def bind_executor_allowlists() -> bool:
         install_click_retarget(module)
         from desktop.executor_plan_gate import install_executor_plan_gate
         install_executor_plan_gate(module)
+        from desktop.session_control import install_session_control
+        install_session_control(module)
     return installed
 
 

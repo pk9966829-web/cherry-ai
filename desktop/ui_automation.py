@@ -49,9 +49,16 @@ def _control_snapshot(wrapper: Any, hwnd: int) -> dict[str, Any] | None:
         if not info.is_visible() or not info.is_enabled():
             return None
         control_type = str(info.control_type or "")
+        name = str(info.name or "").strip()
+        try:
+            password_flag = bool(getattr(info, "is_password", False))
+        except Exception:
+            password_flag = False
+        from desktop.secret_policy import is_password_control
+        if is_password_control(control_type, name, password_flag):
+            return None
         if control_type in BLOCKED_TYPES or control_type not in SAFE_CLICK_TYPES:
             return None
-        name = str(info.name or "").strip()
         if (not name or len(name) > 160
                 or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in name)
                 or not is_safe_click_label(name)):

@@ -46,6 +46,8 @@ VK = {
     "PRIOR": 0x21,
     "NEXT": 0x22,
     "F5": 0x74,
+    "OEM_PLUS": 0xBB,
+    "OEM_MINUS": 0xBD,
 }
 
 ALLOWED_SHORTCUTS: dict[str, tuple[int, ...]] = {
@@ -65,6 +67,10 @@ ALLOWED_SHORTCUTS: dict[str, tuple[int, ...]] = {
     "CTRL+N": (VK["CTRL"], VK["N"]),
     "CTRL+W": (VK["CTRL"], VK["W"]),
     "CTRL+SHIFT+T": (VK["CTRL"], VK["SHIFT"], VK["T"]),
+    "CTRL+TAB": (VK["CTRL"], VK["TAB"]),
+    "CTRL+SHIFT+TAB": (VK["CTRL"], VK["SHIFT"], VK["TAB"]),
+    "CTRL+PLUS": (VK["CTRL"], VK["OEM_PLUS"]),
+    "CTRL+MINUS": (VK["CTRL"], VK["OEM_MINUS"]),
     "CTRL+ENTER": (VK["CTRL"], VK["ENTER"]),
     "ENTER": (VK["ENTER"],),
     "ESC": (VK["ESC"],),
@@ -131,7 +137,9 @@ def normalize_shortcut(name: str) -> str | None:
         "ARROWRIGHT": "RIGHT",
         "ARROWUP": "UP",
         "ARROWDOWN": "DOWN",
-        "CTRL+SHIFT+TAB": None,
+        "CTRL+=": "CTRL+PLUS",
+        "CTRL++": "CTRL+PLUS",
+        "CTRL+-": "CTRL+MINUS",
     }
     if key in aliases:
         mapped = aliases[key]

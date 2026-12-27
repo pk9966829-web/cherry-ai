@@ -82,6 +82,10 @@ ALLOWED_SHORTCUTS = {
     "CTRL+S": (0x11, 0x53), "CTRL+F": (0x11, 0x46),
     "CTRL+L": (0x11, 0x4C), "CTRL+W": (0x11, 0x57),
     "CTRL+SHIFT+T": (0x11, 0x10, 0x54),
+    "CTRL+TAB": (0x11, 0x09),
+    "CTRL+SHIFT+TAB": (0x11, 0x10, 0x09),
+    "CTRL+PLUS": (0x11, 0xBB),
+    "CTRL+MINUS": (0x11, 0xBD),
     "ESC": (0x1B,), "TAB": (0x09,), "BACKSPACE": (0x08,),
 }
 
@@ -770,11 +774,17 @@ class DesktopExecutor:
 
         if capability == "device.mouse.scroll":
             delta = arguments.get("delta")
+            if isinstance(delta, bool) or not isinstance(delta, int) or delta == 0 or abs(delta) > 1200 or delta % 120:
+                raise UnsupportedCapability("Scroll delta must be a non-zero multiple of 120 between -1200 and 1200.")
+            if arguments.get("anchor") == "foreground_center":
+                if set(arguments) != {"delta", "anchor"}:
+                    raise UnsupportedCapability("A foreground-center scroll accepts only the delta and that anchor.")
+                return f"approved scroll {delta} at the foreground window center", {
+                    "kind": "mouse_scroll", "anchor": "foreground_center", "x": None, "y": None, "delta": delta,
+                }
             x, y = arguments.get("x"), arguments.get("y")
             if set(arguments) != {"x", "y", "delta"}:
                 raise UnsupportedCapability("Mouse scroll requires only coordinates and a delta.")
-            if isinstance(delta, bool) or not isinstance(delta, int) or delta == 0 or abs(delta) > 1200 or delta % 120:
-                raise UnsupportedCapability("Scroll delta must be a non-zero multiple of 120 between -1200 and 1200.")
             if isinstance(x, bool) or not isinstance(x, int) or isinstance(y, bool) or not isinstance(y, int) or not (0 <= x <= 32767 and 0 <= y <= 32767):
                 raise UnsupportedCapability("Mouse scroll requires bounded integer screen coordinates.")
             return f"approved scroll {delta} at ({x}, {y})", {"kind": "mouse_scroll", "x": x, "y": y, "delta": delta}
@@ -1212,6 +1222,25 @@ class DesktopExecutor:
             return ((left + right) / 2) * 100.0 / 65535.0
         except Exception:
             return None
+
+    def _foreground_window_center(self) -> tuple[int, int]:
+        """Measure the current foreground window. Never invent a point."""
+        if not _is_windows_platform():
+            raise UnsupportedCapability("Foreground window measurement is available only on Windows.")
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        user32.GetWindowRect.restype = wintypes.BOOL
+        hwnd = user32.GetForegroundWindow()
+        if not hwnd:
+            raise UnsupportedCapability("No foreground application is available for the scroll.")
+        rect = wintypes.RECT()
+        if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+            raise UnsupportedCapability("The foreground window bounds could not be read.")
+        if rect.right <= rect.left or rect.bottom <= rect.top:
+            raise UnsupportedCapability("The foreground window has no area to scroll.")
+        return ((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
 
     @staticmethod
     def _foreground_process_matches(process_name: str | None) -> bool:
@@ -1675,6 +1704,9 @@ class DesktopExecutor:
             elif specification.get("kind") == "mouse_click":
                 local_result = self._dispatch_approved_mouse("click", specification["x"], specification["y"], specification["button"])
             elif specification.get("kind") == "mouse_scroll":
+                if specification.get("anchor") == "foreground_center":
+                    center_x, center_y = self._foreground_window_center()
+                    specification = {**specification, "x": center_x, "y": center_y}
                 local_result = self._dispatch_approved_mouse("scroll", specification["x"], specification["y"], specification["delta"])
             else:
                 local_result = route_local_command(command)
@@ -2029,6 +2061,13 @@ def main(argv: list[str] | None = None) -> int:
     except (ExecutorError, requests.RequestException) as exc:
         LOGGER.error("%s", exc)
         return 1
+
+
+try:
+    from desktop.session_control import install_session_control
+    install_session_control(sys.modules[__name__])
+except Exception:
+    LOGGER.debug("Desktop session control was not installed.", exc_info=True)
 
 
 if __name__ == "__main__":

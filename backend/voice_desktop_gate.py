@@ -35,9 +35,17 @@ def prepare_voice_desktop_plan(message: str) -> dict[str, Any] | None:
         if not isinstance(step, dict):
             return {"status": "refused", "answer": "That desktop command was not queued. Nothing was run."}
         arguments = step.get("arguments") if isinstance(step.get("arguments"), dict) else {}
-        if step.get("capability") == "device.mouse.scroll" and set(arguments) != {"x", "y", "delta"}:
-            dropped_scroll = True
-            continue
+        if step.get("capability") == "device.mouse.scroll":
+            anchored = (
+                set(arguments) == {"delta", "anchor"}
+                and arguments.get("anchor") == "foreground_center"
+                and isinstance(arguments.get("delta"), int)
+                and not isinstance(arguments.get("delta"), bool)
+            )
+            pointed = set(arguments) == {"x", "y", "delta"}
+            if not anchored and not pointed:
+                dropped_scroll = True
+                continue
         steps.append(step)
     if not steps:
         return {

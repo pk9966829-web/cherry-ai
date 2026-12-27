@@ -28,12 +28,12 @@ def test_press_enter_uses_the_canonical_shortcut():
     assert prepared["plan"]["steps"][0]["arguments"]["shortcut"] == "ENTER"
 
 
-def test_scroll_does_not_invent_coordinates():
+def test_scroll_uses_the_foreground_window_instead_of_a_guessed_point():
     prepared = prepare_voice_desktop_plan("scroll down")
-    capabilities = [step["capability"] for step in prepared["plan"]["steps"]]
-    assert capabilities == ["screen.observe"]
-    assert "scroll" in prepared["note"].lower()
-    assert all("delta" not in step["arguments"] for step in prepared["plan"]["steps"])
+    steps = prepared["plan"]["steps"]
+    assert [step["capability"] for step in steps] == ["screen.observe", "device.mouse.scroll"]
+    assert steps[1]["arguments"] == {"delta": -240, "anchor": "foreground_center"}
+    assert "x" not in steps[1]["arguments"]
 
 
 def test_secret_typing_is_refused():

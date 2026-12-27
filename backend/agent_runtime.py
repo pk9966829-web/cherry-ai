@@ -266,6 +266,19 @@ _ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,99}$")
 
 
 
+def _approval_cannot_be_lowered(capability: Any, arguments: Any) -> bool:
+    """Send, delete, pay, quit, close, and secrets stay behind approval."""
+    import sys
+    root = Path(__file__).resolve().parents[1]
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    try:
+        from desktop.secret_policy import approval_cannot_be_lowered
+    except Exception:
+        return False
+    return bool(approval_cannot_be_lowered(capability, arguments))
+
+
 def _guard_desktop_batch(steps: list[dict[str, Any]]) -> None:
     """Refuse a desktop batch that fails the plan guard before it is stored."""
     desktop_steps = [step for step in steps if step.get("target_platform") == "desktop"]
@@ -664,6 +677,8 @@ class AgentRuntime:
             if not isinstance(requested_approval, bool):
                 raise AgentRuntimeError("approval_required must be a boolean.")
             approval_required = bool(metadata["requires_approval"] or requested_approval)
+            if _approval_cannot_be_lowered(capability, arguments):
+                approval_required = True
             if verification_required and not isinstance(raw.get("expected_outcome"), str):
                 raise AgentRuntimeError("Steps requiring outcome verification must declare an expected_outcome.")
             checkpoint_after = raw.get("checkpoint_after", False)
