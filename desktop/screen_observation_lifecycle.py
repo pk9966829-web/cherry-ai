@@ -22,6 +22,8 @@ def bind_executor_allowlists() -> bool:
     module = sys.modules.get("desktop.executor") or sys.modules.get("__main__")
     if module is not None and hasattr(module, "DesktopExecutor"):
         install_click_retarget(module)
+        from desktop.executor_plan_gate import install_executor_plan_gate
+        install_executor_plan_gate(module)
     return installed
 
 
