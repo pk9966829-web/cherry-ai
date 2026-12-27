@@ -32,6 +32,12 @@ APP_ALIASES = {
     "desktop": (str(Path.home() / "Desktop"), None),
     "documents": (str(Path.home() / "Documents"), None),
     "pictures": (str(Path.home() / "Pictures"), None),
+    # Phase D: additional GUI apps (no shell expansion).
+    "paint": ("mspaint", "mspaint.exe"),
+    "mspaint": ("mspaint", "mspaint.exe"),
+    "wordpad": ("write", "wordpad.exe"),
+    "snipping tool": ("snippingtool", "SnippingTool.exe"),
+    "photos": ("ms-photos:", None),
 }
 SITE_URLS = {
     "google": "https://www.google.com",
@@ -125,7 +131,6 @@ def route_local_command(message: str) -> dict[str, Any] | None:
     if not text: return None
     low = re.sub(r"\s+", " ", text.lower()).strip()
 
-    # Compound browser command: "open YouTube and search for <query>".
     compound_youtube = re.match(r"^(?:open|launch|start)\s+(?:youtube|you tube)\s+(?:and\s+)?(?:search|look up|find)\s+(?:for\s+)?(.+)$", low, re.I)
     if compound_youtube:
         query = compound_youtube.group(1).strip()
@@ -135,7 +140,6 @@ def route_local_command(message: str) -> dict[str, Any] | None:
         opened = _open_target(url)
         return {"success": opened, "local_command": True, "understanding": f"Opened YouTube search for “{query}” in your browser." if opened else "Could not open the browser."}
 
-    # Public web/video/product searches: open browser directly, no model/API.
     for pattern, site in SEARCH_PATTERNS:
         match = pattern.match(low)
         if match:
@@ -162,7 +166,6 @@ def route_local_command(message: str) -> dict[str, Any] | None:
             ok = _open_target(url)
             return {"success": ok, "local_command": True, "understanding": f"Opened {url}." if ok else "Unable to open website."}
 
-    # Calculations, no external model.
     calc_match = re.match(r"^(?:calculate|what is|what's)\s+([0-9.() +\-*/%]+)\??$", low)
     if calc_match:
         try:
@@ -249,7 +252,6 @@ def route_local_command(message: str) -> dict[str, Any] | None:
     if volume_action:
         if platform.system() == "Windows":
             key = {"mute":"0xAD","unmute":"0xAD","up":"0xAF","down":"0xAE"}[volume_action]
-            # Windows key event; mute/unmute toggles, so cannot guarantee state.
             ctypes.windll.user32.keybd_event(int(key, 16), 0, 0, 0)
             ctypes.windll.user32.keybd_event(int(key, 16), 0, 2, 0)
             return {"success": True, "local_command": True, "understanding": "Sent the Windows audio key command. Mute is a toggle, so the current state may change."}
