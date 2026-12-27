@@ -280,6 +280,7 @@ def list_agent_tasks(
 # that matches their server-registered platform and granted capabilities.
 @router.get("/tasks/available")
 def list_available_device_tasks(authorization: str | None = Header(default=None)):
+    from desktop_plan_snapshot import desktop_plan_snapshot
     device = _authorize_device(authorization)
     available = []
     for task in runtime.list_tasks(100, user_id=device.get("user_id") or ""):
@@ -326,6 +327,7 @@ def list_available_device_tasks(authorization: str | None = Header(default=None)
                 "step_id": matching["step_id"],
                 "title": matching["title"],
                 "capability": matching["capability"],
+                "desktop_plan": desktop_plan_snapshot(task),
             })
     return {"success": True, "tasks": available}
 
