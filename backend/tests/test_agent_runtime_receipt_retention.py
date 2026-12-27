@@ -17,7 +17,7 @@ def _complete_sensitive_step(runtime: AgentRuntime, capability: str):
             "title": "Approved sensitive observation",
             "capability": capability,
             "target_platform": "desktop",
-            "arguments": {},
+            "arguments": {"text": "note"} if capability == "device.keyboard.type_text" else {},
         }],
     )
     runtime.approve_step(task["task_id"], "step-1")

@@ -265,6 +265,28 @@ STEP_STATES = {"pending", "awaiting_approval", "awaiting_verification", "ready",
 _ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,99}$")
 
 
+
+def _guard_desktop_batch(steps: list[dict[str, Any]]) -> None:
+    """Refuse a desktop batch that fails the plan guard before it is stored."""
+    desktop_steps = [step for step in steps if step.get("target_platform") == "desktop"]
+    if not desktop_steps:
+        return
+    import sys
+    root = Path(__file__).resolve().parents[1]
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    try:
+        from desktop.plan_guard import validate_desktop_plan
+        result = validate_desktop_plan(desktop_steps)
+    except AgentRuntimeError:
+        raise
+    except Exception as exc:
+        raise AgentRuntimeError("Desktop plan could not be checked.") from exc
+    if not result.ok:
+        message = result.issues[0].message if result.issues else "Desktop plan was refused."
+        raise AgentRuntimeError(f"Desktop plan refused: {message}")
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -638,6 +660,10 @@ class AgentRuntime:
             verification_required = raw.get("verification_required", False)
             if not isinstance(verification_required, bool):
                 raise AgentRuntimeError("verification_required must be a boolean.")
+            requested_approval = raw.get("approval_required", False)
+            if not isinstance(requested_approval, bool):
+                raise AgentRuntimeError("approval_required must be a boolean.")
+            approval_required = bool(metadata["requires_approval"] or requested_approval)
             if verification_required and not isinstance(raw.get("expected_outcome"), str):
                 raise AgentRuntimeError("Steps requiring outcome verification must declare an expected_outcome.")
             checkpoint_after = raw.get("checkpoint_after", False)
@@ -661,12 +687,14 @@ class AgentRuntime:
                 "expected_outcome": expected_outcome.strip() if isinstance(expected_outcome, str) else None,
                 "checkpoint_after": checkpoint_after,
                 "verification_required": verification_required,
-                "approval_required": bool(metadata["requires_approval"]),
+                "approval_required": approval_required,
                 "max_attempts": 2 if capability in RETRYABLE_CAPABILITIES else 1,
-                "state": "awaiting_approval" if metadata["requires_approval"] else "pending",
+                "state": "awaiting_approval" if approval_required else "pending",
                 "idempotency_key": uuid.uuid4().hex,
             })
 
+
+        _guard_desktop_batch(normalized)
         task_id = uuid.uuid4().hex
         now = _now()
         schedule_datetime = None

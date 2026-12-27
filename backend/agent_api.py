@@ -561,15 +561,8 @@ def get_origin_device_task_updates(authorization: str | None = Header(default=No
 
 def _approval_digest(task_id: str, step: dict[str, Any]) -> str:
     """Bind a one-time human confirmation to the exact task step and payload."""
-    approval_scope = {
-        "task_id": task_id,
-        "step_id": step.get("step_id"),
-        "capability": step.get("capability"),
-        "target_platform": step.get("target_platform"),
-        "arguments": step.get("arguments") or {},
-    }
-    canonical = json.dumps(approval_scope, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    from approval_digest import approval_digest
+    return approval_digest(task_id, step)
 
 
 @router.get("/tasks/pending-approvals")
@@ -621,7 +614,7 @@ def approve_origin_task_step(
     if not step or not step["approval_required"] or step["state"] != "awaiting_approval":
         raise HTTPException(status_code=409, detail="This step is not awaiting approval.")
     if step["capability"] not in {
-        "device.keyboard.shortcut", "device.keyboard.type_text",
+        "device.app.launch", "device.keyboard.shortcut", "device.keyboard.type_text",
         "device.mouse.click", "device.mouse.scroll", "device.files.list", "device.files.preview",
         "device.files.create_text", "screen.observe", "screen.capture_ocr", "screen.inspect_elements",
         "screen.inspect_context", "screen.verify_text", "screen.verify_control", "screen.verify_change",
@@ -643,7 +636,7 @@ def reject_origin_task_step(task_id: str, step_id: str, authorization: str | Non
         raise HTTPException(status_code=403, detail="Only the originating device in this account can reject the task.")
     step = next((item for item in task["steps"] if item["step_id"] == step_id), None)
     if not step or step["capability"] not in {
-        "device.keyboard.shortcut", "device.keyboard.type_text",
+        "device.app.launch", "device.keyboard.shortcut", "device.keyboard.type_text",
         "device.mouse.click", "device.mouse.scroll", "device.files.list", "device.files.preview",
         "device.files.create_text", "screen.observe", "screen.capture_ocr", "screen.inspect_elements",
         "screen.inspect_context", "screen.verify_text", "screen.verify_control", "screen.verify_change",

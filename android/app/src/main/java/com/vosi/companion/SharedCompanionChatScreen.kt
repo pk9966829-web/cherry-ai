@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -31,7 +32,15 @@ private val ChatPanel = Color(0xB9151119)
 private val ChatAccent = Color(0xFFFF70C5)
 private val ChatMuted = Color(0xFF9BA5BC)
 
-private data class CompanionChatMessage(val text: String, val fromUser: Boolean, val approvalSteps: List<String> = emptyList())
+private data class ApprovalDecision(val taskId: String, val stepId: String, val digest: String)
+
+private data class CompanionChatMessage(
+    val text: String,
+    val fromUser: Boolean,
+    val approvalSteps: List<String> = emptyList(),
+    val decision: ApprovalDecision? = null,
+    val decisionLabel: String? = null,
+)
 
 @Composable
 fun SharedCompanionChatScreen(initialDraft: String = "") {
@@ -118,7 +127,7 @@ fun SharedCompanionChatScreen(initialDraft: String = "") {
             contentPadding = PaddingValues(vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            items(messages) { message ->
+            itemsIndexed(messages) { index, message ->
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = if (message.fromUser) Arrangement.End else Arrangement.Start
@@ -139,7 +148,27 @@ fun SharedCompanionChatScreen(initialDraft: String = "") {
                                 message.approvalSteps.forEach { step ->
                                     Text("• $step", color = Color.White, fontSize = 13.sp)
                                 }
-                                Text("Nothing runs until you approve this on the paired device.", color = ChatMuted, fontSize = 11.sp)
+                                if (message.decisionLabel != null) {
+                                    Text(message.decisionLabel, color = ChatMuted, fontSize = 11.sp)
+                                } else if (message.decision != null) {
+                                    Text("Nothing runs until you approve this step.", color = ChatMuted, fontSize = 11.sp)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        TextButton(onClick = {
+                                            submitChatDecision(context, messages, index, message, approve = true) { updated, note ->
+                                                messages = updated
+                                                status = note
+                                            }
+                                        }) { Text("Approve") }
+                                        TextButton(onClick = {
+                                            submitChatDecision(context, messages, index, message, approve = false) { updated, note ->
+                                                messages = updated
+                                                status = note
+                                            }
+                                        }) { Text("Reject") }
+                                    }
+                                } else {
+                                    Text("Nothing runs until you approve this on the paired device.", color = ChatMuted, fontSize = 11.sp)
+                                }
                             }
                         }
                     }
@@ -206,6 +235,7 @@ fun SharedCompanionChatScreen(initialDraft: String = "") {
                             }
                             val card = result.optJSONObject("approval_card")
                             val steps = mutableListOf<String>()
+                            var decision: ApprovalDecision? = null
                             if (card != null && !card.optBoolean("execution_authorized", true)) {
                                 val listed = card.optJSONArray("steps")
                                 if (listed != null) {
@@ -214,9 +244,18 @@ fun SharedCompanionChatScreen(initialDraft: String = "") {
                                         if (step.isNotEmpty()) steps.add(step.take(180))
                                     }
                                 }
+                                val taskId = card.optString("task_id")
+                                val offered = card.optJSONObject("decision")
+                                if (offered != null && isApprovalId(taskId)) {
+                                    val stepId = offered.optString("step_id")
+                                    val digest = offered.optString("confirmation_digest")
+                                    if (isApprovalId(stepId) && digest.matches(Regex("^[a-f0-9]{64}$"))) {
+                                        decision = ApprovalDecision(taskId, stepId, digest)
+                                    }
+                                }
                             }
                             Handler(Looper.getMainLooper()).post {
-                                messages = messages + CompanionChatMessage(answer, false, steps)
+                                messages = messages + CompanionChatMessage(answer, false, steps, decision)
                                 status = "Shared chat is ready."
                                 busy = false
                             }
@@ -242,6 +281,53 @@ fun SharedCompanionChatScreen(initialDraft: String = "") {
                 }
             }
         }
+    }
+}
+
+private fun isApprovalId(value: String): Boolean = value.matches(Regex("^[A-Za-z0-9_.:-]{1,100}$"))
+
+private fun submitChatDecision(
+    context: Context,
+    messages: List<CompanionChatMessage>,
+    index: Int,
+    message: CompanionChatMessage,
+    approve: Boolean,
+    onResult: (List<CompanionChatMessage>, String) -> Unit,
+) {
+    val decision = message.decision ?: return
+    val credential = DeviceCredentialStore.load(context)
+    val accountToken = AccountSessionStore.load()
+    if (credential == null || accountToken.isNullOrBlank()) {
+        onResult(messages, "Pair this phone and sign in before approving a step.")
+        return
+    }
+    val pending = messages.mapIndexed { itemIndex, item ->
+        if (itemIndex == index) item.copy(decision = null, decisionLabel = "Sending your decision…") else item
+    }
+    onResult(pending, if (approve) "Approving this step…" else "Rejecting this step…")
+    thread {
+        val label = try {
+            val path = "/agent/tasks/${decision.taskId}/steps/${decision.stepId}/" +
+                if (approve) "approve-origin" else "reject-origin"
+            val body = if (approve) JSONObject().put("confirmation_digest", decision.digest) else null
+            companionChatRequest(
+                credential.getString("backend_url"),
+                path,
+                "POST",
+                credential.getString("device_token"),
+                body,
+                accountToken
+            )
+            if (approve) "Approved. The computer can run this step." else "Rejected. This step will not run."
+        } catch (error: Exception) {
+            error.message ?: "Could not update this step."
+        }
+        val updated = pending.mapIndexed { itemIndex, item ->
+            if (itemIndex != index) item
+            else if (label.startsWith("Approved.") || label.startsWith("Rejected.")) item.copy(decisionLabel = label)
+            else item.copy(decision = decision, decisionLabel = null)
+        }
+        Handler(Looper.getMainLooper()).post { onResult(updated, label) }
     }
 }
 
