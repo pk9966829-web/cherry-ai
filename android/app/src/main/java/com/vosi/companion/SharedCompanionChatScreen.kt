@@ -31,7 +31,7 @@ private val ChatPanel = Color(0xB9151119)
 private val ChatAccent = Color(0xFFFF70C5)
 private val ChatMuted = Color(0xFF9BA5BC)
 
-private data class CompanionChatMessage(val text: String, val fromUser: Boolean)
+private data class CompanionChatMessage(val text: String, val fromUser: Boolean, val approvalSteps: List<String> = emptyList())
 
 @Composable
 fun SharedCompanionChatScreen(initialDraft: String = "") {
@@ -132,13 +132,16 @@ fun SharedCompanionChatScreen(initialDraft: String = "") {
                         ),
                         modifier = Modifier.widthIn(max = 320.dp)
                     ) {
-                        Text(
-                            message.text,
-                            color = Color.White,
-                            fontSize = 14.sp,
-                            lineHeight = 20.sp,
-                            modifier = Modifier.padding(horizontal = 15.dp, vertical = 12.dp)
-                        )
+                        Column(Modifier.padding(horizontal = 15.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(message.text, color = Color.White, fontSize = 14.sp, lineHeight = 20.sp)
+                            if (message.approvalSteps.isNotEmpty()) {
+                                Text("Waiting for your approval", color = ChatAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                message.approvalSteps.forEach { step ->
+                                    Text("• $step", color = Color.White, fontSize = 13.sp)
+                                }
+                                Text("Nothing runs until you approve this on the paired device.", color = ChatMuted, fontSize = 11.sp)
+                            }
+                        }
                     }
                 }
             }
@@ -201,8 +204,19 @@ fun SharedCompanionChatScreen(initialDraft: String = "") {
                             if (!result.optBoolean("success") || answer.isEmpty()) {
                                 throw IllegalStateException(answer.ifEmpty { "CHERRY AI couldn't prepare a response. Please try again." })
                             }
+                            val card = result.optJSONObject("approval_card")
+                            val steps = mutableListOf<String>()
+                            if (card != null && !card.optBoolean("execution_authorized", true)) {
+                                val listed = card.optJSONArray("steps")
+                                if (listed != null) {
+                                    for (index in 0 until listed.length()) {
+                                        val step = listed.optString(index).trim()
+                                        if (step.isNotEmpty()) steps.add(step.take(180))
+                                    }
+                                }
+                            }
                             Handler(Looper.getMainLooper()).post {
-                                messages = messages + CompanionChatMessage(answer, false)
+                                messages = messages + CompanionChatMessage(answer, false, steps)
                                 status = "Shared chat is ready."
                                 busy = false
                             }
