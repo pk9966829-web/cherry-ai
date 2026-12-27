@@ -59,3 +59,25 @@ def test_origin_can_approve_and_reject_app_launch(tmp_path, monkeypatch):
     )
     assert rejected.status_code == 200
     assert rejected.json()["task"]["state"] == "cancelled"
+
+def test_direct_app_launch_waits_even_without_an_explicit_flag(tmp_path):
+    runtime = AgentRuntime(tmp_path / "direct-launch.sqlite3")
+    task = runtime.create_task(
+        goal="Open notepad",
+        origin_device_id="phone-origin",
+        owner_user_id="account-a",
+        steps=[{
+            "step_id": "launch",
+            "capability": "device.app.launch",
+            "target_platform": "desktop",
+            "title": "Open notepad",
+            "arguments": {"app": "notepad"},
+        }],
+    )
+    assert task["steps"][0]["approval_required"] is True
+    assert task["steps"][0]["state"] == "awaiting_approval"
+    assert runtime.claim_next_step(task["task_id"], "pc", "desktop", {"device.app.launch"}) is None
+    approved = runtime.approve_step(task["task_id"], "launch")
+    assert approved["steps"][0]["state"] == "ready"
+    claimed = runtime.claim_next_step(task["task_id"], "pc", "desktop", {"device.app.launch"})
+    assert claimed is not None and claimed["step_id"] == "launch"

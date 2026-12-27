@@ -87,6 +87,7 @@ def test_independent_step_can_run_on_its_own_device_without_waiting(tmp_path):
     phone_step = runtime.claim_next_step(task["task_id"], "phone-a", "android", {"device.volume.set"})
     assert phone_step["step_id"] == "phone"
     assert runtime.get_task(task["task_id"])["state"] == "running"
+    runtime.approve_step(task["task_id"], "desktop")
     desktop_step = runtime.claim_next_step(task["task_id"], "pc-a", "desktop", {"device.app.launch"})
     assert desktop_step["step_id"] == "desktop"
 
@@ -110,9 +111,10 @@ def test_failure_skips_only_dependency_descendants_and_keeps_independent_work_ru
 
     after_failure = runtime.get_task(task["task_id"])
     states = {item["step_id"]: item["state"] for item in after_failure["steps"]}
-    assert states == {"volume": "failed", "alarm": "skipped", "calculator": "pending"}
-    assert after_failure["state"] == "ready"
+    assert states == {"volume": "failed", "alarm": "skipped", "calculator": "awaiting_approval"}
+    assert after_failure["state"] == "awaiting_approval"
 
+    runtime.approve_step(task["task_id"], "calculator")
     independent = runtime.claim_next_step(task["task_id"], "pc", "desktop", {"device.app.launch"})
     assert independent["step_id"] == "calculator"
     _record_step_result(runtime,
@@ -174,6 +176,7 @@ def test_approval_for_dependent_high_risk_step_waits_for_predecessor_receipt(tmp
     with pytest.raises(AgentRuntimeError, match="dependencies"):
         runtime.approve_step(task["task_id"], "click")
 
+    runtime.approve_step(task["task_id"], "launch")
     first = runtime.claim_next_step(task["task_id"], "pc", "desktop", {"device.app.launch"})
     assert first["step_id"] == "launch"
     _record_step_result(runtime,
@@ -207,7 +210,7 @@ def test_failure_propagates_transitively_but_not_to_independent_steps(tmp_path):
         "first": "failed",
         "second": "skipped",
         "third": "skipped",
-        "independent": "pending",
+        "independent": "awaiting_approval",
     }
 
 

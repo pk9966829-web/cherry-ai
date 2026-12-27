@@ -74,6 +74,7 @@ def test_non_sensitive_execution_receipts_do_not_receive_sensitive_ttl(tmp_path)
             "arguments": {"app": "notepad"},
         }],
     )
+    runtime.approve_step(task["task_id"], "step-1")
     claimed = runtime.claim_next_step(
         task["task_id"], "desktop-1", "desktop", {"device.app.launch"}
     )
