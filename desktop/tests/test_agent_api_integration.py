@@ -93,6 +93,7 @@ def test_real_agent_api_pair_claim_and_result_contract(tmp_path, monkeypatch):
             )
             assert create_response.status_code == 200
             task_id = create_response.json()["task"]["task_id"]
+            agent_api.runtime.approve_step(task_id, "step-notepad")
 
             available_response = client.get(
                 "/agent/tasks/available",
@@ -158,6 +159,7 @@ def test_real_agent_api_pair_claim_and_result_contract(tmp_path, monkeypatch):
             )
             assert second_task_response.status_code == 200
             second_task_id = second_task_response.json()["task"]["task_id"]
+            agent_api.runtime.approve_step(second_task_id, "step-notepad-2")
             second_claim = client.post(
                 f"/agent/tasks/{second_task_id}/claim",
                 headers=device_headers,
@@ -574,6 +576,15 @@ def test_real_agent_api_pair_claim_and_result_contract(tmp_path, monkeypatch):
             planned_task = planned_response.json()["task"]
             assert planned_task["origin_device_id"] == phone_complete.json()["device"]["device_id"]
             assert planned_task["owner_user_id"] == account["user_id"]
+            assert planned_task["steps"][0]["state"] == "awaiting_approval"
+            planned_listed = client.get("/agent/tasks/pending-approvals", headers=phone_headers)
+            planned_approval = next(item for item in planned_listed.json()["approvals"] if item["task_id"] == planned_task["task_id"])
+            planned_approved = client.post(
+                f"/agent/tasks/{planned_task['task_id']}/steps/plan-notepad/approve-origin",
+                headers=phone_headers,
+                json={"confirmation_digest": planned_approval["confirmation_digest"]},
+            )
+            assert planned_approved.status_code == 200
             planned_available = client.get("/agent/tasks/available", headers=desktop_headers)
             assert any(item["task_id"] == planned_task["task_id"] for item in planned_available.json()["tasks"])
 

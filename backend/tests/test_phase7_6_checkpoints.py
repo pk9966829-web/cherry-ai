@@ -6,6 +6,14 @@ from fastapi.testclient import TestClient
 import agent_api
 from agent_runtime import AgentRuntime, AgentRuntimeError
 
+def _approve_ready_launches(runtime, task_id):
+    task = runtime.get_task(task_id)
+    for step in task["steps"]:
+        if step["capability"] == "device.app.launch" and step["state"] == "awaiting_approval" and not step.get("depends_on"):
+            runtime.approve_step(task_id, step["step_id"])
+
+
+
 
 def _steps():
     return [
@@ -41,6 +49,7 @@ def test_checkpoint_pauses_task_until_owner_resumes(tmp_path):
         "Open calculator, pause for review, then type", _steps(),
         origin_device_id="desktop-a", owner_user_id="account-a",
     )
+    _approve_ready_launches(runtime, task["task_id"])
     first = runtime.claim_next_step(task["task_id"], "desktop-a", "desktop", {"device.app.launch"})
     assert first["step_id"] == "launch"
     paused = _record_step_result(runtime,
@@ -79,6 +88,7 @@ def test_checkpoint_api_rejects_non_origin_device(monkeypatch, tmp_path):
         "Owner-only checkpoint", _steps(),
         origin_device_id="desktop-a", owner_user_id="account-a",
     )
+    _approve_ready_launches(runtime, task["task_id"])
     first = runtime.claim_next_step(task["task_id"], "desktop-a", "desktop", {"device.app.launch"})
     _record_step_result(runtime,task["task_id"], "launch", "desktop-a", True, False, {"executor_accepted": True})
     monkeypatch.setattr(agent_api, "runtime", runtime)

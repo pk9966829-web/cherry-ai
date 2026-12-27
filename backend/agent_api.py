@@ -500,6 +500,9 @@ def request_agent_task(
         elif capability in {"device.keyboard.shortcut", "device.keyboard.type_text"}:
             if target_platform != "desktop" or not details or details["risk"] != "medium" or not details["requires_approval"]:
                 raise HTTPException(status_code=403, detail="Keyboard actions must remain medium-risk, desktop-only, and approval-gated.")
+        elif capability == "device.app.launch":
+            if target_platform != "desktop" or not details or details["risk"] != "low" or not details["requires_approval"]:
+                raise HTTPException(status_code=403, detail="App launch must remain low-risk, desktop-only, and approval-gated.")
         elif capability in {"device.files.list", "device.files.preview", "device.files.create_text", "screen.observe", "screen.capture_ocr", "screen.inspect_elements", "device.ui.click_element"}:
             # These capabilities have already passed their dedicated
             # platform-bound, argument-bound, approval-required checks above.

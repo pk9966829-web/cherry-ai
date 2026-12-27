@@ -4,7 +4,7 @@ from agent_runtime import AgentRuntime
 
 
 def _task(runtime: AgentRuntime):
-    return runtime.create_task(
+    task = runtime.create_task(
         goal="Run three sequential actions with an evidence-backed outcome",
         owner_user_id="account-1",
         origin_device_id="phone-1",
@@ -32,6 +32,8 @@ def _task(runtime: AgentRuntime):
             },
         ],
     )
+    runtime.approve_step(task["task_id"], "launch")
+    return task
 
 
 def _record_step_result(runtime, task_id, step_id, device_id, *args, **kwargs):

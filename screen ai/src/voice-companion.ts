@@ -18,34 +18,51 @@ async function readDesktopCredential():Promise<VoiceCredential>{
  if(!credential.device_token||credential.platform!=="desktop")throw new Error("A valid paired Windows PC credential is required.");return credential
 }
 function speak(text:string){if(!("speechSynthesis"in window)||!text.trim())return;window.speechSynthesis.cancel();const utterance=new SpeechSynthesisUtterance(text);utterance.lang="en-IN";utterance.rate=1;window.speechSynthesis.speak(utterance)}
-function renderApprovalCard(card:any,credential:VoiceCredential){
+let approvalTimer=0;
+function approvalIdOk(value:string){return /^[A-Za-z0-9_.:-]{1,100}$/.test(value)}
+function renderPendingApprovals(approvals:any[],credential:VoiceCredential){
  if(!approvalCard)return;approvalCard.replaceChildren();
- if(!card||card.execution_authorized!==false){approvalCard.hidden=true;return}
+ const safe=approvals.filter((item)=>item&&approvalIdOk(String(item.task_id||""))&&approvalIdOk(String(item.step_id||""))&&/^[a-f0-9]{64}$/.test(String(item.confirmation_digest||""))).slice(0,6);
+ if(!safe.length){approvalCard.hidden=true;return}
  approvalCard.hidden=false;
  const heading=document.createElement("h2");heading.textContent="Waiting for your approval";approvalCard.append(heading);
- const steps=Array.isArray(card.steps)?card.steps.map((step:unknown)=>String(step)):[];
- if(steps.length){const list=document.createElement("ol");for(const step of steps){const item=document.createElement("li");item.textContent=step.slice(0,180);list.append(item)}approvalCard.append(list)}
- const note=document.createElement("p");note.textContent="Nothing runs until you approve the next step.";approvalCard.append(note);
- const decision=card.decision;const taskId=String(card.task_id||"");const stepId=String(decision?.step_id||"");const digest=String(decision?.confirmation_digest||"");
- if(!/^[A-Za-z0-9_.:-]{1,100}$/.test(taskId)||!/^[A-Za-z0-9_.:-]{1,100}$/.test(stepId)||!/^[a-f0-9]{64}$/.test(digest))return;
- const actions=document.createElement("div");actions.className="decision";
- const approve=document.createElement("button");approve.type="button";approve.className="approve";approve.textContent="Approve";
- const reject=document.createElement("button");reject.type="button";reject.className="reject";reject.textContent="Reject";
- const sendDecision=async(kind:"approve"|"reject")=>{
-  approve.disabled=true;reject.disabled=true;setStatus(kind==="approve"?"Approving this step...":"Rejecting this step...");
-  const path=`/agent/tasks/${taskId}/steps/${stepId}/${kind==="approve"?"approve-origin":"reject-origin"}`;
-  const response=await fetch(API+path,{method:"POST",headers:{"Authorization":"Bearer "+credential.device_token,...(kind==="approve"?{"Content-Type":"application/json"}:{})},...(kind==="approve"?{body:JSON.stringify({confirmation_digest:digest})}:{})});
-  const payload=await response.json().catch(()=>({}));
-  if(!response.ok)throw new Error(String(payload.detail||"Could not update this step."));
-  actions.remove();note.textContent=kind==="approve"?"Approved. The computer can run this step.":"Rejected. This step will not run.";setStatus("Decision saved");
- };
- approve.addEventListener("click",()=>{void sendDecision("approve").catch((error)=>{note.textContent=error instanceof Error?error.message:String(error);approve.disabled=false;reject.disabled=false})});
- reject.addEventListener("click",()=>{void sendDecision("reject").catch((error)=>{note.textContent=error instanceof Error?error.message:String(error);approve.disabled=false;reject.disabled=false})});
- actions.append(approve,reject);approvalCard.append(actions);
+ const note=document.createElement("p");note.textContent="Nothing runs until you approve the next step. This stays here if you close the panel, and the next step appears when it is ready.";approvalCard.append(note);
+ for(const item of safe){
+  const block=document.createElement("div");
+  const goal=document.createElement("p");goal.textContent=String(item.goal||"CHERRY AI task").slice(0,180);block.append(goal);
+  const title=document.createElement("p");title.textContent=String(item.title||item.capability||"Step").slice(0,180);block.append(title);
+  const actions=document.createElement("div");actions.className="decision";
+  const approve=document.createElement("button");approve.type="button";approve.className="approve";approve.textContent="Approve";
+  const reject=document.createElement("button");reject.type="button";reject.className="reject";reject.textContent="Reject";
+  const sendDecision=async(kind:"approve"|"reject")=>{
+   approve.disabled=true;reject.disabled=true;setStatus(kind==="approve"?"Approving this step...":"Rejecting this step...");
+   const taskId=String(item.task_id);const stepId=String(item.step_id);
+   const path=`/agent/tasks/${taskId}/steps/${stepId}/${kind==="approve"?"approve-origin":"reject-origin"}`;
+   const response=await fetch(API+path,{method:"POST",headers:{"Authorization":"Bearer "+credential.device_token,...(kind==="approve"?{"Content-Type":"application/json"}:{})},...(kind==="approve"?{body:JSON.stringify({confirmation_digest:String(item.confirmation_digest)})}:{})});
+   const payload=await response.json().catch(()=>({}));
+   if(!response.ok)throw new Error(String(payload.detail||"Could not update this step."));
+   setStatus(kind==="approve"?"Approved. The computer can run this step.":"Rejected. This step will not run.");
+   await loadPendingApprovals(credential);
+  };
+  approve.addEventListener("click",()=>{void sendDecision("approve").catch((error)=>{setStatus(error instanceof Error?error.message:String(error));approve.disabled=false;reject.disabled=false})});
+  reject.addEventListener("click",()=>{void sendDecision("reject").catch((error)=>{setStatus(error instanceof Error?error.message:String(error));approve.disabled=false;reject.disabled=false})});
+  actions.append(approve,reject);block.append(actions);approvalCard.append(block);
+ }
+}
+async function loadPendingApprovals(credential:VoiceCredential){
+ const response=await fetch(API+"/agent/tasks/pending-approvals",{headers:{"Authorization":"Bearer "+credential.device_token}});
+ const payload=await response.json().catch(()=>({}));
+ if(!response.ok)return;
+ renderPendingApprovals(Array.isArray(payload.approvals)?payload.approvals:[],credential);
+}
+function watchPendingApprovals(credential:VoiceCredential){
+ void loadPendingApprovals(credential).catch(()=>{});
+ if(approvalTimer)return;
+ approvalTimer=window.setInterval(()=>{void loadPendingApprovals(credential).catch(()=>{})},8000);
 }
 async function sendToCHERRYAI(message:string){
  const clean=message.trim();if(!clean||busy)return;busy=true;if(talkButton)talkButton.disabled=true;if(textInput)textInput.disabled=true;if(transcriptBox)transcriptBox.textContent=clean;setStatus("CHERRY AI is thinking...");
- try{const credential=await readDesktopCredential();const response=await fetch(API+"/companion/voice",{method:"POST",headers:{"Authorization":"Bearer "+credential.device_token,"Content-Type":"application/json"},body:JSON.stringify({transcript:clean})});const payload=await response.json().catch(()=>({}));if(!response.ok)throw new Error(String(payload.detail||"CHERRY AI backend returned HTTP "+response.status));const answer=String(payload.response||"I couldn't prepare a reply.");if(replyBox)replyBox.textContent=answer;renderApprovalCard(payload.approval_card,credential);setStatus(payload.success?"CHERRY AI replied":"AI provider needs attention");speak(answer)}
+ try{const credential=await readDesktopCredential();const response=await fetch(API+"/companion/voice",{method:"POST",headers:{"Authorization":"Bearer "+credential.device_token,"Content-Type":"application/json"},body:JSON.stringify({transcript:clean})});const payload=await response.json().catch(()=>({}));if(!response.ok)throw new Error(String(payload.detail||"CHERRY AI backend returned HTTP "+response.status));const answer=String(payload.response||"I couldn't prepare a reply.");if(replyBox)replyBox.textContent=answer;watchPendingApprovals(credential);setStatus(payload.success?"CHERRY AI replied":"AI provider needs attention");speak(answer)}
  catch(error){const messageText=error instanceof Error?error.message:String(error);if(replyBox)replyBox.textContent=messageText;setStatus("Connection or pairing issue")}
  finally{busy=false;if(talkButton)talkButton.disabled=false;if(textInput)textInput.disabled=false}
 }
@@ -62,4 +79,4 @@ stopButton?.addEventListener("click",()=>window.speechSynthesis?.cancel());
 textForm?.addEventListener("submit",(event)=>{event.preventDefault();const message=textInput?.value||"";if(textInput)textInput.value="";void sendToCHERRYAI(message)});
 closeButton?.addEventListener("click",async()=>{recognition?.stop();window.speechSynthesis?.cancel();if(invoke){try{await invoke("hide_voice_companion")}catch(error){setStatus("Could not close voice panel: "+String(error))}}});
 if(!invoke)setStatus("Open CHERRY AI in the Windows desktop app to connect your paired PC.");
-else void readDesktopCredential().then(()=>setStatus("PC paired. Ready when you are.")).catch(error=>setStatus(error instanceof Error?error.message:String(error)));
+else void readDesktopCredential().then((credential)=>{watchPendingApprovals(credential);setStatus("PC paired. Ready when you are.")}).catch(error=>setStatus(error instanceof Error?error.message:String(error)));

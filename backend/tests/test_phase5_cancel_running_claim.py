@@ -30,6 +30,7 @@ def test_cancel_invalidates_running_claim_and_rejects_late_receipt(tmp_path):
             "arguments": {"app": "notepad"},
         }],
     )
+    runtime.approve_step(task["task_id"], "launch")
     claim = runtime.claim_next_step(
         task["task_id"], "desktop-worker", "desktop", {"device.app.launch"}
     )
