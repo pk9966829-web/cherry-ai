@@ -120,10 +120,10 @@ def validate_environment(environ: dict[str, str] | None = None) -> list[str]:
         if not worker_id or len(worker_id) > 80:
             errors.append("VOSI_CLOUD_WORKER_ID must contain between 1 and 80 characters.")
 
-    from local_model import provider_from_env
-    local = provider_from_env(env)
+    from local_model import providers_from_env
+    local_providers = providers_from_env(env)
     local_only_requested = str(env.get("VOSI_LOCAL_ONLY", "")).strip().lower() in {"1", "true", "yes", "on"}
-    if not (local_only_requested and local is not None):
+    if not (local_only_requested and local_providers):
         provider_key = env.get("OPENAI_API_KEY", "").strip()
         if not _present_real_value(provider_key):
             errors.append("OPENAI_API_KEY must contain a configured provider credential.")

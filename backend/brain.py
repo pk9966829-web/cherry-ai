@@ -16,7 +16,7 @@ BASE_URL = os.getenv("OPENAI_BASE_URL", "http://localhost:20128/v1")
 
 def _screen_provider(*, reject_placeholder: bool) -> dict[str, str] | None:
     """Hosted screen questions stay hosted unless local-only is on."""
-    from local_model import configured_local_provider, local_only, screen_provider
+    from local_model import local_only, screen_provider
     key = (os.getenv("OPENAI_API_KEY") or "").strip()
     placeholder = key.lower() in {"", "your_openai_api_key_here", "replace_me", "changeme"}
     hosted = None
@@ -28,9 +28,7 @@ def _screen_provider(*, reject_placeholder: bool) -> dict[str, str] | None:
             "model": MODEL,
             "local": "false",
         }
-    if local_only():
-        return configured_local_provider()
-    return screen_provider(hosted)
+    return screen_provider(None if local_only() else hosted)
 
 
 def _model_text(
