@@ -12,6 +12,7 @@ from agent_runtime import AgentRuntimeError
 from identity_store import IdentityError
 from account_companion_store import get_recent_turns, save_turn
 from companion_brain import answer_companion, get_companion_memories
+from approval_card import approval_card
 
 router = APIRouter(prefix="/companion", tags=["VOSI Companion Core"])
 
@@ -91,6 +92,7 @@ def companion_chat(
         "message": message,
         "response": response_text[:12000],
         "task": result.get("task_plan"),
+        "approval_card": approval_card(result.get("task_plan")),
         "provider": result.get("provider"),
         "memory_count": result.get("memory_count", len(get_companion_memories(user_id=user_id))),
         "interaction_recorded": recorded,

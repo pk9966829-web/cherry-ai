@@ -157,6 +157,36 @@ def _desktop_shortcut_allowed(shortcut: Any) -> bool:
     return shortcut in _LEGACY_DESKTOP_SHORTCUTS
 
 
+
+def _insert_desktop_observation_barriers(
+    steps: list[dict[str, Any]],
+    paired_devices: list[dict[str, Any]] | None,
+    user_id: str | None,
+    *,
+    max_steps: int,
+) -> list[dict[str, Any]]:
+    """Add screen looks before extra desktop input when a paired device can observe."""
+    can_observe = any(
+        isinstance(device, dict)
+        and device.get("status") not in {"revoked", "offline"}
+        and device.get("platform") == "desktop"
+        and "screen.observe" in (device.get("capabilities") or [])
+        and (user_id is None or device.get("user_id") == user_id)
+        for device in (paired_devices or [])
+    )
+    if not can_observe:
+        return steps
+    try:
+        import sys
+        root = str(BACKEND_DIR.parent)
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        from desktop.plan_guard import insert_observation_barriers
+    except Exception:
+        return steps
+    return insert_observation_barriers(steps, max_steps=max_steps)
+
+
 def _desktop_plan_allowed(steps: list[dict[str, Any]]) -> bool:
     """Fail closed when a desktop batch violates the plan guard."""
     desktop_steps = [step for step in steps if step.get("target_platform") == "desktop"]
@@ -855,6 +885,7 @@ def _safe_task_plan(
             "checkpoint_after": bool(item.checkpoint_after),
             "verification_required": bool(item.verification_required),
         })
+    normalized = _insert_desktop_observation_barriers(normalized, paired_devices, user_id, max_steps=max_steps)
     if not _desktop_plan_allowed(normalized):
         return None
     try:

@@ -16,7 +16,13 @@ def bind_executor_allowlists() -> bool:
     Covers both ``import desktop.executor`` and ``python -m desktop.executor``.
     """
     from desktop.apply_phase_d_wiring import apply
-    return apply()
+    from desktop.click_retarget import install_click_retarget
+    import sys
+    installed = apply()
+    module = sys.modules.get("desktop.executor") or sys.modules.get("__main__")
+    if module is not None and hasattr(module, "DesktopExecutor"):
+        install_click_retarget(module)
+    return installed
 
 
 class ScreenObservationSessionStore:

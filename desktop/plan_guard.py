@@ -440,3 +440,89 @@ def split_at_observation_barrier(
     head = [dict(s) for s in steps[:cut]]
     tail = [dict(s) for s in steps[cut:]]
     return head, tail
+
+
+def insert_observation_barriers(
+    steps: Sequence[Any] | None,
+    *,
+    max_steps: int = MAX_STEPS_PER_BATCH,
+) -> list[dict[str, Any]]:
+    """Insert a screen look before extra input, without dropping the original steps.
+
+    Non-linear plans are left unchanged. If the barrier would exceed ``max_steps``,
+    the original steps are returned so the caller can still fail closed.
+    """
+    original = _as_steps(steps)
+    if len(original) < 1:
+        return original
+
+    def capability(step: dict[str, Any]) -> str:
+        return _capability(step)
+
+    def linear(plan: list[dict[str, Any]]) -> bool:
+        previous = None
+        for step in plan:
+            deps = step.get("depends_on") or []
+            if not isinstance(deps, list):
+                return False
+            if previous is None:
+                if deps:
+                    return False
+            elif deps != [previous]:
+                return False
+            step_id = step.get("step_id")
+            if not isinstance(step_id, str) or not step_id:
+                return False
+            previous = step_id
+        return True
+
+    needs = False
+    inputs = 0
+    for index, step in enumerate(original):
+        cap = capability(step)
+        previous = capability(original[index - 1]) if index else ""
+        if cap == "device.mouse.click" and previous not in OBSERVATION_CAPABILITIES:
+            needs = True
+        if cap in INPUT_CAPABILITIES:
+            inputs += 1
+            if inputs > MAX_INPUT_ACTIONS_BEFORE_OBSERVE:
+                needs = True
+        elif cap in OBSERVATION_CAPABILITIES:
+            inputs = 0
+    if not needs or not linear(original):
+        return [dict(step) for step in original]
+
+    rebuilt: list[dict[str, Any]] = []
+    inputs = 0
+    added = 0
+    for step in original:
+        cap = capability(step)
+        previous = capability(rebuilt[-1]) if rebuilt else ""
+        insert = cap == "device.mouse.click" and previous not in OBSERVATION_CAPABILITIES
+        if cap in INPUT_CAPABILITIES and inputs >= MAX_INPUT_ACTIONS_BEFORE_OBSERVE:
+            insert = True
+        if insert:
+            added += 1
+            previous_id = rebuilt[-1]["step_id"] if rebuilt else None
+            rebuilt.append({
+                "step_id": f"observe-barrier-{added}",
+                "capability": "screen.observe",
+                "target_platform": step.get("target_platform") or "desktop",
+                "title": "Look at the screen before the next input",
+                "arguments": {},
+                "depends_on": [previous_id] if previous_id else [],
+                "expected_outcome": "The foreground window was observed before more input.",
+                "checkpoint_after": False,
+                "verification_required": False,
+            })
+            inputs = 0
+        copied = dict(step)
+        copied["depends_on"] = [rebuilt[-1]["step_id"]] if rebuilt else []
+        rebuilt.append(copied)
+        if cap in INPUT_CAPABILITIES:
+            inputs += 1
+        elif cap in OBSERVATION_CAPABILITIES:
+            inputs = 0
+    if len(rebuilt) > max_steps:
+        return [dict(step) for step in original]
+    return rebuilt
