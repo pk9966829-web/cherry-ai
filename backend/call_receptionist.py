@@ -1,7 +1,8 @@
 """Opt-in Exotel PSTN voice bridge for the CHERRY AI call receptionist.
 
-The module does not record calls. It streams live call audio to GPT-Live and returns
-generated speech to Exotel. It remains disabled until explicit server configuration.
+The module does not record calls. English calls can use a PersonaPlex GPU server
+when that provider is enabled. Other calls keep the existing GPT-Live path.
+PersonaPlex is not used for languages it does not officially support.
 """
 from __future__ import annotations
 
@@ -36,9 +37,15 @@ def _configuration() -> tuple[str, str, str, str, str]:
     )
 
 
+def _live_ready() -> bool:
+    _, _, api_key, model, voice = _configuration()
+    return bool(api_key and model and voice)
+
+
 def _configured() -> bool:
-    username, password, api_key, model, voice = _configuration()
-    return _enabled() and bool(username and len(password) >= 32 and api_key and model and voice)
+    username, password, _, _, _ = _configuration()
+    from personaplex_provider import configured as personaplex_ready
+    return _enabled() and bool(username and len(password) >= 32) and (_live_ready() or personaplex_ready())
 
 
 def _authorized_websocket(websocket: WebSocket) -> bool:
@@ -149,20 +156,26 @@ def live_session_start(model: str, voice: str, caller: str, destination: str) ->
 @router.get("/status")
 def receptionist_status():
     username, password, api_key, model, voice = _configuration()
+    from personaplex_provider import configured as personaplex_ready
+    from voice_router import select_call_provider
+    preferred = select_call_provider("en", consent=True)
     return {
         "success": True,
         "enabled": _enabled(),
         "configured": _configured(),
         "telephony_provider": "exotel",
-        "voice_provider": "gpt-live",
+        "voice_provider": preferred.provider if preferred.provider != "unavailable" else "gpt-live",
+        "fallback_provider": "gpt-live" if _live_ready() else None,
+        "personaplex_enabled": personaplex_ready(),
+        "personaplex_languages": ["en"],
         "missing": [
             name for name, ready in (
                 ("CHERRY_CALL_RECEPTIONIST_ENABLED", _enabled()),
                 ("CHERRY_EXOTEL_STREAM_USER", bool(username)),
                 ("CHERRY_EXOTEL_STREAM_PASSWORD (32+ characters)", len(password) >= 32),
-                ("CHERRY_LIVE_API_KEY", bool(api_key)),
-                ("CHERRY_LIVE_MODEL", bool(model)),
-                ("CHERRY_LIVE_VOICE", bool(voice)),
+                ("CHERRY_LIVE_API_KEY or CHERRY_PERSONAPLEX_URL", _live_ready() or personaplex_ready()),
+                ("CHERRY_LIVE_MODEL", bool(model) or personaplex_ready()),
+                ("CHERRY_LIVE_VOICE", bool(voice) or personaplex_ready()),
             ) if not ready
         ],
         "call_recording": False,
@@ -201,6 +214,63 @@ async def exotel_media_bridge(websocket: WebSocket):
         encoding = str(media_format.get("encoding") or "").lower()
         if sample_rate != EXOTEL_SAMPLE_RATE or encoding not in {"", "base64", "raw", "slin"}:
             await websocket.close(code=4406)
+            return
+
+        if not stream_sid:
+            stream_sid = str(start.get("stream_sid") or start.get("stream sid") or "")
+        if not stream_sid:
+            await websocket.close(code=4400)
+            return
+        custom = start.get("custom_parameters") or start.get("custom parameters") or {}
+        language = custom.get("language") if isinstance(custom, dict) else None
+        from voice_provider import PersonaPlexUnavailable
+        from voice_router import select_call_provider
+        decision = select_call_provider(str(language) if language else "en", consent=True)
+        if decision.provider == "personaplex":
+            from voice_manager import relay_personaplex_call
+
+            async def _connect(url: str):
+                from websockets.asyncio.client import connect as websocket_connect
+                context = websocket_connect(url, max_size=2_000_000, open_timeout=15, close_timeout=3)
+                socket = await context.__aenter__()
+
+                class _Socket:
+                    async def send(self, data: bytes) -> None:
+                        await socket.send(data)
+
+                    async def recv(self) -> bytes:
+                        return await socket.recv()
+
+                    async def close(self) -> None:
+                        await context.__aexit__(None, None, None)
+
+                return _Socket()
+
+            try:
+                from audio_converter import opus_codec
+                await relay_personaplex_call(
+                    websocket,
+                    stream_sid=stream_sid,
+                    caller=str(start.get("from") or start.get("callfrom") or ""),
+                    destination=str(start.get("to") or start.get("callto") or ""),
+                    language=decision.language,
+                    connect=_connect,
+                    voice=str(custom.get("voice") or "") if isinstance(custom, dict) else None,
+                    persona=str(custom.get("persona") or "") if isinstance(custom, dict) else None,
+                    style=str(custom.get("style") or "") if isinstance(custom, dict) else None,
+                    note=str(custom.get("note") or "") if isinstance(custom, dict) else None,
+                    codec=opus_codec(),
+                )
+                return
+            except PersonaPlexUnavailable:
+                if not _live_ready():
+                    await websocket.close(code=1011)
+                    return
+        elif decision.provider == "unavailable":
+            await websocket.close(code=1011)
+            return
+        if not _live_ready():
+            await websocket.close(code=1011)
             return
 
         # Imported lazily so backend text/API features work without the optional
