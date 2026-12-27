@@ -52,6 +52,7 @@ def run_specialist_work_order(
     now: datetime | None = None,
     task_loader: Any | None = None,
     heartbeat_interval_seconds: float | None = None,
+    json_mode: bool = True,
 ) -> dict[str, Any]:
     """Claim one order, produce a bounded proposal, validate it, and persist it.
 
@@ -128,6 +129,7 @@ def run_specialist_work_order(
     heartbeat_thread = threading.Thread(target=heartbeat, name="cherry-specialist-lease", daemon=True)
     heartbeat_thread.start()
     try:
+        extra = {"response_format": {"type": "json_object"}} if json_mode else {}
         response = client.chat.completions.create(
             model=model,
             messages=[
@@ -138,7 +140,7 @@ def run_specialist_work_order(
                 )},
                 {"role": "user", "content": json.dumps(prompt, ensure_ascii=False)},
             ],
-            response_format={"type": "json_object"},
+            **extra,
         )
         if heartbeat_errors:
             raise WorkOrderValidationError("Specialist lease renewal failed; result cannot be trusted.")

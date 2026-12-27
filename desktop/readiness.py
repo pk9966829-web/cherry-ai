@@ -20,12 +20,17 @@ _MESSAGES = {
 def readiness_report(probes: Any) -> dict[str, Any]:
     """Return problems for the known checks. Unknown fields, including secrets, are dropped."""
     source = probes if isinstance(probes, dict) else {}
+    local_ok = source.get("local_model_configured") is True
     problems = []
     for name in CHECKS:
-        if source.get(name) is not True:
-            problems.append({"check": name, "message": _MESSAGES[name]})
+        if source.get(name) is True:
+            continue
+        if name == "model_key_present" and local_ok:
+            continue
+        problems.append({"check": name, "message": _MESSAGES[name]})
     return {
         "ready": not problems,
         "problems": problems,
-        "model_key_present": source.get("model_key_present") is True,
+        "model_key_present": source.get("model_key_present") is True or local_ok,
+        "local_model": local_ok,
     }

@@ -281,7 +281,7 @@ def run_mission(
     if orchestrator._default_handler is None and not orchestrator._role_handlers:
         raise HTTPException(
             status_code=503,
-            detail="No specialist provider workers are configured. Set VOSI_PROVIDER_CHAIN or OPENAI_API_KEY and restart CHERRY AI.",
+            detail="No specialist provider workers are configured. Set VOSI_LOCAL_MODEL, VOSI_PROVIDER_CHAIN, or OPENAI_API_KEY and restart CHERRY AI.",
         )
     key = (account_id, mission_id)
     with _running_missions_lock:

@@ -14,6 +14,8 @@ from typing import Any, Mapping
 
 from openai import APIConnectionError, APIStatusError, APITimeoutError, OpenAI, RateLimitError
 
+from local_model import apply_local_provider, json_response_format
+
 from .allocator import ProviderCandidate
 from .contracts import TaskResult
 from .registry import SpecialistRegistry
@@ -74,7 +76,7 @@ def _configured_provider_records() -> list[dict[str, str]]:
         if identity not in seen:
             seen.add(identity)
             unique.append(record)
-    return unique
+    return apply_local_provider(unique)
 
 
 def _json_object(raw: str) -> dict[str, Any]:
@@ -180,7 +182,7 @@ def build_provider_workers(
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": json.dumps(safe_package, ensure_ascii=False, default=str)},
                 ],
-                response_format={"type": "json_object"},
+                **json_response_format(provider),
                 max_tokens=max(512, min(8192, int(package.get("estimated_tokens") or 4096))),
             )
         except RateLimitError as exc:

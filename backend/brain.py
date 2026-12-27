@@ -14,6 +14,59 @@ MODEL = os.getenv("VOSI_MODEL", "gemini/gemini-2.5-flash")
 BASE_URL = os.getenv("OPENAI_BASE_URL", "http://localhost:20128/v1")
 
 
+def _screen_provider(*, reject_placeholder: bool) -> dict[str, str] | None:
+    """Hosted screen questions stay hosted unless local-only is on."""
+    from local_model import configured_local_provider, local_only, screen_provider
+    key = (os.getenv("OPENAI_API_KEY") or "").strip()
+    placeholder = key.lower() in {"", "your_openai_api_key_here", "replace_me", "changeme"}
+    hosted = None
+    if key and not (reject_placeholder and placeholder):
+        hosted = {
+            "name": "default",
+            "api_key": key,
+            "base_url": BASE_URL,
+            "model": MODEL,
+            "local": "false",
+        }
+    if local_only():
+        return configured_local_provider()
+    return screen_provider(hosted)
+
+
+def _model_text(
+    provider: dict[str, str],
+    content: list,
+    *,
+    timeout: float | None = None,
+    max_retries: int | None = None,
+) -> str:
+    """Call the Responses API for a hosted model, and chat completions for a local one."""
+    kwargs: dict[str, Any] = {"api_key": provider["api_key"], "base_url": provider["base_url"]}
+    if timeout is not None:
+        kwargs["timeout"] = timeout
+    if max_retries is not None:
+        kwargs["max_retries"] = max_retries
+    client = OpenAI(**kwargs)
+    if provider.get("local") == "true":
+        parts = []
+        for part in content:
+            kind = part.get("type")
+            if kind == "input_text":
+                parts.append({"type": "text", "text": str(part.get("text") or "")})
+            elif kind == "input_image" and part.get("image_url"):
+                parts.append({"type": "image_url", "image_url": {"url": part.get("image_url")}})
+        response = client.chat.completions.create(
+            model=provider["model"],
+            messages=[{"role": "user", "content": parts or [{"type": "text", "text": ""}]}],
+        )
+        return (response.choices[0].message.content or "").strip()
+    response = client.responses.create(
+        model=provider["model"],
+        input=[{"role": "user", "content": content}],
+    )
+    return (response.output_text or "").strip()
+
+
 def _data_url(image_path: str) -> str:
     path = Path(image_path)
     mime = "image/png" if path.suffix.lower() == ".png" else "image/jpeg"
@@ -30,18 +83,17 @@ def analyze_screen_question(
     interactions: list | None = None,
     screen_changes: list | None = None,
 ) -> Dict[str, Any]:
-    api_key = os.getenv("OPENAI_API_KEY")
-    if not api_key:
+    provider = _screen_provider(reject_placeholder=False)
+    if provider is None:
         return {
             "success": False,
             "error": "OPENAI_API_KEY is not configured.",
-            "understanding": "VOSI can see the screen, but the AI key is not configured yet.",
-            "suggestion": "Set OPENAI_API_KEY in the backend environment and restart the server.",
+            "understanding": "VOSI can see the screen, but no model is configured yet.",
+            "suggestion": "Set VOSI_LOCAL_MODEL for a model on this computer, or set OPENAI_API_KEY and restart the server.",
             "action": "configure_ai",
             "confidence": 0.0,
         }
 
-    client = OpenAI(api_key=api_key, base_url=BASE_URL)
     recent_context = context[-5:] if context else []
     recent_interactions = interactions[-8:] if interactions else []
     recent_screen_changes = screen_changes[-10:] if screen_changes else []
@@ -116,11 +168,7 @@ Number of recent screen images attached: {len(usable_paths)}
         })
 
     try:
-        response = client.responses.create(
-            model=MODEL,
-            input=[{"role": "user", "content": content}],
-        )
-        raw_answer = (response.output_text or "").strip() or "I couldn't generate an answer from the current screen."
+        raw_answer = _model_text(provider, content) or "I couldn't generate an answer from the current screen."
         workflow_update = {}
         guidance = {}
         marker = "VOSI_WORKFLOW_JSON:"
@@ -199,9 +247,9 @@ Number of recent screen images attached: {len(usable_paths)}
 
 def draft_letter(recipient: str, sender: str, subject: str, purpose: str, tone: str) -> str:
     """Draft a letter from the user's details without inventing missing facts."""
-    api_key = os.getenv("OPENAI_API_KEY")
-    if not api_key or api_key == "your_openai_api_key_here":
-        raise RuntimeError("Configure OPENAI_API_KEY in backend/.env before drafting letters.")
+    provider = _screen_provider(reject_placeholder=True)
+    if provider is None:
+        raise RuntimeError("Configure VOSI_LOCAL_MODEL or OPENAI_API_KEY in backend/.env before drafting letters.")
 
     prompt = f"""Write a polished letter draft for the user using only the details below.
 Do not invent names, dates, addresses, promises, or facts. Use bracketed placeholders such as [date] or [your address] when a standard letter needs missing information. Return only the letter body, with paragraphs and a suitable greeting and closing. Do not send or publish it.
@@ -212,12 +260,7 @@ Subject: {subject or '[subject]'}
 Purpose and details from the user: {purpose}
 Tone: {tone}
 """
-    client = OpenAI(api_key=api_key, base_url=BASE_URL)
-    response = client.responses.create(
-        model=MODEL,
-        input=[{"role": "user", "content": [{"type": "input_text", "text": prompt}]}],
-    )
-    text = (response.output_text or "").strip()
+    text = _model_text(provider, [{"type": "input_text", "text": prompt}])
     if not text:
         raise RuntimeError("The AI returned an empty letter draft.")
     return text[:20000]
@@ -238,8 +281,8 @@ def analyze_context(context: Dict[str, Any]) -> Dict[str, Any]:
 
 def analyze_screen_transition(previous_path: str, current_path: str, task: Dict[str, Any] | None = None) -> Dict[str, Any]:
     """Infer a workflow step from a screen transition without answering a user question."""
-    api_key = os.getenv("OPENAI_API_KEY")
-    if not api_key:
+    provider = _screen_provider(reject_placeholder=False)
+    if provider is None:
         return {"success": False, "error": "OPENAI_API_KEY is not configured."}
     if not previous_path or not current_path or not Path(previous_path).is_file() or not Path(current_path).is_file():
         return {"success": False, "error": "Screen frame unavailable for comparison."}
@@ -260,18 +303,13 @@ Return ONLY one valid JSON object with these keys:
 
 Do not infer completion from a visual change alone. Do not invent buttons, dialogs, progress, or user actions. If the task and screenshots do not provide enough evidence, return null for current_step and next_step, [] for completed steps, and low confidence. Do not rename or restart the active task. Keep strings concise."""
     try:
-        client = OpenAI(api_key=api_key, base_url=BASE_URL)
-        response = client.responses.create(
-            model=MODEL,
-            input=[{"role": "user", "content": [
-                {"type": "input_text", "text": prompt},
-                {"type": "input_text", "text": "BEFORE screenshot"},
-                {"type": "input_image", "image_url": _data_url(previous_path), "detail": "low"},
-                {"type": "input_text", "text": "AFTER screenshot"},
-                {"type": "input_image", "image_url": _data_url(current_path), "detail": "high"},
-            ]}],
-        )
-        raw = (response.output_text or "").strip()
+        raw = _model_text(provider, [
+            {"type": "input_text", "text": prompt},
+            {"type": "input_text", "text": "BEFORE screenshot"},
+            {"type": "input_image", "image_url": _data_url(previous_path), "detail": "low"},
+            {"type": "input_text", "text": "AFTER screenshot"},
+            {"type": "input_image", "image_url": _data_url(current_path), "detail": "high"},
+        ])
         if raw.startswith("```"):
             raw = raw.strip("`").strip()
             if raw.lower().startswith("json"):
@@ -309,8 +347,8 @@ Do not infer completion from a visual change alone. Do not invent buttons, dialo
 
 def interpret_gmail_search(question: str) -> Dict[str, Any] | None:
     """Optionally interpret varied Gmail wording with VOSI's configured model."""
-    api_key = os.getenv("OPENAI_API_KEY")
-    if not api_key or api_key == "your_openai_api_key_here" or not question or len(question) > 500:
+    provider = _screen_provider(reject_placeholder=True)
+    if provider is None or not question or len(question) > 500:
         return None
     prompt = f"""Convert this Gmail search request into one JSON object. Do not answer the user.
 Extract only explicitly requested filters. Never invent sender addresses or dates.
@@ -322,12 +360,12 @@ Use null for unknown strings and false for unspecified booleans. Return JSON onl
 User request: {question}
 """
     try:
-        client = OpenAI(api_key=api_key, base_url=BASE_URL, timeout=8, max_retries=0)
-        response = client.responses.create(
-            model=MODEL,
-            input=[{"role": "user", "content": [{"type": "input_text", "text": prompt}]}],
+        raw = _model_text(
+            provider,
+            [{"type": "input_text", "text": prompt}],
+            timeout=8,
+            max_retries=0,
         )
-        raw = (response.output_text or "").strip()
         fence = chr(96) * 3
         if raw.startswith(fence):
             raw = re.sub(r"^" + fence + r"(?:json)?\s*|\s*" + fence + r"$", "", raw, flags=re.I).strip()
