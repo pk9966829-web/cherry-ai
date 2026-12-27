@@ -147,12 +147,14 @@ def create_voice_turn(
         else:
             save_interaction(transcript, response_text, screens_considered=0, task={}, user_id=None)
 
+    from approval_card import approval_card
     response_payload = {
         "success": bool(result.get("success")),
         "device_id": device.get("device_id"),
         "transcript": transcript,
         "response": response_text[:12000],
         "task": result.get("task_plan"),
+        "approval_card": approval_card(result.get("task_plan")),
         "provider": result.get("provider"),
         "memory_count": result.get("memory_count", 0),
         "voice_mode": "tap_to_talk",
