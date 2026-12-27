@@ -6,8 +6,17 @@ an executor task, and expires quickly or is explicitly cleared on task terminal.
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import sys
 import uuid
 from typing import Any
+
+
+def bind_executor_allowlists() -> bool:
+    """Point desktop.executor at the shared Phase D lists, if that module is loaded."""
+    if "desktop.executor" not in sys.modules:
+        return False
+    from desktop.apply_phase_d_wiring import apply
+    return apply(sys.modules["desktop.executor"])
 
 
 class ScreenObservationSessionStore:
@@ -19,6 +28,7 @@ class ScreenObservationSessionStore:
         self.ttl_seconds = ttl_seconds
         self.max_sessions = max_sessions
         self._sessions: dict[str, dict[str, Any]] = {}
+        bind_executor_allowlists()
 
     @staticmethod
     def _now(now: datetime | None) -> datetime:
