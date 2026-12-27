@@ -41,6 +41,13 @@ def order_providers_for_task(message: str, providers: list[Mapping[str, Any]], r
     requested = str(preferences.get(category) or "").strip()
     ordered = [dict(item) for item in providers if isinstance(item, Mapping)]
     if not requested:
+        from local_model import promote_for_category
+        synthetic = {env_name: str(preferences.get(key) or "") for key, env_name in _ROUTE_ENV.items()}
+        synthetic["VOSI_LOCAL_ONLY"] = os.getenv("VOSI_LOCAL_ONLY", "")
+        promoted = promote_for_category(ordered, category, synthetic)
+        selected = str(promoted[0].get("name") or "") if promoted and promoted != ordered else None
+        if selected and promoted != ordered:
+            return promoted, category, selected
         return ordered, category, None
     index = next((i for i, item in enumerate(ordered) if str(item.get("name") or "").strip().lower() == requested.lower()), None)
     if index is None:

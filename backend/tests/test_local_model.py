@@ -9,6 +9,9 @@ def _clear(monkeypatch):
     for name in (
         "OPENAI_API_KEY", "OPENAI_BASE_URL", "VOSI_MODEL", "VOSI_PROVIDER_CHAIN",
         "VOSI_LOCAL_MODEL", "VOSI_LOCAL_BASE_URL", "VOSI_LOCAL_API_KEY", "VOSI_LOCAL_ONLY",
+        "VOSI_LOCAL_MODELS", "VOSI_LOCAL_MODEL_CODING", "VOSI_LOCAL_MODEL_VISION",
+        "VOSI_LOCAL_MODEL_FAST", "VOSI_LOCAL_MODEL_RESEARCH", "VOSI_LOCAL_MODEL_GENERAL",
+        "VOSI_MODEL_ROUTE_CODING", "VOSI_MODEL_ROUTE_VISION",
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -150,4 +153,65 @@ def test_local_screen_call_stays_on_loopback_chat_completions(monkeypatch):
     assert calls[0]["base_url"] == "http://127.0.0.1:11434/v1"
     assert calls[1]["messages"][0]["content"][1]["type"] == "image_url"
     assert "sk-hosted-secret" not in str(calls)
+
+
+def test_more_local_models_keep_one_server_and_route_by_job(monkeypatch):
+    _clear(monkeypatch)
+    monkeypatch.setenv("VOSI_LOCAL_MODEL", "qwen2.5:7b")
+    monkeypatch.setenv("VOSI_LOCAL_MODEL_CODING", "qwen2.5-coder:7b")
+    monkeypatch.setenv("VOSI_LOCAL_MODEL_VISION", "qwen2.5vl:7b")
+    monkeypatch.setenv("VOSI_LOCAL_MODEL_FAST", "llama3.2:3b")
+    monkeypatch.setenv("VOSI_LOCAL_MODELS", "mistral:7b, phi4:14b, qwen2.5:7b")
+    monkeypatch.setenv("VOSI_LOCAL_ONLY", "true")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-hosted-secret")
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://api.example/v1")
+    monkeypatch.setenv("VOSI_MODEL", "hosted-model")
+
+    providers = _provider_candidates()
+    assert [item["name"] for item in providers] == [
+        "local", "local-coding", "local-vision", "local-fast", "local-extra-1", "local-extra-2",
+    ]
+    assert {item["base_url"] for item in providers} == {"http://127.0.0.1:11434/v1"}
+    assert "sk-hosted-secret" not in str(providers)
+    status = local_model_status()
+    assert [item["name"] for item in status["models"]] == [item["name"] for item in providers]
+    assert "api_key" not in status
+
+    from model_routing import order_providers_for_task
+    coding, category, selected = order_providers_for_task("debug this bug", providers)
+    assert category == "coding"
+    assert selected == "local-coding"
+    assert coding[0]["model"] == "qwen2.5-coder:7b"
+    assert [item["name"] for item in coding[1:]] == [
+        "local", "local-vision", "local-fast", "local-extra-1", "local-extra-2",
+    ]
+
+    import brain
+    provider = brain._screen_provider(reject_placeholder=True)
+    assert provider["name"] == "local-vision"
+    assert provider["model"] == "qwen2.5vl:7b"
+
+
+def test_extra_local_models_stop_at_eight_and_do_not_pass_hosted(monkeypatch):
+    _clear(monkeypatch)
+    monkeypatch.setenv("OPENAI_API_KEY", "hosted-key")
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://api.example/v1")
+    monkeypatch.setenv("VOSI_MODEL", "hosted-model")
+    monkeypatch.setenv("VOSI_LOCAL_MODEL", "qwen2.5:7b")
+    monkeypatch.setenv("VOSI_LOCAL_MODELS", ",".join(f"extra-{index}" for index in range(1, 11)))
+    providers = _provider_candidates()
+    assert [item["name"] for item in providers] == [
+        "default", "local",
+        "local-extra-1", "local-extra-2", "local-extra-3", "local-extra-4",
+        "local-extra-5", "local-extra-6", "local-extra-7", "local-extra-8",
+    ]
+    from model_routing import order_providers_for_task
+    ordered, _, selected = order_providers_for_task("debug this bug", providers)
+    assert selected is None
+    assert ordered[0]["name"] == "default"
+    monkeypatch.setenv("VOSI_MODEL_ROUTE_CODING", "local-coding")
+    monkeypatch.setenv("VOSI_LOCAL_MODEL_CODING", "qwen2.5-coder:7b")
+    routed, _, chosen = order_providers_for_task("debug this bug", _provider_candidates())
+    assert chosen == "local-coding"
+    assert routed[0]["model"] == "qwen2.5-coder:7b"
 

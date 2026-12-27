@@ -262,7 +262,8 @@ def order_provider_candidates(
         -_provider_score(item[1], profile, env, performance, max_cost_per_1k_tokens),
         item[0],
     ))
-    return [provider for _, provider in indexed]
+    from local_model import promote_for_category
+    return promote_for_category([provider for _, provider in indexed], profile.category, env)
 
 
 def explain_provider_ranking(

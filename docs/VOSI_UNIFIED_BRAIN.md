@@ -50,6 +50,15 @@ served by Ollama or another OpenAI-compatible server on `127.0.0.1`, `localhost`
 a provider outside the machine. A non-loopback local URL is refused. Local generation
 does not skip plan validation or approval.
 
+More than one model can share that server. Set `VOSI_LOCAL_MODEL_CODING`,
+`VOSI_LOCAL_MODEL_VISION`, `VOSI_LOCAL_MODEL_FAST`, `VOSI_LOCAL_MODEL_RESEARCH`,
+or `VOSI_LOCAL_MODEL_GENERAL` to the Ollama tag for that job. Extra tags go in
+`VOSI_LOCAL_MODELS`, separated by commas, up to 8. With local-only on, a coding
+request uses the coding model and a screen question uses the vision model. The
+same tag is not called twice. While a hosted key is also configured, set
+`VOSI_MODEL_ROUTE_CODING=local-coding` (or the matching route) to prefer that
+local model; otherwise the hosted model stays first.
+
 ## Memory and privacy
 
 Memory candidates must be explicitly stated, stable, and non-sensitive. The service rejects
