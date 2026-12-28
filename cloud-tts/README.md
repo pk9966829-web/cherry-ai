@@ -1,66 +1,82 @@
-# CHERRY AI Cloud TTS worker
+# CHERRY AI — RunPod Serverless Flex TTS
 
-This directory contains the isolated GPU inference service for
-`ai4bharat/indic-parler-tts`. The main CHERRY AI backend does not install
-PyTorch, Transformers, or the model.
+This directory contains the GPU worker for `ai4bharat/indic-parler-tts`.
+It is deployed as a RunPod Serverless queue-based endpoint with Flex workers,
+not as a permanently running HTTP server.
 
-## Runtime contract
+## Request flow
 
-- `POST /v1/speak`: accepts text, language, speaker, and style; returns WAV.
-- `GET /health`: returns model readiness metadata, never credentials.
-- `CHERRY_TTS_SERVICE_TOKEN`: required bearer token for every synthesis request.
-- Model weights are loaded lazily once per worker process and reused.
-- A worker handles one generation at a time by default. Busy requests receive
-  HTTP 429 so the caller can retry instead of exhausting GPU memory.
-- Text is limited to 800 characters. WAV responses are not cached.
-- Generation is request/response, not token- or audio-streaming.
+1. CHERRY AI submits a job to
+   `POST https://api.runpod.ai/v2/{ENDPOINT_ID}/run`.
+2. RunPod starts a Flex worker when needed and queues the job.
+3. `runpod_worker.py` validates the bounded input, calls the model loader,
+   and returns WAV bytes as base64 JSON.
+4. The backend polls `GET /status/{JOB_ID}`, validates the result, and
+   decodes the WAV.
+5. After the endpoint idle timeout, Flex scales the worker to zero.
 
-## Build and run
+The RunPod API key and endpoint ID are backend-only configuration. Never
+send the API key to Android, desktop, or browser clients.
+
+## Build the worker image
 
 Build from the repository root:
 
 ```bash
-docker build -f cloud-tts/Dockerfile -t cherry-ai-cloud-tts cloud-tts
+docker build -f cloud-tts/Dockerfile -t YOUR_DOCKERHUB_USER/cherry-ai-indic-tts:stage2 cloud-tts
+docker push YOUR_DOCKERHUB_USER/cherry-ai-indic-tts:stage2
 ```
 
-Run with an independently generated high-entropy service token:
+The image starts `python -u runpod_worker.py`. Do not deploy
+`server.py` as the queue worker; it is retained only for local HTTP
+contract tests.
 
-```bash
-docker run --rm --gpus all -p 8000:8000 \
-  -e CHERRY_TTS_SERVICE_TOKEN='replace-with-a-long-random-secret' \
-  -e CHERRY_TTS_MODEL_ID='ai4bharat/indic-parler-tts' \
-  -v cherry-tts-model-cache:/model-cache \
-  cherry-ai-cloud-tts
-```
+## Create the RunPod endpoint
 
-Configure the CHERRY AI backend with the private HTTPS service URL and the
-same service token using `CHERRY_TTS_URL` and
-`CHERRY_TTS_SERVICE_TOKEN`. Do not put the service token in client apps or
-commit it to the repository. Keep the inference service private and expose it
-only through an authenticated HTTPS ingress or private network.
+In the RunPod console:
 
-## GPU deployment and cost controls
+1. Open **Serverless → New Endpoint → Custom Docker**.
+2. Select the pushed image and choose a queue-based **Flex** endpoint.
+3. Start with **0 minimum workers** and **1 maximum worker**.
+4. Set the shortest practical idle timeout and a bounded execution timeout.
+5. Enable FlashBoot/model caching where available and verify that the
+   model weights are cached before relying on this optimization.
+6. Keep active workers disabled / minimum workers at zero for scale-to-zero.
+7. Select a GPU only after confirming available VRAM and measuring model
+   load and generation time on a test deployment.
 
-Deploy this container only to a CUDA GPU-backed container runtime; the worker refuses CPU inference by default (set `CHERRY_TTS_ALLOW_CPU=true` only for local development). Keep one
-inference process per GPU initially, cap request concurrency at one, set an
-execution timeout, and scale workers to zero when the selected platform
-supports scale-to-zero. Model download/startup time and any worker idle grace
-period may be billable depending on the provider; persistent model-cache
-storage may be billed separately. Configure provider spending limits and
-alerts before enabling public traffic.
+## Configure the CHERRY AI backend
 
-This is a generic HTTP worker image. A provider-specific serverless job
-handler / polling adapter is not included yet; do not deploy it as a RunPod
-Serverless endpoint until that adapter is added. It can run on a private
-GPU container service or a GPU pod that supports inbound HTTPS.
+Set these environment variables on the backend service only:
+
+- `RUNPOD_API_KEY`: RunPod API key with endpoint request access.
+- `RUNPOD_TTS_ENDPOINT_ID`: endpoint ID shown in RunPod.
+- `RUNPOD_TTS_TIMEOUT_SECONDS`: total submit/poll deadline (default 360).
+- `RUNPOD_TTS_POLL_INTERVAL_SECONDS`: polling interval (default 1.5).
+
+Do not commit the API key to Git or include it in the mobile app. The existing
+paired-device authentication on `/tts/speak` remains required.
+
+## Billing controls
+
+Flex workers scale to zero and are billed per second while a worker is
+running. Billing includes worker startup/model loading, job execution, and
+the post-job idle window. Persistent storage may be billed separately.
+Keep minimum workers at zero, maximum workers at one for the first trial,
+set execution timeouts, and configure spending limits and alerts before
+sending live requests.
 
 ## Tests
 
-The server tests mock model generation and do not download model weights or
-require a GPU:
+Unit tests mock model inference and the RunPod HTTP API. They do not require
+a RunPod account, GPU, or paid deployment:
 
 ```bash
 cd cloud-tts
 pip install -r requirements-test.txt
 pytest -q
 ```
+
+Mocked tests do not prove real audio quality or cloud latency. Before
+production, test actual Hindi, English, and Kannada audio and record
+cold-start time, generation time, output size, and billed worker seconds.
