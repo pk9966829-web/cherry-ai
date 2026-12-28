@@ -47,4 +47,11 @@ def handler(job: dict) -> dict:
 if __name__ == "__main__":
     import runpod
 
-    runpod.serverless.start({"handler": handler})
+    @runpod.serverless.register_prestart_hook
+    def load_model_before_accepting_jobs():
+        model_loader.warmup()
+
+    runpod.serverless.start({
+        "handler": handler,
+        "prestart_timeout": 600,
+    })
