@@ -480,7 +480,8 @@
         .voice-card { margin-top: 8px; padding: 8px 10px; border: 1px solid rgba(255,255,255,.12); border-radius: 12px; }
         .voice-card.is-selected { border-color: rgba(125,211,252,.75); }
         .voice-card strong { display: block; font-size: 12px; letter-spacing: .04em; }
-        .voice-card .side-action { margin-top: 6px; margin-right: 6px; }
+        .speech-approval { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; }
+        .speech-approval p { width: 100%; margin: 0; color: #9ca3af; font-size: 12px; }
         .dialog-backdrop { position:fixed; inset:0; z-index:2000; display:none; place-items:center; padding:20px; background:rgba(0,5,16,.74); backdrop-filter:blur(12px); }
         .dialog-backdrop.is-open { display:grid; }
         .vosi-dialog { width:min(520px,100%); max-height:min(90vh,760px); overflow:auto; padding:26px; border:1px solid rgba(148,190,230,.22); border-radius:20px; background:linear-gradient(150deg,rgba(18,28,44,.98),rgba(7,13,25,.98)); box-shadow:0 26px 90px rgba(0,0,0,.55); color:#eef5ff; }
@@ -649,6 +650,7 @@
                             <div class="setting-row"><span>Click guidance<small>Show guide when confidence is high</small></span><label class="settings-switch" aria-label="Click guidance"><input id="setting-click-guidance" type="checkbox" checked><span></span></label></div>
                             <div class="setting-row"><span>Voice input</span><label class="settings-switch" aria-label="Voice input"><input id="setting-voice-input" type="checkbox" checked><span></span></label></div>
                             <div class="setting-row"><span>Voice replies</span><label class="settings-switch" aria-label="Voice replies"><input id="setting-voice-replies" type="checkbox" checked><span></span></label></div>
+                            <label class="setting-row" for="setting-speech-mode"><span>Speech behaviour</span><select id="setting-speech-mode"><option value="ask">Ask before speaking</option><option value="text">Text only</option><option value="manual">Manual speak</option></select></label>
                             <div id="voice-language-settings">
                                 <h2 class="setting-title" id="side-voice-title">Voice & Language</h2>
                                 <p class="side-note">Spoken replies use Indic Parler-TTS on this computer. The four names are model voice labels. A listening test has not confirmed that they sound different.</p>
@@ -902,7 +904,7 @@
         }
         const SETTINGS_KEY = "vosi.settings.v1";
         const ONBOARDING_KEY = "vosi.setup.complete.v1";
-        const DEFAULT_SETTINGS = { responseStyle: "balanced", language: "same", clickGuidance: true, theme: "dark", voiceInput: true, voiceReplies: true, voicePersona: "female", localVoice: "divya", ttsLanguage: "auto", ttsDevice: "auto", speakingRate: "moderate", handsFree: false, wakePhrase: "Hey CHERRY AI", reminders: true, companionOverlay: true };
+        const DEFAULT_SETTINGS = { responseStyle: "balanced", language: "same", clickGuidance: true, theme: "dark", voiceInput: true, voiceReplies: true, voicePersona: "female", localVoice: "divya", ttsLanguage: "auto", ttsDevice: "auto", speakingRate: "moderate", speechMode: "ask", handsFree: false, wakePhrase: "Hey CHERRY AI", reminders: true, companionOverlay: true };
         let vosiSettings = { ...DEFAULT_SETTINGS };
         function voiceAccountKey() {
             const email = document.getElementById("pair-account-email")?.textContent?.trim();
@@ -949,22 +951,25 @@
             catch (_) { vosiSettings = { ...DEFAULT_SETTINGS }; }
             const accountVoice = readAccountVoice();
             if (accountVoice) vosiSettings = { ...vosiSettings, ...accountVoice };
+            if (!["ask", "text", "manual"].includes(vosiSettings.speechMode)) vosiSettings.speechMode = vosiSettings.voiceReplies === false ? "text" : "ask";
             const style = document.getElementById("setting-response-style"); const language = document.getElementById("setting-language"); const guide = document.getElementById("setting-click-guidance"); const theme = document.getElementById("setting-theme");
             if (style) style.value = vosiSettings.responseStyle; if (language) language.value = vosiSettings.language; if (guide) guide.checked = !!vosiSettings.clickGuidance; if (theme) theme.value = vosiSettings.theme;
             const voicePersona = document.getElementById("setting-voice-persona"); if (voicePersona) voicePersona.value = vosiSettings.voicePersona || "female";
             const ttsLanguage = document.getElementById("setting-tts-language"); if (ttsLanguage) ttsLanguage.value = vosiSettings.ttsLanguage || "auto";
             const speakingRate = document.getElementById("setting-speaking-rate"); if (speakingRate) speakingRate.value = vosiSettings.speakingRate || "moderate";
             const ttsDevice = document.getElementById("setting-tts-device"); if (ttsDevice) ttsDevice.value = vosiSettings.ttsDevice || "auto";
+            const speechMode = document.getElementById("setting-speech-mode"); if (speechMode) speechMode.value = vosiSettings.speechMode || "ask";
             for (const [id, key] of [["setting-voice-input","voiceInput"],["setting-voice-replies","voiceReplies"],["setting-hands-free","handsFree"],["setting-reminders","reminders"],["setting-companion-overlay","companionOverlay"]]) { const control = document.getElementById(id); if (control) control.checked = !!vosiSettings[key]; }
             const wakePhrase = document.getElementById("setting-wake-phrase"); if (wakePhrase) wakePhrase.value = vosiSettings.wakePhrase || "Hey CHERRY AI";
             paintVoiceCards();
             applyCherryAITheme();
         }
         function saveCherryAISettings() {
-            vosiSettings = { ...vosiSettings, responseStyle: document.getElementById("setting-response-style")?.value || "balanced", language: document.getElementById("setting-language")?.value || "same", clickGuidance: !!document.getElementById("setting-click-guidance")?.checked, theme: document.getElementById("setting-theme")?.value || "dark", voiceInput: !!document.getElementById("setting-voice-input")?.checked, voiceReplies: !!document.getElementById("setting-voice-replies")?.checked, voicePersona: document.getElementById("setting-voice-persona")?.value || "female", ttsLanguage: document.getElementById("setting-tts-language")?.value || "auto", speakingRate: document.getElementById("setting-speaking-rate")?.value || "moderate", ttsDevice: document.getElementById("setting-tts-device")?.value || "auto", handsFree: !!document.getElementById("setting-hands-free")?.checked, wakePhrase: document.getElementById("setting-wake-phrase")?.value.trim() || "Hey CHERRY AI", reminders: !!document.getElementById("setting-reminders")?.checked, companionOverlay: !!document.getElementById("setting-companion-overlay")?.checked };
+            vosiSettings = { ...vosiSettings, responseStyle: document.getElementById("setting-response-style")?.value || "balanced", language: document.getElementById("setting-language")?.value || "same", clickGuidance: !!document.getElementById("setting-click-guidance")?.checked, theme: document.getElementById("setting-theme")?.value || "dark", voiceInput: !!document.getElementById("setting-voice-input")?.checked, voiceReplies: !!document.getElementById("setting-voice-replies")?.checked, voicePersona: document.getElementById("setting-voice-persona")?.value || "female", ttsLanguage: document.getElementById("setting-tts-language")?.value || "auto", speakingRate: document.getElementById("setting-speaking-rate")?.value || "moderate", ttsDevice: document.getElementById("setting-tts-device")?.value || "auto", speechMode: document.getElementById("setting-speech-mode")?.value || "ask", handsFree: !!document.getElementById("setting-hands-free")?.checked, wakePhrase: document.getElementById("setting-wake-phrase")?.value.trim() || "Hey CHERRY AI", reminders: !!document.getElementById("setting-reminders")?.checked, companionOverlay: !!document.getElementById("setting-companion-overlay")?.checked };
+            if (!["ask", "text", "manual"].includes(vosiSettings.speechMode)) vosiSettings.speechMode = "ask";
             try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(vosiSettings)); } catch (error) { console.warn("Could not save CHERRY AI settings:", error); }
             try {
-                localStorage.setItem(voiceAccountKey(), JSON.stringify({ localVoice: vosiSettings.localVoice, ttsLanguage: vosiSettings.ttsLanguage, speakingRate: vosiSettings.speakingRate, ttsDevice: vosiSettings.ttsDevice, voiceReplies: vosiSettings.voiceReplies }));
+                localStorage.setItem(voiceAccountKey(), JSON.stringify({ localVoice: vosiSettings.localVoice, ttsLanguage: vosiSettings.ttsLanguage, speakingRate: vosiSettings.speakingRate, ttsDevice: vosiSettings.ttsDevice, voiceReplies: vosiSettings.voiceReplies, speechMode: vosiSettings.speechMode }));
             } catch (_) {}
             applyCherryAITheme();
             const status = document.getElementById("setting-save-status"); if (status) status.textContent = "Saved on this device.";
@@ -982,7 +987,7 @@
             catch (_) { badge.textContent = "OFFLINE"; badge.classList.remove("text-emerald-300"); detail.textContent = "Start the FastAPI backend on port 8001."; }
         }
         function setupSettings() {
-            loadCherryAISettings(); ["setting-response-style", "setting-language", "setting-click-guidance", "setting-theme", "setting-voice-input", "setting-voice-replies", "setting-tts-language", "setting-speaking-rate", "setting-tts-device", "setting-hands-free", "setting-wake-phrase", "setting-reminders", "setting-companion-overlay"].forEach(id => document.getElementById(id)?.addEventListener("change", saveCherryAISettings));
+            loadCherryAISettings(); ["setting-response-style", "setting-language", "setting-click-guidance", "setting-theme", "setting-voice-input", "setting-voice-replies", "setting-speech-mode", "setting-tts-language", "setting-speaking-rate", "setting-tts-device", "setting-hands-free", "setting-wake-phrase", "setting-reminders", "setting-companion-overlay"].forEach(id => document.getElementById(id)?.addEventListener("change", saveCherryAISettings));
             setupPreferencePresets();
             void setupStartupPreference();
             document.getElementById("setting-reset")?.addEventListener("click", () => { try { localStorage.removeItem(SETTINGS_KEY); } catch (_) {} vosiSettings = { ...DEFAULT_SETTINGS }; loadCherryAISettings(); window.dispatchEvent(new CustomEvent("vosi-settings-reset")); const status = document.getElementById("setting-save-status"); if (status) status.textContent = "Defaults restored."; });
@@ -2524,24 +2529,27 @@
                 }
                 return response.blob();
             }
-            async function playSpeechBlob(blob, status, generation) {
-                if (generation !== speechGeneration) return;
+            async function playSpeechBlob(blob, status, generation, playback) {
+                if (generation !== speechGeneration || (playback && activeSpeechUtterance !== playback)) return;
                 if (localSpeechUrl) URL.revokeObjectURL(localSpeechUrl);
                 const url = URL.createObjectURL(blob);
                 const audio = new Audio(url);
                 localSpeechUrl = url;
                 localSpeechAudio = audio;
                 audio.onended = () => {
-                    if (generation !== speechGeneration) return;
+                    if (generation !== speechGeneration || (playback && activeSpeechUtterance !== playback)) return;
                     if (localSpeechUrl) URL.revokeObjectURL(localSpeechUrl);
                     localSpeechUrl = null;
                     localSpeechAudio = null;
+                    activeSpeechUtterance = null;
                     if (document.getElementById('setting-hands-free')?.checked && vosiSettings.voiceInput) startVoiceRecognition('handsfree');
                     else refreshSpokenVoiceStatus();
                 };
                 audio.onerror = () => {
-                    if (generation !== speechGeneration) return;
+                    if (generation !== speechGeneration || (playback && activeSpeechUtterance !== playback)) return;
+                    activeSpeechUtterance = null;
                     setVoiceStatus("The recording could not be played. Browser voice was not used.");
+                    if (document.getElementById('setting-hands-free')?.checked && vosiSettings.voiceInput) startVoiceRecognition('handsfree');
                 };
                 setVoiceStatus(status);
                 await audio.play();
@@ -2561,21 +2569,104 @@
                     if (status) status.textContent = error.message || "The preview could not be generated.";
                 }
             }
-            async function speakCherryAI(text) {
-                text = addSirToQuestion(text);
-                if (!vosiSettings.voiceReplies || !text) return;
-                if (recognitionMode === 'handsfree') stopVoiceRecognition();
+            let speechOfferId = 0;
+            let activeSpeechOffer = null;
+            let speechRequestInFlight = false;
+            function currentSpeechMode() {
+                const mode = vosiSettings.speechMode;
+                return mode === "text" || mode === "manual" ? mode : "ask";
+            }
+            function addManualSpeakControl(bubble, text) {
+                const existing = bubble.querySelector(".speech-approval");
+                if (existing) existing.remove();
+                const box = document.createElement("div");
+                box.className = "speech-approval";
+                const speak = document.createElement("button");
+                speak.type = "button";
+                speak.className = "side-action";
+                speak.textContent = "Speak";
+                const chatId = activeChatId;
+                speak.addEventListener("click", () => { void playApprovedSpeech({ id: "manual-" + (++speechOfferId), chatId, text, voice: vosiSettings.localVoice || "divya", language: vosiSettings.ttsLanguage || "auto" }, speak); });
+                box.append(speak);
+                bubble.append(box);
+            }
+            function attachSpeechOffer(offer) {
+                if (!offer || offer.id !== activeSpeechOffer?.id || offer.chatId !== activeChatId || currentSpeechMode() === "text") return;
+                const transcript = document.getElementById("vosi-chat-transcript");
+                const rows = transcript ? [...transcript.querySelectorAll(".vosi-chat-row.assistant")] : [];
+                const bubble = rows.at(-1)?.querySelector(".vosi-chat-bubble");
+                if (!bubble) return;
+                const existing = bubble.querySelector(".speech-approval");
+                if (existing) existing.remove();
+                const box = document.createElement("div");
+                box.className = "speech-approval";
+                box.dataset.speechOffer = String(offer.id);
+                if (currentSpeechMode() === "ask") {
+                    const question = document.createElement("p");
+                    question.textContent = "Would you like me to speak this response?";
+                    box.append(question);
+                }
+                const speak = document.createElement("button");
+                speak.type = "button";
+                speak.className = "side-action";
+                speak.textContent = "Speak";
+                speak.addEventListener("click", () => { void playApprovedSpeech(offer, speak); });
+                box.append(speak);
+                if (currentSpeechMode() === "ask") {
+                    const dismiss = document.createElement("button");
+                    dismiss.type = "button";
+                    dismiss.className = "side-action";
+                    dismiss.textContent = "Not now";
+                    dismiss.addEventListener("click", () => {
+                        if (activeSpeechOffer?.id !== offer.id) return;
+                        activeSpeechOffer = null;
+                        box.replaceChildren();
+                        const later = document.createElement("button");
+                        later.type = "button";
+                        later.className = "side-action";
+                        later.textContent = "Speak";
+                        later.addEventListener("click", () => { void playApprovedSpeech({ ...offer, requiresCurrent: false }, later); });
+                        box.append(later);
+                    });
+                    box.append(dismiss);
+                }
+                bubble.append(box);
+            }
+            async function playApprovedSpeech(offer, button) {
+                if (!offer || offer.chatId !== activeChatId || speechRequestInFlight) return;
+                if (offer.requiresCurrent && activeSpeechOffer?.id !== offer.id) return;
+                speechRequestInFlight = true;
+                if (button) button.disabled = true;
                 stopCherryAISpeech();
                 const generation = speechGeneration;
-                const voiceName = (vosiSettings.localVoice || "divya").replace(/^./, letter => letter.toUpperCase());
-                setVoiceStatus("Preparing " + voiceName + "…");
+                const playback = { id: generation };
+                activeSpeechUtterance = playback;
+                const voiceName = (offer.voice || vosiSettings.localVoice || "divya").replace(/^./, letter => letter.toUpperCase());
                 try {
-                    const blob = await requestLocalSpeech(text, vosiSettings.localVoice || "divya");
-                    await playSpeechBlob(blob, "Speaking with " + voiceName + ".", generation);
+                    const blob = await requestLocalSpeech(offer.text, offer.voice || vosiSettings.localVoice || "divya");
+                    if (generation !== speechGeneration || activeSpeechUtterance !== playback || offer.chatId !== activeChatId) return;
+                    await playSpeechBlob(blob, "Speaking with " + voiceName + ".", generation, playback);
+                    if (button) {
+                        button.disabled = false;
+                        button.textContent = "Stop";
+                        button.onclick = () => stopCherryAISpeech();
+                    }
                 } catch (error) {
+                    if (button) button.disabled = false;
                     if (error.name === "AbortError" || generation !== speechGeneration) return;
                     setVoiceStatus("Local voice could not speak. Browser voice was not used.");
+                } finally {
+                    speechRequestInFlight = false;
                 }
+            }
+            async function speakCherryAI(text) {
+                const clean = addSirToQuestion(String(text || "")).trim();
+                if (!clean) return;
+                stopCherryAISpeech();
+                const offer = { id: ++speechOfferId, chatId: activeChatId, text: clean, voice: vosiSettings.localVoice || "divya", language: vosiSettings.ttsLanguage || "auto", requiresCurrent: true };
+                activeSpeechOffer = currentSpeechMode() === "text" ? null : offer;
+                if (!activeSpeechOffer) return;
+                requestAnimationFrame(() => attachSpeechOffer(offer));
             }
             window.speechSynthesis?.addEventListener?.('voiceschanged', refreshSpokenVoiceStatus);
             window.setTimeout(refreshSpokenVoiceStatus, 150);
@@ -2662,6 +2753,7 @@
                 const message = document.createElement('div');
                 message.textContent = String(body || '');
                 bubble.appendChild(message);
+                if (role !== 'user' && currentSpeechMode() !== 'text' && String(body || '').trim()) addManualSpeakControl(bubble, String(body || '').trim());
                 if (role !== 'user') {
                     const avatar = document.createElement('div');
                     avatar.className = 'vosi-chat-avatar';
@@ -2702,6 +2794,8 @@
             function activateChat(chatId) {
                 const chat = chatSessions.find(item => item.id === chatId);
                 if (!chat) return;
+                stopCherryAISpeech();
+                activeSpeechOffer = null;
                 activeChatId = chat.id;
                 const transcript = document.getElementById('vosi-chat-transcript');
                 if (transcript) {
@@ -2720,6 +2814,8 @@
                     messages: []
                 };
                 chatSessions.push(chat);
+                stopCherryAISpeech();
+                activeSpeechOffer = null;
                 activeChatId = chat.id;
                 const transcript = document.getElementById('vosi-chat-transcript');
                 if (transcript) transcript.replaceChildren();
