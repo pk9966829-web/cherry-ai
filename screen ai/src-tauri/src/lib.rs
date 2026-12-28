@@ -416,14 +416,43 @@ fn type_text_into_foreground(text: String) -> Result<String, String> {
 }
 
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static MOUSE_AUTOMATION_STOPPED: AtomicBool = AtomicBool::new(false);
+
+#[tauri::command]
+fn stop_mouse_automation() -> &'static str {
+    MOUSE_AUTOMATION_STOPPED.store(true, Ordering::SeqCst);
+    "Mouse automation is stopped. No further click or scroll will be sent until it is resumed."
+}
+
+#[tauri::command]
+fn resume_mouse_automation() -> &'static str {
+    MOUSE_AUTOMATION_STOPPED.store(false, Ordering::SeqCst);
+    "Mouse automation can run again. Each action still needs approval."
+}
+
+fn show_cursor_feedback(app: &tauri::AppHandle, x: i32, y: i32, kind: &str) {
+    let Some(window) = app.get_webview_window("cursor") else { return };
+    let _ = window.set_position(PhysicalPosition::new(x - 36, y - 36));
+    let _ = window.set_ignore_cursor_events(true);
+    let _ = window.emit("cursor-click", serde_json::json!({
+        "kind": kind,
+        "x": x,
+        "y": y,
+        "status": "completed"
+    }));
+    let _ = window.show();
+}
+
 /// Perform one tightly bounded mouse action in the current foreground Windows application.
 #[tauri::command]
-fn perform_mouse_action(action: String, x: i32, y: i32, direction: String, notches: i32) -> Result<String, String> {
-    if action != "click" && action != "scroll" {
-        return Err("Mouse action must be click or scroll.".into());
+fn perform_mouse_action(app: tauri::AppHandle, action: String, x: i32, y: i32, direction: String, notches: i32) -> Result<String, String> {
+    if action != "click" && action != "right_click" && action != "double_click" && action != "scroll" {
+        return Err("Mouse action must be left click, right click, double click, or scroll.".into());
     }
-    if action == "click" && (x < 0 || y < 0) {
-        return Err("Click coordinates must be non-negative screen pixels.".into());
+    if action != "scroll" && !(x >= -32000 && y >= -32000 && x <= 32000 && y <= 32000) {
+        return Err("Click coordinates are outside the supported virtual desktop.".into());
     }
     if action == "scroll" && (!matches!(direction.as_str(), "up" | "down") || !(1..=3).contains(&notches)) {
         return Err("Scroll direction must be up/down and amount must be 1–3 notches.".into());
@@ -452,10 +481,15 @@ fn perform_mouse_action(action: String, x: i32, y: i32, direction: String, notch
         const MOUSEEVENTF_MOVE: u32 = 0x0001;
         const MOUSEEVENTF_LEFTDOWN: u32 = 0x0002;
         const MOUSEEVENTF_LEFTUP: u32 = 0x0004;
+        const MOUSEEVENTF_RIGHTDOWN: u32 = 0x0008;
+        const MOUSEEVENTF_RIGHTUP: u32 = 0x0010;
         const MOUSEEVENTF_ABSOLUTE: u32 = 0x8000;
+        const MOUSEEVENTF_VIRTUALDESK: u32 = 0x4000;
         const MOUSEEVENTF_WHEEL: u32 = 0x0800;
-        const SM_CXSCREEN: i32 = 0;
-        const SM_CYSCREEN: i32 = 1;
+        const SM_XVIRTUALSCREEN: i32 = 76;
+        const SM_YVIRTUALSCREEN: i32 = 77;
+        const SM_CXVIRTUALSCREEN: i32 = 78;
+        const SM_CYVIRTUALSCREEN: i32 = 79;
         const MB_YESNO: u32 = 0x00000004;
         const MB_ICONWARNING: u32 = 0x00000030;
         const MB_TOPMOST: u32 = 0x00040000;
@@ -494,18 +528,21 @@ fn perform_mouse_action(action: String, x: i32, y: i32, direction: String, notch
                 return Err("Move the mouse pointer inside the foreground app before requesting a scroll.".into());
             }
         }
-        let prompt = if action == "click" {
-            let width = unsafe { GetSystemMetrics(SM_CXSCREEN) };
-            let height = unsafe { GetSystemMetrics(SM_CYSCREEN) };
-            if width <= 0 || height <= 0 || x >= width || y >= height {
-                return Err(format!("Click must be within the primary display ({}×{} pixels).", width, height));
+        let prompt = if action != "scroll" {
+            let origin_x = unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) };
+            let origin_y = unsafe { GetSystemMetrics(SM_YVIRTUALSCREEN) };
+            let width = unsafe { GetSystemMetrics(SM_CXVIRTUALSCREEN) };
+            let height = unsafe { GetSystemMetrics(SM_CYVIRTUALSCREEN) };
+            if width <= 1 || height <= 1 || x < origin_x || y < origin_y || x >= origin_x + width || y >= origin_y + height {
+                return Err(format!("Click must be inside the virtual desktop (origin {}, {}, size {}×{}).", origin_x, origin_y, width, height));
             }
             let point = Point { x, y };
             let under_point = unsafe { WindowFromPoint(point) };
             if under_point.is_null() || unsafe { GetAncestor(under_point, GA_ROOT) } != hwnd {
                 return Err("The requested click point is not inside the approved foreground application.".into());
             }
-            format!("CHERRY AI requests one LEFT click at screen position ({}, {}) in foreground app \"{}\". This may activate controls or change content. Continue?", x, y, title)
+            let label = match action.as_str() { "right_click" => "RIGHT", "double_click" => "DOUBLE", _ => "LEFT" };
+            format!("CHERRY AI requests one {label} click at screen position ({x}, {y}) in foreground app \"{title}\". This may activate controls or change content. Continue?")
         } else {
             format!("CHERRY AI requests scrolling {} by {} notch(es) in foreground app \"{}\". Continue?", direction, notches, title)
         };
@@ -518,10 +555,12 @@ fn perform_mouse_action(action: String, x: i32, y: i32, direction: String, notch
             return Err("Could not restore the target app after approval; mouse action not sent.".into());
         }
         let mut inputs: Vec<Input> = Vec::new();
-        if action == "click" {
-            let width = unsafe { GetSystemMetrics(SM_CXSCREEN) };
-            let height = unsafe { GetSystemMetrics(SM_CYSCREEN) };
-            if width <= 0 || height <= 0 || x >= width || y >= height {
+        if action != "scroll" {
+            let origin_x = unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) };
+            let origin_y = unsafe { GetSystemMetrics(SM_YVIRTUALSCREEN) };
+            let width = unsafe { GetSystemMetrics(SM_CXVIRTUALSCREEN) };
+            let height = unsafe { GetSystemMetrics(SM_CYVIRTUALSCREEN) };
+            if width <= 1 || height <= 1 || x < origin_x || y < origin_y || x >= origin_x + width || y >= origin_y + height {
                 return Err("Display geometry changed after approval; click cancelled.".into());
             }
             let point = Point { x, y };
@@ -529,10 +568,15 @@ fn perform_mouse_action(action: String, x: i32, y: i32, direction: String, notch
             if under_point.is_null() || unsafe { GetAncestor(under_point, GA_ROOT) } != hwnd {
                 return Err("The click point no longer belongs to the approved foreground app; click cancelled.".into());
             }
-            let dx = ((x as i64 * 65535) / (width as i64 - 1).max(1)) as i32;
-            let dy = ((y as i64 * 65535) / (height as i64 - 1).max(1)) as i32;
-            for flags in [MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP] {
-                inputs.push(Input { input_type: INPUT_MOUSE, data: InputUnion { mi: MouseInput { dx, dy, mouse_data: 0, dw_flags: flags, time: 0, dw_extra_info: 0 } } });
+            let dx = (((x - origin_x) as i64 * 65535) / (width as i64 - 1)) as i32;
+            let dy = (((y - origin_y) as i64 * 65535) / (height as i64 - 1)) as i32;
+            let move_flags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+            let (down, up) = if action == "right_click" { (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP) } else { (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP) };
+            let presses = if action == "double_click" { 2 } else { 1 };
+            inputs.push(Input { input_type: INPUT_MOUSE, data: InputUnion { mi: MouseInput { dx, dy, mouse_data: 0, dw_flags: move_flags, time: 0, dw_extra_info: 0 } } });
+            for _ in 0..presses {
+                inputs.push(Input { input_type: INPUT_MOUSE, data: InputUnion { mi: MouseInput { dx, dy, mouse_data: 0, dw_flags: down, time: 0, dw_extra_info: 0 } } });
+                inputs.push(Input { input_type: INPUT_MOUSE, data: InputUnion { mi: MouseInput { dx, dy, mouse_data: 0, dw_flags: up, time: 0, dw_extra_info: 0 } } });
             }
         } else {
             let delta = if direction == "up" { 120i32 } else { -120i32 } * notches;
@@ -549,19 +593,26 @@ fn perform_mouse_action(action: String, x: i32, y: i32, direction: String, notch
                 return Err("Mouse pointer left the foreground app after approval; scroll cancelled.".into());
             }
         }
+        if MOUSE_AUTOMATION_STOPPED.load(Ordering::SeqCst) {
+            return Err("Mouse automation is stopped. No click or scroll was sent.".into());
+        }
         let sent = unsafe { SendInput(inputs.len() as u32, inputs.as_ptr(), size_of::<Input>() as i32) };
         if sent != inputs.len() as u32 {
-            return Err(format!("Windows accepted only {sent} of {} mouse events. Action may be incomplete.", inputs.len()));
+            return Err(format!("Windows accepted only {sent} of {} mouse events. The action was not reported as complete.", inputs.len()));
         }
-        return Ok(if action == "click" {
-            format!("Windows accepted one left-click at ({}, {}) for foreground app \"{}\". Application response is not verified.", x, y, title)
+        let label = match action.as_str() { "right_click" => "right-click", "double_click" => "double-click", "scroll" => "scroll", _ => "left-click" };
+        if action != "scroll" {
+            show_cursor_feedback(&app, x, y, label);
+        }
+        return Ok(if action != "scroll" {
+            format!("Windows accepted one {label} at ({x}, {y}) for foreground app \"{title}\". Application response is not verified.")
         } else {
-            format!("Windows accepted a {}-notch {} scroll for foreground app \"{}\". Application response is not verified.", notches, direction, title)
+            format!("Windows accepted a {notches}-notch {direction} scroll for foreground app \"{title}\". Application response is not verified.")
         });
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = (action, x, y, direction, notches);
+        let _ = (app, action, x, y, direction, notches);
         Err("Mouse control is available only in the Windows desktop app.".into())
     }
 }
@@ -983,7 +1034,7 @@ pub fn run() {
     };
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet, open_device_target, open_approved_url, search_device_web, play_youtube_video, launch_device_app, open_known_user_folder, wait_for_foreground_app, control_volume, set_alarm, set_timer, lock_pc, shutdown_pc, restart_pc, show_companion, hide_companion, show_guide, hide_guide, show_voice_companion, hide_voice_companion, place_dynamic_island, set_dynamic_island_size, show_dynamic_island, hide_dynamic_island, exit_cherry_ai, send_approved_shortcut, type_text_into_foreground, perform_mouse_action, load_agent_device_credential, clear_agent_device_credential])
+        .invoke_handler(tauri::generate_handler![greet, open_device_target, open_approved_url, search_device_web, play_youtube_video, launch_device_app, open_known_user_folder, wait_for_foreground_app, control_volume, set_alarm, set_timer, lock_pc, shutdown_pc, restart_pc, show_companion, hide_companion, show_guide, hide_guide, show_voice_companion, hide_voice_companion, place_dynamic_island, set_dynamic_island_size, show_dynamic_island, hide_dynamic_island, exit_cherry_ai, send_approved_shortcut, type_text_into_foreground, perform_mouse_action, stop_mouse_automation, resume_mouse_automation, load_agent_device_credential, clear_agent_device_credential])
         .setup(move |app| {
             #[cfg(desktop)]
             {

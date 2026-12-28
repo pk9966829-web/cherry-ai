@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>CHERRY AI cursor</title>
+<style>
+html, body { margin: 0; width: 72px; height: 72px; background: transparent; overflow: hidden; pointer-events: none; }
+#ring { position: absolute; inset: 18px; border: 2px solid #67e8f9; border-radius: 50%; opacity: 0; }
+#ring.left-click { border-color: #67e8f9; animation: expand .45s ease-out 1; }
+#ring.right-click { border-color: #fbbf24; animation: expand .45s ease-out 1; }
+#ring.double-click { border-color: #a5b4fc; animation: expand .45s ease-out 2; }
+#target { position: absolute; inset: 8px; border: 1px solid #67e8f9; opacity: 0; }
+#target.show { animation: hold .7s ease-out 1; }
+@keyframes expand { 0% { transform: scale(.4); opacity: .9; } 100% { transform: scale(1.6); opacity: 0; } }
+@keyframes hold { 0% { opacity: .8; } 100% { opacity: 0; } }
+</style>
+</head>
+<body>
+<div id="target" hidden></div>
+<div id="ring" hidden></div>
+<script>
+const ring = document.getElementById("ring");
+const target = document.getElementById("target");
+const listen = window.__TAURI__ && window.__TAURI__.event && window.__TAURI__.event.listen;
+if (listen) listen("cursor-click", (event) => {
+  const kind = String((event.payload && event.payload.kind) || "left-click");
+  if (!ring || event.payload.status !== "completed") return;
+  ring.hidden = false;
+  ring.className = kind;
+  void ring.offsetWidth;
+  if (target && event.payload.verified_bounds) {
+    target.hidden = false;
+    target.className = "show";
+  }
+});
+</script>
+</body>
+</html>

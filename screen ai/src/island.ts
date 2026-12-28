@@ -198,6 +198,9 @@ function dismiss(event: IslandEvent): void {
 
 async function act(kind: "cancel" | "resume" | "approve" | "reject" | "pause", event: IslandEvent): Promise<void> {
   if (!event.task_id) return;
+  const tauri = (window as unknown as { __TAURI__?: { core?: { invoke?: (command: string) => Promise<unknown> } } }).__TAURI__;
+  if (kind === "pause" || kind === "cancel") void tauri?.core?.invoke?.("stop_mouse_automation").catch(() => undefined);
+  if (kind === "resume") void tauri?.core?.invoke?.("resume_mouse_automation").catch(() => undefined);
   setMessage(kind === "cancel" ? "Cancelling…" : kind === "pause" ? "Requesting pause…" : kind === "resume" ? "Checking checkpoint…" : kind === "approve" ? "Approving…" : "Rejecting…");
   try {
     if (kind === "pause") {
