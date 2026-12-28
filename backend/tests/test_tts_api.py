@@ -48,6 +48,35 @@ def test_tts_speak_uses_cloud_client_and_returns_wav(monkeypatch):
     assert calls == [("ನಮಸ್ಕಾರ", "kannada", "Anu", "warm")]
 
 
+def test_tts_defaults_to_a_language_appropriate_english_voice(monkeypatch):
+    calls = []
+
+    class FakeClient:
+        def speak(self, text, language, speaker, style):
+            calls.append((text, language, speaker, style))
+            return b"RIFF-test-wav"
+
+    monkeypatch.setattr(tts_api, "_authenticate_voice_device", lambda _authorization: {})
+    monkeypatch.setattr(tts_api, "get_tts", lambda: FakeClient())
+    response = make_client().post(
+        "/tts/speak",
+        headers={"Authorization": "Bearer paired-device-token"},
+        json={"text": "Hello", "language": "english"},
+    )
+    assert response.status_code == 200
+    assert calls == [("Hello", "english", "Mary", "conversational")]
+
+
+def test_tts_speak_rejects_speaker_from_another_language(monkeypatch):
+    monkeypatch.setattr(tts_api, "_authenticate_voice_device", lambda _authorization: {})
+    response = make_client().post(
+        "/tts/speak",
+        headers={"Authorization": "Bearer paired-device-token"},
+        json={"text": "Hello", "language": "english", "speaker": "Divya"},
+    )
+    assert response.status_code == 422
+
+
 def test_tts_speak_rejects_unsupported_language_before_generation(monkeypatch):
     monkeypatch.setattr(tts_api, "_authenticate_voice_device", lambda _authorization: {})
     response = make_client().post(
