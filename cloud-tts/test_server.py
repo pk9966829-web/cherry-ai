@@ -49,3 +49,19 @@ def test_speak_does_not_leak_generation_exception(monkeypatch):
     )
     assert response.status_code == 503
     assert "internal model path" not in response.text
+
+
+def test_speak_returns_busy_only_for_worker_saturation(monkeypatch):
+    monkeypatch.setenv("CHERRY_TTS_SERVICE_TOKEN", "expected-secret")
+
+    def busy(*_args):
+        raise server.model_loader.WorkerBusy("worker at capacity")
+
+    monkeypatch.setattr(server.model_loader, "generate_wav", busy)
+    response = client.post(
+        "/v1/speak",
+        headers={"Authorization": "Bearer expected-secret"},
+        json={"text": "Hello"},
+    )
+    assert response.status_code == 429
+    assert response.json()["detail"] == "TTS worker is busy. Retry shortly."
