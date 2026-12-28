@@ -2,15 +2,14 @@
 from __future__ import annotations
 
 import base64
-import binascii
 
 import model_loader
 
 
 MAX_TEXT_LENGTH = 800
-ALLOWED_LANGUAGES = {"hindi", "english", "kannada", "tamil", "telugu"}
-ALLOWED_SPEAKERS = {"Divya", "Anu", "Kavitha", "Lalitha"}
-ALLOWED_STYLES = {"conversational", "warm", "cheerful", "calm", "professional"}
+ALLOWED_LANGUAGES = set(model_loader.LANGUAGE_NAMES)
+ALLOWED_SPEAKERS = set().union(*model_loader.SPEAKERS_BY_LANGUAGE.values())
+ALLOWED_STYLES = set(model_loader.STYLE_DESCRIPTORS)
 
 
 def handler(job: dict) -> dict:
@@ -21,15 +20,15 @@ def handler(job: dict) -> dict:
 
     text = data.get("text")
     language = data.get("language", "hindi")
-    speaker = data.get("speaker", "Divya")
+    speaker = data.get("speaker") or model_loader.DEFAULT_SPEAKERS.get(language)
     style = data.get("style", "conversational")
 
     if not isinstance(text, str) or not text.strip() or len(text) > MAX_TEXT_LENGTH:
         raise ValueError("Text must contain 1 to 800 characters.")
     if not isinstance(language, str) or language not in ALLOWED_LANGUAGES:
         raise ValueError("Unsupported language.")
-    if not isinstance(speaker, str) or speaker not in ALLOWED_SPEAKERS:
-        raise ValueError("Unsupported speaker.")
+    if not isinstance(speaker, str) or speaker not in model_loader.SPEAKERS_BY_LANGUAGE[language]:
+        raise ValueError("Speaker is not supported for the selected language.")
     if not isinstance(style, str) or style not in ALLOWED_STYLES:
         raise ValueError("Unsupported speaking style.")
 
