@@ -23,6 +23,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator, Mapping, Sequence
 
+from .quotas import MissionQuotaPolicy, enforce_mission_quota, read_account_usage
+
 from .contracts import (
     ApprovalRequestRecord,
     ApprovalStatus,
@@ -201,6 +203,22 @@ class MissionStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_p3_audit_mission ON p3_audit_events(mission_id, seq);
 
+                CREATE TABLE IF NOT EXISTS p3_outbox_events (
+                    event_id TEXT PRIMARY KEY,
+                    account_id TEXT NOT NULL,
+                    mission_id TEXT NOT NULL,
+                    event_type TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    published_at TEXT,
+                    queue_job_id TEXT,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    next_attempt_at TEXT,
+                    last_error TEXT,
+                    FOREIGN KEY (mission_id) REFERENCES p3_missions(mission_id) ON DELETE CASCADE
+                );
+                CREATE INDEX IF NOT EXISTS idx_p3_outbox_pending ON p3_outbox_events(published_at, created_at);
+
                 CREATE TABLE IF NOT EXISTS p3_resource_locks (
                     mission_id TEXT NOT NULL,
                     resource_key TEXT NOT NULL,
@@ -292,6 +310,7 @@ class MissionStore:
         cost_budget_usd: float = 5.0,
         deadline_at: str | None = None,
         mission_id: str | None = None,
+        quota_policy: MissionQuotaPolicy | None = None,
     ) -> dict[str, Any]:
         require_id(account_id, "account_id")
         require_bounded_text(goal, "goal", maximum=4000)
@@ -318,6 +337,12 @@ class MissionStore:
         with self._lock, self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
+                if quota_policy is not None:
+                    enforce_mission_quota(
+                        conn, account_id=account_id, now=now, token_budget=token_budget,
+                        cost_budget_usd=cost_budget_usd, policy=quota_policy,
+                        terminal_states=tuple(sorted(TERMINAL_MISSION_STATES)),
+                    )
                 conn.execute(
                     """
                     INSERT INTO p3_missions (
@@ -384,6 +409,22 @@ class MissionStore:
                         "skipped_duplicates": skipped_duplicates,
                     },
                 )
+                outbox_event_id = f"obx_{uuid.uuid4().hex}"
+                outbox_payload = {
+                    "event_id": outbox_event_id,
+                    "account_id": account_id,
+                    "mission_id": mid,
+                    "event_type": "mission.created",
+                    "execution_requested": False,
+                }
+                conn.execute(
+                    """
+                    INSERT INTO p3_outbox_events
+                      (event_id, account_id, mission_id, event_type, payload_json, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (outbox_event_id, account_id, mid, "mission.created", safe_json_dumps(outbox_payload), now),
+                )
                 conn.execute("COMMIT")
             except Exception:
                 conn.execute("ROLLBACK")
@@ -392,10 +433,109 @@ class MissionStore:
         self.save_checkpoint(mid, account_id=account_id, label="mission_created")
         return self.get_mission(mid, account_id=account_id)
 
+    def list_pending_outbox_events(self, *, limit: int = 100) -> list[dict[str, Any]]:
+        """Return bounded unpublished events for the trusted outbox dispatcher."""
+        safe_limit = max(1, min(500, int(limit)))
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT event_id, account_id, mission_id, event_type, payload_json,
+                       created_at, attempts
+                FROM p3_outbox_events
+                WHERE published_at IS NULL
+                  AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
+                ORDER BY created_at ASC, event_id ASC
+                LIMIT ?
+                """,
+                (utc_now_iso(), safe_limit),
+            ).fetchall()
+        return [
+            {
+                "event_id": row["event_id"],
+                "account_id": row["account_id"],
+                "mission_id": row["mission_id"],
+                "event_type": row["event_type"],
+                "payload": json.loads(row["payload_json"]),
+                "created_at": row["created_at"],
+                "attempts": int(row["attempts"]),
+            }
+            for row in rows
+        ]
+
+    def mark_outbox_event_published(self, event_id: str, *, queue_job_id: str) -> bool:
+        """Mark an event published only after the durable queue accepts it."""
+        if not event_id or len(event_id) > 160 or not queue_job_id or len(queue_job_id) > 100:
+            raise OrchestrationError("Invalid outbox publication receipt.")
+        with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                row = conn.execute(
+                    "SELECT mission_id, published_at, queue_job_id FROM p3_outbox_events WHERE event_id = ?",
+                    (event_id,),
+                ).fetchone()
+                if row is None:
+                    conn.execute("ROLLBACK")
+                    return False
+                if row["published_at"] is not None:
+                    same_receipt = row["queue_job_id"] == queue_job_id
+                    conn.execute("COMMIT")
+                    return same_receipt
+                now = utc_now_iso()
+                conn.execute(
+                    """
+                    UPDATE p3_outbox_events
+                    SET published_at = ?, queue_job_id = ?, last_error = NULL, next_attempt_at = NULL
+                    WHERE event_id = ? AND published_at IS NULL
+                    """,
+                    (now, queue_job_id, event_id),
+                )
+                self._append_audit_locked(
+                    conn,
+                    mission_id=row["mission_id"],
+                    event_type="outbox_event_published",
+                    actor="outbox_dispatcher",
+                    payload={"event_id": event_id, "queue_job_id": queue_job_id},
+                )
+                conn.execute("COMMIT")
+                return True
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+
+    def mark_outbox_event_failed(self, event_id: str, *, error: str) -> bool:
+        """Record a bounded dispatch error without losing the original outbox event."""
+        message = str(error or "queue publication failed").strip()[:1000] or "queue publication failed"
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT attempts FROM p3_outbox_events WHERE event_id = ? AND published_at IS NULL",
+                (event_id,),
+            ).fetchone()
+            if row is None:
+                return False
+            delay = min(3600, 2 ** min(int(row["attempts"]) + 1, 12))
+            retry_at = (datetime.now(timezone.utc) + timedelta(seconds=delay)).isoformat()
+            cursor = conn.execute(
+                """
+                UPDATE p3_outbox_events
+                SET attempts = attempts + 1, last_error = ?, next_attempt_at = ?
+                WHERE event_id = ? AND published_at IS NULL
+                """,
+                (message, retry_at, event_id),
+            )
+            return cursor.rowcount == 1
+
     def get_mission(self, mission_id: str, *, account_id: str) -> dict[str, Any]:
         with self._lock, self._connect() as conn:
             row = self._require_mission_row(conn, mission_id, account_id)
             return self._row_to_mission(row)
+
+    def get_account_usage(self, *, account_id: str, policy: MissionQuotaPolicy) -> dict[str, int | float]:
+        require_id(account_id, "account_id")
+        with self._lock, self._connect() as conn:
+            return read_account_usage(
+                conn, account_id=account_id, now=utc_now_iso(), policy=policy,
+                terminal_states=tuple(sorted(TERMINAL_MISSION_STATES)),
+            )
 
     def list_missions(self, *, account_id: str, limit: int = 50) -> list[dict[str, Any]]:
         safe_limit = max(1, min(200, int(limit)))

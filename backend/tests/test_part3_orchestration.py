@@ -673,3 +673,275 @@ def test_unauthorized_cancel_does_not_signal_another_accounts_mission(tmp_path: 
     assert event.is_set() is False
     assert orch.get_mission_snapshot(mission_id, account_id="owner")["state"] == MissionState.PLANNED.value
 
+
+def test_mission_quotas_are_account_scoped_and_atomic(tmp_path: Path):
+    from orchestration.quotas import MissionQuotaPolicy, MissionQuotaExceededError
+
+    store = MissionStore(tmp_path / "quota_test.db")
+    policy = MissionQuotaPolicy(max_active_missions=1, max_daily_missions=5,
+                                 max_daily_token_budget=10000, max_daily_cost_budget_usd=2.0)
+    package = TaskPackage(package_id="quota_job", title="Quota job",
+                          description="A bounded quota test task.", specialist_role="writer")
+    store.create_mission(account_id="tenant_a", goal="First mission", packages=[package],
+                         token_budget=1000, cost_budget_usd=0.5, quota_policy=policy)
+    with pytest.raises(MissionQuotaExceededError, match="Active mission quota"):
+        store.create_mission(account_id="tenant_a", goal="Second mission", packages=[package],
+                             token_budget=1000, cost_budget_usd=0.5, quota_policy=policy)
+    other = store.create_mission(account_id="tenant_b", goal="Independent tenant", packages=[package],
+                                 token_budget=1000, cost_budget_usd=0.5, quota_policy=policy)
+    assert other["account_id"] == "tenant_b"
+    usage = store.get_account_usage(account_id="tenant_a", policy=policy)
+    assert usage["active_missions"] == 1
+    assert usage["missions_in_window"] == 1
+    assert usage["reserved_token_budget"] == 1000
+    assert usage["reserved_cost_budget_usd"] == 0.5
+
+
+def test_rolling_token_and_cost_quotas_fail_closed(tmp_path: Path):
+    from orchestration.quotas import MissionQuotaPolicy, MissionQuotaExceededError
+
+    store = MissionStore(tmp_path / "quota_budget_test.db")
+    policy = MissionQuotaPolicy(max_active_missions=5, max_daily_missions=5,
+                                 max_daily_token_budget=1500, max_daily_cost_budget_usd=1.0)
+    package = TaskPackage(package_id="budget_job", title="Budget job",
+                          description="A bounded quota budget test.", specialist_role="writer")
+    store.create_mission(account_id="tenant", goal="Reserve budget", packages=[package],
+                         token_budget=1000, cost_budget_usd=0.75, quota_policy=policy)
+    with pytest.raises(MissionQuotaExceededError, match="token reservation"):
+        store.create_mission(account_id="tenant", goal="Exceed token budget", packages=[package],
+                             token_budget=600, cost_budget_usd=0.1, quota_policy=policy)
+    with pytest.raises(MissionQuotaExceededError, match="cost reservation"):
+        store.create_mission(account_id="tenant", goal="Exceed cost budget", packages=[package],
+                             token_budget=100, cost_budget_usd=0.3, quota_policy=policy)
+
+
+def test_quota_configuration_rejects_invalid_values(monkeypatch):
+    from orchestration.quotas import MissionQuotaPolicy
+
+    monkeypatch.setenv("VOSI_ORCHESTRATION_MAX_ACTIVE_MISSIONS", "0")
+    with pytest.raises(ValueError, match="positive integer"):
+        MissionQuotaPolicy.from_env()
+    monkeypatch.setenv("VOSI_ORCHESTRATION_MAX_ACTIVE_MISSIONS", "3")
+    monkeypatch.setenv("VOSI_ORCHESTRATION_DAILY_COST_USD", "nan")
+    with pytest.raises(ValueError, match="finite positive"):
+        MissionQuotaPolicy.from_env()
+
+
+def test_specialist_registry_mutation_requires_dedicated_admin_secret(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "test-service-token")
+    monkeypatch.setenv("VOSI_MULTI_TENANT", "false")
+    monkeypatch.delenv("VOSI_ORCHESTRATION_ADMIN_TOKEN", raising=False)
+    test_store = MissionStore(tmp_path / "admin_gate.db")
+    monkeypatch.setattr(orchestration_api, "store", test_store)
+    monkeypatch.setattr(orchestration_api, "orchestrator",
+                        MissionOrchestrator(store=test_store, registry=orchestration_api.registry))
+    app = FastAPI()
+    app.include_router(orchestration_api.router)
+    client = TestClient(app)
+    headers = {"Authorization": "Bearer test-service-token", "X-Cherry-Account-Id": "tenant"}
+    payload = {"role": "custom_admin_test", "display_name": "Custom",
+               "description": "Test specialist", "responsibilities": ["test"]}
+    assert client.post("/orchestration/specialists", headers=headers, json=payload).status_code == 503
+    monkeypatch.setenv("VOSI_ORCHESTRATION_ADMIN_TOKEN", "test-service-token")
+    assert client.post("/orchestration/specialists", headers=headers, json=payload).status_code == 503
+    monkeypatch.setenv("VOSI_ORCHESTRATION_ADMIN_TOKEN", "a" * 40)
+    assert client.post("/orchestration/specialists", headers=headers, json=payload).status_code == 403
+    admin_headers = {**headers, "X-VOSI-Admin-Token": "a" * 40}
+    assert client.post("/orchestration/specialists", headers=admin_headers, json=payload).status_code == 200
+
+
+def test_usage_endpoint_is_account_scoped_and_reports_only_aggregates(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "test-service-token")
+    monkeypatch.setenv("VOSI_MULTI_TENANT", "false")
+    monkeypatch.delenv("VOSI_ORCHESTRATION_ACCOUNT_ID", raising=False)
+    test_store = MissionStore(tmp_path / "usage_api.db")
+    monkeypatch.setattr(orchestration_api, "store", test_store)
+    monkeypatch.setattr(orchestration_api, "orchestrator",
+                        MissionOrchestrator(store=test_store, registry=orchestration_api.registry))
+    app = FastAPI()
+    app.include_router(orchestration_api.router)
+    client = TestClient(app)
+    headers = {"Authorization": "Bearer test-service-token", "X-Cherry-Account-Id": "tenant"}
+    response = client.get("/orchestration/usage", headers=headers)
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["usage"]["active_missions"] == 0
+    assert payload["quotas"]["max_active_missions"] >= 1
+    assert "goal" not in payload["usage"]
+    assert client.get("/orchestration/usage",
+                      headers={"Authorization": "Bearer test-service-token"}).status_code == 400
+
+
+def test_api_quota_exhaustion_returns_429_and_usage_is_consistent(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "test-service-token")
+    monkeypatch.setenv("VOSI_MULTI_TENANT", "false")
+    monkeypatch.setenv("VOSI_ORCHESTRATION_MAX_ACTIVE_MISSIONS", "1")
+    monkeypatch.setenv("VOSI_ORCHESTRATION_MAX_DAILY_MISSIONS", "5")
+    monkeypatch.setenv("VOSI_ORCHESTRATION_DAILY_TOKEN_BUDGET", "10000")
+    monkeypatch.setenv("VOSI_ORCHESTRATION_DAILY_COST_USD", "2.0")
+    test_store = MissionStore(tmp_path / "quota_api.db")
+    test_orch = MissionOrchestrator(store=test_store, registry=orchestration_api.registry)
+    monkeypatch.setattr(orchestration_api, "store", test_store)
+    monkeypatch.setattr(orchestration_api, "orchestrator", test_orch)
+    app = FastAPI()
+    app.include_router(orchestration_api.router)
+    client = TestClient(app)
+    headers = {"Authorization": "Bearer test-service-token", "X-Cherry-Account-Id": "tenant"}
+    payload = {
+        "goal": "Create a bounded mission",
+        "token_budget": 1000,
+        "cost_budget_usd": 0.1,
+        "packages": [{
+            "package_id": "quota_api_job", "title": "Quota API job",
+            "description": "Verify admission control", "specialist_role": "writer",
+        }],
+    }
+    first = client.post("/orchestration/missions", headers=headers, json=payload)
+    assert first.status_code == 200
+    blocked = client.post("/orchestration/missions", headers=headers, json=payload)
+    assert blocked.status_code == 429
+    usage = client.get("/orchestration/usage", headers=headers)
+    assert usage.status_code == 200
+    assert usage.json()["usage"]["active_missions"] == 1
+
+
+def test_invalid_quota_configuration_disables_usage_without_leaking_values(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "test-service-token")
+    monkeypatch.setenv("VOSI_MULTI_TENANT", "false")
+    monkeypatch.setenv("VOSI_ORCHESTRATION_MAX_ACTIVE_MISSIONS", "not-a-number")
+    test_store = MissionStore(tmp_path / "bad_quota_config.db")
+    monkeypatch.setattr(orchestration_api, "store", test_store)
+    monkeypatch.setattr(orchestration_api, "orchestrator",
+                        MissionOrchestrator(store=test_store, registry=orchestration_api.registry))
+    app = FastAPI()
+    app.include_router(orchestration_api.router)
+    response = TestClient(app).get(
+        "/orchestration/usage",
+        headers={"Authorization": "Bearer test-service-token", "X-Cherry-Account-Id": "tenant"},
+    )
+    assert response.status_code == 503
+    assert "not-a-number" not in response.text
+
+
+def test_rolling_mission_count_quota_is_enforced(tmp_path: Path):
+    from orchestration.quotas import MissionQuotaPolicy, MissionQuotaExceededError
+
+    store = MissionStore(tmp_path / "mission_count_quota.db")
+    policy = MissionQuotaPolicy(max_active_missions=5, max_daily_missions=1,
+                                 max_daily_token_budget=10000, max_daily_cost_budget_usd=5.0)
+    package = TaskPackage(package_id="count_job", title="Count job",
+                          description="A rolling count quota test.", specialist_role="writer")
+    store.create_mission(account_id="tenant", goal="First", packages=[package],
+                         token_budget=1000, cost_budget_usd=0.1, quota_policy=policy)
+    with pytest.raises(MissionQuotaExceededError, match="mission creation quota"):
+        store.create_mission(account_id="tenant", goal="Second", packages=[package],
+                             token_budget=1000, cost_budget_usd=0.1, quota_policy=policy)
+
+
+def test_quota_admission_is_atomic_across_independent_store_instances(tmp_path: Path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from orchestration.quotas import MissionQuotaPolicy, MissionQuotaExceededError
+
+    db_path = tmp_path / "concurrent_quota.db"
+    stores = [MissionStore(db_path), MissionStore(db_path)]
+    policy = MissionQuotaPolicy(max_active_missions=1, max_daily_missions=10,
+                                 max_daily_token_budget=10000, max_daily_cost_budget_usd=5.0)
+    package = TaskPackage(package_id="concurrent_job", title="Concurrent job",
+                          description="Concurrent quota admission.", specialist_role="writer")
+    barrier = Barrier(2)
+
+    def attempt(index: int):
+        barrier.wait(timeout=5)
+        try:
+            return stores[index].create_mission(
+                account_id="same_tenant", goal=f"Concurrent mission {index}",
+                packages=[package], token_budget=1000, cost_budget_usd=0.1,
+                quota_policy=policy,
+            )
+        except MissionQuotaExceededError:
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(attempt, range(2)))
+    assert sum(outcome is not None for outcome in outcomes) == 1
+    assert sum(outcome is None for outcome in outcomes) == 1
+    usage = stores[0].get_account_usage(account_id="same_tenant", policy=policy)
+    assert usage["active_missions"] == 1
+    assert usage["missions_in_window"] == 1
+
+
+def test_invalid_reservations_cannot_reduce_or_bypass_quota_usage(tmp_path: Path):
+    from orchestration.contracts import OrchestrationError
+    from orchestration.quotas import MissionQuotaPolicy
+
+    store = MissionStore(tmp_path / "invalid_reservation.db")
+    policy = MissionQuotaPolicy(max_active_missions=5, max_daily_missions=5,
+                                 max_daily_token_budget=10000, max_daily_cost_budget_usd=2.0)
+    package = TaskPackage(package_id="invalid_reservation", title="Reservation",
+                          description="Reject malformed reservation values.", specialist_role="writer")
+    for token_budget, cost_budget in [(-1, 0.1), (1000, -0.1), (1000, float("nan")), (True, 0.1)]:
+        with pytest.raises(OrchestrationError, match="budget"):
+            store.create_mission(account_id="tenant", goal="Invalid reservation",
+                                 packages=[package], token_budget=token_budget,
+                                 cost_budget_usd=cost_budget, quota_policy=policy)
+    usage = store.get_account_usage(account_id="tenant", policy=policy)
+    assert usage["missions_in_window"] == 0
+    assert usage["reserved_token_budget"] == 0
+    assert usage["reserved_cost_budget_usd"] == 0.0
+
+
+def test_quota_policy_rejects_boolean_and_non_numeric_cost_ceilings():
+    from orchestration.quotas import MissionQuotaPolicy
+
+    for value in (True, "50", float("nan"), float("inf"), 0, -1):
+        with pytest.raises(ValueError, match="finite positive"):
+            MissionQuotaPolicy(max_daily_cost_budget_usd=value)
+
+
+def test_terminal_mission_releases_active_slot_but_keeps_rolling_reservation(tmp_path: Path):
+    """Completion frees concurrency, while rolling budget reservations remain charged."""
+    from orchestration.quotas import MissionQuotaPolicy, MissionQuotaExceededError
+
+    store = MissionStore(tmp_path / "terminal_quota_lifecycle.db")
+    policy = MissionQuotaPolicy(
+        max_active_missions=2,
+        max_daily_missions=10,
+        max_daily_token_budget=1500,
+        max_daily_cost_budget_usd=2.0,
+    )
+    package = TaskPackage(
+        package_id="lifecycle_job",
+        title="Lifecycle job",
+        description="Verify quota lifecycle semantics.",
+        specialist_role="writer",
+    )
+    first = store.create_mission(
+        account_id="tenant", goal="First mission", packages=[package],
+        token_budget=1000, cost_budget_usd=0.5, quota_policy=policy,
+    )
+
+    store.update_mission_state(
+        first["mission_id"], account_id="tenant", new_state=MissionState.COMPLETED.value,
+    )
+
+    # The completed mission no longer consumes an active slot.
+    second = store.create_mission(
+        account_id="tenant", goal="Second mission", packages=[package],
+        token_budget=400, cost_budget_usd=0.25, quota_policy=policy,
+    )
+    assert second["account_id"] == "tenant"
+
+    # Its original reservation still counts against the rolling window, so
+    # terminal-state churn cannot bypass the account's resource ceiling.
+    with pytest.raises(MissionQuotaExceededError, match="token reservation"):
+        store.create_mission(
+            account_id="tenant", goal="Third mission", packages=[package],
+            token_budget=200, cost_budget_usd=0.1, quota_policy=policy,
+        )
+
+    usage = store.get_account_usage(account_id="tenant", policy=policy)
+    assert usage["active_missions"] == 1
+    assert usage["missions_in_window"] == 2
+    assert usage["reserved_token_budget"] == 1400
+    assert usage["reserved_cost_budget_usd"] == 0.75
