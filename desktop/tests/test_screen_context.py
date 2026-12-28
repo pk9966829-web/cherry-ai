@@ -168,7 +168,7 @@ def test_composition_redacts_sensitive_foreground_title_without_leaking_metadata
         "bounds": {"left": 0, "top": 0, "right": 100, "bottom": 100},
     }
     observation = compose_screen_context(ocr, None, foreground_window=foreground)["observation"]
-    assert observation["foreground_window"]["window_title"] is None
+    assert observation["foreground_window"] is None
     assert observation["window_title"] == "Settings"
     assert "cherry.user+work@example.co.in" not in repr(observation)
 
@@ -191,7 +191,7 @@ def test_freshness_boundary_withholds_sensitive_source_metadata_and_title():
         "withheld": True, "reason": "sensitive_content"
     }
     assert observation["freshness"]["sources"]["ui_automation"]["status"] == "withheld_sensitive"
-    assert observation["foreground_window"]["window_title"] is None
+    assert observation["foreground_window"] is None
     assert "cherry.user@example.com" not in repr(observation)
 
 

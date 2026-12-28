@@ -52,7 +52,7 @@ class VosiBackgroundTaskWorker(
             if (heartbeatCode !in 200..299 || !JSONObject(heartbeatBody).optBoolean("success")) {
                 throw IOException("VOSI backend heartbeat failed (HTTP $heartbeatCode).")
             }
-            executeAvailableTasks(baseUrl, token)
+            executeAvailableTasks(baseUrl, token, deviceId)
             publishTaskUpdates(baseUrl, token)
             Result.success()
         } catch (_: IOException) {
@@ -62,7 +62,7 @@ class VosiBackgroundTaskWorker(
         }
     }
 
-    private fun executeAvailableTasks(baseUrl: String, token: String) {
+    private fun executeAvailableTasks(baseUrl: String, token: String, deviceId: String) {
         val (code, body) = request(baseUrl, "/agent/tasks/available", "GET", token)
         if (code !in 200..299) throw IOException("Task queue unavailable (HTTP $code).")
         val tasks = JSONObject(body).optJSONArray("tasks") ?: JSONArray()

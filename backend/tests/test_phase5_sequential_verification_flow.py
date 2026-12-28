@@ -78,7 +78,7 @@ def test_screen_action_then_visual_verification_is_sequential_and_failure_stops_
     assert final["progress"]["completed"] == 1
 
 
-def test_expired_action_claim_is_recovered_before_verification_checkpoint(tmp_path):
+def test_expired_non_idempotent_action_is_not_replayed_before_verification_checkpoint(tmp_path):
     runtime = AgentRuntime(tmp_path / "phase5-recovery.db")
     task = runtime.create_task(
         goal="Click Save then verify saved status",
@@ -115,28 +115,21 @@ def test_expired_action_claim_is_recovered_before_verification_checkpoint(tmp_pa
             (stale_timestamp, task["task_id"], "click-save"),
         )
 
+    # A timed-out click may already have reached the target app. It must not
+    # be automatically replayed; fail closed and require manual review.
     recovered_claim = runtime.claim_next_step(
         task["task_id"], "desktop-recovered", "desktop",
         {"device.ui.click_named_element", "screen.verify_text"},
     )
-    assert recovered_claim["step_id"] == "click-save"
+    assert recovered_claim is None
+    updated = runtime.get_task(task["task_id"])
+    assert updated["state"] == "failed"
+    assert updated["steps"][0]["state"] == "failed"
+    assert updated["steps"][1]["state"] == "skipped"
+    assert "outcome is unknown" in updated["error"]
 
-    with pytest.raises(AgentRuntimeError, match="active execution claim"):
+    with pytest.raises(AgentRuntimeError, match="Terminal tasks"):
         runtime.record_step_result(
             task["task_id"], "click-save", "desktop-old",
             True, True, {"verification": {"verified": True}},
         )
-
-    runtime.record_step_result(
-        task["task_id"], "click-save", "desktop-recovered",
-        True, True,
-        {"verification": {
-            "verified": True,
-            "method": "windows_uia_exact_unique_label_click",
-            "detail": "Input delivery acknowledged.",
-        }},
-    )
-    updated = runtime.get_task(task["task_id"])
-    assert updated["steps"][0]["state"] == "completed"
-    assert updated["steps"][1]["state"] == "awaiting_approval"
-    assert updated["next_step"]["step_id"] == "verify-saved"
