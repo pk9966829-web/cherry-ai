@@ -9,6 +9,5 @@ WORKDIR /srv/cherry-tts
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY server.py model_loader.py ./
-EXPOSE 8000
-CMD ["uvicorn", "server:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
+COPY model_loader.py runpod_worker.py ./
+CMD ["python", "-u", "runpod_worker.py"]
