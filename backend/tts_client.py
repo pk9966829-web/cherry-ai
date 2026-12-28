@@ -5,6 +5,11 @@ import json
 import os
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
+
+
+MAX_AUDIO_BYTES = 25 * 1024 * 1024
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
 
 class TTSUnavailable(RuntimeError):
@@ -15,11 +20,16 @@ class CloudTTSClient:
     def __init__(self, base_url: str | None = None, token: str | None = None, timeout: float | None = None):
         self.base_url = (base_url or os.getenv("CHERRY_TTS_URL", "")).strip().rstrip("/")
         self.token = (token or os.getenv("CHERRY_TTS_SERVICE_TOKEN", "")).strip()
-        self.timeout = timeout or float(os.getenv("CHERRY_TTS_TIMEOUT_SECONDS", "90"))
+        self.timeout = timeout or float(os.getenv("CHERRY_TTS_TIMEOUT_SECONDS", "180"))
 
     def speak(self, text: str, language: str = "hindi", speaker: str = "Divya", style: str = "conversational") -> bytes:
         if not self.base_url or not self.token:
             raise TTSUnavailable("Cloud TTS is not configured.")
+        parsed = urlsplit(self.base_url)
+        if (
+            parsed.scheme != "https" and parsed.hostname not in LOCAL_HOSTS
+        ) or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
+            raise TTSUnavailable("Cloud TTS must use a valid HTTPS service URL.")
         payload = json.dumps({
             "text": text,
             "language": language,
@@ -39,9 +49,11 @@ class CloudTTSClient:
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
                 content_type = response.headers.get("Content-Type", "")
-                audio = response.read()
+                audio = response.read(MAX_AUDIO_BYTES + 1)
                 if response.status != 200 or not content_type.startswith("audio/wav") or not audio:
                     raise TTSUnavailable("Cloud TTS returned an invalid audio response.")
+                if len(audio) > MAX_AUDIO_BYTES:
+                    raise TTSUnavailable("Cloud TTS audio response exceeded the size limit.")
                 return audio
         except urllib.error.HTTPError as exc:
             # Never include response bodies; the worker may expose internal diagnostics.
