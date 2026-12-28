@@ -14,6 +14,11 @@ _device = None
 _load_lock = threading.Lock()
 _generation_lock = threading.BoundedSemaphore(value=max(1, int(os.getenv("CHERRY_TTS_MAX_CONCURRENCY", "1"))))
 
+
+class WorkerBusy(RuntimeError):
+    """Raised only when the worker has reached its configured generation limit."""
+
+
 LANGUAGE_NAMES = {
     "hindi": "Hindi",
     "english": "English",
@@ -79,7 +84,7 @@ def generate_wav(text: str, language: str, speaker: str, style: str) -> bytes:
 
     _load()
     if not _generation_lock.acquire(blocking=False):
-        raise RuntimeError("TTS worker is busy; retry shortly.")
+        raise WorkerBusy("TTS worker is busy; retry shortly.")
     try:
         import soundfile as sf
         import torch
