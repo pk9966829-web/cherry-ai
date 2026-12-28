@@ -28,6 +28,11 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import java.net.URI
+import java.time.Instant
 import java.util.Calendar
 import org.json.JSONArray
 import org.json.JSONObject
@@ -48,6 +53,7 @@ class MainActivity : Activity() {
     private lateinit var devicePairingCode: EditText
     private lateinit var deviceStatus: TextView
     private lateinit var pairDeviceButton: Button
+    private lateinit var scanQrButton: Button
     private lateinit var heartbeatDeviceButton: Button
     private lateinit var disconnectDeviceButton: Button
     private lateinit var deviceCommandInput: EditText
@@ -127,6 +133,10 @@ class MainActivity : Activity() {
             text = "Pair this phone with VOSI"
             setOnClickListener { pairPhoneDevice() }
         }
+        scanQrButton = Button(this).apply {
+            text = "Scan desktop QR code"
+            setOnClickListener { scanDesktopPairingQr() }
+        }
         deviceStatus = TextView(this).apply {
             textSize = 13f
             setPadding(0, 8, 0, 8)
@@ -154,6 +164,7 @@ class MainActivity : Activity() {
         root.addView(deviceBackendUrl, matchWidth())
         root.addView(devicePairingCode, matchWidth())
         root.addView(pairDeviceButton, matchWidth())
+        root.addView(scanQrButton, matchWidth())
         root.addView(heartbeatDeviceButton, matchWidth())
         root.addView(disconnectDeviceButton, matchWidth())
         root.addView(deviceStatus)
@@ -347,6 +358,64 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun scanDesktopPairingQr() {
+        val options = GmsBarcodeScannerOptions.Builder()
+            .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+            .enableAutoZoom()
+            .build()
+        scanQrButton.isEnabled = false
+        deviceStatus.text = "Opening secure QR scanner…"
+        GmsBarcodeScanning.getClient(this, options).startScan()
+            .addOnSuccessListener { barcode ->
+                scanQrButton.isEnabled = true
+                val raw = barcode.rawValue
+                if (raw.isNullOrBlank()) {
+                    deviceStatus.text = "The QR code was empty. Please scan the VOSI desktop code again."
+                    return@addOnSuccessListener
+                }
+                try {
+                    val payload = JSONObject(raw)
+                    require(payload.optString("type") == "vosi-device-pairing" && payload.optInt("version") == 1) {
+                        "This QR code is not a supported VOSI pairing code."
+                    }
+                    val backend = payload.getString("backend_url").trim().trimEnd('/')
+                    val uri = URI(backend)
+                    require(uri.scheme in listOf("http", "https") && !uri.host.isNullOrBlank()) {
+                        "The QR code contains an invalid backend address."
+                    }
+                    require(!uri.host.equals("localhost", true) && uri.host != "127.0.0.1" && uri.host != "::1") {
+                        "The QR code points to localhost. Generate it again while the desktop and phone are on the same network."
+                    }
+                    val code = payload.getString("pairing_code").trim()
+                    require(code.length in 20..128) { "The QR code does not contain a valid one-time pairing code." }
+                    val expiry = Instant.parse(payload.getString("expires_at"))
+                    require(expiry.isAfter(Instant.now())) { "This QR code has expired. Generate a new one on your desktop." }
+                    AlertDialog.Builder(this)
+                        .setTitle("Pair with this VOSI desktop?")
+                        .setMessage("Backend: " + uri.host + "\n\nThe one-time code expires in a few minutes. Continue only if this is your computer.")
+                        .setNegativeButton("Cancel") { _, _ ->
+                            deviceStatus.text = "Pairing cancelled. No device was connected."
+                        }
+                        .setPositiveButton("Pair phone") { _, _ ->
+                            deviceBackendUrl.setText(backend)
+                            devicePairingCode.setText(code)
+                            pairPhoneDevice()
+                        }
+                        .show()
+                } catch (error: Exception) {
+                    deviceStatus.text = "Invalid VOSI QR code: " + (error.message ?: "could not read pairing details")
+                }
+            }
+            .addOnCanceledListener {
+                scanQrButton.isEnabled = true
+                deviceStatus.text = "QR scanning cancelled."
+            }
+            .addOnFailureListener { error ->
+                scanQrButton.isEnabled = true
+                deviceStatus.text = "Could not start QR scanner: " + (error.message ?: "Google Play services scanner unavailable")
+            }
+    }
+
     private fun pairPhoneDevice() {
         val code = devicePairingCode.text.toString().trim()
         if (code.length < 20) {
@@ -367,6 +436,7 @@ class MainActivity : Activity() {
                     .put("phone.contacts.read")
                     .put("phone.call")
                     .put("phone.whatsapp.quick_reply")
+                    .put("phone.notification.quick_reply")
                     .put("agent.task.request")
                     .put("device.alarm.create")
                     .put("device.volume.set")
@@ -485,6 +555,7 @@ class MainActivity : Activity() {
                     throw IllegalStateException(response.optString("detail",
                         response.optString("response", "VOSI could not answer this voice turn.")))
                 }
+                refreshPendingPhoneApprovals(credential.getString("backend_url"), credential.getString("device_token"))
                 val answer = response.optString("response", "I'm here.")
                 runOnUiThread {
                     deviceStatus.text = "You: $transcript\nVOSI: $answer"
@@ -522,12 +593,51 @@ class MainActivity : Activity() {
             """^(?:reply|respond)\s+(?:to\s+)?(?:the\s+)?(?:latest\s+)?(?:whatsapp\s+)?(?:message\s+)?from\s+(.+?)\s+(?:with|saying)\s+(.+)$""",
             RegexOption.IGNORE_CASE
         ).find(query)
+        val appReplyMatch = Regex(
+            """^(?:reply|respond)\s+on\s+(.+?)\s+to\s+(.+?)\s+(?:with|saying)\s+(.+)$""",
+            RegexOption.IGNORE_CASE
+        ).find(query)
+        val callMatch = Regex("""^(?:please\s+)?(?:call|phone)\s+(\+?[0-9][0-9 ()-]{5,24})$""", RegexOption.IGNORE_CASE).find(query)
         val alarmMatch = Regex(
             """(?:set|create)\s+(?:an?\s+)?alarm\s+(?:for\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?""",
             RegexOption.IGNORE_CASE
         ).find(query)
 
-        if (whatsappReplyMatch != null) {
+        if (appReplyMatch != null) {
+            if (!WhatsAppNotificationListener.isNotificationAccessEnabled(this)) {
+                deviceStatus.text = "Enable VOSI notification access first. VOSI only replies through an active action exposed by the selected app."
+                openNotificationAccessSettings()
+                return
+            }
+            val appQuery = appReplyMatch.groupValues[1].trim()
+            val senderQuery = appReplyMatch.groupValues[2].trim()
+            val replyText = appReplyMatch.groupValues[3].trim()
+            if (replyText.isBlank() || replyText.length > 2000) {
+                deviceStatus.text = "Keep the reply between 1 and 2,000 characters."
+                return
+            }
+            val latest = WhatsAppNotificationListener.latestReplyableMessageForApp(this, appQuery, senderQuery)
+            val notificationKey = latest?.optString("key").orEmpty()
+            val packageName = latest?.optString("packageName").orEmpty()
+            val appLabel = latest?.optString("appLabel").orEmpty()
+            val sender = latest?.optString("sender").orEmpty()
+            if (notificationKey.isBlank() || packageName.isBlank() || sender.isBlank()) {
+                deviceStatus.text = "I couldn't find one unambiguous active reply notification for '$senderQuery' in '$appQuery'."
+                return
+            }
+            goal = "Reply to $sender in $appLabel"
+            steps.put(JSONObject()
+                .put("step_id", "app-notification-quick-reply")
+                .put("capability", "phone.notification.quick_reply")
+                .put("target_platform", "android")
+                .put("title", "Send the approved reply to $sender in $appLabel")
+                .put("arguments", JSONObject()
+                    .put("notification_key", notificationKey)
+                    .put("package_name", packageName)
+                    .put("app_label", appLabel)
+                    .put("sender", sender)
+                    .put("message", replyText)))
+        } else if (whatsappReplyMatch != null) {
             if (!WhatsAppNotificationListener.isNotificationAccessEnabled(this)) {
                 deviceStatus.text = "Enable WhatsApp notification access first. VOSI reads notification previews only."
                 openNotificationAccessSettings()
@@ -556,6 +666,12 @@ class MainActivity : Activity() {
                     .put("notification_key", notificationKey)
                     .put("sender", sender)
                     .put("message", replyText)))
+        } else if (callMatch != null) {
+            val number = callMatch.groupValues[1].replace(Regex("[^0-9+]"), "")
+            if (number.count { it.isDigit() } !in 7..15 || number.drop(1).contains("+")) { deviceStatus.text = "Enter a valid phone number."; return }
+            if (checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) { requestPermissions(arrayOf(Manifest.permission.CALL_PHONE), callPermission); deviceStatus.text = "Grant phone-call permission, then repeat the command."; return }
+            goal = "Call $number"
+            steps.put(JSONObject().put("step_id", "place-approved-phone-call").put("capability", "phone.call").put("target_platform", "android").put("title", "Place a phone call to $number").put("arguments", JSONObject().put("contact_name", "Phone number").put("phone_number", number)))
         } else if (alarmMatch != null) {
             var hour = alarmMatch.groupValues[1].toIntOrNull() ?: -1
             val minute = alarmMatch.groupValues[2].ifBlank { "0" }.toIntOrNull() ?: -1
@@ -763,20 +879,24 @@ class MainActivity : Activity() {
         val approvals = JSONObject(body).optJSONArray("approvals") ?: JSONArray()
         for (index in 0 until approvals.length()) {
             val item = approvals.optJSONObject(index) ?: continue
-            if (item.optString("capability") != "phone.whatsapp.quick_reply") continue
+            if (item.optString("capability") !in setOf("phone.whatsapp.quick_reply", "phone.notification.quick_reply", "phone.call")) continue
             val taskId = item.optString("task_id")
             val stepId = item.optString("step_id")
             val digest = item.optString("confirmation_digest")
             val args = item.optJSONObject("arguments") ?: JSONObject()
-            val sender = args.optString("sender").take(100)
-            val message = args.optString("message").take(2000)
+            val capability = item.optString("capability")
+            val isCall = capability == "phone.call"
+            val isGenericReply = capability == "phone.notification.quick_reply"
+            val sender = if (isCall) args.optString("phone_number") else args.optString("sender").take(100)
+            val appLabel = args.optString("app_label", args.optString("package_name"))
+            val message = if (isCall) "Approve placing this phone call?" else args.optString("message").take(2000)
             if (taskId.isBlank() || stepId.isBlank() || digest.length != 64 || sender.isBlank() || message.isBlank()) continue
             runOnUiThread {
                 if (isFinishing || isDestroyed || !activityResumed) return@runOnUiThread
                 AlertDialog.Builder(this)
-                    .setTitle("Approve WhatsApp reply?")
-                    .setMessage("Recipient: $sender\n\nExact message to send:\n$message\n\nVOSI will use the active WhatsApp notification reply action. Delivery cannot be independently verified.")
-                    .setPositiveButton("Approve & send") { _, _ ->
+                    .setTitle(if (isCall) "Approve phone call?" else if (isGenericReply) "Approve app message?" else "Approve WhatsApp reply?")
+                    .setMessage(if (isCall) "Call this number?\n$sender\n\nVOSI will start the call only after your approval." else "App: ${if (isGenericReply) appLabel else "WhatsApp"}\nRecipient: $sender\n\nExact message to send:\n$message\n\nVOSI will use only the active reply action exposed by that app. Delivery cannot be independently verified.")
+                    .setPositiveButton(if (isCall) "Approve & call" else "Approve & send") { _, _ ->
                         thread {
                             val payload = JSONObject().put("confirmation_digest", digest)
                             val (approveCode, approveBody) = requestDeviceApi(
@@ -789,7 +909,7 @@ class MainActivity : Activity() {
                             val approved = approveCode in 200..299 && JSONObject(approveBody).optBoolean("success")
                             runOnUiThread {
                                 deviceStatus.text = if (approved) {
-                                    "Reply approved. VOSI will send it using WhatsApp's notification action."
+                                    if (isGenericReply) "Reply approved. VOSI will submit it through the selected app's active notification action." else "Reply approved. VOSI will send it using WhatsApp's notification action."
                                 } else {
                                     JSONObject(approveBody).optString("detail", "Approval failed. Review the task and try again.")
                                 }
@@ -807,7 +927,7 @@ class MainActivity : Activity() {
                             )
                             runOnUiThread {
                                 deviceStatus.text = if (rejectCode in 200..299) {
-                                    "WhatsApp reply rejected. Nothing was sent."
+                                    if (isGenericReply) "App reply rejected. Nothing was sent." else "WhatsApp reply rejected. Nothing was sent."
                                 } else {
                                     JSONObject(rejectBody).optString("detail", "Could not reject the pending reply.")
                                 }
@@ -868,7 +988,7 @@ class MainActivity : Activity() {
         for (index in 0 until minOf(tasks.length(), 3)) {
             val task = tasks.optJSONObject(index) ?: continue
             val capability = task.optString("capability")
-            if (capability !in setOf("device.alarm.create", "device.volume.set", "phone.whatsapp.quick_reply")) continue
+            if (capability !in setOf("device.alarm.create", "device.volume.set", "phone.whatsapp.quick_reply", "phone.call")) continue
             val taskId = task.optString("task_id")
             val (claimCode, claimBody) = requestDeviceApi(
                 baseUrl,
@@ -883,6 +1003,14 @@ class MainActivity : Activity() {
                 val args = step.optJSONObject("arguments") ?: JSONObject()
                 val confirmation: String
                 when (step.optString("capability")) {
+                    "phone.call" -> {
+                        if (checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) throw IllegalStateException("Phone-call permission is not granted.")
+                        val number = args.optString("phone_number").trim()
+                        val digits = number.replace(Regex("[^0-9+]"), "")
+                        if (digits.count { it.isDigit() } !in 7..15 || digits.drop(1).contains("+")) throw IllegalArgumentException("Approved phone number is invalid.")
+                        startActivity(Intent(Intent.ACTION_CALL, Uri.parse("tel:" + Uri.encode(digits))))
+                        confirmation = "Android accepted the call request. Call connection is not verified."
+                    }
                     "phone.whatsapp.quick_reply" -> {
                         if (!WhatsAppNotificationListener.isNotificationAccessEnabled(this)) {
                             throw IllegalStateException("WhatsApp notification access is disabled.")

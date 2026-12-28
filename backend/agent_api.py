@@ -3,6 +3,8 @@ import hashlib
 import hmac
 import json
 import os
+import re
+import socket
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -182,10 +184,12 @@ def request_agent_task(
                 "device.bluetooth.settings.open", "device.wifi.settings.open",
                 "device.pc.shutdown", "device.pc.restart",
             },
-            "android": {"device.alarm.create", "device.volume.set", "phone.whatsapp.quick_reply"},
+            "android": {"device.alarm.create", "device.volume.set", "phone.whatsapp.quick_reply", "phone.notification.quick_reply", "phone.call"},
         }
         if capability not in supported_targets.get(target_platform, set()):
             raise HTTPException(status_code=403, detail="This phone command is not supported by an installed executor on that target device.")
+        if capability in {"phone.call", "phone.whatsapp.quick_reply", "phone.notification.quick_reply"} and capability not in device["capabilities"]:
+            raise HTTPException(status_code=403, detail="This paired phone has not granted the requested communication capability.")
         arguments = step.get("arguments") if isinstance(step, dict) else None
         if target_platform == "browser" and capability == "browser.open_tab":
             raw_url = arguments.get("url") if isinstance(arguments, dict) else None
@@ -194,7 +198,12 @@ def request_agent_task(
                 raise HTTPException(status_code=422, detail="Chrome can open only a valid HTTPS URL without embedded credentials.")
         if target_platform == "browser" and capability == "browser.read_visible_page" and arguments not in (None, {}):
             raise HTTPException(status_code=422, detail="Reading the active page does not accept additional arguments.")
-        if capability == "phone.whatsapp.quick_reply":
+        if capability == "phone.call":
+            phone_number = arguments.get("phone_number") if isinstance(arguments, dict) else None
+            digits = re.sub(r"[^0-9]", "", phone_number) if isinstance(phone_number, str) else ""
+            if (not details or details["risk"] != "high" or not details["requires_approval"] or not isinstance(phone_number, str) or len(phone_number) > 32 or not 7 <= len(digits) <= 15):
+                raise HTTPException(status_code=422, detail="Phone calls require a valid number and explicit approval.")
+        elif capability == "phone.whatsapp.quick_reply":
             notification_key = arguments.get("notification_key") if isinstance(arguments, dict) else None
             sender = arguments.get("sender") if isinstance(arguments, dict) else None
             message = arguments.get("message") if isinstance(arguments, dict) else None
@@ -205,6 +214,17 @@ def request_agent_task(
                 or not isinstance(message, str) or not 1 <= len(message.strip()) <= 2000
             ):
                 raise HTTPException(status_code=422, detail="WhatsApp replies require a recent notification, recipient, message, and explicit approval.")
+        elif capability == "phone.notification.quick_reply":
+            notification_key = arguments.get("notification_key") if isinstance(arguments, dict) else None
+            package_name = arguments.get("package_name") if isinstance(arguments, dict) else None
+            message = arguments.get("message") if isinstance(arguments, dict) else None
+            if (
+                not details or details["risk"] != "high" or not details["requires_approval"]
+                or not isinstance(notification_key, str) or not 1 <= len(notification_key) <= 1000
+                or not isinstance(package_name, str) or not re.fullmatch(r"[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+", package_name)
+                or not isinstance(message, str) or not 1 <= len(message.strip()) <= 2000
+            ):
+                raise HTTPException(status_code=422, detail="Cross-app replies require a valid active app notification, message, and explicit approval.")
         elif capability in {"device.pc.shutdown", "device.pc.restart"}:
             if not details or details["risk"] != "high" or not details["requires_approval"]:
                 raise HTTPException(status_code=403, detail="This Windows action must remain approval-gated.")
@@ -309,7 +329,7 @@ def approve_origin_task_step(
     step = next((item for item in task["steps"] if item["step_id"] == step_id), None)
     if not step or not step["approval_required"] or step["state"] != "awaiting_approval":
         raise HTTPException(status_code=409, detail="This step is not awaiting approval.")
-    if step["capability"] not in {"commerce.order.place", "phone.whatsapp.quick_reply"}:
+    if step["capability"] not in {"commerce.order.place", "phone.whatsapp.quick_reply", "phone.notification.quick_reply", "phone.call"}:
         raise HTTPException(status_code=403, detail="This approval route is limited to supported high-risk actions.")
     if any(previous["state"] != "completed" for previous in task["steps"][:step["position"]]):
         raise HTTPException(status_code=409, detail="Finish the order preparation steps before approving checkout.")
@@ -325,7 +345,7 @@ def reject_origin_task_step(task_id: str, step_id: str, authorization: str | Non
     if task.get("owner_user_id") != device.get("user_id") or task.get("origin_device_id") != device["device_id"]:
         raise HTTPException(status_code=403, detail="Only the originating device in this account can reject the task.")
     step = next((item for item in task["steps"] if item["step_id"] == step_id), None)
-    if not step or step["capability"] not in {"commerce.order.place", "phone.whatsapp.quick_reply"} or step["state"] != "awaiting_approval":
+    if not step or step["capability"] not in {"commerce.order.place", "phone.whatsapp.quick_reply", "phone.notification.quick_reply", "phone.call"} or step["state"] != "awaiting_approval":
         raise HTTPException(status_code=409, detail="This action is not awaiting your approval.")
     return {"success": True, "task": _runtime_call(runtime.reject_step, task_id, step_id)}
 
@@ -404,7 +424,29 @@ def create_local_phone_pairing(request: Request):
     if client_host not in {"127.0.0.1", "::1", "localhost"}:
         raise HTTPException(status_code=403, detail="Phone pairing-code generation is available only on this computer.")
     pairing = _runtime_call(devices.create_pairing, "android", "VOSI Android phone")
-    return {"success": True, "pairing": pairing}
+    # The QR must point at an address the phone can reach on the same LAN.
+    # An explicit URL is useful for machines with multiple network adapters.
+    backend_url = os.getenv("VOSI_PAIRING_BACKEND_URL", "").strip().rstrip("/")
+    if not backend_url:
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+                probe.connect(("192.0.2.1", 80))
+                lan_host = probe.getsockname()[0]
+            if not lan_host or lan_host.startswith("127."):
+                raise OSError("No LAN IPv4 address is available.")
+            backend_port = os.getenv("VOSI_BACKEND_PORT", "8001").strip()
+            if not backend_port.isdigit() or not 1 <= int(backend_port) <= 65535:
+                raise OSError("VOSI_BACKEND_PORT is invalid.")
+            backend_url = f"http://{lan_host}:{int(backend_port)}"
+        except OSError as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="Could not determine the desktop LAN address. Set VOSI_PAIRING_BACKEND_URL to the reachable backend URL.",
+            ) from exc
+    parsed_backend = urlsplit(backend_url)
+    if parsed_backend.scheme not in {"http", "https"} or not parsed_backend.hostname or parsed_backend.username or parsed_backend.password:
+        raise HTTPException(status_code=503, detail="VOSI_PAIRING_BACKEND_URL must be a valid HTTP or HTTPS backend URL.")
+    return {"success": True, "pairing": pairing, "backend_url": backend_url}
 
 
 @router.post("/devices/pairing")
