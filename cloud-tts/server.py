@@ -49,7 +49,7 @@ def speak(
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except RuntimeError as exc:
+    except model_loader.WorkerBusy as exc:
         raise HTTPException(status_code=429, detail="TTS worker is busy. Retry shortly.") from exc
     except Exception as exc:
         # Do not leak model paths, provider details, or credentials to callers.
