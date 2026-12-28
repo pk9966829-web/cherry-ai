@@ -12,6 +12,7 @@ import urllib.request
 
 
 MAX_AUDIO_BYTES = 25 * 1024 * 1024
+MAX_JOB_RESPONSE_BYTES = 36 * 1024 * 1024
 _ENDPOINT_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{4,128}$")
 
 
@@ -52,8 +53,8 @@ class RunPodTTSClient:
         )
         try:
             with urllib.request.urlopen(request, timeout=min(self.timeout, 60)) as response:
-                raw = response.read(2 * 1024 * 1024 + 1)
-                if len(raw) > 2 * 1024 * 1024:
+                raw = response.read(MAX_JOB_RESPONSE_BYTES + 1)
+                if len(raw) > MAX_JOB_RESPONSE_BYTES:
                     raise TTSUnavailable("RunPod returned an oversized job response.")
                 result = json.loads(raw.decode("utf-8"))
                 if not isinstance(result, dict):
