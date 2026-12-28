@@ -64,7 +64,7 @@ async def speak(
 async def health():
     configured = is_tts_configured()
     return {
-        "status": "ready" if configured else "not_configured",
+        "status": "configured" if configured else "not_configured",
         "engine": "ai4bharat/indic-parler-tts",
         "mode": "remote",
         "configured": configured,
