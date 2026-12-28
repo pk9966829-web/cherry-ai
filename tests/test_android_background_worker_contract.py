@@ -101,7 +101,7 @@ def test_invalid_android_arguments_are_reported_against_the_active_claim():
 def test_android_receipt_result_requires_server_success_envelope():
     worker = _read(WORKER)
     assert "validateSuccessEnvelope(resultBody)" in worker
-    assert "Could not save the task receipt" in worker
+    assert "Could not save the task result" in worker
 
 
 def test_screen_observation_evidence_fits_the_signed_receipt_budget():
@@ -190,7 +190,7 @@ def test_android_worker_validates_success_after_retryable_receipt_acknowledgemen
     submission = source.index("submitResultWithRetry(")
     acknowledgement = source.index("validateSuccessEnvelope(resultBody)", submission)
     assert submission < acknowledgement
-    assert "Could not save the task receipt" in source
+    assert "Could not save the task result" in source
 
 
 def test_android_signed_receipt_is_encrypted_and_committed_before_submission():

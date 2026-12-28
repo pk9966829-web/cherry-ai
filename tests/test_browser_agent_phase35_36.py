@@ -43,7 +43,8 @@ def test_policy_denies_unsafe_and_private_navigation():
     assert not policy.preview("purchase","Buy now")["allowed"]
     assert not policy.preview("navigate","http://127.0.0.1")["allowed"]
 
-def test_policy_cross_host_navigation_approval():
+def test_policy_cross_host_navigation_approval(monkeypatch):
+    monkeypatch.setattr(policy, "validate_public_https_url", lambda url: url)
     result=policy.preview("navigate","https://example.net","", "https://example.com/")
     assert result["approval_required"] and result["risk"]=="medium"
 

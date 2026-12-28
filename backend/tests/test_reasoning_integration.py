@@ -167,6 +167,7 @@ def test_research_synthesis_preserves_bounded_source_snippets(monkeypatch):
     from browser_agent_core import synthesize_research
 
     monkeypatch.setattr(companion_brain, "_provider_candidates", lambda: [])
+    monkeypatch.setattr("browser_agent_core._host_is_public", lambda host: True)
     result = synthesize_research({
         "query": "evidence",
         "sources": [{

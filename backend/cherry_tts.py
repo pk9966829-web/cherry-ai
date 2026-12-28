@@ -261,6 +261,8 @@ class CherryTTS:
             if self._loaded:
                 return
             try:
+                if str(self.device_preference or "auto").strip().lower() == "cpu":
+                    ensure_cpu_memory()
                 import torch
                 from parler_tts import ParlerTTSForConditionalGeneration
                 from transformers import AutoTokenizer

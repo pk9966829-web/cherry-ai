@@ -21,3 +21,4 @@ def test_default_cors_is_not_wildcard():
     assert "*" not in origins
     assert "http://localhost:1420" in origins
     assert "http://127.0.0.1:1420" in origins
+    assert "http://[::1]:1420" in origins
