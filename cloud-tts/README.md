@@ -27,9 +27,7 @@ docker build -f cloud-tts/Dockerfile -t YOUR_DOCKERHUB_USER/cherry-ai-indic-tts:
 docker push YOUR_DOCKERHUB_USER/cherry-ai-indic-tts:stage2
 ```
 
-The image starts `python -u runpod_worker.py`. Do not deploy
-`server.py` as the queue worker; it is retained only for local HTTP
-contract tests.
+The image starts `python -u runpod_worker.py`, the RunPod queue handler.
 
 ## Create the RunPod endpoint
 
