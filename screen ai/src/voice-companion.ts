@@ -17,7 +17,24 @@ async function readDesktopCredential():Promise<VoiceCredential>{
  let credential:VoiceCredential;try{credential=JSON.parse(String(raw)) as VoiceCredential}catch{throw new Error("Saved PC pairing is invalid. Disconnect and pair this PC again.")}
  if(!credential.device_token||credential.platform!=="desktop")throw new Error("A valid paired Windows PC credential is required.");return credential
 }
-function speak(text:string){if(!("speechSynthesis"in window)||!text.trim())return;window.speechSynthesis.cancel();const utterance=new SpeechSynthesisUtterance(text);utterance.lang="en-IN";utterance.rate=1;utterance.onstart=()=>{void reportVoice("voice.speak","STARTED","Speaking")};utterance.onend=()=>{void reportVoice("voice.speak","COMPLETED","Finished speaking")};utterance.onerror=()=>{void reportVoice("voice.speak","FAILED","Speech playback failed")};window.speechSynthesis.speak(utterance)}
+let localSpeech: HTMLAudioElement | null = null;
+let localSpeechUrl = "";
+function stopLocalSpeech(){if(localSpeech){localSpeech.pause();localSpeech.src=""} if(localSpeechUrl)URL.revokeObjectURL(localSpeechUrl); localSpeech=null; localSpeechUrl=""; window.speechSynthesis?.cancel()}
+async function speak(text:string){
+ const clean=text.trim(); if(!clean)return; stopLocalSpeech();
+ let voice="divya", language="auto", rate="moderate", device="auto", enabled=true;
+ try{const saved=JSON.parse(localStorage.getItem("vosi.settings.v1")||"{}"); voice=String(saved.localVoice||voice); language=String(saved.ttsLanguage||language); rate=String(saved.speakingRate||rate); device=String(saved.ttsDevice||device); enabled=saved.voiceReplies!==false}catch{/* keep defaults */}
+ if(!enabled)return;
+ void reportVoice("voice.speak","STARTED","Speaking");
+ try{
+  const response=await fetch(API+"/tts/speak",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text:clean.slice(0,800),voice,language,speaking_rate:rate,device,emotion:"neutral"})});
+  if(!response.ok)throw new Error("Local speech failed");
+  const url=URL.createObjectURL(await response.blob()); localSpeechUrl=url; const audio=new Audio(url); localSpeech=audio;
+  audio.onended=()=>{if(localSpeechUrl===url){URL.revokeObjectURL(url); localSpeechUrl=""; localSpeech=null} void reportVoice("voice.speak","COMPLETED","Finished speaking")};
+  audio.onerror=()=>{void reportVoice("voice.speak","FAILED","Speech playback failed")};
+  await audio.play();
+ }catch{void reportVoice("voice.speak","FAILED","Local voice could not speak"); setStatus("Local voice could not speak. Browser voice was not used.")}
+}
 async function reportVoice(action:"voice.listen"|"voice.speak"|"voice.think",status:"STARTED"|"COMPLETED"|"FAILED",description:string){
  try{const credential=await readDesktopCredential();await fetch(API+"/agent/action-events",{method:"POST",headers:{"Authorization":"Bearer "+credential.device_token,"Content-Type":"application/json"},body:JSON.stringify({action_name:action,status,description,application:"Windows"})})}
  catch{/* A voice event must not interrupt the conversation. */}
@@ -79,8 +96,8 @@ function startListening(){
  catch(error){recognition=null;setListening(false);setStatus("Could not start speech recognition: "+String(error))}
 }
 talkButton?.addEventListener("click",startListening);
-stopButton?.addEventListener("click",()=>window.speechSynthesis?.cancel());
+stopButton?.addEventListener("click",()=>stopLocalSpeech());
 textForm?.addEventListener("submit",(event)=>{event.preventDefault();const message=textInput?.value||"";if(textInput)textInput.value="";void sendToCHERRYAI(message)});
-closeButton?.addEventListener("click",async()=>{recognition?.stop();window.speechSynthesis?.cancel();if(invoke){try{await invoke("hide_voice_companion")}catch(error){setStatus("Could not close voice panel: "+String(error))}}});
+closeButton?.addEventListener("click",async()=>{recognition?.stop();stopLocalSpeech();if(invoke){try{await invoke("hide_voice_companion")}catch(error){setStatus("Could not close voice panel: "+String(error))}}});
 if(!invoke)setStatus("Open CHERRY AI in the Windows desktop app to connect your paired PC.");
 else void readDesktopCredential().then((credential)=>{watchPendingApprovals(credential);setStatus("PC paired. Ready when you are.")}).catch(error=>setStatus(error instanceof Error?error.message:String(error)));

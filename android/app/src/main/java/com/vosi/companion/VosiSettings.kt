@@ -37,6 +37,7 @@ internal val VosiSettingSections = listOf(
     VosiSettingSection("general", "General", "Account, language, appearance and app behaviour", Icons.Outlined.Settings, listOf(
         VosiSettingOption("Account & profile", "Manage your CHERRY AI identity and personal details", "Manage", "profile"),
         VosiSettingOption("Language", "The app currently follows your Android system language", "System", "language-info"),
+        VosiSettingOption("Spoken voice", "Divya, Anu, Kavitha and Lalitha are generated on the paired Windows computer. This phone does not download the voice model.", "Windows", "voice-info"),
         VosiSettingOption("Appearance", "CHERRY AI keeps its signature dark visual style", "Dark", "appearance-info"),
         VosiSettingOption("Notifications", "Manage CHERRY AI notification permission", "Manage", "notifications"),
         VosiSettingOption("Startup behaviour", "CHERRY AI opens on the minimal Home screen", "Home")

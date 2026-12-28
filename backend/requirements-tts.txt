@@ -1,0 +1,9 @@
+# Optional local speech for the Windows computer that should speak.
+# This file is not installed by the main backend requirements.
+# The Indic Parler-TTS weights download on first use from the local Hugging Face cache.
+# GPU support depends on a PyTorch build that matches the installed CUDA version.
+torch
+transformers
+parler-tts
+soundfile
+numpy

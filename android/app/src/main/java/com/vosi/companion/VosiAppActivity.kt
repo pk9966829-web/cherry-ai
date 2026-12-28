@@ -452,6 +452,7 @@ private fun CherryMobileRoot(onOpenCompanion: () -> Unit, onOpenProfileSetup: ()
                         } catch (_: Exception) {
                             Toast.makeText(context, "CHERRY AI currently follows your Android system language.", Toast.LENGTH_SHORT).show()
                         }
+                        "voice-info" -> Toast.makeText(context, "The four CHERRY AI voices are generated on the paired Windows computer. This phone does not download that model, and its current speech playback is unchanged.", Toast.LENGTH_LONG).show()
                         "appearance-info" -> Toast.makeText(context, "CHERRY AI is using its signature dark appearance.", Toast.LENGTH_SHORT).show()
                         "model-info" -> Toast.makeText(context, "AI model and provider routing are managed by the connected CHERRY AI backend.", Toast.LENGTH_LONG).show()
                         "connector-info" -> Toast.makeText(context, "This connector is not connected. OAuth authorization must be enabled by the CHERRY AI backend first.", Toast.LENGTH_LONG).show()
