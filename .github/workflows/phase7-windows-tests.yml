@@ -124,10 +124,20 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: backend/requirements-lock.txt
+      - name: Install PostgreSQL 16 client utilities
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ca-certificates curl gnupg
+          sudo install -d /usr/share/postgresql-common/pgdg
+          curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo gpg --dearmor --batch --yes -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg] https://apt.postgresql.org/pub/repos/apt $(. /etc/os-release && echo "$VERSION_CODENAME")-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-16
+          echo "/usr/lib/postgresql/16/bin" >> "$GITHUB_PATH"
       - name: Install locked backend dependencies
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r backend/requirements-lock.txt pytest
       - name: Run PostgreSQL distributed queue integration tests
         working-directory: backend
-        run: python -m pytest -q tests/test_distributed_queue.py tests/test_postgres_migration.py tests/test_postgres_mission_quota.py tests/test_postgres_mission_store.py
+        run: python -m pytest -q tests/test_distributed_queue.py tests/test_postgres_migration.py tests/test_postgres_mission_quota.py tests/test_postgres_mission_store.py tests/test_postgres_backup.py
