@@ -19,6 +19,8 @@ on:
       - feature/vosi-account-scoped-task-runtime
       - feature/vosi-verified-retry-execution
       - feature/vosi-account-scoped-screen-state
+      - feature/vosi-single-node-production-deploy-v2
+      - feature/vosi-production-backup-recovery
   pull_request:
     branches:
       - main
@@ -26,6 +28,8 @@ on:
       - feature/vosi-verified-retry-execution
       - feature/vosi-account-scoped-screen-state
       - feature/vosi-single-node-production-deploy
+      - feature/vosi-single-node-production-deploy-v2
+      - feature/vosi-production-backup-recovery
       - feature/whatsapp-personal-android
       - feature/vosi-autonomous-companion-foundation
       - feature/vosi-continuous-voice-companion
@@ -38,6 +42,7 @@ on:
       - feature/vosi-companion-core
       - feature/vosi-android-shared-chat
       - feature/vosi-android-background-worker
+      - feature/vosi-android-futuristic-ui
       - feature/vosi-account-scoped-companion
   workflow_dispatch:
 
@@ -76,7 +81,7 @@ jobs:
           PY
       - name: Test VOSI agent runtime
         working-directory: backend
-        run: python -m pytest ../tests/test_agent_runtime.py ../tests/test_agent_api.py ../tests/test_device_registry.py ../tests/test_browser_bridge_auth.py ../tests/test_companion.py ../tests/test_companion_brain.py ../tests/test_companion_voice.py ../tests/test_task_orchestrator.py ../tests/test_cloud_worker.py ../tests/test_cloud_browser_worker.py ../tests/test_identity_api.py tests/test_companion_core_api.py tests/test_companion_task_planner.py tests/test_account_companion_isolation.py tests/test_account_task_isolation.py ../tests/test_account_legacy_storage.py -q
+        run: python -m pytest ../tests/test_agent_runtime.py ../tests/test_agent_api.py ../tests/test_device_registry.py ../tests/test_browser_bridge_auth.py ../tests/test_companion.py ../tests/test_companion_brain.py ../tests/test_companion_voice.py ../tests/test_task_orchestrator.py ../tests/test_cloud_worker.py ../tests/test_cloud_browser_worker.py ../tests/test_identity_api.py tests/test_companion_core_api.py tests/test_companion_task_planner.py tests/test_account_companion_isolation.py tests/test_account_task_isolation.py ../tests/test_account_legacy_storage.py tests/test_backup_vosi.py -q
 
   android-build:
     runs-on: ubuntu-latest
@@ -118,3 +123,17 @@ jobs:
           npm run build
       - name: Check Windows Tauri desktop build
         run: cargo check --manifest-path "screen ai/src-tauri/Cargo.toml"
+
+  production-container-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Docker Compose configuration
+        run: |
+          cp backend/.env.production.example backend/.env
+          cd backend
+          docker compose config --quiet
+      - name: Build production API image
+        run: docker build -f backend/Dockerfile -t vosi-api:ci .
+      - name: Build optional cloud browser worker image
+        run: docker build -f backend/Dockerfile.cloud-worker -t vosi-cloud-browser-worker:ci .
