@@ -9,6 +9,7 @@ import hmac
 import os
 import threading
 from pathlib import Path
+from uuid import uuid4
 from typing import Any
 
 from fastapi import APIRouter, Header, HTTPException
@@ -31,7 +32,26 @@ from orchestration.workflows import build_workflow_packages, list_workflows
 router = APIRouter(prefix="/orchestration", tags=["CHERRY AI Part 3 Orchestration"])
 
 _db_path = Path(os.getenv("VOSI_AGENT_DB_PATH", str(Path(__file__).with_name("vosi_agent.db"))))
-store = MissionStore(_db_path)
+def _build_mission_store():
+    backend = os.getenv("VOSI_ORCHESTRATION_STORE", "sqlite").strip().lower()
+    if backend == "sqlite":
+        return MissionStore(_db_path)
+    if backend == "postgres":
+        from orchestration.postgres_store import PostgresMissionStore
+        dsn = (
+            os.getenv("VOSI_ORCHESTRATION_POSTGRES_DSN", "").strip()
+            or os.getenv("VOSI_DISTRIBUTED_DATABASE_URL", "").strip()
+        )
+        if not dsn:
+            raise RuntimeError(
+                "Set VOSI_ORCHESTRATION_POSTGRES_DSN or VOSI_DISTRIBUTED_DATABASE_URL "
+                "before selecting the PostgreSQL mission store."
+            )
+        return PostgresMissionStore(dsn)
+    raise RuntimeError("VOSI_ORCHESTRATION_STORE must be either 'sqlite' or 'postgres'.")
+
+
+store = _build_mission_store()
 registry = create_default_registry()
 _provider_candidates, _provider_worker = build_provider_workers(registry)
 orchestrator = MissionOrchestrator(
@@ -159,6 +179,7 @@ def orchestration_health():
         "status": "ok",
         "contract_version": CONTRACT_VERSION,
         "registered_specialists": len(registry.list_profiles()),
+        "mission_store_backend": getattr(store, "backend_name", "sqlite"),
     }
 
 
@@ -317,6 +338,56 @@ def run_mission(
     """Execute a planned mission with configured specialist provider workers."""
     _authorize(authorization)
     account_id = _require_account(x_cherry_account_id, x_vosi_account_token)
+    async_execution = os.getenv("VOSI_ORCHESTRATION_ASYNC_EXECUTION", "").strip().lower() in {"1", "true", "yes"}
+    if async_execution:
+        if getattr(store, "backend_name", "sqlite") != "postgres":
+            raise HTTPException(
+                status_code=503,
+                detail="Background mission execution requires the PostgreSQL mission store.",
+            )
+        try:
+            from orchestration.distributed_queue import PostgresJobQueue
+            from orchestration.mission_run_authority import sign_mission_run_request
+
+            mission = store.get_mission(mission_id, account_id=account_id)
+            if mission["state"] in {"completed", "failed", "cancelled"}:
+                raise HTTPException(status_code=409, detail="A terminal mission cannot be run again.")
+            request_id = "run_" + uuid4().hex
+            signed_request = sign_mission_run_request(
+                account_id=account_id,
+                mission_id=mission_id,
+                mission_version=int(mission["version"]),
+                request_id=request_id,
+                max_concurrency_override=request.max_concurrency_override if request else None,
+            )
+            queue = PostgresJobQueue(store.dsn)
+            job = queue.enqueue(
+                tenant_id=account_id,
+                queue_name="missions",
+                job_type="mission.run_requested",
+                payload=signed_request,
+                idempotency_key=request_id,
+                priority=8,
+                max_attempts=5,
+            )
+            return {
+                "success": True,
+                "queued": True,
+                "mission": orchestrator.get_mission_snapshot(mission_id, account_id=account_id),
+                "job": job,
+            }
+        except HTTPException:
+            raise
+        except OrchestrationError as exc:
+            if "not found" in str(exc).lower():
+                raise _handle_error(exc) from exc
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="The PostgreSQL mission queue is unavailable; the run request was not accepted.",
+            ) from exc
+
     if orchestrator._default_handler is None and not orchestrator._role_handlers:
         raise HTTPException(
             status_code=503,
@@ -328,12 +399,28 @@ def run_mission(
             raise HTTPException(status_code=409, detail="This mission is already running.")
         _running_missions.add(key)
     try:
-        snapshot = orchestrator.run_mission(
-            mission_id,
-            account_id=account_id,
-            max_concurrency_override=request.max_concurrency_override if request else None,
-        )
+        execution_guard = getattr(store, "execution_guard", None)
+        if execution_guard is None:
+            snapshot = orchestrator.run_mission(
+                mission_id,
+                account_id=account_id,
+                max_concurrency_override=request.max_concurrency_override if request else None,
+            )
+        else:
+            # PostgreSQL session advisory lock prevents two API replicas from
+            # executing the same mission concurrently. The lock is released if
+            # this process exits or the database connection is lost.
+            with execution_guard(mission_id, account_id) as acquired:
+                if not acquired:
+                    raise HTTPException(status_code=409, detail="This mission is already running on another worker.")
+                snapshot = orchestrator.run_mission(
+                    mission_id,
+                    account_id=account_id,
+                    max_concurrency_override=request.max_concurrency_override if request else None,
+                )
         return {"success": True, "mission": snapshot}
+    except HTTPException:
+        raise
     except Exception as exc:
         raise _handle_error(exc) from exc
     finally:

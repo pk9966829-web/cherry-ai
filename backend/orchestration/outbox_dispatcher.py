@@ -60,6 +60,12 @@ def main() -> int:
     parser.add_argument("--postgres-dsn", default=os.getenv("VOSI_DISTRIBUTED_DATABASE_URL", ""))
     parser.add_argument("--batch-size", type=int, default=100)
     parser.add_argument("--poll-seconds", type=float, default=2.0)
+    parser.add_argument(
+        "--store-backend",
+        choices=("sqlite", "postgres"),
+        default=os.getenv("VOSI_ORCHESTRATION_STORE", "sqlite").strip().lower(),
+        help="Read the transactional outbox from the selected mission repository.",
+    )
     parser.add_argument("--once", action="store_true", help="Dispatch one batch and exit.")
     args = parser.parse_args()
     if not args.postgres_dsn:
@@ -69,7 +75,11 @@ def main() -> int:
     if not 1 <= args.batch_size <= 500:
         parser.error("--batch-size must be between 1 and 500.")
 
-    store = MissionStore(args.sqlite)
+    if args.store_backend == "postgres":
+        from .postgres_store import PostgresMissionStore
+        store = PostgresMissionStore(args.postgres_dsn)
+    else:
+        store = MissionStore(args.sqlite)
     queue = PostgresJobQueue(args.postgres_dsn)
     queue.initialize()
     stopping = False

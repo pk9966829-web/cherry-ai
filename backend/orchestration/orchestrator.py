@@ -199,6 +199,14 @@ class MissionOrchestrator:
                     self.store.cancel_mission(mission_id, account_id=account_id, actor="orchestrator")
                     break
 
+                # A cancellation may be issued by another API replica. Poll the
+                # shared repository so the active runner observes it even though
+                # its in-process Event was not set by that other process.
+                persisted = self.store.get_mission(mission_id, account_id=account_id)
+                if persisted["state"] == MissionState.CANCELLED.value:
+                    cancel_event.set()
+                    break
+
                 # Enforce mission deadline.
                 if deadline_dt is not None and datetime.now(timezone.utc) >= deadline_dt:
                     self._notify(mission_id, "deadline_exceeded", "Mission deadline reached.")
