@@ -121,3 +121,66 @@ device workflows. The distributed worker queue remains a separate execution
 plane; `mission.created` still has `execution_requested=false` and must never
 be interpreted as permission to execute. Do not start multiple API replicas
 until those operational drills and the worker execution handoff are complete.
+
+
+## Authenticated background mission execution handoff
+
+The distributed queue now has a trusted handler at
+`orchestration.mission_worker:handle_mission_job`. The handler is deliberately
+strict:
+
+- A `mission.created` event with `execution_requested=false` is acknowledged as
+  a notification only. It never starts work.
+- Only `mission.run_requested` jobs with a valid HMAC-signed authority envelope
+  are eligible to execute.
+- The signature binds the account, mission, mission version, concurrency
+  override and unique request ID. The worker also requires the queue tenant ID
+  to match the signed account ID.
+- The worker loads the PostgreSQL MissionStore, acquires the cross-process
+  mission execution lock, recovers stale running leases after a crashed owner,
+  and invokes the existing MissionOrchestrator.
+- Existing approval, capability, verification and provider-worker boundaries
+  remain in force. Provider workers produce bounded analytical/drafting
+  outputs; this queue handler does not grant operating-system or device
+  execution authority.
+
+### Enable background execution
+
+After the SQLite-to-PostgreSQL migration is verified and the PostgreSQL
+MissionStore is enabled, configure the API and worker with the same secret of
+at least 32 random characters:
+
+- `VOSI_ORCHESTRATION_STORE=postgres`
+- `VOSI_ORCHESTRATION_ASYNC_EXECUTION=true`
+- `VOSI_DISTRIBUTED_DATABASE_URL` pointing to the shared PostgreSQL database
+- `VOSI_MISSION_RUN_SIGNING_KEY` set identically on API and worker
+- `VOSI_DISTRIBUTED_JOB_HANDLER=orchestration.mission_worker:handle_mission_job`
+
+The distributed Compose overlay supplies the trusted handler by default and
+requires the signing key for the worker. Inject the configured provider-chain
+credentials into the worker service using the deployment secret manager; do
+not copy secrets into queue payloads. Start the worker profile after the
+PostgreSQL schema and queue are ready. With async execution enabled, the
+authenticated `POST /orchestration/missions/{mission_id}/run` endpoint returns
+a queued job receipt instead of running provider work in the API request.
+
+If signing is not configured, the queue is unavailable, or PostgreSQL mode is
+not selected, the API refuses the background request. The existing synchronous
+SQLite path remains the default when async execution is disabled.
+
+
+## PostgreSQL backup and restore verification
+
+The operator tool `orchestration.postgres_backup` creates a PostgreSQL custom archive and SHA-256 manifest, verifies the archive with `pg_restore --list`, and restores only into an empty target database. Passwords are removed from subprocess arguments and passed through a short-lived mode-0600 pgpass file. The source database is never modified by backup or restore.
+
+Run from the backend directory with `VOSI_ORCHESTRATION_POSTGRES_DSN` set in the protected environment:
+
+```powershell
+$env:PYTHONPATH = "."
+python -m orchestration.postgres_backup backup --output "D:/CHERRY-backups/missions.dump"
+python -m orchestration.postgres_backup verify --archive "D:/CHERRY-backups/missions.dump"
+# Point the DSN at a separate, empty restore database before running restore.
+python -m orchestration.postgres_backup restore --archive "D:/CHERRY-backups/missions.dump"
+```
+
+The restore command refuses a target containing user tables, validates the restored Part 3 schema, and reports restored mission and audit-event counts. The PostgreSQL 16 integration job performs an isolated backup, archive verification, full restore into a disposable database, mission read-back and audit-chain verification. A successful CI drill is not a substitute for production restore drills, off-site retention, encryption-at-rest, access controls, point-in-time recovery configuration or disaster-recovery sign-off.
