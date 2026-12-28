@@ -50,3 +50,14 @@ def test_cloud_tts_client_rejects_non_wav_response():
     with patch("urllib.request.urlopen", return_value=response):
         with pytest.raises(TTSUnavailable):
             CloudTTSClient("https://tts.example", "secret").speak("Hello")
+
+
+def test_cloud_tts_client_rejects_non_tls_remote_url():
+    with pytest.raises(TTSUnavailable):
+        CloudTTSClient("http://tts.example", "secret").speak("Hello")
+
+
+def test_cloud_tts_client_allows_loopback_http_for_local_development():
+    client = CloudTTSClient("http://127.0.0.1:8000", "secret")
+    with patch("urllib.request.urlopen", return_value=FakeResponse()):
+        assert client.speak("Hello").startswith(b"RIFF")
