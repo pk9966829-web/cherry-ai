@@ -26,8 +26,20 @@ LANGUAGE_NAMES = {
     "tamil": "Tamil",
     "telugu": "Telugu",
 }
-
-SPEAKER_NAMES = {"Divya", "Anu", "Kavitha", "Lalitha"}
+SPEAKERS_BY_LANGUAGE = {
+    "hindi": {"Divya", "Rohit"},
+    "english": {"Mary", "Thoma"},
+    "kannada": {"Anu", "Suresh"},
+    "tamil": {"Jaya", "Kavitha"},
+    "telugu": {"Lalitha", "Prakash"},
+}
+DEFAULT_SPEAKERS = {
+    "hindi": "Divya",
+    "english": "Mary",
+    "kannada": "Anu",
+    "tamil": "Jaya",
+    "telugu": "Lalitha",
+}
 STYLE_DESCRIPTORS = {
     "conversational": "natural, clear, friendly conversational delivery at a moderate pace",
     "warm": "warm, reassuring, gentle delivery with natural phrasing",
@@ -77,8 +89,8 @@ def model_status():
 def generate_wav(text: str, language: str, speaker: str, style: str) -> bytes:
     if language not in LANGUAGE_NAMES:
         raise ValueError("Unsupported language.")
-    if speaker not in SPEAKER_NAMES:
-        raise ValueError("Unsupported speaker.")
+    if speaker not in SPEAKERS_BY_LANGUAGE[language]:
+        raise ValueError("Speaker is not supported for the selected language.")
     if style not in STYLE_DESCRIPTORS:
         raise ValueError("Unsupported speaking style.")
 
@@ -91,7 +103,7 @@ def generate_wav(text: str, language: str, speaker: str, style: str) -> bytes:
 
         description = (
             f"{speaker} speaks {LANGUAGE_NAMES[language]} in a {STYLE_DESCRIPTORS[style]}. "
-            "The voice is intelligible and consistent, with clean studio-like audio "
+            "The voice is intelligible and consistent, with very clear audio "
             "and no background noise."
         )
         desc_inputs = _description_tokenizer(description, return_tensors="pt").to(_device)
