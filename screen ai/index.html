@@ -670,6 +670,11 @@
                             <button id="setting-reset" class="side-action" type="button">Reset settings to defaults</button>
                             <p id="setting-save-status" aria-live="polite">Settings ready.</p>
                         </section>
+                        <section class="setting-group" aria-labelledby="side-memory-title">
+                            <h2 class="setting-title" id="side-memory-title">Personal Memory</h2>
+                            <p class="side-note">Manage account-scoped saved context, consent, and manual memory entries.</p>
+                            <a class="side-action" href="personal-memory.html" target="_blank" rel="noopener noreferrer" style="display:block;text-align:center;text-decoration:none">Open Personal Memory Manager</a>
+                        </section>
                     </div>
                 </div>
                 <div id="sidebar-footer" class="pt-4 border-t border-white/5 px-2">
@@ -2609,6 +2614,11 @@
                         await new Promise(resolve => setTimeout(resolve, 250));
                     }
                     const data = await apiPost("/ask", { message: prepareCherryAIPrompt(normalizedQuery), include_screen: true });
+                    const capturedMemoryCount = Number(data?.brain?.memories_updated || 0);
+                    const memoryFeedback = document.getElementById("setting-save-status");
+                    if (memoryFeedback && capturedMemoryCount > 0) {
+                        memoryFeedback.textContent = `Personal Memory captured ${capturedMemoryCount} new or updated item(s).`;
+                    }
                     await updateClickGuide(data?.brain?.guidance);
                     await refreshWorkflow();
                     if (data.success && data.brain) {
@@ -2719,6 +2729,11 @@
                             await window.captureLatestScreen();
                         }
                         const data = await apiPost("/ask", { message: normalizedQuery, include_screen: !!screenStream && !observationPaused });
+                    const capturedMemoryCount = Number(data?.brain?.memories_updated || 0);
+                    const memoryFeedback = document.getElementById("setting-save-status");
+                    if (memoryFeedback && capturedMemoryCount > 0) {
+                        memoryFeedback.textContent = `Personal Memory captured ${capturedMemoryCount} new or updated item(s).`;
+                    }
                         await updateClickGuide(data?.brain?.guidance);
                     await refreshWorkflow();
                         if (data.success && data.brain) {

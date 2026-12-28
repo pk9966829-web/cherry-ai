@@ -53,6 +53,7 @@ def test_voice_turn_accepts_a_paired_desktop(monkeypatch):
         "provider": "test-provider", "memory_count": 1,
     })
     monkeypatch.setattr(voice_api, "get_recent_interactions", lambda limit: [])
+    monkeypatch.setattr(voice_api, "get_active_task", lambda: {})
     monkeypatch.setattr(voice_api, "save_interaction", lambda *args, **kwargs: None)
     response = make_client().post(
         "/companion/voice",

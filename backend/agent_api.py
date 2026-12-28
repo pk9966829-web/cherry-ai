@@ -6,7 +6,6 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -70,6 +69,10 @@ class DevicePairCompleteRequest(BaseModel):
     capabilities: list[str] = Field(default_factory=list, max_length=50)
 
 
+class DeviceCapabilitiesUpdateRequest(BaseModel):
+    capabilities: list[str] = Field(default_factory=list, max_length=50)
+
+
 class DeviceStepResultRequest(BaseModel):
     success: bool
     verified: bool
@@ -103,6 +106,14 @@ def create_agent_task(
     authorization: str | None = Header(default=None),
 ):
     _authorize(authorization)
+    if any(
+        isinstance(step, dict) and step.get("target_platform") == "browser"
+        for step in request.steps
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Browser tasks must be created by an account-linked paired origin device.",
+        )
     task = _runtime_call(
         runtime.create_task,
         goal=request.goal,
@@ -113,6 +124,30 @@ def create_agent_task(
         scheduled_at=request.scheduled_at,
     )
     return {"success": True, "task": task}
+@router.post("/tasks/plan")
+def plan_nl_task(request_body: dict, authorization: str | None = Header(default=None)):
+    """Create a task from a natural‑language request.
+    Expected JSON payload: {"request": "Open Chrome and then Notepad"}
+    """
+    device = _authorize_device(authorization)
+    if "agent.task.request" not in device.get("capabilities", []):
+        raise HTTPException(status_code=403, detail="This paired device is not allowed to create executable tasks.")
+    request = request_body.get("request")
+    if not isinstance(request, str) or not request.strip():
+        raise HTTPException(status_code=422, detail="Missing or empty 'request' field.")
+    paired_devices = devices.list_devices(user_id=device.get("user_id")) if device.get("user_id") else []
+    if os.getenv("VOSI_MULTI_TENANT", "").strip().lower() not in {"1", "true", "yes"}:
+        paired_devices = [item for item in paired_devices if item.get("platform") != "browser"]
+    from planner import plan_from_nl
+    result = plan_from_nl(
+        request, runtime, paired_devices,
+        origin_device_id=device.get("device_id"),
+        user_id=device.get("user_id"),
+    )
+    if result.error:
+        raise HTTPException(status_code=422, detail=result.error)
+    # ``result.task`` is the durable task dict expected by the client API
+    return {"success": True, "task": result.task}
 
 
 @router.get("/tasks")
@@ -173,19 +208,25 @@ def request_agent_task(
     for step in request.steps:
         capability = step.get("capability") if isinstance(step, dict) else None
         target_platform = step.get("target_platform") if isinstance(step, dict) else None
+        if not isinstance(capability, str) or not isinstance(target_platform, str):
+            raise HTTPException(status_code=403, detail="Each task step must specify a supported capability and target platform.")
+        if target_platform == "browser" and not device.get("user_id"):
+            raise HTTPException(status_code=403, detail="Browser research tasks require an account-linked paired origin device.")
         metadata = runtime.list_capabilities()
         details = next((item for item in metadata if item["name"] == capability), None)
         supported_targets = {
-            "browser": {"browser.search_products", "browser.open_tab", "browser.read_visible_page", "commerce.order.place"},
+            "browser": {"browser.search_products"},
             "desktop": {
                 "device.alarm.create", "device.volume.action", "device.timer.create", "device.app.launch", "device.app.wait_foreground", "device.explorer.open_known_folder", "device.browser.open_url",
                 "device.bluetooth.settings.open", "device.wifi.settings.open",
-                "device.pc.shutdown", "device.pc.restart", "device.keyboard.type_text", "device.keyboard.shortcut", "device.mouse.click", "device.mouse.scroll",
+                "device.pc.shutdown", "device.pc.restart", "device.keyboard.type_text", "device.keyboard.shortcut", "device.mouse.click", "device.mouse.scroll", "device.files.list", "device.files.preview", "device.files.create_text", "screen.observe", "screen.capture_ocr", "screen.inspect_elements", "device.ui.click_element",
             },
             "android": {"device.alarm.create", "device.volume.set"},
         }
         if capability not in supported_targets.get(target_platform, set()):
             raise HTTPException(status_code=403, detail="This phone command is not supported by an installed executor on that target device.")
+        if capability == "browser.search_products" and os.getenv("VOSI_MULTI_TENANT", "").strip().lower() not in {"1", "true", "yes"}:
+            raise HTTPException(status_code=503, detail="Browser research tasks require multi-tenant account-scoped cloud-worker authentication.")
         arguments = step.get("arguments") if isinstance(step, dict) else None
         if target_platform == "desktop" and capability == "device.explorer.open_known_folder":
             if not isinstance(arguments, dict) or arguments.get("folder") not in {"desktop", "documents", "downloads", "pictures", "music", "videos"}:
@@ -194,12 +235,6 @@ def request_agent_task(
             allowed_apps = {"calculator", "notepad", "file-explorer"}
             if not isinstance(arguments, dict) or arguments.get("app") not in allowed_apps or type(arguments.get("timeout_seconds")) is not int or not (1 <= arguments["timeout_seconds"] <= 15):
                 raise HTTPException(status_code=422, detail="Foreground wait requires an allow-listed app and a timeout of 1–15 seconds.")
-        if target_platform == "desktop" and capability == "device.mouse.click":
-            if not isinstance(arguments, dict) or type(arguments.get("x")) is not int or type(arguments.get("y")) is not int or not (0 <= arguments["x"] <= 20000 and 0 <= arguments["y"] <= 20000):
-                raise HTTPException(status_code=422, detail="Mouse click coordinates must be integer pixels between 0 and 20000.")
-        if target_platform == "desktop" and capability == "device.mouse.scroll":
-            if not isinstance(arguments, dict) or arguments.get("direction") not in {"up", "down"} or type(arguments.get("notches")) is not int or not (1 <= arguments["notches"] <= 3):
-                raise HTTPException(status_code=422, detail="Mouse scroll requires direction up/down and 1–3 notches.")
         if target_platform == "desktop" and capability == "device.keyboard.shortcut":
             shortcut_value = arguments.get("shortcut") if isinstance(arguments, dict) else None
             allowed_shortcuts = {"CTRL+A", "CTRL+C", "CTRL+V", "CTRL+X", "CTRL+Z", "CTRL+Y", "CTRL+S", "CTRL+F", "CTRL+L", "CTRL+W", "CTRL+SHIFT+T", "ESC", "TAB", "BACKSPACE"}
@@ -209,26 +244,95 @@ def request_agent_task(
             text_value = arguments.get("text") if isinstance(arguments, dict) else None
             if not isinstance(text_value, str) or not 1 <= len(text_value) <= 500 or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in text_value):
                 raise HTTPException(status_code=422, detail="Text input must be 1–500 plain-text characters with no control characters.")
-        if target_platform == "browser" and capability == "browser.open_tab":
-            raw_url = arguments.get("url") if isinstance(arguments, dict) else None
-            parsed_url = urlsplit(raw_url.strip()) if isinstance(raw_url, str) else None
-            if not parsed_url or parsed_url.scheme != "https" or not parsed_url.hostname or parsed_url.username or parsed_url.password or len(raw_url) > 2048:
-                raise HTTPException(status_code=422, detail="Chrome can open only a valid HTTPS URL without embedded credentials.")
-        if target_platform == "browser" and capability == "browser.read_visible_page" and arguments not in (None, {}):
-            raise HTTPException(status_code=422, detail="Reading the active page does not accept additional arguments.")
         if capability in {"device.pc.shutdown", "device.pc.restart"}:
             if not details or details["risk"] != "high" or not details["requires_approval"]:
                 raise HTTPException(status_code=403, detail="This Windows action must remain approval-gated.")
-        elif capability == "commerce.order.place":
-            checkout = arguments.get("checkout_summary") if isinstance(arguments, dict) else None
-            required = {"merchant", "items", "delivery_address", "total", "currency", "payment_method"}
-            if not details or details["risk"] != "high" or not details["requires_approval"] or not isinstance(checkout, dict) or not required.issubset(checkout):
-                raise HTTPException(status_code=422, detail="Order submission requires a complete checkout summary and explicit approval.")
-            if not isinstance(checkout.get("items"), list) or not checkout["items"] or not isinstance(checkout.get("total"), (int, float)) or checkout["total"] < 0:
-                raise HTTPException(status_code=422, detail="Checkout items and a non-negative total are required.")
-        elif capability in {"device.keyboard.type_text", "device.keyboard.shortcut", "device.mouse.click", "device.mouse.scroll"}:
-            if not details or details["risk"] != "medium" or not details["requires_approval"]:
-                raise HTTPException(status_code=403, detail="Desktop input actions must remain medium-risk and approval-gated.")
+        elif capability == "screen.observe":
+            if target_platform != "desktop" or not details or details["risk"] != "medium" or not details["requires_approval"]:
+                raise HTTPException(status_code=403, detail="Screen observation must remain medium-risk, desktop-only, and approval-gated.")
+            if arguments not in (None, {}):
+                raise HTTPException(status_code=422, detail="Screen observation does not accept arguments.")
+        elif capability == "screen.capture_ocr":
+            if target_platform != "desktop" or not details or details["risk"] != "medium" or not details["requires_approval"]:
+                raise HTTPException(status_code=403, detail="Visual screen capture must remain medium-risk, desktop-only, and approval-gated.")
+            if arguments not in (None, {}):
+                raise HTTPException(status_code=422, detail="Visual screen capture does not accept arguments.")
+        elif capability == "screen.inspect_elements":
+            if target_platform != "desktop" or not details or details["risk"] != "medium" or not details["requires_approval"]:
+                raise HTTPException(status_code=403, detail="UI inspection must remain medium-risk, desktop-only, and approval-gated.")
+            if arguments not in (None, {}):
+                raise HTTPException(status_code=422, detail="UI inspection does not accept arguments.")
+        elif capability == "device.ui.click_element":
+            if target_platform != "desktop" or not details or details["risk"] != "high" or not details["requires_approval"]:
+                raise HTTPException(status_code=403, detail="Generic UI clicks must remain high-risk, desktop-only, and approval-gated.")
+            element_id = arguments.get("element_id") if isinstance(arguments, dict) else None
+            if not isinstance(arguments, dict) or set(arguments) != {"element_id"} or not isinstance(element_id, str) or len(element_id) != 20 or any(char not in "0123456789abcdef" for char in element_id):
+                raise HTTPException(status_code=422, detail="UI click requires a fresh 20-character element ID from screen inspection.")
+        elif capability == "device.files.create_text":
+            if target_platform != "desktop" or not details or details["risk"] != "medium" or not details["requires_approval"]:
+                raise HTTPException(status_code=403, detail="File creation must remain medium-risk, desktop-only, and approval-gated.")
+            if not isinstance(arguments, dict) or set(arguments) != {"root", "relative_path", "content"}:
+                raise HTTPException(status_code=422, detail="File creation requires exactly root, relative_path, and content.")
+            root = arguments.get("root")
+            relative_path = arguments.get("relative_path")
+            content = arguments.get("content")
+            if root not in {"desktop", "documents", "downloads"} or not isinstance(relative_path, str) or not 1 <= len(relative_path) <= 512:
+                raise HTTPException(status_code=422, detail="Choose a supported known folder and one short relative file path.")
+            if not isinstance(content, str) or not 1 <= len(content) <= 4000 or chr(0) in content or any(ord(ch) < 32 and ord(ch) not in {9, 10, 13} for ch in content):
+                raise HTTPException(status_code=422, detail="New text file content must contain 1–4,000 characters without unsupported control characters.")
+            from pathlib import PureWindowsPath
+            candidate = PureWindowsPath(relative_path)
+            blocked = ("secret", "password", "credential", "token", "private", "id_rsa", "apikey", "api_key")
+            if candidate.is_absolute() or candidate.drive or ".." in candidate.parts or any(ch in relative_path for ch in '< >:"|?*'.replace(" ", "")) or any(ord(ch) < 32 for ch in relative_path) or candidate.suffix.casefold() not in {".txt", ".md"} or candidate.name.startswith(".") or any(part in candidate.name.casefold() for part in blocked):
+                raise HTTPException(status_code=422, detail="Only non-sensitive relative TXT or Markdown destinations can be created.")
+        elif capability == "device.files.preview":
+            if target_platform != "desktop" or not details or details["risk"] != "medium" or not details["requires_approval"]:
+                raise HTTPException(status_code=403, detail="File preview must remain medium-risk, desktop-only, and approval-gated.")
+            if not isinstance(arguments, dict) or set(arguments) != {"root", "relative_path"}:
+                raise HTTPException(status_code=422, detail="File preview requires exactly root and relative_path.")
+            root = arguments.get("root")
+            relative_path = arguments.get("relative_path")
+            if root not in {"desktop", "documents", "downloads"} or not isinstance(relative_path, str) or not 1 <= len(relative_path) <= 512:
+                raise HTTPException(status_code=422, detail="Choose a supported known folder and one short relative file path.")
+            from pathlib import PureWindowsPath
+            candidate = PureWindowsPath(relative_path)
+            blocked = ("secret", "password", "credential", "token", "private", "id_rsa", "apikey", "api_key")
+            if candidate.is_absolute() or candidate.drive or ".." in candidate.parts or any(ch in relative_path for ch in '< >:"|?*'.replace(" ", "")) or any(ord(ch) < 32 for ch in relative_path) or candidate.suffix.casefold() not in {".txt", ".md", ".csv", ".log"} or candidate.name.startswith(".") or any(part in candidate.name.casefold() for part in blocked):
+                raise HTTPException(status_code=422, detail="This file path or file type is not allowed for preview.")
+        elif capability == "device.files.list":
+            if target_platform != "desktop" or not details or details["risk"] != "medium" or not details["requires_approval"]:
+                raise HTTPException(status_code=403, detail="File listing must remain medium-risk, desktop-only, and approval-gated.")
+            if not isinstance(arguments, dict) or set(arguments) - {"root", "relative_path"}:
+                raise HTTPException(status_code=422, detail="File listing accepts only root and relative_path.")
+            root = arguments.get("root")
+            relative_path = arguments.get("relative_path", ".")
+            if root not in {"desktop", "documents", "downloads"} or not isinstance(relative_path, str) or len(relative_path) > 512:
+                raise HTTPException(status_code=422, detail="Choose a supported known folder and a short relative path.")
+            from pathlib import PureWindowsPath
+            candidate = PureWindowsPath(relative_path)
+            if candidate.is_absolute() or candidate.drive or ".." in candidate.parts or any(ch in relative_path for ch in '< >:"|?*'.replace(" ", "")) or any(ord(ch) < 32 for ch in relative_path):
+                raise HTTPException(status_code=422, detail="Absolute paths and parent-folder traversal are not allowed.")
+        elif capability in {"device.mouse.click", "device.mouse.scroll"}:
+            if target_platform != "desktop" or not details or details["risk"] != "medium" or not details["requires_approval"]:
+                raise HTTPException(status_code=403, detail="Mouse actions must remain medium-risk, desktop-only, and approval-gated.")
+            if not isinstance(arguments, dict):
+                raise HTTPException(status_code=422, detail="Mouse actions require structured arguments.")
+            x, y = arguments.get("x"), arguments.get("y")
+            if isinstance(x, bool) or not isinstance(x, int) or isinstance(y, bool) or not isinstance(y, int) or not (0 <= x <= 32767 and 0 <= y <= 32767):
+                raise HTTPException(status_code=422, detail="Mouse coordinates must be bounded screen integers.")
+            if capability == "device.mouse.click" and arguments.get("button", "left") not in {"left", "right"}:
+                raise HTTPException(status_code=422, detail="Only left and right mouse clicks are supported.")
+            if capability == "device.mouse.scroll":
+                delta = arguments.get("delta")
+                if isinstance(delta, bool) or not isinstance(delta, int) or delta == 0 or abs(delta) > 1200 or delta % 120:
+                    raise HTTPException(status_code=422, detail="Scroll delta must be a non-zero multiple of 120 between -1200 and 1200.")
+        elif capability in {"device.keyboard.shortcut", "device.keyboard.type_text"}:
+            if target_platform != "desktop" or not details or details["risk"] != "medium" or not details["requires_approval"]:
+                raise HTTPException(status_code=403, detail="Keyboard actions must remain medium-risk, desktop-only, and approval-gated.")
+        elif capability in {"device.files.list", "device.files.preview", "device.files.create_text", "screen.observe", "screen.capture_ocr", "screen.inspect_elements", "device.ui.click_element"}:
+            # These capabilities have already passed their dedicated
+            # desktop-only, argument-bound, approval-required checks above.
+            pass
         elif not details or details["risk"] != "low" or details["requires_approval"]:
             raise HTTPException(status_code=403, detail="Phone requests are limited to supported low-risk actions or explicitly approval-gated actions.")
     task = _runtime_call(
@@ -256,6 +360,7 @@ def get_origin_device_task_updates(authorization: str | None = Header(default=No
             continue
         updates.append({
             "task_id": task["task_id"],
+            "origin_device_id": task.get("origin_device_id"),
             "goal": task["goal"],
             "state": task["state"],
             "updated_at": task["updated_at"],
@@ -282,8 +387,16 @@ def get_origin_device_task_updates(authorization: str | None = Header(default=No
     return {"success": True, "updates": updates}
 
 
-def _approval_digest(arguments: dict[str, Any]) -> str:
-    canonical = json.dumps(arguments, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+def _approval_digest(task_id: str, step: dict[str, Any]) -> str:
+    """Bind a one-time human confirmation to the exact task step and payload."""
+    approval_scope = {
+        "task_id": task_id,
+        "step_id": step.get("step_id"),
+        "capability": step.get("capability"),
+        "target_platform": step.get("target_platform"),
+        "arguments": step.get("arguments") or {},
+    }
+    canonical = json.dumps(approval_scope, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
@@ -297,6 +410,8 @@ def list_origin_task_approvals(authorization: str | None = Header(default=None))
             continue
         if task.get("scheduled_at") and task["scheduled_at"] > now:
             continue
+        if task.get("expires_at") and task["expires_at"] <= now:
+            continue
         for index, step in enumerate(task["steps"]):
             if step["state"] != "awaiting_approval":
                 continue
@@ -306,7 +421,7 @@ def list_origin_task_approvals(authorization: str | None = Header(default=None))
                 "task_id": task["task_id"], "goal": task["goal"],
                 "step_id": step["step_id"], "title": step["title"],
                 "capability": step["capability"], "arguments": step["arguments"],
-                "confirmation_digest": _approval_digest(step["arguments"]),
+                "confirmation_digest": _approval_digest(task["task_id"], step),
             })
     return {"success": True, "approvals": approvals}
 
@@ -320,15 +435,31 @@ def approve_origin_task_step(
     task = _runtime_call(runtime.get_task, task_id)
     if task.get("owner_user_id") != device.get("user_id") or task.get("origin_device_id") != device["device_id"]:
         raise HTTPException(status_code=403, detail="Only the originating device in this account can approve the task.")
+    expires_at = task.get("expires_at")
+    if expires_at:
+        try:
+            deadline = datetime.fromisoformat(str(expires_at).replace("Z", "+00:00"))
+            if deadline.tzinfo is None:
+                deadline = deadline.replace(tzinfo=timezone.utc)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail="Task expiry is invalid; create a new task.") from exc
+        if deadline <= datetime.now(timezone.utc):
+            raise HTTPException(status_code=409, detail="This task has expired. Create a new request before approving.")
     step = next((item for item in task["steps"] if item["step_id"] == step_id), None)
     if not step or not step["approval_required"] or step["state"] != "awaiting_approval":
         raise HTTPException(status_code=409, detail="This step is not awaiting approval.")
-    if step["capability"] != "commerce.order.place":
-        raise HTTPException(status_code=403, detail="This approval route is reserved for reviewed online orders.")
+    if step["capability"] not in {
+        "device.keyboard.shortcut", "device.keyboard.type_text",
+        "device.mouse.click", "device.mouse.scroll", "device.files.list", "device.files.preview",
+        "device.files.create_text", "screen.observe", "screen.capture_ocr", "screen.inspect_elements",
+        "screen.inspect_context", "screen.verify_text", "screen.verify_control", "screen.verify_change",
+        "device.ui.click_element", "device.ui.click_named_element",
+    }:
+        raise HTTPException(status_code=403, detail="This approval route does not support the requested capability.")
     if any(previous["state"] != "completed" for previous in task["steps"][:step["position"]]):
-        raise HTTPException(status_code=409, detail="Finish the order preparation steps before approving checkout.")
-    if not hmac.compare_digest(_approval_digest(step["arguments"]), request.confirmation_digest):
-        raise HTTPException(status_code=409, detail="Checkout details changed. Review the updated total and approve again.")
+        raise HTTPException(status_code=409, detail="Complete the preceding task steps before approving this action.")
+    if not hmac.compare_digest(_approval_digest(task_id, step), request.confirmation_digest):
+        raise HTTPException(status_code=409, detail="Action details changed. Review the updated request and approve again.")
     return {"success": True, "task": _runtime_call(runtime.approve_step, task_id, step_id)}
 
 
@@ -339,8 +470,14 @@ def reject_origin_task_step(task_id: str, step_id: str, authorization: str | Non
     if task.get("owner_user_id") != device.get("user_id") or task.get("origin_device_id") != device["device_id"]:
         raise HTTPException(status_code=403, detail="Only the originating device in this account can reject the task.")
     step = next((item for item in task["steps"] if item["step_id"] == step_id), None)
-    if not step or step["capability"] != "commerce.order.place" or step["state"] != "awaiting_approval":
-        raise HTTPException(status_code=409, detail="This order is not awaiting your approval.")
+    if not step or step["capability"] not in {
+        "device.keyboard.shortcut", "device.keyboard.type_text",
+        "device.mouse.click", "device.mouse.scroll", "device.files.list", "device.files.preview",
+        "device.files.create_text", "screen.observe", "screen.capture_ocr", "screen.inspect_elements",
+        "screen.inspect_context", "screen.verify_text", "screen.verify_control", "screen.verify_change",
+        "device.ui.click_element", "device.ui.click_named_element",
+    } or step["state"] != "awaiting_approval":
+        raise HTTPException(status_code=409, detail="This action is not awaiting your approval.")
     return {"success": True, "task": _runtime_call(runtime.reject_step, task_id, step_id)}
 
 
@@ -408,6 +545,15 @@ def cancel_agent_task(task_id: str, authorization: str | None = Header(default=N
     _authorize(authorization)
     task = _runtime_call(runtime.cancel_task, task_id)
     return {"success": True, "task": task}
+@router.post("/tasks/{task_id}/cancel/origin")
+def cancel_origin_agent_task(task_id: str, authorization: str | None = Header(default=None)):
+    """Allow only the authenticated origin device to cancel its own account-scoped task."""
+    device = _authorize_device(authorization)
+    task = _runtime_call(runtime.get_task, task_id)
+    if task.get("owner_user_id") != device.get("user_id") or task.get("origin_device_id") != device.get("device_id"):
+        raise HTTPException(status_code=403, detail="Only the originating paired device may cancel this task.")
+    cancelled = _runtime_call(runtime.cancel_task, task_id)
+    return {"success": True, "task": cancelled}
 
 
 @router.post("/devices/pairing/local")
@@ -453,8 +599,29 @@ def revoke_current_device(authorization: str | None = Header(default=None)):
 
 @router.delete("/devices/{device_id}")
 def revoke_paired_device(device_id: str, authorization: str | None = Header(default=None)):
-    _authorize(authorization)
+    # Device revocation is an account-scoped security operation. A valid
+    # application/API token alone is not sufficient to revoke another user's
+    # paired device.
+    actor = _authorize_device(authorization)
+    account_id = actor.get("user_id")
+    if not account_id:
+        raise HTTPException(status_code=403, detail="An account-linked paired device is required to revoke devices.")
+    owned_devices = devices.list_devices(user_id=account_id)
+    target = next((item for item in owned_devices if item.get("device_id") == device_id), None)
+    if target is None:
+        # Do not disclose whether a device belonging to another account exists.
+        raise HTTPException(status_code=404, detail="Device not found.")
+
     result = _runtime_call(devices.revoke_device, device_id)
+
+    # Invalidate outstanding origin-device approvals and active task claims
+    # immediately; do not wait for a worker's next claim poll to notice revocation.
+    for task in runtime.list_tasks(100, user_id=account_id):
+        if (
+            task.get("origin_device_id") == device_id
+            and task.get("state") not in {"completed", "failed", "cancelled"}
+        ):
+            _runtime_call(runtime.cancel_task, task["task_id"])
     return {"success": True, **result}
 
 
@@ -463,6 +630,18 @@ def device_heartbeat(device_id: str, authorization: str | None = Header(default=
     device = _authorize_device(authorization)
     result = _runtime_call(devices.heartbeat, device_id, _bearer(authorization) or "")
     return {"success": True, "device": {**result, "platform": device["platform"], "label": device["label"]}}
+
+
+@router.put("/devices/{device_id}/capabilities")
+def update_device_capabilities(
+    device_id: str,
+    request: DeviceCapabilitiesUpdateRequest,
+    authorization: str | None = Header(default=None),
+):
+    token = _bearer(authorization) or ""
+    device = _authorize_device(authorization)
+    result = _runtime_call(devices.update_capabilities, device_id, token, request.capabilities)
+    return {"success": True, "device": {**result, "label": device["label"]}}
 
 
 @router.post("/tasks/{task_id}/claim")
@@ -474,6 +653,23 @@ def claim_agent_task_step(
     task = _runtime_call(runtime.get_task, task_id)
     if task.get("owner_user_id") != device.get("user_id"):
         raise HTTPException(status_code=403, detail="This task belongs to another VOSI account.")
+    # If the task's originating device has been revoked since it approved
+    # the plan, invalidate the still-active task before any worker can claim
+    # another step. Offline origin devices remain valid; revocation is the
+    # explicit security signal.
+    origin_device_id = task.get("origin_device_id")
+    if origin_device_id and task.get("state") not in {"completed", "failed", "cancelled"}:
+        origin_records = devices.list_devices(user_id=device.get("user_id"))
+        origin_record = next(
+            (item for item in origin_records if item.get("device_id") == origin_device_id),
+            None,
+        )
+        if origin_record and origin_record.get("status") == "revoked":
+            _runtime_call(runtime.cancel_task, task_id)
+            raise HTTPException(
+                status_code=409,
+                detail="The originating device was revoked; this task has been cancelled and cannot be claimed.",
+            )
     step = _runtime_call(
         runtime.claim_next_step,
         task_id,

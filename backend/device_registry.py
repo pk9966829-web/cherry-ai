@@ -189,6 +189,35 @@ class DeviceRegistry:
                     return device
         raise AgentRuntimeError("Invalid or revoked device token.")
 
+    def update_capabilities(self, device_id: str, token: str, capabilities: list[str]) -> dict[str, Any]:
+        """Refresh a paired device's advertised capabilities using its own token."""
+        device = self.authenticate(token)
+        if not hmac.compare_digest(device["device_id"], device_id):
+            raise AgentRuntimeError("Device token does not belong to this device ID.")
+        if not isinstance(capabilities, list) or len(capabilities) > 50:
+            raise AgentRuntimeError("Capabilities must be a list containing at most 50 entries.")
+        if any(not isinstance(item, str) for item in capabilities) or len(set(capabilities)) != len(capabilities):
+            raise AgentRuntimeError("Capabilities must be unique strings.")
+        for capability in capabilities:
+            metadata = CAPABILITIES.get(capability)
+            if not metadata or device["platform"] not in metadata["platforms"]:
+                raise AgentRuntimeError(
+                    f"Capability {capability!r} is not supported by the {device['platform']} platform."
+                )
+        with self._connect() as db:
+            cursor = db.execute(
+                "UPDATE paired_devices SET capabilities_json = ? WHERE device_id = ? AND revoked_at IS NULL",
+                (json.dumps(sorted(capabilities)), device_id),
+            )
+            if cursor.rowcount != 1:
+                raise AgentRuntimeError("Device not found or revoked.")
+        return {
+            "device_id": device_id,
+            "platform": device["platform"],
+            "capabilities": sorted(capabilities),
+            "updated": True,
+        }
+
     def heartbeat(self, device_id: str, token: str) -> dict[str, Any]:
         device = self.authenticate(token)
         if not hmac.compare_digest(device["device_id"], device_id):

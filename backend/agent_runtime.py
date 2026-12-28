@@ -9,7 +9,7 @@ import json
 import re
 import sqlite3
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -17,19 +17,75 @@ from typing import Any
 CAPABILITIES: dict[str, dict[str, Any]] = {
     "screen.observe": {
         "platforms": ["desktop"],
-        "risk": "low",
+        "risk": "medium",
         "requires_permission": True,
-        "requires_approval": False,
+        "requires_approval": True,
         "reversible": True,
-        "description": "Read the screen currently shared with VOSI.",
+        "description": "Read bounded accessible UI text from the foreground window after explicit approval; editable text fields are excluded.",
     },
-    "browser.read_visible_page": {
-        "platforms": ["browser"],
-        "risk": "low",
+    "screen.capture_ocr": {
+        "platforms": ["desktop"],
+        "risk": "medium",
         "requires_permission": True,
-        "requires_approval": False,
+        "requires_approval": True,
         "reversible": True,
-        "description": "Read visible content from the active, user-authorized page.",
+        "description": "Capture only the active Windows window after explicit approval, run OCR locally, and return bounded text and regions without retaining the screenshot.",
+    },
+    "screen.inspect_elements": {
+        "platforms": ["desktop"],
+        "risk": "medium",
+        "requires_permission": True,
+        "requires_approval": True,
+        "reversible": True,
+        "description": "Enumerate enabled accessible Windows buttons, links, menus, tabs, checkboxes and radio buttons in the foreground window after local approval.",
+    },
+    "screen.inspect_context": {
+        "platforms": ["desktop"],
+        "risk": "medium",
+        "requires_permission": True,
+        "requires_approval": True,
+        "reversible": True,
+        "description": "Collect separately consented local OCR and Windows UI Automation observations, preserving source timestamps, confidence, and coordinate provenance without retaining screenshots.",
+    },
+    "screen.verify_text": {
+        "platforms": ["desktop"],
+        "risk": "medium",
+        "requires_permission": True,
+        "requires_approval": True,
+        "reversible": True,
+        "description": "After explicit approval, independently inspect the current foreground app and verify a user-specified exact text phrase using fresh local OCR with a minimum confidence threshold.",
+    },
+    "screen.verify_control": {
+        "platforms": ["desktop"],
+        "risk": "medium",
+        "requires_permission": True,
+        "requires_approval": True,
+        "reversible": True,
+        "description": "After explicit approval and native Windows consent, verify that exactly one visible and enabled accessible control matches a user-specified exact label and optional control type.",
+    },
+    "screen.verify_change": {
+        "platforms": ["desktop"],
+        "risk": "medium",
+        "requires_permission": True,
+        "requires_approval": True,
+        "reversible": True,
+        "description": "Compare a fresh separately consented OCR/UI Automation observation with a prior screen.inspect_context baseline from the same task; use conservative hashed token/control change scores and fail closed when a reliable baseline is unavailable.",
+    },
+    "device.ui.click_named_element": {
+        "platforms": ["desktop"],
+        "risk": "high",
+        "requires_permission": True,
+        "requires_approval": True,
+        "reversible": False,
+        "description": "Click one exact, unique, visible, enabled accessible UI control by its user-specified label after paired-device approval, native Windows confirmation and live re-identification.",
+    },
+    "device.ui.click_element": {
+        "platforms": ["desktop"],
+        "risk": "high",
+        "requires_permission": True,
+        "requires_approval": True,
+        "reversible": False,
+        "description": "Click one freshly identified accessible UI element after paired-device approval, local confirmation and live element re-identification.",
     },
     "browser.search_products": {
         "platforms": ["browser"],
@@ -38,14 +94,6 @@ CAPABILITIES: dict[str, dict[str, Any]] = {
         "requires_approval": False,
         "reversible": True,
         "description": "Search public product listings on a supported site.",
-    },
-    "browser.open_tab": {
-        "platforms": ["browser"],
-        "risk": "low",
-        "requires_permission": True,
-        "requires_approval": False,
-        "reversible": True,
-        "description": "Open a requested page in a new browser tab.",
     },
     "phone.contacts.read": {
         "platforms": ["android"],
@@ -138,6 +186,21 @@ CAPABILITIES: dict[str, dict[str, Any]] = {
         "requires_approval": True, "reversible": True,
         "description": "Type bounded plain text into the foreground Windows application after local OS approval.",
     },
+    "device.files.create_text": {
+        "platforms": ["desktop"], "risk": "medium", "requires_permission": True,
+        "requires_approval": True, "reversible": False,
+        "description": "Create a new TXT or Markdown file in an existing known user folder after exact-target approval; overwriting is disabled.",
+    },
+    "device.files.preview": {
+        "platforms": ["desktop"], "risk": "medium", "requires_permission": True,
+        "requires_approval": True, "reversible": True,
+        "description": "Preview up to 4,000 characters from an approved UTF-8 TXT, Markdown, CSV, or LOG file in a known user folder.",
+    },
+    "device.files.list": {
+        "platforms": ["desktop"], "risk": "medium", "requires_permission": True,
+        "requires_approval": True, "reversible": True,
+        "description": "List names and basic metadata in an explicitly approved Desktop, Documents, or Downloads folder.",
+    },
     "device.browser.open_url": {
         "platforms": ["desktop"], "risk": "low", "requires_permission": True,
         "requires_approval": False, "reversible": True,
@@ -179,11 +242,6 @@ CAPABILITIES: dict[str, dict[str, Any]] = {
         "requires_approval": True, "reversible": False,
         "description": "Restart Windows only after explicit confirmation on the PC.",
     },
-    "commerce.order.place": {
-        "platforms": ["browser"], "risk": "high", "requires_permission": True,
-        "requires_approval": True, "reversible": False,
-        "description": "Submit a reviewed online order only after the originating user explicitly approves the exact checkout summary.",
-    },
 }
 
 TASK_STATES = {"scheduled", "planned", "awaiting_approval", "ready", "running", "completed", "failed", "cancelled"}
@@ -197,7 +255,11 @@ def _now() -> str:
 CLAIM_LEASE_SECONDS = 300
 
 # Only idempotent, low-risk operations may opt into one bounded retry.
-RETRYABLE_CAPABILITIES = {"device.volume.set", "browser.search_products", "browser.read_visible_page"}
+RETRYABLE_CAPABILITIES = {"device.volume.set", "browser.search_products"}
+SENSITIVE_RECEIPT_CAPABILITIES = {"screen.observe", "screen.capture_ocr", "screen.inspect_elements", "screen.inspect_context", "screen.verify_text", "screen.verify_control", "screen.verify_change", "device.ui.click_element", "device.ui.click_named_element", "device.files.list", "device.files.preview", "device.keyboard.type_text", "browser.search_products"}
+SENSITIVE_RECEIPT_TTL = timedelta(hours=1)
+APPROVAL_TASK_TTL = timedelta(minutes=15)
+SENSITIVE_ARGUMENT_CAPABILITIES = {"device.files.create_text", "device.keyboard.type_text", "screen.verify_text", "screen.verify_control", "browser.search_products"}
 
 
 def _claim_timestamp_is_stale(claimed_at: str | None) -> bool:
@@ -278,7 +340,22 @@ class AgentRuntime:
                 db.execute("ALTER TABLE agent_steps ADD COLUMN attempt_count INTEGER NOT NULL DEFAULT 0")
             if "max_attempts" not in step_columns:
                 db.execute("ALTER TABLE agent_steps ADD COLUMN max_attempts INTEGER NOT NULL DEFAULT 1")
+            if "receipt_expires_at" not in step_columns:
+                db.execute("ALTER TABLE agent_steps ADD COLUMN receipt_expires_at TEXT")
             db.execute("CREATE INDEX IF NOT EXISTS idx_agent_steps_ready ON agent_steps(task_id, position, state)")
+            db.execute(
+                """CREATE TABLE IF NOT EXISTS agent_audit_events (
+                    event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    task_id TEXT NOT NULL,
+                    step_id TEXT,
+                    event_type TEXT NOT NULL,
+                    actor_device_id TEXT,
+                    occurred_at TEXT NOT NULL,
+                    metadata_json TEXT NOT NULL,
+                    FOREIGN KEY (task_id) REFERENCES agent_tasks(task_id)
+                )"""
+            )
+            db.execute("CREATE INDEX IF NOT EXISTS idx_agent_audit_task_event ON agent_audit_events(task_id, event_id)")
 
     def _connect(self):
         db = sqlite3.connect(self.database_path, timeout=10, isolation_level=None)
@@ -286,6 +363,40 @@ class AgentRuntime:
         db.execute("PRAGMA foreign_keys = ON")
         db.execute("PRAGMA busy_timeout = 10000")
         return db
+
+    @staticmethod
+    def _record_audit_event(
+        db: sqlite3.Connection,
+        task_id: str,
+        event_type: str,
+        *,
+        step_id: str | None = None,
+        actor_device_id: str | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        """Append a bounded, content-minimized audit event within the caller's transaction."""
+        allowed_metadata = {"capability", "state", "outcome", "step_count", "attempt", "verified"}
+        safe_metadata = {
+            key: value for key, value in (metadata or {}).items()
+            if key in allowed_metadata and isinstance(value, (str, int, float, bool))
+        }
+        encoded = json.dumps(safe_metadata, ensure_ascii=False)
+        if len(encoded) > 2000:
+            encoded = "{}"
+        db.execute(
+            """INSERT INTO agent_audit_events
+               (task_id, step_id, event_type, actor_device_id, occurred_at, metadata_json)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (task_id, step_id, event_type[:64], actor_device_id, _now(), encoded),
+        )
+        # Keep only the most recent 100 events per task. The audit records
+        # lifecycle facts and never store raw screen text, arguments, or receipts.
+        db.execute(
+            """DELETE FROM agent_audit_events WHERE task_id = ? AND event_id NOT IN
+               (SELECT event_id FROM agent_audit_events WHERE task_id = ?
+                ORDER BY event_id DESC LIMIT 100)""",
+            (task_id, task_id),
+        )
 
     @staticmethod
     def list_capabilities() -> list[dict[str, Any]]:
@@ -349,14 +460,40 @@ class AgentRuntime:
 
         task_id = uuid.uuid4().hex
         now = _now()
+        schedule_datetime = None
         if scheduled_at is not None:
             try:
                 parsed_schedule = datetime.fromisoformat(str(scheduled_at).replace("Z", "+00:00"))
                 if parsed_schedule.tzinfo is None:
                     raise ValueError("timezone required")
-                scheduled_at = parsed_schedule.astimezone(timezone.utc).isoformat()
+                schedule_datetime = parsed_schedule.astimezone(timezone.utc)
+                scheduled_at = schedule_datetime.isoformat()
             except (TypeError, ValueError) as exc:
                 raise AgentRuntimeError("scheduled_at must be an ISO-8601 timestamp with a timezone.") from exc
+        has_approval = any(step["approval_required"] for step in normalized)
+        has_sensitive_arguments = any(step["capability"] in SENSITIVE_ARGUMENT_CAPABILITIES for step in normalized)
+        expiry_base = schedule_datetime or datetime.now(timezone.utc)
+        default_ttl = min(
+            ttl for enabled, ttl in (
+                (has_approval, APPROVAL_TASK_TTL),
+                (has_sensitive_arguments, SENSITIVE_RECEIPT_TTL),
+            ) if enabled
+        ) if has_approval or has_sensitive_arguments else None
+        if expires_at is not None:
+            try:
+                parsed_expiry = datetime.fromisoformat(str(expires_at).replace("Z", "+00:00"))
+                if parsed_expiry.tzinfo is None:
+                    raise ValueError("timezone required")
+                parsed_expiry = parsed_expiry.astimezone(timezone.utc)
+                if parsed_expiry <= datetime.now(timezone.utc) or (schedule_datetime and parsed_expiry <= expiry_base):
+                    raise ValueError("expiry must be in the future and after the scheduled start")
+                if default_ttl is not None and parsed_expiry > expiry_base + default_ttl:
+                    raise ValueError("approval and sensitive task data may be retained for no more than their short expiry window")
+                expires_at = parsed_expiry.isoformat()
+            except (TypeError, ValueError) as exc:
+                raise AgentRuntimeError("expires_at must be a future ISO-8601 timestamp within the permitted retention window.") from exc
+        elif default_ttl is not None:
+            expires_at = (expiry_base + default_ttl).isoformat()
         is_future = bool(scheduled_at and scheduled_at > now)
         initial_state = "scheduled" if is_future else ("awaiting_approval" if any(s["approval_required"] for s in normalized) else "planned")
         with self._connect() as db:
@@ -373,7 +510,16 @@ class AgentRuntime:
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (task_id, stored_idempotency_key, goal, origin_device_id, owner_user_id, initial_state, now, now, expires_at, scheduled_at),
             )
+            self._record_audit_event(
+                db, task_id, "task_created", actor_device_id=origin_device_id,
+                metadata={"state": initial_state, "step_count": len(normalized)},
+            )
             for step in normalized:
+                self._record_audit_event(
+                    db, task_id, "step_planned", step_id=step["step_id"],
+                    actor_device_id=origin_device_id,
+                    metadata={"capability": step["capability"], "state": step["state"]},
+                )
                 db.execute(
                     """INSERT INTO agent_steps
                        (task_id, step_id, position, capability, target_platform, title, arguments_json,
@@ -394,6 +540,11 @@ class AgentRuntime:
             task = db.execute("SELECT state, scheduled_at FROM agent_tasks WHERE task_id = ?", (task_id,)).fetchone()
             if not task:
                 raise AgentRuntimeError("Task not found.")
+            if self._task_expired(task_id, db):
+                db.execute("UPDATE agent_tasks SET state = 'failed', error = 'Task expired', updated_at = ? WHERE task_id = ?", (_now(), task_id))
+                db.execute("UPDATE agent_steps SET state = 'skipped', finished_at = ?, error = 'Task expired before approval.' WHERE task_id = ? AND state IN ('pending','ready','awaiting_approval')", (_now(), task_id))
+                db.commit()
+                raise AgentRuntimeError("Task expired. Create a new request before approving.")
             step = db.execute(
                 "SELECT state, approval_required FROM agent_steps WHERE task_id = ? AND step_id = ?",
                 (task_id, step_id),
@@ -415,6 +566,10 @@ class AgentRuntime:
                 "UPDATE agent_steps SET state = 'ready', approved_at = ? WHERE task_id = ? AND step_id = ?",
                 (_now(), task_id, step_id),
             )
+            self._record_audit_event(
+                db, task_id, "step_approved", step_id=step_id,
+                metadata={"state": "ready"},
+            )
             remaining = db.execute(
                 "SELECT COUNT(*) AS count FROM agent_steps WHERE task_id = ? AND state = 'awaiting_approval'",
                 (task_id,),
@@ -424,12 +579,22 @@ class AgentRuntime:
             db.commit()
         return self.get_task(task_id)
 
+    @staticmethod
+    def _task_expired(task_id: str, db: sqlite3.Connection) -> bool:
+        row = db.execute("SELECT expires_at FROM agent_tasks WHERE task_id = ?", (task_id,)).fetchone()
+        return bool(row and row["expires_at"] and row["expires_at"] <= _now())
+
     def reject_step(self, task_id: str, step_id: str) -> dict[str, Any]:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             task = db.execute("SELECT state FROM agent_tasks WHERE task_id = ?", (task_id,)).fetchone()
             if not task:
                 raise AgentRuntimeError("Task not found.")
+            if self._task_expired(task_id, db):
+                db.execute("UPDATE agent_tasks SET state = 'failed', error = 'Task expired', updated_at = ? WHERE task_id = ?", (_now(), task_id))
+                db.execute("UPDATE agent_steps SET state = 'skipped', finished_at = ?, error = 'Task expired before rejection.' WHERE task_id = ? AND state IN ('pending','ready','awaiting_approval')", (_now(), task_id))
+                db.commit()
+                raise AgentRuntimeError("Task expired. It can no longer be approved or rejected.")
             step = db.execute(
                 "SELECT state, approval_required FROM agent_steps WHERE task_id = ? AND step_id = ?",
                 (task_id, step_id),
@@ -447,6 +612,10 @@ class AgentRuntime:
                 "UPDATE agent_tasks SET state = 'cancelled', error = ?, updated_at = ? WHERE task_id = ?",
                 ("User declined this approval request.", now, task_id),
             )
+            self._record_audit_event(
+                db, task_id, "step_rejected", step_id=step_id,
+                metadata={"state": "cancelled", "outcome": "user_rejected"},
+            )
             db.commit()
         return self.get_task(task_id)
 
@@ -457,6 +626,7 @@ class AgentRuntime:
     def claim_next_step(self, task_id: str, device_id: str, device_platform: str, granted_capabilities: set[str]) -> dict[str, Any] | None:
         if not device_id or len(device_id) > 100:
             raise AgentRuntimeError("A valid device ID is required.")
+        self._expire_task_if_needed(task_id)
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             task = db.execute("SELECT state, expires_at, scheduled_at FROM agent_tasks WHERE task_id = ?", (task_id,)).fetchone()
@@ -478,10 +648,20 @@ class AgentRuntime:
                    ORDER BY position LIMIT 1""",
                 (task_id,),
             ).fetchone()
-            if not row or (row["state"] not in {"pending", "ready"} and not (row["state"] == "running" and _claim_timestamp_is_stale(row["claimed_at"]))):
+            stale_running_claim = bool(
+                row
+                and row["state"] == "running"
+                and _claim_timestamp_is_stale(row["claimed_at"])
+            )
+            if not row or (
+                row["state"] not in {"pending", "ready"}
+                and not stale_running_claim
+            ):
                 db.commit()
                 return None
-            if row["approval_required"] and row["state"] != "ready":
+            if row["approval_required"] and row["state"] != "ready" and not (
+                stale_running_claim and row["approved_at"]
+            ):
                 db.commit()
                 return None
             # Platform identity must come from the paired-device registry, not the model plan.
@@ -495,6 +675,11 @@ class AgentRuntime:
                 (device_id, _now(), task_id, row["step_id"], row["claimed_at"]),
             )
             db.execute("UPDATE agent_tasks SET state = 'running', updated_at = ? WHERE task_id = ?", (_now(), task_id))
+            self._record_audit_event(
+                db, task_id, "step_claimed", step_id=row["step_id"],
+                actor_device_id=device_id,
+                metadata={"capability": row["capability"], "state": "running", "attempt": row["attempt_count"] + 1},
+            )
             db.commit()
         return self.get_step(task_id, row["step_id"])
 
@@ -511,8 +696,14 @@ class AgentRuntime:
     ) -> dict[str, Any]:
         if not isinstance(receipt or {}, dict) or len(json.dumps(receipt or {}, ensure_ascii=False)) > 10000:
             raise AgentRuntimeError("Execution receipt must be an object under 10 KB.")
+        self._expire_task_if_needed(task_id)
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            task_row = db.execute("SELECT state FROM agent_tasks WHERE task_id = ?", (task_id,)).fetchone()
+            if not task_row:
+                raise AgentRuntimeError("Task not found.")
+            if task_row["state"] in {"cancelled", "failed", "completed"}:
+                raise AgentRuntimeError("Terminal tasks cannot accept execution results.")
             step = db.execute(
                 "SELECT state, claimed_by, capability, attempt_count, max_attempts FROM agent_steps WHERE task_id = ? AND step_id = ?",
                 (task_id, step_id),
@@ -521,11 +712,6 @@ class AgentRuntime:
                 raise AgentRuntimeError("Step not found.")
             if step["state"] != "running" or step["claimed_by"] != device_id:
                 raise AgentRuntimeError("Only the device holding the active execution claim can submit a result.")
-            task_row = db.execute("SELECT state FROM agent_tasks WHERE task_id = ?", (task_id,)).fetchone()
-            if not task_row:
-                raise AgentRuntimeError("Task not found.")
-            if task_row["state"] == "cancelled":
-                raise AgentRuntimeError("Cancelled tasks cannot accept execution results.")
             # Executor success and outcome verification are separate facts. Native
             # Windows adapters can confirm that an input/action was accepted without
             # proving the app/system's final state; those successful steps must not
@@ -533,7 +719,10 @@ class AgentRuntime:
             receipt_data = dict(receipt or {})
             receipt_data["execution_success"] = bool(success)
             receipt_data["outcome_verified"] = bool(verified)
-            completed = bool(success and receipt_data)
+            # A step can record successful input delivery without asserting the
+            # resulting application state. Keep that distinction explicit in
+            # receipt_data rather than turning delivery into a false failure.
+            completed = bool(success and receipt)
             should_retry = bool(
                 not success
                 and retryable
@@ -542,17 +731,63 @@ class AgentRuntime:
             )
             state = "completed" if completed else ("pending" if should_retry else "failed")
             db.execute(
-                """UPDATE agent_steps SET state = ?, finished_at = ?, receipt_json = ?, error = ?
+                """UPDATE agent_steps
+                   SET state = ?, finished_at = ?, receipt_json = ?, error = ?, receipt_expires_at = ?
                    WHERE task_id = ? AND step_id = ?""",
                 (
                     state,
                     None if should_retry else _now(),
                     json.dumps(receipt_data, ensure_ascii=False),
-                    None if completed else (error or "Execution failed."),
+                    None if completed else (error or "Execution was not verified."),
+                    (
+                        (datetime.now(timezone.utc) + SENSITIVE_RECEIPT_TTL).isoformat()
+                        if step["capability"] in SENSITIVE_RECEIPT_CAPABILITIES else None
+                    ),
                     task_id,
                     step_id,
                 ),
             )
+            # A terminal failure invalidates downstream work. Explicitly mark
+            # unstarted steps skipped so progress and summaries do not leave
+            # orphaned pending/approval states on a failed task.
+            self._record_audit_event(
+                db, task_id, "step_result_recorded", step_id=step_id,
+                actor_device_id=device_id,
+                metadata={
+                    "capability": step["capability"],
+                    "state": state,
+                    "outcome": "verified" if completed else ("retry_scheduled" if should_retry else "unverified_or_failed"),
+                    "verified": bool(verified),
+                },
+            )
+            if state == "failed":
+                downstream = db.execute(
+                    """SELECT step_id, capability FROM agent_steps
+                       WHERE task_id = ? AND position > (
+                           SELECT position FROM agent_steps WHERE task_id = ? AND step_id = ?
+                       ) AND state IN ('pending', 'ready', 'awaiting_approval')
+                       ORDER BY position""",
+                    (task_id, task_id, step_id),
+                ).fetchall()
+                db.execute(
+                    """UPDATE agent_steps
+                       SET state = 'skipped', finished_at = ?,
+                           error = 'Skipped because an earlier task step failed.'
+                       WHERE task_id = ? AND position > (
+                           SELECT position FROM agent_steps WHERE task_id = ? AND step_id = ?
+                       ) AND state IN ('pending', 'ready', 'awaiting_approval')""",
+                    (_now(), task_id, task_id, step_id),
+                )
+                for skipped in downstream:
+                    self._record_audit_event(
+                        db, task_id, "step_skipped", step_id=skipped["step_id"],
+                        actor_device_id=device_id,
+                        metadata={
+                            "capability": skipped["capability"],
+                            "state": "skipped",
+                            "outcome": "downstream_failure",
+                        },
+                    )
             remaining = db.execute(
                 "SELECT COUNT(*) AS count FROM agent_steps WHERE task_id = ? AND state IN ('pending', 'ready', 'awaiting_approval', 'running')",
                 (task_id,),
@@ -576,17 +811,53 @@ class AgentRuntime:
         return self.get_task(task_id)
 
     def cancel_task(self, task_id: str) -> dict[str, Any]:
+        """Cancel future work and invalidate active claims without claiming the OS action was stopped."""
         with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            task_row = db.execute(
+                "SELECT state, origin_device_id FROM agent_tasks WHERE task_id = ?", (task_id,)
+            ).fetchone()
+            if not task_row:
+                raise AgentRuntimeError("Task not found.")
             cursor = db.execute(
-                "UPDATE agent_tasks SET state = 'cancelled', updated_at = ? WHERE task_id = ? AND state NOT IN ('completed', 'failed', 'cancelled')",
+                "UPDATE agent_tasks SET state = 'cancelled', updated_at = ?, error = 'Cancelled by the task owner.' WHERE task_id = ? AND state NOT IN ('completed', 'failed', 'cancelled')",
                 (_now(), task_id),
             )
-            if cursor.rowcount == 0 and not db.execute("SELECT 1 FROM agent_tasks WHERE task_id = ?", (task_id,)).fetchone():
-                raise AgentRuntimeError("Task not found.")
-            db.execute(
-                "UPDATE agent_steps SET state = 'skipped' WHERE task_id = ? AND state IN ('pending', 'ready', 'awaiting_approval')",
-                (task_id,),
-            )
+            if cursor.rowcount > 0:
+                now = _now()
+                db.execute(
+                    """UPDATE agent_steps SET state = 'skipped', finished_at = ?,
+                       error = 'Skipped because the task was cancelled.'
+                       WHERE task_id = ? AND state IN ('pending', 'ready', 'awaiting_approval')""",
+                    (now, task_id),
+                )
+                # A running external action cannot necessarily be interrupted.
+                # Invalidate its lease and mark its outcome indeterminate so a
+                # late worker receipt cannot turn a cancelled task into success.
+                running = db.execute(
+                    "SELECT step_id, capability FROM agent_steps WHERE task_id = ? AND state = 'running'",
+                    (task_id,),
+                ).fetchall()
+                db.execute(
+                    """UPDATE agent_steps SET state = 'failed', finished_at = ?,
+                       error = 'Task cancelled while this action was running; external outcome may be unknown and late results are rejected.',
+                       claimed_by = NULL, claimed_at = NULL
+                       WHERE task_id = ? AND state = 'running'""",
+                    (now, task_id),
+                )
+                for step in running:
+                    self._record_audit_event(
+                        db, task_id, "step_interrupted_by_cancellation",
+                        step_id=step["step_id"],
+                        actor_device_id=task_row["origin_device_id"],
+                        metadata={"capability": step["capability"], "state": "failed", "outcome": "cancelled_outcome_unknown"},
+                    )
+                self._record_audit_event(
+                    db, task_id, "task_cancelled",
+                    actor_device_id=task_row["origin_device_id"],
+                    metadata={"state": "cancelled", "outcome": "cancelled_by_origin_or_owner"},
+                )
+            db.commit()
         return self.get_task(task_id)
 
     def get_step(self, task_id: str, step_id: str) -> dict[str, Any] | None:
@@ -597,13 +868,84 @@ class AgentRuntime:
             ).fetchone()
         return self._step_dict(row) if row else None
 
+    def _purge_expired_sensitive_task_data(self) -> None:
+        """Redact sensitive receipts and task arguments after their short retention window."""
+        redacted = json.dumps({
+            "evidence_redacted": True,
+            "redaction_reason": "Sensitive screen/file evidence expired after one hour.",
+        })
+        with self._connect() as db:
+            db.execute(
+                """UPDATE agent_steps
+                   SET receipt_json = ?, receipt_expires_at = NULL
+                   WHERE receipt_expires_at IS NOT NULL AND receipt_expires_at <= ?""",
+                (redacted, _now()),
+            )
+            sensitive_capabilities = sorted(SENSITIVE_ARGUMENT_CAPABILITIES)
+            capability_placeholders = ", ".join("?" for _ in sensitive_capabilities)
+            db.execute(
+                f"""UPDATE agent_steps SET arguments_json = ?
+                   WHERE capability IN ({capability_placeholders})
+                     AND task_id IN (
+                         SELECT task_id FROM agent_tasks
+                         WHERE expires_at IS NOT NULL AND expires_at <= ?
+                     )""",
+                ('{"evidence_redacted":true}', *sensitive_capabilities, _now()),
+            )
+
+    def _expire_task_if_needed(self, task_id: str) -> bool:
+        """Atomically fail expired tasks and invalidate every unstarted step."""
+        now = _now()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            task = db.execute(
+                "SELECT state, expires_at FROM agent_tasks WHERE task_id = ?",
+                (task_id,),
+            ).fetchone()
+            if not task:
+                db.commit()
+                return False
+            if task["state"] in {"completed", "failed", "cancelled"} or not task["expires_at"] or task["expires_at"] > now:
+                db.commit()
+                return False
+            db.execute(
+                """UPDATE agent_tasks SET state = 'failed', error = 'Task expired',
+                   updated_at = ? WHERE task_id = ? AND state NOT IN ('completed','failed','cancelled')""",
+                (now, task_id),
+            )
+            db.execute(
+                """UPDATE agent_steps SET state = 'skipped', finished_at = ?,
+                   error = 'Task expired before this step could start.'
+                   WHERE task_id = ? AND state IN ('pending','ready','awaiting_approval')""",
+                (now, task_id),
+            )
+            db.execute(
+                """UPDATE agent_steps SET state = 'failed', finished_at = ?,
+                   error = 'Task expired while execution was in progress; the late result will be discarded.'
+                   WHERE task_id = ? AND state = 'running'""",
+                (now, task_id),
+            )
+            self._record_audit_event(
+                db, task_id, "task_expired",
+                metadata={"state": "failed", "outcome": "expired"},
+            )
+            db.commit()
+            return True
+
     def get_task(self, task_id: str) -> dict[str, Any]:
+        self._expire_task_if_needed(task_id)
+        self._purge_expired_sensitive_task_data()
         with self._connect() as db:
             task = db.execute("SELECT * FROM agent_tasks WHERE task_id = ?", (task_id,)).fetchone()
             if not task:
                 raise AgentRuntimeError("Task not found.")
             steps = db.execute(
                 "SELECT * FROM agent_steps WHERE task_id = ? ORDER BY position",
+                (task_id,),
+            ).fetchall()
+            audit_rows = db.execute(
+                """SELECT event_id, event_type, step_id, actor_device_id, occurred_at, metadata_json
+                   FROM agent_audit_events WHERE task_id = ? ORDER BY event_id""",
                 (task_id,),
             ).fetchall()
         step_items = [self._step_dict(row) for row in steps]
@@ -618,6 +960,30 @@ class AgentRuntime:
             if item["state"] == "failed" and item.get("error")
         ), None)
         total = len(step_items)
+        completed_items = [item for item in step_items if item["state"] == "completed"]
+        failed_items = [item for item in step_items if item["state"] == "failed"]
+        skipped_items = [item for item in step_items if item["state"] == "skipped"]
+        approval_items = [item for item in step_items if item["state"] == "awaiting_approval"]
+        running_items = [item for item in step_items if item["state"] == "running"]
+        pending_items = [item for item in step_items if item["state"] == "pending"]
+        unverified_items = [
+            item for item in failed_items
+            if isinstance(item.get("receipt"), dict)
+            and isinstance(item["receipt"].get("verification"), dict)
+            and item["receipt"]["verification"].get("verified") is False
+        ]
+        if completed_count and (failed_items or skipped_items or task["state"] == "cancelled"):
+            outcome = "partial_completion"
+        elif task["state"] == "completed":
+            outcome = "completed"
+        elif task["state"] == "failed":
+            outcome = "failed"
+        elif task["state"] == "cancelled":
+            outcome = "cancelled"
+        elif approval_items:
+            outcome = "awaiting_approval"
+        else:
+            outcome = "in_progress"
         return {
             "task_id": task["task_id"],
             "goal": task["goal"],
@@ -638,6 +1004,29 @@ class AgentRuntime:
             "current_step": active,
             "next_step": next_item,
             "waiting_for_approval": any(item["state"] == "awaiting_approval" for item in step_items),
+            "audit_events": [
+                {
+                    "event_id": row["event_id"],
+                    "event_type": row["event_type"],
+                    "step_id": row["step_id"],
+                    "actor_device_id": row["actor_device_id"],
+                    "occurred_at": row["occurred_at"],
+                    "metadata": json.loads(row["metadata_json"]),
+                }
+                for row in audit_rows
+            ],
+            "summary": {
+                "outcome": outcome,
+                "total": total,
+                "completed": len(completed_items),
+                "failed": len(failed_items),
+                "skipped": len(skipped_items),
+                "unverified": len(unverified_items),
+                "awaiting_approval": len(approval_items),
+                "running": len(running_items),
+                "pending": len(pending_items),
+                "remaining": len(remaining),
+            },
             "steps": step_items,
         }
 

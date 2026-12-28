@@ -64,9 +64,10 @@ def test_desktop_mouse_tasks_are_bounded():
     assert not brain._validate_plan_arguments("device.mouse.click", {"x": -1, "y": 10})
     assert not brain._validate_plan_arguments("device.mouse.click", {"x": True, "y": 10})
     assert not brain._validate_plan_arguments("device.mouse.click", {"x": 20001, "y": 10})
-    assert brain._validate_plan_arguments("device.mouse.scroll", {"direction": "down", "notches": 3})
-    assert not brain._validate_plan_arguments("device.mouse.scroll", {"direction": "left", "notches": 1})
-    assert not brain._validate_plan_arguments("device.mouse.scroll", {"direction": "up", "notches": 4})
+    assert brain._validate_plan_arguments("device.mouse.scroll", {"x": 100, "y": 200, "delta": -360})
+    assert not brain._validate_plan_arguments("device.mouse.scroll", {"x": 100, "y": 200, "delta": 0})
+    assert not brain._validate_plan_arguments("device.mouse.scroll", {"x": 100, "y": 200, "delta": -1320})
+    assert not brain._validate_plan_arguments("device.mouse.scroll", {"direction": "down", "notches": 3})
 
 
 def test_explorer_known_folder_plan_is_allowlisted():

@@ -41,6 +41,9 @@ internal val VosiSettingSections = listOf(
         VosiSettingOption("Notifications", "Manage CHERRY AI notification permission", "Manage", "notifications"),
         VosiSettingOption("Startup behaviour", "CHERRY AI opens on the minimal Home screen", "Home")
     )),
+    VosiSettingSection("memory", "Personal Memory", "Your preferences, goals and saved context", Icons.Outlined.Bookmark, listOf(
+        VosiSettingOption("Memory controls", "Choose whether CHERRY AI can recall or automatically save useful non-sensitive facts", "Manage", "memory")
+    )),
     VosiSettingSection("ai", "AI & Intelligence", "Providers, models, backend and response behaviour", Icons.Outlined.Memory, listOf(
         VosiSettingOption("Backend connection", "Configure the CHERRY AI API address and account connection", "Manage", "backend"),
         VosiSettingOption("Provider management", "Provider credentials and routing are controlled by the backend", "Backend", "backend"),

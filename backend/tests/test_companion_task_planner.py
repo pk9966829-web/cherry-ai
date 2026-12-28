@@ -1,5 +1,5 @@
 from companion_brain import IMPLEMENTED_EXECUTORS, _safe_task_plan, _validate_plan_arguments
-from agent_runtime import AgentRuntime
+from agent_runtime import AgentRuntime, CAPABILITIES
 
 
 class FakeRuntime:
@@ -28,7 +28,7 @@ def test_volume_plan_requires_bounded_integer():
 def test_browser_plan_rejects_non_https_or_embedded_credentials():
     assert _validate_plan_arguments("browser.search_products", {"query": "body spray under 1000"})
     assert not _validate_plan_arguments("browser.search_products", {"query": ""})
-    assert _validate_plan_arguments("browser.open_tab", {"url": "https://example.com"})
+    assert not _validate_plan_arguments("browser.open_tab", {"url": "https://example.com"})
     assert not _validate_plan_arguments("browser.open_tab", {"url": "http://example.com"})
     assert not _validate_plan_arguments("browser.open_tab", {"url": "https://user:pass@example.com"})
 
@@ -134,3 +134,23 @@ def test_desktop_browser_url_requires_safe_https():
     assert not _validate_plan_arguments("device.browser.open_url", {"url": "http://example.com"})
     assert not _validate_plan_arguments("device.browser.open_url", {"url": "https://user:pass@example.com"})
     assert not _validate_plan_arguments("device.browser.open_url", {"url": "javascript:alert(1)"})
+
+
+def test_visual_ui_inspection_and_element_click_plans_are_bounded():
+    assert _validate_plan_arguments("screen.inspect_elements", {})
+    assert not _validate_plan_arguments("screen.inspect_elements", {"window_title": "not trusted"})
+    assert _validate_plan_arguments("device.ui.click_element", {"element_id": "a" * 20})
+    assert not _validate_plan_arguments("device.ui.click_element", {"element_id": "A" * 20})
+    assert not _validate_plan_arguments("device.ui.click_element", {"element_id": "a" * 19})
+    assert not _validate_plan_arguments("device.ui.click_element", {"element_id": "a" * 20, "x": 10})
+    assert "screen.inspect_elements" in IMPLEMENTED_EXECUTORS["desktop"]
+    assert "device.ui.click_element" in IMPLEMENTED_EXECUTORS["desktop"]
+
+
+def test_generic_ui_element_click_is_high_risk_and_approval_gated():
+    details = CAPABILITIES["device.ui.click_element"]
+    assert details["risk"] == "high"
+    assert details["requires_permission"] is True
+    assert details["requires_approval"] is True
+    assert details["reversible"] is False
+    assert details["platforms"] == ["desktop"]

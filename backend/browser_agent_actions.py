@@ -1,0 +1,93 @@
+"""Phase 3.4 controlled browser actions: explicit per-action approval, no form submission."""
+from __future__ import annotations
+import os, secrets, time
+from browser_agent_approval import consume as consume_approval_ticket
+from browser_agent_core import BrowserAgentError, validate_public_https_url, _browser, _blocked_route
+
+_SESSIONS = {}
+SESSION_TTL = 600
+MAX_SESSIONS = 5
+
+def _approval(token):
+    expected=os.getenv("CHERRY_BROWSER_ACTION_APPROVAL_TOKEN","").strip()
+    if not expected or not token or not secrets.compare_digest(token, expected):
+        raise BrowserAgentError("Browser action approval token is missing or invalid.")
+def _cleanup():
+    now=time.monotonic()
+    for sid, s in list(_SESSIONS.items()):
+        if now-s["created"]>SESSION_TTL:
+            try: s["context"].close(); s["browser"].close(); s["manager"].stop()
+            except Exception: pass
+            _SESSIONS.pop(sid,None)
+def _get(sid):
+    _cleanup()
+    s=_SESSIONS.get(sid)
+    if not s: raise BrowserAgentError("Browser session expired or not found.")
+    return s
+
+def start_session(url, approval_token):
+    _approval(approval_token)
+    safe=validate_public_https_url(url)
+    _cleanup()
+    if len(_SESSIONS)>=MAX_SESSIONS: raise BrowserAgentError("Browser session limit reached; close an existing session.")
+    manager=_browser()
+    p=manager.start()
+    browser=p.chromium.launch(headless=True)
+    context=browser.new_context(locale="en-US",java_script_enabled=True)
+    page=context.new_page()
+    page.set_default_timeout(8000)
+    page.route("**/*",_blocked_route)
+    try:
+        response=page.goto(safe,wait_until="domcontentloaded",timeout=15000)
+        validate_public_https_url(page.url)
+        if response and response.status>=400: raise BrowserAgentError(f"Page returned HTTP {response.status}.")
+    except Exception:
+        context.close(); browser.close(); manager.stop()
+        raise BrowserAgentError("Navigation failed or was blocked.")
+    sid=secrets.token_urlsafe(24)
+    _SESSIONS[sid]={"manager":manager,"browser":browser,"context":context,"page":page,"created":time.monotonic()}
+    return {"session_id":sid,"url":page.url,"title":page.title()[:300],"visible_text":page.locator("body").inner_text(timeout=5000)[:4000]}
+def act(session_id, action, approval_token, target=None, text=None):
+    if action in {"navigate", "click_text", "fill_field"}:
+        if not consume_approval_ticket(approval_token, action, session_id, target, text):
+            raise BrowserAgentError("Missing, expired, mismatched, or already-used contextual approval ticket.")
+    s=_get(session_id); page=s["page"]
+    if action=="navigate":
+        safe=validate_public_https_url(target)
+        response=page.goto(safe,wait_until="domcontentloaded",timeout=15000)
+        validate_public_https_url(page.url)
+        if response and response.status>=400: raise BrowserAgentError("Navigation response was unsuccessful.")
+    elif action=="click_text":
+        if not isinstance(target,str) or not 1<=len(target.strip())<=160: raise BrowserAgentError("Exact visible target text required (1-160 chars).")
+        locator=page.get_by_role("link",name=target.strip(),exact=True)
+        if locator.count()!=1: raise BrowserAgentError("Exact link target was not uniquely located.")
+        href=locator.get_attribute("href")
+        if not href: raise BrowserAgentError("Link has no destination.")
+        from urllib.parse import urljoin
+        validate_public_https_url(urljoin(page.url,href))
+        locator.click(timeout=8000)
+        validate_public_https_url(page.url)
+    elif action=="fill_field":
+        if not isinstance(target,str) or not 1<=len(target.strip())<=120: raise BrowserAgentError("Field label required (1-120 chars).")
+        if not isinstance(text,str) or not 1<=len(text)<=500 or any(ord(c)<32 and c not in "\t" for c in text): raise BrowserAgentError("Text must be 1-500 printable characters.")
+        field_locator=page.get_by_label(target.strip(),exact=True)
+        if field_locator.count()!=1: raise BrowserAgentError("Field label was not uniquely located.")
+        field=field_locator.first
+        typ=(field.get_attribute("type") or "text").lower()
+        if typ not in {"text","search"}: raise BrowserAgentError("Only ordinary text and search fields may be filled.")
+        field.fill(text,timeout=8000)
+    elif action=="verify_text":
+        if not isinstance(target,str) or not 1<=len(target.strip())<=200: raise BrowserAgentError("Expected visible text is required.")
+        locator=page.get_by_text(target.strip(),exact=True)
+        if locator.count()<1: raise BrowserAgentError("Expected text was not found; outcome is not verified.")
+        return {"session_id":session_id,"url":page.url,"title":page.title()[:300],"verified":True,"verified_text":target.strip()[:200],"verification":"exact visible text present"}
+    elif action=="inspect":
+        return {"session_id":session_id,"url":page.url,"title":page.title()[:300],
+                "headings":[{"level":h.evaluate("(el)=>el.tagName.toLowerCase()"),"text":h.inner_text(timeout=1000)[:250]} for h in page.locator("h1,h2,h3").all()[:20]],
+                "links":[{"label":a.inner_text(timeout=1000)[:150],"url":a.get_attribute("href")} for a in page.locator("a[href]").all()[:20] if a.get_attribute("href") and a.get_attribute("href").startswith("https://")],
+                "visible_text":page.locator("body").inner_text(timeout=5000)[:4000]}
+    elif action=="close":
+        s["context"].close(); s["browser"].close(); s["manager"].stop(); _SESSIONS.pop(session_id,None)
+        return {"closed":True,"session_id":session_id}
+    else: raise BrowserAgentError("Unsupported browser action.")
+    return {"session_id":session_id,"url":page.url,"title":page.title()[:300],"visible_text":page.locator("body").inner_text(timeout=5000)[:4000],"action":action,"executed":True,"note":"No forms are submitted; sensitive actions must remain separately approved."}
