@@ -25,6 +25,17 @@ def test_handler_returns_base64_wav(monkeypatch):
     assert calls == [("ನಮಸ್ಕಾರ", "kannada", "Anu", "warm")]
 
 
+def test_handler_uses_language_specific_default_speaker(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        runpod_worker.model_loader,
+        "generate_wav",
+        lambda *args: calls.append(args) or b"RIFF-test-audio",
+    )
+    runpod_worker.handler({"input": {"text": "Hello", "language": "english"}})
+    assert calls == [("Hello", "english", "Mary", "conversational")]
+
+
 @pytest.mark.parametrize("payload", [
     None,
     {},
@@ -32,6 +43,7 @@ def test_handler_returns_base64_wav(monkeypatch):
     {"input": {"text": "x" * 801}},
     {"input": {"text": "Hello", "language": "not-supported"}},
     {"input": {"text": "Hello", "speaker": "unknown"}},
+    {"input": {"text": "Hello", "language": "english", "speaker": "Divya"}},
     {"input": {"text": "Hello", "style": "angry"}},
 ])
 def test_handler_rejects_invalid_payload(payload):
