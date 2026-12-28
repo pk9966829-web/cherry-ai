@@ -11,7 +11,7 @@ tts = CherryTTS()
 
 class SpeakRequest(BaseModel):
     text: str = Field(..., min_length=1, max_length=800)
-    language: str = Field(default="hindi", pattern="^(hindi|english|kannada)$")
+    language: str = Field(default="hindi", pattern="^(hindi|english|kannada|tamil|telugu)$")
     speaker: str = Field(default="Divya")
 
 @router.post("/speak")
@@ -24,4 +24,4 @@ async def speak(req: SpeakRequest):
 
 @router.get("/health")
 async def health():
-    return {"status": "ok", "engine": "ai4bharat/indic-parler-tts"}
+    return {"status": "ok", "engine": "ai4bharat/indic-parler-tts", "languages": ["hindi", "english", "kannada", "tamil", "telugu"]}
