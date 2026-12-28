@@ -17,6 +17,7 @@ from typing import Any, Mapping
 MAX_STEPS = 50
 MAX_OUTCOMES_PER_ACCOUNT = 200
 MAX_STRATEGIES_PER_ACCOUNT = 100
+MAX_FEEDBACK_PER_ACCOUNT = 200
 RETENTION_DAYS = 180
 
 
@@ -215,6 +216,16 @@ class MissionLearningStore:
                     PRIMARY KEY(user_id, strategy_key)
                 )
             """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS mission_learning_feedback (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id TEXT NOT NULL,
+                    strategy_key TEXT NOT NULL,
+                    decision TEXT NOT NULL CHECK(decision IN ('accepted', 'rejected', 'cleared')),
+                    created_at TEXT NOT NULL
+                )
+            """)
+            db.execute("CREATE INDEX IF NOT EXISTS idx_learning_feedback_account ON mission_learning_feedback(user_id, id)")
             db.execute("CREATE INDEX IF NOT EXISTS idx_learning_outcomes_user ON mission_learning_outcomes(user_id, id)")
             db.execute("CREATE INDEX IF NOT EXISTS idx_learning_strategies_user ON mission_learning_strategies(user_id, updated_at)")
 
@@ -231,6 +242,10 @@ class MissionLearningStore:
             (SELECT strategy_key FROM mission_learning_strategies WHERE user_id = ?
              ORDER BY success_count DESC, updated_at DESC LIMIT ?)
         """, (user_id, user_id, MAX_STRATEGIES_PER_ACCOUNT))
+        db.execute("""
+            DELETE FROM mission_learning_feedback WHERE user_id = ? AND id NOT IN
+            (SELECT id FROM mission_learning_feedback WHERE user_id = ? ORDER BY id DESC LIMIT ?)
+        """, (user_id, user_id, MAX_FEEDBACK_PER_ACCOUNT))
 
     def record_task(self, user_id: str, task: Mapping[str, Any],
                     ledger_integrity: Mapping[str, Any],
@@ -307,20 +322,46 @@ class MissionLearningStore:
                 SELECT mission_id, strategy_key, outcome_state, reason, created_at, evidence_json
                 FROM mission_learning_outcomes WHERE user_id = ? ORDER BY id DESC LIMIT 30
             """, (account,)).fetchall()
+            feedback_rows = db.execute("""
+                SELECT id, strategy_key, decision, created_at FROM mission_learning_feedback
+                WHERE user_id = ? ORDER BY id DESC LIMIT 50
+            """, (account,)).fetchall()
+        latest_feedback: dict[str, dict[str, str]] = {}
+        feedback_history = []
+        for item in feedback_rows:
+            feedback_history.append({
+                "strategy_key": item["strategy_key"],
+                "decision": item["decision"],
+                "created_at": item["created_at"],
+            })
+            latest_feedback.setdefault(item["strategy_key"], {
+                "decision": item["decision"], "created_at": item["created_at"],
+            })
         strategies = []
         for row in rows:
             successes, failures = row["success_count"], row["failure_count"]
             confidence = round((successes + 1) / (successes + failures + 2), 3)
-            status = ("usable" if successes >= 2 and confidence >= 0.60 else
+            evidence_status = ("usable" if successes >= 2 and confidence >= 0.60 else
                       "suppressed" if failures >= 2 and failures > successes else
                       "candidate" if successes >= 1 else "insufficient_evidence")
+            feedback = latest_feedback.get(row["strategy_key"])
+            try:
+                descriptor = json.loads(row["descriptor_json"])
+                descriptor_valid = isinstance(descriptor, dict)
+            except (TypeError, ValueError):
+                descriptor, descriptor_valid = {}, False
+            if not descriptor_valid:
+                evidence_status = "invalid_descriptor"
+            status = "user_rejected" if feedback and feedback["decision"] == "rejected" else evidence_status
             strategies.append({
                 "strategy_key": row["strategy_key"],
-                "strategy": json.loads(row["descriptor_json"]),
+                "strategy": descriptor,
                 "verified_successes": successes,
                 "verified_failures": failures,
                 "confidence_estimate": confidence,
                 "status": status,
+                "evidence_status": evidence_status,
+                "feedback": feedback,
                 "updated_at": row["updated_at"],
                 "automatic_execution": False,
             })
@@ -333,6 +374,87 @@ class MissionLearningStore:
             "evidence": json.loads(row["evidence_json"]),
         } for row in history]
         return {"strategies": strategies, "recent_outcomes": outcomes,
+                "recent_feedback": feedback_history,
                 "retention_days": RETENTION_DAYS,
                 "limits": {"outcomes_per_account": MAX_OUTCOMES_PER_ACCOUNT,
-                           "strategies_per_account": MAX_STRATEGIES_PER_ACCOUNT}}
+                           "strategies_per_account": MAX_STRATEGIES_PER_ACCOUNT,
+                           "feedback_per_account": MAX_FEEDBACK_PER_ACCOUNT}}
+
+    def set_strategy_feedback(self, user_id: str, strategy_key: str, decision: str) -> dict[str, Any]:
+        """Append explicit account feedback; feedback never changes execution evidence."""
+        account = _safe_identity(user_id, 256)
+        key = _safe_identity(strategy_key, 128)
+        if (not account or not key or not isinstance(decision, str)
+                or decision not in {"accepted", "rejected", "clear"}):
+            raise ValueError("A valid account, strategy key and feedback decision are required.")
+        self.initialize()
+        now = _now().isoformat()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._prune(db, account, _now())
+            exists = db.execute(
+                "SELECT 1 FROM mission_learning_strategies WHERE user_id = ? AND strategy_key = ?",
+                (account, key),
+            ).fetchone()
+            if not exists:
+                raise KeyError("Strategy not found.")
+            stored_decision = "cleared" if decision == "clear" else decision
+            db.execute("""
+                INSERT INTO mission_learning_feedback
+                (user_id, strategy_key, decision, created_at) VALUES (?, ?, ?, ?)
+            """, (account, key, stored_decision, now))
+            self._prune(db, account, _now())
+        return {"strategy_key": key, "decision": decision, "created_at": now,
+                "evidence_changed": False, "automatic_execution": False}
+
+    def recommend_strategies(self, user_id: str, goal: str, platform: str,
+                             capabilities: object, limit: int = 5) -> dict[str, Any]:
+        """Return only explicitly accepted, evidence-usable exact-intent suggestions."""
+        account = _safe_identity(user_id, 256)
+        target_platform = platform.strip().lower() if isinstance(platform, str) else ""
+        if not account or not isinstance(goal, str) or not goal.strip() or len(goal) > 2000:
+            raise ValueError("A valid account and bounded goal are required.")
+        if not re.fullmatch(r"[a-z0-9_-]{1,32}", target_platform):
+            raise ValueError("A valid target platform is required.")
+        if not isinstance(capabilities, (list, tuple, set)) or isinstance(capabilities, (str, bytes)):
+            raise ValueError("A device capability list is required.")
+        allowed = {
+            value.strip() for value in list(capabilities)[:100]
+            if isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9_.-]{1,100}", value.strip())
+        }
+        if not allowed:
+            return {"recommendations": [], "reason": "no_supported_device_capabilities",
+                    "automatic_execution": False}
+        safe_limit = max(1, min(limit, 10)) if isinstance(limit, int) and not isinstance(limit, bool) else 5
+        listing = self.list_strategies(account, limit=100)
+        fingerprint = _intent_fingerprint(goal)
+        recommendations = []
+        for item in listing["strategies"]:
+            strategy = item["strategy"]
+            if not isinstance(strategy, Mapping):
+                continue
+            sequence = strategy.get("sequence")
+            if (item["evidence_status"] != "usable"
+                    or not item["feedback"]
+                    or item["feedback"]["decision"] != "accepted"
+                    or strategy.get("intent_fingerprint") != fingerprint
+                    or not isinstance(sequence, list) or not sequence):
+                continue
+            if any(not isinstance(step, Mapping)
+                   or step.get("platform") != target_platform
+                   or step.get("capability") not in allowed for step in sequence):
+                continue
+            recommendations.append({
+                "strategy_key": item["strategy_key"],
+                "sequence": sequence,
+                "verified_successes": item["verified_successes"],
+                "confidence_estimate": item["confidence_estimate"],
+                "explanation": "Exact intent match; explicitly accepted; at least two verified successes; all steps are supported by this paired device.",
+                "automatic_execution": False,
+                "requires_fresh_plan_and_user_approval": True,
+            })
+            if len(recommendations) >= safe_limit:
+                break
+        return {"recommendations": recommendations,
+                "reason": "matched" if recommendations else "no_accepted_compatible_strategy",
+                "automatic_execution": False}
