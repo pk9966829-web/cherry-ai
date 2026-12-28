@@ -35,7 +35,9 @@ def create_task(owner_id: str, goal: str):
         db.execute("INSERT INTO browser_tasks(task_id,owner_id,status,goal,created_at,updated_at,steps_json) VALUES(?,?,?,?,?,?,?)",
             (task_id,owner_id,"queued",goal,now,now,"[]"))
         db.execute("DELETE FROM browser_tasks WHERE task_id IN (SELECT task_id FROM browser_tasks ORDER BY updated_at ASC LIMIT MAX(0,(SELECT COUNT(*) FROM browser_tasks)-?))",(MAX_TASKS,))
-    return get_task(owner_id,task_id)
+    created = get_task(owner_id, task_id)
+    _publish_browser(created)
+    return created
 
 def get_task(owner_id: str, task_id: str):
     with _db() as db:
@@ -70,7 +72,17 @@ def update_task(owner_id: str, task_id: str, *, status: str|None=None, step: dic
         if row["status"] in {"completed","failed","cancelled"} and new_status!=row["status"]: raise ValueError("Terminal task state cannot be reopened.")
         db.execute("UPDATE browser_tasks SET status=?,updated_at=?,steps_json=?,result_json=?,verified=?,version=version+1 WHERE task_id=? AND owner_id=?",
             (new_status,now,json.dumps(steps),json.dumps(result) if result is not None else row["result_json"],int(verified if verified is not None else row["verified"]),task_id,owner_id))
-    return get_task(owner_id,task_id)
+    updated = get_task(owner_id, task_id)
+    _publish_browser(updated)
+    return updated
+
+def _publish_browser(task):
+    try:
+        from action_event_bridge import publish_browser_task
+        publish_browser_task(task)
+    except Exception:
+        return
+
 
 def recoverable_tasks(owner_id: str):
     """Return unfinished tasks; mark formerly-running tasks interrupted for safe manual recovery."""

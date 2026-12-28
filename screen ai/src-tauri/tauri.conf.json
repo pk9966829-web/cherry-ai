@@ -78,6 +78,27 @@
         "maximizable": false,
         "minimizable": true,
         "closable": true
+      },
+      {
+        "label": "island",
+        "title": "CHERRY AI",
+        "url": "island.html",
+        "width": 280,
+        "height": 72,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "visible": false,
+        "focus": false,
+        "center": false,
+        "x": 0,
+        "y": 16,
+        "maximizable": false,
+        "minimizable": false,
+        "closable": false
       }
     ],
     "security": {

@@ -52,6 +52,12 @@ class WhatsAppNotificationListener : NotificationListenerService() {
             put("postedAt", sbn.postTime)
         }
         saveMessage(applicationContext, item)
+        AndroidActivityReporter.report(
+            applicationContext,
+            "android.notification.received",
+            "COMPLETED",
+            "A WhatsApp notification was observed on this phone"
+        )
     }
 
     // Replies only when this active WhatsApp notification exposes a RemoteInput action.

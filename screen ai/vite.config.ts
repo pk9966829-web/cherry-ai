@@ -31,6 +31,7 @@ export default defineConfig(() => ({
         companion: resolve(__dirname, "companion.html"),
         screenGuide: resolve(__dirname, "screen-guide.html"),
         voiceCompanion: resolve(__dirname, "voice-companion.html"),
+        island: resolve(__dirname, "island.html"),
         selftest: resolve(__dirname, "selftest.html"),
       },
     },

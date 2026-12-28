@@ -1,6 +1,15 @@
-use tauri::{Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
+use tauri::{Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
+use std::io::Write;
+use std::net::{TcpListener, TcpStream};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::Duration;
+
+static ISLAND_MONITOR: Mutex<String> = Mutex::new(String::new());
+static USER_EXIT: AtomicBool = AtomicBool::new(false);
+const ISLAND_PORT: u16 = 47631;
 
 #[tauri::command]
 fn greet(name: &str) -> String {
@@ -817,18 +826,174 @@ async fn hide_voice_companion(app: tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+fn monitor_signature(monitor: &tauri::Monitor) -> String {
+    let position = monitor.position();
+    let size = monitor.size();
+    format!(
+        "{}:{}:{}:{}:{}",
+        monitor.name().unwrap_or_default(),
+        position.x,
+        position.y,
+        size.width,
+        size.height
+    )
+}
+
+/// Keep one Island centered on the primary display.
+/// `force` recenters immediately. A passive call recenters only when that display changes.
+#[tauri::command]
+fn place_dynamic_island(app: tauri::AppHandle, force: bool) -> Result<(), String> {
+    let window = app
+        .get_webview_window("island")
+        .ok_or("Dynamic Island window not found")?;
+    let monitor = window
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| app.primary_monitor().ok().flatten());
+    let Some(monitor) = monitor else {
+        return Ok(());
+    };
+    let signature = monitor_signature(&monitor);
+    if !force {
+        if let Ok(previous) = ISLAND_MONITOR.lock() {
+            if *previous == signature {
+                return Ok(());
+            }
+        }
+    }
+    if let Ok(mut previous) = ISLAND_MONITOR.lock() {
+        *previous = signature;
+    }
+    let position = monitor.position();
+    let size = monitor.size();
+    let scale = monitor.scale_factor();
+    let outer = window.outer_size().unwrap_or(PhysicalSize::new(
+        (280.0 * scale) as u32,
+        (72.0 * scale) as u32,
+    ));
+    let width = if outer.width == 0 { (280.0 * scale) as i32 } else { outer.width as i32 };
+    let x = position.x + (size.width as i32 - width) / 2;
+    let y = position.y + (16.0 * scale) as i32;
+    window
+        .set_position(PhysicalPosition::new(x, y))
+        .map_err(|error| error.to_string())?;
+    window
+        .set_always_on_top(true)
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn set_dynamic_island_size(app: tauri::AppHandle, width: f64, height: f64) -> Result<(), String> {
+    if !(180.0..=640.0).contains(&width) || !(56.0..=560.0).contains(&height) {
+        return Err("Island size is outside the supported range.".into());
+    }
+    let window = app
+        .get_webview_window("island")
+        .ok_or("Dynamic Island window not found")?;
+    window
+        .set_size(tauri::Size::Logical(tauri::LogicalSize::new(width, height)))
+        .map_err(|error| error.to_string())?;
+    place_dynamic_island(app, true)
+}
+
+/// Show the existing Island. This never creates a second Island window.
+#[tauri::command]
+fn show_dynamic_island(app: tauri::AppHandle) -> Result<(), String> {
+    ensure_dynamic_island(app)
+}
+
+#[tauri::command]
+fn hide_dynamic_island(app: tauri::AppHandle) -> Result<(), String> {
+    let window = app
+        .get_webview_window("island")
+        .ok_or("Dynamic Island window not found")?;
+    window.hide().map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+/// Close the desktop app, including the Island. Hiding the Island does not do this.
+#[tauri::command]
+fn exit_cherry_ai(app: tauri::AppHandle) {
+    USER_EXIT.store(true, Ordering::SeqCst);
+    app.exit(0);
+}
+
+fn ensure_dynamic_island(app: tauri::AppHandle) -> Result<(), String> {
+    if app.get_webview_window("island").is_none() {
+        WebviewWindowBuilder::new(&app, "island", WebviewUrl::App("island.html".into()))
+            .title("CHERRY AI")
+            .inner_size(280.0, 72.0)
+            .resizable(false)
+            .decorations(false)
+            .transparent(true)
+            .shadow(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .visible(false)
+            .focused(false)
+            .maximizable(false)
+            .minimizable(false)
+            .closable(false)
+            .build()
+            .map_err(|error| error.to_string())?;
+    }
+    let window = app
+        .get_webview_window("island")
+        .ok_or("Dynamic Island window not found")?;
+    place_dynamic_island(app, true)?;
+    window.show().map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+fn listen_for_existing_instance(listener: TcpListener, app: tauri::AppHandle) {
+    std::thread::spawn(move || {
+        for incoming in listener.incoming() {
+            if incoming.is_err() {
+                continue;
+            }
+            let app = app.clone();
+            let _ = show_dynamic_island(app.clone());
+            if let Some(main) = app.get_webview_window("main") {
+                let _ = main.unminimize();
+                let _ = main.show();
+            }
+        }
+    });
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let instance_listener = match TcpListener::bind(("127.0.0.1", ISLAND_PORT)) {
+        Ok(listener) => Some(listener),
+        Err(error) => {
+            let signaled = TcpStream::connect_timeout(
+                &std::net::SocketAddr::from(([127, 0, 0, 1], ISLAND_PORT)),
+                Duration::from_millis(400),
+            )
+            .and_then(|mut stream| stream.write_all(b"cherry-show\n"))
+            .is_ok();
+            if signaled {
+                return;
+            }
+            eprintln!("CHERRY AI continued without the single-instance lock: {error}");
+            None
+        }
+    };
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet, open_device_target, open_approved_url, search_device_web, play_youtube_video, launch_device_app, open_known_user_folder, wait_for_foreground_app, control_volume, set_alarm, set_timer, lock_pc, shutdown_pc, restart_pc, show_companion, hide_companion, show_guide, hide_guide, show_voice_companion, hide_voice_companion, send_approved_shortcut, type_text_into_foreground, perform_mouse_action, load_agent_device_credential, clear_agent_device_credential])
-        .setup(|app| {
+        .invoke_handler(tauri::generate_handler![greet, open_device_target, open_approved_url, search_device_web, play_youtube_video, launch_device_app, open_known_user_folder, wait_for_foreground_app, control_volume, set_alarm, set_timer, lock_pc, shutdown_pc, restart_pc, show_companion, hide_companion, show_guide, hide_guide, show_voice_companion, hide_voice_companion, place_dynamic_island, set_dynamic_island_size, show_dynamic_island, hide_dynamic_island, exit_cherry_ai, send_approved_shortcut, type_text_into_foreground, perform_mouse_action, load_agent_device_credential, clear_agent_device_credential])
+        .setup(move |app| {
             #[cfg(desktop)]
             {
                 let _ = app.handle().plugin(tauri_plugin_autostart::init(
                     tauri_plugin_autostart::MacosLauncher::LaunchAgent,
                     None,
                 ));
+            }
+            if let Some(listener) = instance_listener {
+                listen_for_existing_instance(listener, app.handle().clone());
             }
             if let Some(window) = app.get_webview_window("voice") {
                 let _ = window.hide();
@@ -847,8 +1012,23 @@ pub fn run() {
                 let _ = window.set_ignore_cursor_events(true);
                 let _ = window.show();
             }
+            // The Island is part of normal startup. A failure here must not stop the main window.
+            if let Err(error) = ensure_dynamic_island(app.handle().clone()) {
+                eprintln!("CHERRY AI Dynamic Island did not start: {error}");
+            }
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|app, event| {
+            if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
+                // Closing the main window is not application exit while the Island is alive.
+                if code.is_none()
+                    && !USER_EXIT.load(Ordering::SeqCst)
+                    && app.get_webview_window("island").is_some()
+                {
+                    api.prevent_exit();
+                }
+            }
+        });
 }

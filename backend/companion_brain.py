@@ -143,6 +143,9 @@ def _desktop_policy():
 def _desktop_app_allowed(app: Any) -> bool:
     if not isinstance(app, str):
         return False
+    # Paint stays out of planned launches. The existing planner contract rejects it.
+    if " ".join(app.strip().lower().split()) in {"paint", "mspaint"}:
+        return False
     _, app_ok = _desktop_policy()
     if app_ok is not None:
         return bool(app_ok(app))

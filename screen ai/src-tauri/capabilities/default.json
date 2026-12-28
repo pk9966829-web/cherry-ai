@@ -6,7 +6,8 @@
     "main",
     "companion",
     "guide",
-    "voice"
+    "voice",
+    "island"
   ],
   "permissions": [
     "core:default",

@@ -386,11 +386,15 @@ class MainActivity : Activity() {
                 textToSpeechReady = languageResult != TextToSpeech.LANG_MISSING_DATA &&
                     languageResult != TextToSpeech.LANG_NOT_SUPPORTED
                 textToSpeech?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) = Unit
+                    override fun onStart(utteranceId: String?) {
+                        AndroidActivityReporter.report(this@MainActivity, "android.tts.started", "STARTED", "Android speech playback started")
+                    }
                     override fun onDone(utteranceId: String?) {
+                        AndroidActivityReporter.report(this@MainActivity, "android.tts.completed", "COMPLETED", "Android speech playback finished")
                         runOnUiThread { finishCompanionSpeech(utteranceId) }
                     }
                     override fun onError(utteranceId: String?) {
+                        AndroidActivityReporter.report(this@MainActivity, "android.tts.completed", "FAILED", "Android speech playback failed")
                         runOnUiThread { finishCompanionSpeech(utteranceId) }
                     }
                     override fun onStop(utteranceId: String?, interrupted: Boolean) {
@@ -461,6 +465,7 @@ class MainActivity : Activity() {
         try {
             audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI)
             deviceStatus.text = "Media volume adjusted using Android's system volume UI."
+            AndroidActivityReporter.report(this, "android.operation.completed", "COMPLETED", "Android media volume adjusted")
         } catch (_: SecurityException) {
             deviceStatus.text = "Android denied media volume adjustment."
         }
@@ -476,6 +481,7 @@ class MainActivity : Activity() {
                 audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, AudioManager.FLAG_SHOW_UI)
             }
             deviceStatus.text = "Media mute state changed with a direct button action."
+            AndroidActivityReporter.report(this, "android.operation.completed", "COMPLETED", "Android media mute changed")
         } catch (_: SecurityException) {
             deviceStatus.text = "Android denied media mute adjustment."
         }
@@ -484,6 +490,7 @@ class MainActivity : Activity() {
     private fun openPhoneDisplaySettings() {
         try {
             startActivity(Intent(Settings.ACTION_DISPLAY_SETTINGS))
+            AndroidActivityReporter.report(this, "android.operation.completed", "COMPLETED", "Opened Android display settings")
         } catch (_: Exception) {
             startActivity(Intent(Settings.ACTION_SETTINGS))
         }
@@ -496,6 +503,7 @@ class MainActivity : Activity() {
             } else {
                 startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
             }
+            AndroidActivityReporter.report(this, "android.operation.completed", "COMPLETED", "Opened Android internet settings")
         } catch (_: Exception) {
             startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
         }
@@ -506,6 +514,7 @@ class MainActivity : Activity() {
         // Use the standard Bluetooth settings screen, where the user controls the radio.
         try {
             startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+            AndroidActivityReporter.report(this, "android.operation.completed", "COMPLETED", "Opened Android Bluetooth settings")
         } catch (_: Exception) {
             startActivity(Intent(Settings.ACTION_SETTINGS))
         }
@@ -533,8 +542,10 @@ class MainActivity : Activity() {
                     .setPositiveButton("Open app") { _, _ ->
                         val launched = AndroidAppControl.launch(this, selected.packageName)
                         deviceStatus.text = if (launched) {
+                            AndroidActivityReporter.report(this, "android.operation.completed", "COMPLETED", "Opened an installed Android app")
                             "Opened ${selected.label}. Any further actions remain under your control."
                         } else {
+                            AndroidActivityReporter.report(this, "android.operation.failed", "FAILED", "Could not open the selected Android app")
                             "Could not launch ${selected.label}. The app may no longer be available."
                         }
                     }
@@ -626,6 +637,7 @@ class MainActivity : Activity() {
                     .put("capabilities", device.optJSONArray("capabilities") ?: JSONArray())
                     .put("paired_at", device.optString("paired_at"))
                 DeviceCredentialStore.save(this, credential.toString())
+                AndroidActivityReporter.report(this, "android.device.connected", "COMPLETED", "Android phone connected")
                 getSharedPreferences("vosi_companion_settings", MODE_PRIVATE)
                     .edit().putString("device_backend_url", baseUrl).apply()
                 runOnUiThread {
@@ -683,6 +695,7 @@ class MainActivity : Activity() {
             voiceConversationButton.isEnabled = false
             deviceStatus.text = "Listening…"
             startActivityForResult(intent, voiceRequest)
+            AndroidActivityReporter.report(this, "android.voice.started", "STARTED", "Android voice interaction started")
         } catch (_: Exception) {
             voiceRecognitionPending = false
             voiceConversationButton.isEnabled = true
@@ -698,6 +711,7 @@ class MainActivity : Activity() {
         if (!isFinishing) voiceConversationButton.isEnabled = true
         if (resultCode != RESULT_OK) {
             deviceStatus.text = "Voice input was cancelled or unavailable. Tap Talk to CHERRY AI to try again."
+            AndroidActivityReporter.report(this, "android.speech.cancelled", "CANCELLED", "Android speech recognition cancelled")
             return
         }
         val transcript = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
@@ -707,6 +721,7 @@ class MainActivity : Activity() {
             return
         }
         deviceCommandInput.setText(transcript)
+        AndroidActivityReporter.report(this, "android.speech.completed", "COMPLETED", "Android speech recognition finished")
         sendVoiceTurn(transcript)
     }
 
@@ -1602,6 +1617,7 @@ class MainActivity : Activity() {
         disconnectDeviceButton.isEnabled = false
         thread {
             try {
+                AndroidActivityReporter.report(this, "android.device.disconnected", "COMPLETED", "Android phone disconnected", async = false)
                 val (code, body) = requestDeviceApi(
                     credential.getString("backend_url"),
                     "/agent/devices/me",

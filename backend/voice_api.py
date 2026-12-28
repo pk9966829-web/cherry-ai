@@ -172,4 +172,20 @@ def create_voice_turn(
                 status_code=503,
                 detail="Voice response could not be safely saved. Retry the same request.",
             ) from exc
+    account_id = user_id or device.get("user_id")
+    if account_id:
+        try:
+            from action_event_bridge import publish_observed_action
+            publish_observed_action(
+                account_id=account_id,
+                action_name="voice.think",
+                status="COMPLETED" if result.get("success") else "FAILED",
+                description="Answered an Android voice turn" if device.get("platform") == "android" else "Answered a desktop voice turn",
+                application="Android" if device.get("platform") == "android" else "Windows",
+                agent_id=str(device.get("device_id") or ""),
+                source="voice",
+                error=None if result.get("success") else "Voice service could not answer.",
+            )
+        except Exception:
+            pass
     return response_payload

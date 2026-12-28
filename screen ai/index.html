@@ -633,6 +633,7 @@
                             <h2 class="setting-title" id="side-awareness-title">Screen awareness</h2>
                             <div class="setting-row"><span>Observe shared screen</span><label class="settings-switch" aria-label="Screen awareness"><input type="checkbox" id="awareness-toggle"><span></span></label></div>
                             <button id="btn-start-observing" class="side-action" type="button">Start observing</button>
+                            <button id="btn-show-island" class="side-action" type="button">Show island</button>
                             <button id="sidebar-pause-awareness" class="side-action" type="button" disabled>Pause frame uploads</button>
                             <div class="setting-row"><span>Observation status</span><span id="setting-observation-status" class="task-state">OFF</span></div>
                             <div class="setting-row"><span>Local AI backend</span><span id="setting-backend-status" class="task-state">CHECKING</span></div>
@@ -1969,6 +1970,32 @@
                 }
             }
 
+            async function reportObservationEvent(status, description) {
+                try {
+                    const invoke = window.__TAURI__?.core?.invoke;
+                    if (!invoke) return;
+                    const raw = await invoke("load_agent_device_credential");
+                    if (!raw) return;
+                    const credential = JSON.parse(String(raw));
+                    if (!credential || !credential.device_token) return;
+                    await fetch(API_BASE + "/agent/action-events", {
+                        method: "POST",
+                        headers: {
+                            Authorization: "Bearer " + credential.device_token,
+                            "Content-Type": "application/json"
+                        },
+                        body: JSON.stringify({
+                            action_name: "desktop.observation.session",
+                            status: status,
+                            description: description,
+                            application: "Windows"
+                        })
+                    });
+                } catch (error) {
+                    console.warn("Screen observation was not recorded on the island:", error);
+                }
+            }
+
             async function startObserving() {
                 try {
                     await apiPost("/awareness", { enabled: true });
@@ -1980,12 +2007,13 @@
                     });
 
                     try {
-                        if (vosiSettings.companionOverlay && window.__TAURI__?.core?.invoke) {
-                            await window.__TAURI__.core.invoke("show_companion");
+                        if (window.__TAURI__?.core?.invoke) {
+                            await window.__TAURI__.core.invoke("show_dynamic_island");
                         }
                     } catch (e) {
-                        console.warn("Could not show companion window:", e);
+                        console.warn("Could not show the Dynamic Island:", e);
                     }
+                    reportObservationEvent("STARTED", "Screen observation started");
                     updateObservingState(true);
                     if (window.notifyCompanionObserving) window.notifyCompanionObserving(true);
 
@@ -2074,17 +2102,7 @@
                 window.captureLatestScreen = null;
                 updateObservingState(false);
                 if (window.notifyCompanionObserving) window.notifyCompanionObserving(false);
-
-                // Hide the floating companion when observing stops
-                try {
-                    if (window.__TAURI__ && window.__TAURI__.core) {
-                        window.__TAURI__.core.invoke("hide_companion");
-                    } else if (window.__TAURI__ && window.__TAURI__.invoke) {
-                        window.__TAURI__.invoke("hide_companion");
-                    }
-                } catch (e) {
-                    console.warn("Could not hide companion window:", e);
-                }
+                reportObservationEvent("COMPLETED", "Screen observation stopped. Other tasks were not stopped.");
 
                 apiPost("/awareness", { enabled: false }).catch(() => {});
                 console.log("Screen awareness stopped");
@@ -2109,6 +2127,13 @@
                     else startObserving();
                 });
             }
+            document.getElementById("btn-show-island")?.addEventListener("click", () => {
+                const invoke = window.__TAURI__?.core?.invoke;
+                if (!invoke) return;
+                invoke("show_dynamic_island").catch((error) => {
+                    console.warn("Could not restore the Dynamic Island:", error);
+                });
+            });
             awarenessPauseButton?.addEventListener("click", () => {
                 if (!screenStream) return;
                 observationPaused = !observationPaused;
@@ -2973,4 +2998,5 @@
 })();
 </script>
 <script src="/pairing.js"></script>
+<script src="/island-bridge.js"></script>
 
