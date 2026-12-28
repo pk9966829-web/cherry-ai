@@ -69,3 +69,19 @@ def test_unconfigured_owner_fails_closed(tmp_path, monkeypatch):
     monkeypatch.delenv("CHERRY_CALL_OWNER_USER_ID", raising=False)
     response = client().get("/call-receptionist/calls", headers={"Authorization": "Bearer valid-session"})
     assert response.status_code == 503
+
+
+def test_alerts_require_owner_and_return_callback_calls(tmp_path, monkeypatch):
+    monkeypatch.setattr(call_summary_store, "DB_PATH", tmp_path / "calls.db")
+    monkeypatch.setenv("CHERRY_CALL_OWNER_USER_ID", "owner-1")
+    auth(monkeypatch)
+    call_summary_store.store_call(
+        "2026-01-01T10:00:00Z", "2026-01-01T10:02:00Z",
+        "+911234567890", "+919876543210", "completed", 120,
+        "Caller: Please call me back tomorrow.",
+    )
+    response = client().get("/call-receptionist/alerts", headers={"Authorization": "Bearer valid-session"})
+    assert response.status_code == 200
+    alerts = response.json()["alerts"]
+    assert len(alerts) == 1
+    assert alerts[0]["callback_requested"] == 1

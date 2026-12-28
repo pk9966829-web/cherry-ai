@@ -10,6 +10,8 @@ Your screen-aware AI assistant.
 
 CHERRY AI is a screen-aware assistant with a web/desktop interface, FastAPI backend, Android companion, voice features, device actions, and call-management integrations. Some capabilities are still in active development; see [Phase 1 stabilization](docs/PHASE1-STABILIZATION.md) for the current baseline and verification status.
 
+Call history for consented receptionist calls is available at `screen ai/call-history.html` and in the Android Call History screen. Setup details are in [SIM-call receptionist setup](docs/cherry-ai-call-receptionist.md).
+
 > The logo asset is still the legacy artwork and will be updated separately. Product/package identifiers that still contain VOSI are intentionally retained where changing them could affect installed-app compatibility.
 
 ## Repository layout

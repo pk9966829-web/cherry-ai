@@ -33,6 +33,8 @@ export default defineConfig(() => ({
         voiceCompanion: resolve(__dirname, "voice-companion.html"),
         island: resolve(__dirname, "island.html"),
         selftest: resolve(__dirname, "selftest.html"),
+        callHistory: resolve(__dirname, "call-history.html"),
+        personalMemory: resolve(__dirname, "personal-memory.html"),
       },
     },
   },

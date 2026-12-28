@@ -2,9 +2,6 @@ package com.vosi.companion
 
 import android.app.Activity
 import android.app.AlertDialog
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Intent
 import android.content.Context
 import android.os.Build
@@ -14,7 +11,6 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import androidx.core.app.NotificationCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -80,7 +76,7 @@ class CherryCallHistoryActivity : Activity() {
                     for(i in 0 until calls.length()) {
                         val c=calls.getJSONObject(i)
                         addCallCard(c)
-                        notifyCallbackOrUrgent(c)
+                        CherryCallAlertSync.notifyAlert(this@CherryCallHistoryActivity, c)
                     }
                 }
             } catch(e:Exception) {
@@ -456,31 +452,4 @@ class CherryCallHistoryActivity : Activity() {
         }
     }
 
-    private fun notifyCallbackOrUrgent(c:JSONObject) {
-        val id=c.optInt("id")
-        val urgent=c.optString("urgency")=="urgent"
-        val callback=c.optBoolean("callback_requested")
-        if(!urgent && !callback) return
-        val key="call_notice_$id"
-        if(prefs.getBoolean(key,false)) return
-        if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED) return
-        val manager=getSystemService(NotificationManager::class.java)
-        val channel="cherry_call_summary"
-        if(Build.VERSION.SDK_INT>=26) manager.createNotificationChannel(NotificationChannel(channel,"Call summaries and callbacks",NotificationManager.IMPORTANCE_HIGH))
-        val title=if(urgent) "Urgent call needs attention" else "Callback requested"
-        val text="${c.optString("caller_number","Unknown caller")}: ${c.optString("summary","").take(120)}"
-        val openIntent=Intent(this,CherryCallHistoryActivity::class.java).apply {
-            putExtra("call_id",id)
-            flags=Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val pending=PendingIntent.getActivity(this,20000+id,openIntent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val notification=NotificationCompat.Builder(this,channel)
-            .setContentIntent(pending)
-            .setSmallIcon(android.R.drawable.sym_action_call)
-            .setContentTitle(title).setContentText(text)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
-            .setAutoCancel(true).build()
-        manager.notify(20000+id,notification)
-        prefs.edit().putBoolean(key,true).apply()
-    }
 }

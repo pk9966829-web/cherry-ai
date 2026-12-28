@@ -19,11 +19,28 @@ def test_status_does_not_expose_secrets(monkeypatch):
     monkeypatch.setenv("CHERRY_EXOTEL_STREAM_USER", "cherry")
     monkeypatch.setenv("CHERRY_EXOTEL_STREAM_PASSWORD", "p" * 40)
     monkeypatch.setenv("CHERRY_LIVE_API_KEY", "private-api-key")
+    monkeypatch.delenv("CHERRY_CALL_OWNER_USER_ID", raising=False)
     result = call_receptionist.receptionist_status()
     assert result["configured"] is True
+    assert result["history_configured"] is False
+    assert result["ready"] is False
+    assert "CHERRY_CALL_OWNER_USER_ID" in result["missing"]
     assert result["call_recording"] is False
     assert "private-api-key" not in str(result)
     assert "p" * 40 not in str(result)
+
+
+def test_status_is_ready_only_when_history_owner_is_configured(monkeypatch):
+    monkeypatch.setenv("CHERRY_CALL_RECEPTIONIST_ENABLED", "true")
+    monkeypatch.setenv("CHERRY_EXOTEL_STREAM_USER", "cherry")
+    monkeypatch.setenv("CHERRY_EXOTEL_STREAM_PASSWORD", "p" * 40)
+    monkeypatch.setenv("CHERRY_LIVE_API_KEY", "private-api-key")
+    monkeypatch.setenv("CHERRY_CALL_OWNER_USER_ID", "owner-1")
+    result = call_receptionist.receptionist_status()
+    assert result["configured"] is True
+    assert result["history_configured"] is True
+    assert result["ready"] is True
+    assert "CHERRY_CALL_OWNER_USER_ID" not in result["missing"]
 
 
 def test_status_is_disabled_by_default(monkeypatch):

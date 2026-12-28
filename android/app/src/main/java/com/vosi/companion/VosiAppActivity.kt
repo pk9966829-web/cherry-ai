@@ -1125,9 +1125,9 @@ object AccountSessionStore {
             ?.putString("data", Base64.encodeToString(encrypted, Base64.NO_WRAP))
             ?.putString("email", email)?.apply()
     }
-    fun load(): String? {
+    fun load(context: android.content.Context? = VosiSessionContext.app): String? {
         return try {
-            val prefs = VosiSessionContext.app?.getSharedPreferences(Prefs, 0) ?: return null
+            val prefs = context?.getSharedPreferences(Prefs, 0) ?: return null
             val ivText = prefs.getString("iv", null) ?: return null
             val dataText = prefs.getString("data", null) ?: return null
             val iv = Base64.decode(ivText, Base64.NO_WRAP)
@@ -1149,4 +1149,4 @@ object AccountSessionStore {
     }
 }
 
-private object VosiSessionContext { var app: android.content.Context? = null }
+internal object VosiSessionContext { var app: android.content.Context? = null }

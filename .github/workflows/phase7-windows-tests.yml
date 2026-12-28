@@ -46,7 +46,7 @@ jobs:
         shell: pwsh
         env:
           PYTHONPATH: ${{ github.workspace }};${{ github.workspace }}\backend
-        run: python -m pytest backend/tests desktop/tests -q
+        run: python -m pytest --import-mode=importlib backend/tests desktop/tests tests/test_call_receptionist.py tests/test_call_summary_store.py tests/test_call_followups_api.py -q
 
       - name: Compile all Python application modules
         run: |

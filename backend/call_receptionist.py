@@ -10,6 +10,7 @@ import base64
 import binascii
 import hmac
 import json
+import logging
 import os
 from typing import Any
 from datetime import datetime, timezone
@@ -39,6 +40,15 @@ def _configuration() -> tuple[str, str, str, str, str]:
 def _configured() -> bool:
     username, password, api_key, model, voice = _configuration()
     return _enabled() and bool(username and len(password) >= 32 and api_key and model and voice)
+
+
+def _history_configured() -> bool:
+    from call_summary_store import history_configured
+    return history_configured()
+
+
+def _ready() -> bool:
+    return _configured() and _history_configured()
 
 
 def _authorized_websocket(websocket: WebSocket) -> bool:
@@ -148,11 +158,17 @@ def live_session_start(model: str, voice: str, caller: str, destination: str) ->
 
 @router.get("/status")
 def receptionist_status():
+    from call_summary_store import demo_enabled, persist_health
     username, password, api_key, model, voice = _configuration()
+    history_ready = _history_configured()
+    persist = persist_health()
     return {
         "success": True,
         "enabled": _enabled(),
         "configured": _configured(),
+        "history_configured": history_ready,
+        "ready": _ready() and bool(persist["history_persist_ok"]),
+        "demo_enabled": demo_enabled(),
         "telephony_provider": "exotel",
         "voice_provider": "gpt-live",
         "missing": [
@@ -163,16 +179,18 @@ def receptionist_status():
                 ("CHERRY_LIVE_API_KEY", bool(api_key)),
                 ("CHERRY_LIVE_MODEL", bool(model)),
                 ("CHERRY_LIVE_VOICE", bool(voice)),
+                ("CHERRY_CALL_OWNER_USER_ID", history_ready),
             ) if not ready
         ],
         "call_recording": False,
+        **persist,
     }
 
 
 @router.websocket("/exotel/media")
 async def exotel_media_bridge(websocket: WebSocket):
     _, _, api_key, model, voice = _configuration()
-    if not _configured() or not _authorized_websocket(websocket):
+    if not _ready() or not _authorized_websocket(websocket):
         await websocket.close(code=4403)
         return
 
@@ -322,11 +340,14 @@ async def exotel_media_bridge(websocket: WebSocket):
             # Store a partial text transcript even if a caller disconnects or the
             # live provider closes unexpectedly. Never propagate task exception text.
             try:
-                from call_summary_store import store_call
+                from call_summary_store import record_persist_result, store_call
                 call_ended = datetime.now(timezone.utc)
                 store_call(call_started.isoformat(), call_ended.isoformat(), caller, destination, call_outcome, int((call_ended-call_started).total_seconds()), '\n'.join(transcript_parts))
+                record_persist_result(True)
             except Exception:
-                pass
+                from call_summary_store import record_persist_result
+                record_persist_result(False, "Call history could not be saved.")
+                logging.getLogger("cherry.call").warning("Call history persist failed")
             if output_buffer:
                 # Exotel's voicebot stream expects at least 100 ms (3.2 KB) per frame.
                 output_buffer.extend(b"\x00" * (EXOTEL_FRAME_BYTES - len(output_buffer) % EXOTEL_FRAME_BYTES))

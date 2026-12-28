@@ -618,6 +618,9 @@
                         <a href="./selftest.html" class="nav-item flex items-center space-x-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-400 hover:text-slate-200 hover:bg-white/5 transition-all">
                             <i data-lucide="flask-conical" class="w-4 h-4"></i><span>SelfTest</span>
                         </a>
+                        <a href="./call-history.html" class="nav-item flex items-center space-x-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-400 hover:text-slate-200 hover:bg-white/5 transition-all">
+                            <i data-lucide="phone" class="w-4 h-4"></i><span>Call History</span>
+                        </a>
                         <a href="#" data-tab="settings" class="nav-item flex items-center space-x-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-slate-400 hover:text-slate-200 hover:bg-white/5 transition-all">
                             <i data-lucide="settings" class="w-4 h-4"></i><span>Settings</span>
                         </a>
@@ -678,6 +681,11 @@
                             <h2 class="setting-title" id="side-memory-title">Personal Memory</h2>
                             <p class="side-note">Manage account-scoped saved context, consent, and manual memory entries.</p>
                             <a class="side-action" href="personal-memory.html" target="_blank" rel="noopener noreferrer" style="display:block;text-align:center;text-decoration:none">Open Personal Memory Manager</a>
+                        </section>
+                        <section class="setting-group" aria-labelledby="side-calls-title">
+                            <h2 class="setting-title" id="side-calls-title">Call History</h2>
+                            <p class="side-note">Review consented receptionist calls, callback requests, and bridge readiness.</p>
+                            <a class="side-action" href="call-history.html" target="_blank" rel="noopener noreferrer" style="display:block;text-align:center;text-decoration:none">Open Call History</a>
                         </section>
                     </div>
                 </div>
@@ -1803,7 +1811,12 @@
                 if(tab==='home'){ overlay?.classList.remove('active'); main?.querySelectorAll('.home-content').forEach(el=>el.removeAttribute('style')); } else { main?.querySelectorAll('.home-content').forEach(el=>el.setAttribute('style','display:none')); overlay?.classList.add('active'); }
                 if (tab === 'tasks') void refreshWorkflow();
             }
-            navItems.forEach(item => item.addEventListener('click',e=>{e.preventDefault();openTab(item.dataset.tab||'home');}));
+            navItems.forEach(item => item.addEventListener('click',e=>{
+                const href = item.getAttribute('href') || '';
+                if (href && href !== '#') return;
+                e.preventDefault();
+                openTab(item.dataset.tab||'home');
+            }));
             // Keep the Tasks view in sync while screen awareness is running.
             setInterval(() => {
                 if (pages.tasks && pages.tasks.style.display !== 'none') void refreshWorkflow();

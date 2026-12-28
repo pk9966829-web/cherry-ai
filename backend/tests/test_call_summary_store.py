@@ -79,3 +79,51 @@ def test_delete_call_cannot_delete_another_owner_record(monkeypatch, tmp_path):
     with pytest.raises(HTTPException) as exc:
         call_summary_store.delete_call(call_id, authorization="Bearer other")
     assert exc.value.status_code == 404
+
+
+def test_alerts_return_only_new_urgent_or_callback_calls(monkeypatch, tmp_path):
+    _configure_store(monkeypatch, tmp_path)
+    monkeypatch.setattr(call_summary_store.identity_api, "_account", lambda auth: {"user_id": "owner-1"})
+    urgent_id = call_summary_store.store_call(
+        "s", "e", "+91111", "dest", "completed", 12,
+        "Caller: This is urgent. Please call me back.",
+    )
+    call_summary_store.store_call("s", "e", "+92222", "dest", "completed", 8, "Caller: Just checking in.")
+    reviewed = call_summary_store.store_call(
+        "s", "e", "+93333", "dest", "completed", 9,
+        "Caller: Please call me back tomorrow.",
+    )
+    call_summary_store.update_status(reviewed, "reviewed", authorization="Bearer owner")
+    result = call_summary_store.call_alerts(authorization="Bearer owner")
+    ids = [item["id"] for item in result["alerts"]]
+    assert ids == [urgent_id]
+    assert result["alerts"][0]["callback_requested"] == 1
+
+
+def test_demo_call_is_disabled_by_default(monkeypatch, tmp_path):
+    _configure_store(monkeypatch, tmp_path)
+    monkeypatch.delenv("CHERRY_CALL_DEMO_ENABLED", raising=False)
+    monkeypatch.setattr(call_summary_store.identity_api, "_account", lambda auth: {"user_id": "owner-1"})
+    with pytest.raises(HTTPException) as exc:
+        call_summary_store.create_demo_call(
+            call_summary_store.DemoCallRequest(transcript="Please call me back."),
+            authorization="Bearer owner",
+        )
+    assert exc.value.status_code == 404
+
+
+def test_demo_call_saves_owner_history_when_enabled(monkeypatch, tmp_path):
+    _configure_store(monkeypatch, tmp_path)
+    monkeypatch.setenv("CHERRY_CALL_DEMO_ENABLED", "true")
+    monkeypatch.setattr(call_summary_store.identity_api, "_account", lambda auth: {"user_id": "owner-1"})
+    created = call_summary_store.create_demo_call(
+        call_summary_store.DemoCallRequest(
+            caller_number="+91000",
+            transcript="My name is Asha. I'm calling about a delivery delay. Please call me back at 4 PM.",
+        ),
+        authorization="Bearer owner",
+    )
+    detail = call_summary_store.detail(created["id"], authorization="Bearer owner")
+    assert created["demo"] is True
+    assert detail["call"]["caller_name"] == "Asha"
+    assert detail["call"]["callback_requested"] == 1

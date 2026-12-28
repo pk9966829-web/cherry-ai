@@ -61,6 +61,7 @@ class VosiBackgroundTaskWorker(
             submitPendingReceipt(baseUrl, token, credential)
             executeAvailableTasks(baseUrl, token)
             publishTaskUpdates(baseUrl, token)
+            CherryCallAlertSync.sync(applicationContext)
             Result.success()
         } catch (_: IOException) {
             retryOrFail()

@@ -30,6 +30,7 @@ class CherryCallAssistantActivity : Activity() {
     override fun onResume() {
         super.onResume()
         if (::status.isInitialized) updateStatus()
+        Thread { CherryCallAlertSync.sync(applicationContext) }.start()
     }
 
     private fun render() {

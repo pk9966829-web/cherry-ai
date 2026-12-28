@@ -2,17 +2,39 @@
 from __future__ import annotations
 import os
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 from fastapi import APIRouter, Header, HTTPException
+from pydantic import BaseModel, Field
 import identity_api
 from call_intelligence import analyze_transcript
 
 DB_PATH = Path(__file__).resolve().parent / "cherry_calls.db"
 router = APIRouter(prefix="/call-receptionist", tags=["CHERRY AI Call Receptionist"])
+_persist_ok = True
+_persist_error = ""
 
 
 def _owner_id() -> str:
     return os.getenv("CHERRY_CALL_OWNER_USER_ID", "").strip()
+
+
+def history_configured() -> bool:
+    return bool(_owner_id())
+
+
+def demo_enabled() -> bool:
+    return os.getenv("CHERRY_CALL_DEMO_ENABLED", "").strip().lower() in {"1", "true", "yes"}
+
+
+def record_persist_result(ok: bool, error: str = "") -> None:
+    global _persist_ok, _persist_error
+    _persist_ok = bool(ok)
+    _persist_error = "" if ok else (error or "Call history could not be saved.")[:180]
+
+
+def persist_health() -> dict[str, object]:
+    return {"history_persist_ok": _persist_ok, "history_persist_error": _persist_error}
 
 
 def _authenticated_user_id(authorization: str | None) -> str:
@@ -128,3 +150,54 @@ def delete_call(call_id: int, authorization: str | None = Header(default=None)):
     if cur.rowcount == 0:
         raise HTTPException(status_code=404, detail="Call record not found")
     return {"success": True, "id": call_id, "deleted": True}
+
+
+@router.get("/alerts")
+def call_alerts(limit: int = 25, authorization: str | None = Header(default=None)):
+    """Return new urgent or callback calls so the owner can be notified without opening history first."""
+    owner = _require_owner(authorization)
+    init_db()
+    limit = max(1, min(limit, 50))
+    with sqlite3.connect(DB_PATH) as db:
+        db.row_factory = sqlite3.Row
+        rows = db.execute("""SELECT id,started_at,caller_number,summary,urgency,callback_requested,callback_time,status
+            FROM call_summaries
+            WHERE owner_user_id=? AND status='new' AND (urgency='urgent' OR callback_requested=1)
+            ORDER BY id DESC LIMIT ?""", (owner, limit)).fetchall()
+    alerts = []
+    for row in rows:
+        item = dict(row)
+        item["summary"] = str(item.get("summary") or "")[:160]
+        item["caller_number"] = str(item.get("caller_number") or "")[:32]
+        alerts.append(item)
+    return {"success": True, "alerts": alerts}
+
+
+class DemoCallRequest(BaseModel):
+    caller_number: str = Field(default="", max_length=32)
+    destination_number: str = Field(default="", max_length=32)
+    transcript: str = Field(min_length=1, max_length=4000)
+    outcome: str = Field(default="completed", pattern=r"^(completed|interrupted)$")
+    duration_seconds: int = Field(default=45, ge=0, le=3600)
+
+
+@router.post("/demo/calls", status_code=201)
+def create_demo_call(request: DemoCallRequest, authorization: str | None = Header(default=None)):
+    """Owner-only local rehearsal path. Disabled unless CHERRY_CALL_DEMO_ENABLED is set."""
+    if not demo_enabled():
+        raise HTTPException(status_code=404, detail="Call demo mode is disabled.")
+    _require_owner(authorization)
+    transcript = request.transcript.strip()
+    if not transcript.lower().startswith("caller:"):
+        transcript = "Caller: " + transcript
+    now = datetime.now(timezone.utc).isoformat()
+    try:
+        call_id = store_call(
+            now, now, request.caller_number.strip(), request.destination_number.strip(),
+            request.outcome, request.duration_seconds, transcript,
+        )
+        record_persist_result(True)
+    except Exception:
+        record_persist_result(False, "Call history could not be saved.")
+        raise HTTPException(status_code=503, detail="Call history could not be saved.")
+    return {"success": True, "id": call_id, "demo": True}
