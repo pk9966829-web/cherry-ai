@@ -91,7 +91,11 @@ app.include_router(mcp_compat_router)
 app.include_router(desktop_session_router)
 app.include_router(action_event_router)
 from tts_api import router as tts_router
+from resource_api import router as resource_router
+from resource_manager import apply_library_thread_limits
+apply_library_thread_limits()
 app.include_router(tts_router)
+app.include_router(resource_router)
 
 # Optional durable specialist polling; disabled unless explicitly enabled in .env.
 from specialist_supervisor import build_configured_supervisor
@@ -874,6 +878,30 @@ def get_workflow(x_vosi_account_token: str | None = Header(default=None)):
     }
 
 
+def _shrink_screen_upload(file_path: Path) -> None:
+    """Reduce a large screen image before it is stored. Small images are left unchanged."""
+    try:
+        from PIL import Image
+        from resource_manager import resources
+
+        max_edge = int(resources.screen_policy()["max_edge"])
+        with Image.open(file_path) as image:
+            image = image.convert("RGB")
+            width, height = image.size
+            edge = max(width, height)
+            if edge <= max_edge:
+                return
+            scale = max_edge / edge
+            resized = image.resize((max(1, int(width * scale)), max(1, int(height * scale))))
+            image_format = "PNG" if file_path.suffix.lower() == ".png" else "JPEG"
+            if image_format == "JPEG":
+                resized.save(file_path, format="JPEG", quality=72, optimize=True)
+            else:
+                resized.save(file_path, format="PNG", optimize=True)
+    except Exception:
+        return
+
+
 @app.post("/screen")
 async def receive_screen(
     file: UploadFile = File(...),
@@ -897,6 +925,7 @@ async def receive_screen(
         raise HTTPException(status_code=413, detail="Screen image exceeds the 8 MB upload limit.")
     file_path = _screen_upload_dir(user_id) / f"screen_{uuid4().hex}{suffix}"
     file_path.write_bytes(payload)
+    _shrink_screen_upload(file_path)
     return active_pipeline.process_image(str(file_path))
 
 

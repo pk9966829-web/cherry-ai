@@ -651,6 +651,7 @@
                             <div class="setting-row"><span>Voice input</span><label class="settings-switch" aria-label="Voice input"><input id="setting-voice-input" type="checkbox" checked><span></span></label></div>
                             <div class="setting-row"><span>Voice replies</span><label class="settings-switch" aria-label="Voice replies"><input id="setting-voice-replies" type="checkbox" checked><span></span></label></div>
                             <label class="setting-row" for="setting-speech-mode"><span>Speech behaviour</span><select id="setting-speech-mode"><option value="ask">Ask before speaking</option><option value="text">Text only</option><option value="manual">Manual speak</option></select></label>
+                            <label class="setting-row" for="setting-performance-profile"><span>Performance</span><select id="setting-performance-profile"><option value="balanced">Balanced</option><option value="performance">Performance</option><option value="battery_saver">Battery saver</option><option value="resource_protection">Resource protection</option></select></label>
                             <div id="voice-language-settings">
                                 <h2 class="setting-title" id="side-voice-title">Voice & Language</h2>
                                 <p class="side-note">Spoken replies use Indic Parler-TTS on this computer. The four names are model voice labels. A listening test has not confirmed that they sound different.</p>
@@ -959,6 +960,8 @@
             const speakingRate = document.getElementById("setting-speaking-rate"); if (speakingRate) speakingRate.value = vosiSettings.speakingRate || "moderate";
             const ttsDevice = document.getElementById("setting-tts-device"); if (ttsDevice) ttsDevice.value = vosiSettings.ttsDevice || "auto";
             const speechMode = document.getElementById("setting-speech-mode"); if (speechMode) speechMode.value = vosiSettings.speechMode || "ask";
+            const performanceProfile = document.getElementById("setting-performance-profile");
+            if (performanceProfile) performanceProfile.value = localStorage.getItem("vosi.performance.profile") || "balanced";
             for (const [id, key] of [["setting-voice-input","voiceInput"],["setting-voice-replies","voiceReplies"],["setting-hands-free","handsFree"],["setting-reminders","reminders"],["setting-companion-overlay","companionOverlay"]]) { const control = document.getElementById(id); if (control) control.checked = !!vosiSettings[key]; }
             const wakePhrase = document.getElementById("setting-wake-phrase"); if (wakePhrase) wakePhrase.value = vosiSettings.wakePhrase || "Hey CHERRY AI";
             paintVoiceCards();
@@ -987,7 +990,13 @@
             catch (_) { badge.textContent = "OFFLINE"; badge.classList.remove("text-emerald-300"); detail.textContent = "Start the FastAPI backend on port 8001."; }
         }
         function setupSettings() {
-            loadCherryAISettings(); ["setting-response-style", "setting-language", "setting-click-guidance", "setting-theme", "setting-voice-input", "setting-voice-replies", "setting-speech-mode", "setting-tts-language", "setting-speaking-rate", "setting-tts-device", "setting-hands-free", "setting-wake-phrase", "setting-reminders", "setting-companion-overlay"].forEach(id => document.getElementById(id)?.addEventListener("change", saveCherryAISettings));
+            loadCherryAISettings();
+            ["setting-response-style", "setting-language", "setting-click-guidance", "setting-theme", "setting-voice-input", "setting-voice-replies", "setting-speech-mode", "setting-tts-language", "setting-speaking-rate", "setting-tts-device", "setting-hands-free", "setting-wake-phrase", "setting-reminders", "setting-companion-overlay"].forEach(id => document.getElementById(id)?.addEventListener("change", saveCherryAISettings));
+            document.getElementById("setting-performance-profile")?.addEventListener("change", event => {
+                const profile = event.currentTarget.value || "balanced";
+                localStorage.setItem("vosi.performance.profile", profile);
+                void fetch(API_BASE + "/system/resources/profile", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ profile }) }).catch(() => {});
+            });
             setupPreferencePresets();
             void setupStartupPreference();
             document.getElementById("setting-reset")?.addEventListener("click", () => { try { localStorage.removeItem(SETTINGS_KEY); } catch (_) {} vosiSettings = { ...DEFAULT_SETTINGS }; loadCherryAISettings(); window.dispatchEvent(new CustomEvent("vosi-settings-reset")); const status = document.getElementById("setting-save-status"); if (status) status.textContent = "Defaults restored."; });
@@ -2098,10 +2107,23 @@
                     const canvas = document.createElement("canvas");
                     const ctx = canvas.getContext("2d");
                     let captureInProgress = false;
+                    let lastFrameSignature = "";
+                    const screenPolicy = { intervalMs: 2500, maxEdge: 1280, jpegQuality: 0.72 };
+                    const refreshScreenPolicy = async () => {
+                        try {
+                            const response = await fetch(API_BASE + "/system/resources");
+                            if (!response.ok) return;
+                            const data = await response.json();
+                            const screen = data.screen || {};
+                            if (screen.interval_ms) screenPolicy.intervalMs = Number(screen.interval_ms);
+                            if (screen.max_edge) screenPolicy.maxEdge = Number(screen.max_edge);
+                            if (screen.jpeg_quality) screenPolicy.jpegQuality = Number(screen.jpeg_quality);
+                        } catch (_) {}
+                    };
 
                     // Resolve only after the frame has actually reached the backend.
                     // This prevents a question from being answered using an older screenshot.
-                    const captureAndSend = async () => {
+                    const captureAndSend = async (force = false) => {
                         if (!screenStream || observationPaused) return;
                         // If the timer is already uploading, wait for it and then capture
                         // again so a user question never races an older frame.
@@ -2111,11 +2133,17 @@
                         if (!screenStream || !video.videoWidth || !video.videoHeight || !ctx) return;
                         captureInProgress = true;
                         try {
-                            canvas.width = video.videoWidth;
-                            canvas.height = video.videoHeight;
+                            const edge = Math.max(video.videoWidth, video.videoHeight);
+                            const scale = edge > screenPolicy.maxEdge ? screenPolicy.maxEdge / edge : 1;
+                            canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+                            canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
                             ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+                            const sample = ctx.getImageData(0, 0, Math.min(16, canvas.width), Math.min(16, canvas.height)).data;
+                            let signature = canvas.width + "x" + canvas.height;
+                            for (let index = 0; index < sample.length; index += 16) signature += ":" + sample[index];
+                            if (!force && signature === lastFrameSignature && lastFrameSentAt) return;
                             const blob = await new Promise((resolve) => {
-                                canvas.toBlob(resolve, "image/jpeg", 0.9);
+                                canvas.toBlob(resolve, "image/jpeg", screenPolicy.jpegQuality);
                             });
                             if (!blob || !screenStream) return;
                             const formData = new FormData();
@@ -2124,9 +2152,9 @@
                             if (!res.ok) throw new Error(`Screen upload failed (${res.status})`);
                             const data = await res.json();
                             if (!data.success) throw new Error(data.error || "Backend did not accept the screen frame");
+                            lastFrameSignature = signature;
                             lastFrameSentAt = new Date();
                             if (awarenessFrameStatus) awarenessFrameStatus.textContent = "Last frame · " + lastFrameSentAt.toLocaleTimeString();
-                            console.log("Live screen frame stored:", data.success);
                         } catch (err) {
                             console.warn("Failed to capture/send current screen frame:", err);
                             throw err;
@@ -2135,9 +2163,18 @@
                         }
                     };
 
-                    window.captureLatestScreen = captureAndSend;
-                    setTimeout(captureAndSend, 1500);
-                    window._screenInterval = setInterval(captureAndSend, 2000);
+                    window.captureLatestScreen = () => captureAndSend(true);
+                    const scheduleCapture = () => {
+                        window._screenInterval = window.setTimeout(() => {
+                            void captureAndSend(false).catch(() => {}).finally(() => {
+                                if (screenStream) scheduleCapture();
+                            });
+                        }, screenPolicy.intervalMs);
+                    };
+                    void refreshScreenPolicy().finally(() => {
+                        void captureAndSend(true).catch(() => {});
+                        if (screenStream) scheduleCapture();
+                    });
 
                     screenStream.getVideoTracks()[0].onended = () => stopObserving();
                     console.log("Screen awareness started – companion should now be visible");
@@ -2157,7 +2194,7 @@
 
             async function stopObserving() {
                 if (window._screenInterval) {
-                    clearInterval(window._screenInterval);
+                    clearTimeout(window._screenInterval);
                     window._screenInterval = null;
                 }
                 if (screenStream) {

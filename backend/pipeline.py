@@ -65,6 +65,34 @@ class ScreenPipeline:
             "changed" if changed else ("stable" if change_score is not None else "baseline")
         )
 
+        if previous_path and change_score is not None and not changed:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return {
+                "success": True,
+                "skipped": True,
+                "reason": "unchanged_screen",
+                "observation": {
+                    "timestamp": observation.get("timestamp"),
+                    "filename": Path(previous_path).name,
+                    "change_score": change_score,
+                    "screen_changed": False,
+                    "change_status": "stable",
+                    "status": "unchanged_frame_discarded",
+                },
+                "recent_screens": self._public_recent_screens(),
+                "screen_changes": self.get_recent_screen_changes(),
+                "task_state": self.task.get_task_state(),
+                "brain": {
+                    "success": True,
+                    "action": "observe",
+                    "skipped": True,
+                    "understanding": "The screen did not change, so CHERRY AI did not analyze another copy.",
+                },
+            }
+
         self.latest_screen_path = str(path)
         context_record = self.context.add_observation(observation)
         save_observation(observation, user_id=self.user_id)

@@ -7,6 +7,7 @@ recording. Those claims need listening tests.
 from __future__ import annotations
 
 import io
+import os
 import threading
 import wave
 from typing import Any
@@ -263,6 +264,9 @@ class CherryTTS:
                 import torch
                 from parler_tts import ParlerTTSForConditionalGeneration
                 from transformers import AutoTokenizer
+
+                thread_limit = max(1, min(4, (os.cpu_count() or 4) // 2 or 1))
+                torch.set_num_threads(thread_limit)
 
                 cuda_ok = False
                 try:
