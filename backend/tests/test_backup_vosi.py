@@ -1,7 +1,6 @@
 import json
 import sqlite3
 import tarfile
-from pathlib import Path
 
 import backup_vosi
 

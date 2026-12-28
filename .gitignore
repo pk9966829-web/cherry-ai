@@ -1,12 +1,79 @@
+# Python environments and generated files
+.venv/
+venv/
+env/
 backend/.venv/
-backend/__pycache__/
-backend/uploads/
-backend/screen_ai.db
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
 
-screen ai/node_modules/
-screen ai/src-tauri/target/
-
-*.pyc
+# Local environment files (keep only safe examples tracked)
 .env
+.env.*
+!.env.example
+!.env.*.example
+backend/.env
+backend/.env.*
+!backend/.env.example
+!backend/.env.*.example
+
+# Credentials and secret material
+*credentials*.json
+*credential*.json
+*oauth*.json
+*token*.json
+*secret*.json
+*.pem
+*.key
+*.p12
+*.pfx
+*.keystore
+*.jks
+secrets/
+private/
 backend/gmail_token.json
+
+# Databases and local user data
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+backend/screen_ai.db
 backend/vosi_companion.sqlite3
+backend/uploads/
+uploads/
+
+# Frontend dependencies and build output
+screen ai/node_modules/
+screen ai/dist/
+screen ai/src-tauri/target/
+screen ai/.vite/
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# Android/Gradle generated and local configuration
+android/.gradle/
+android/**/build/
+android/local.properties
+android/.idea/
+android/*.iml
+
+# IDE and OS files
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+*.log
+
+# Temporary reports and backups
+*.tmp
+*.bak
+*.backup
+*.old
+*.orig
+*.rej

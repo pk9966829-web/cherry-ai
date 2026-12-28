@@ -10,7 +10,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends gosu && \
     rm -rf /var/lib/apt/lists/* && \
     groupadd --system vosi && useradd --system --gid vosi --home-dir /app vosi
 
-COPY backend/requirements.txt ./requirements.txt
+COPY backend/requirements-lock.txt ./requirements.txt
 RUN python -m pip install --upgrade pip && pip install -r requirements.txt
 
 COPY backend/ ./

@@ -64,7 +64,6 @@ def parse_product_card(text: str, name: str, url: str | None) -> dict[str, Any] 
     safe_url = None
     if url:
         # Do not return links to arbitrary hosts from merchant-controlled markup.
-        parsed = urlsplit(url)
         if is_allowed_browser_url(url):
             safe_url = url[:500]
     return {
@@ -183,7 +182,6 @@ class VosiCloudBrowserWorker:
                 response = page.goto(url, wait_until="domcontentloaded", timeout=45000)
                 if response and response.status >= 400:
                     raise WorkerError(f"Flipkart returned HTTP {response.status}.")
-                final_url = urlsplit(page.url)
                 if not is_allowed_browser_url(page.url):
                     raise WorkerError("The search redirected outside the supported Flipkart website; VOSI stopped.")
                 try:

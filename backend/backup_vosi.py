@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 """Create a secret-free VOSI backup using SQLite's online backup API."""
 from __future__ import annotations
-import json, os, shutil, sqlite3, sys, tarfile, tempfile
+import json
+import os
+import shutil
+import sqlite3
+import sys
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -15,15 +20,25 @@ DATABASES = {
 }
 
 def snapshot_database(source: Path, destination: Path) -> None:
+    """Backup a SQLite database using the online backup API and ensure connections are closed.
+    This avoids Windows file‑lock issues that arise when connections remain open.
+    """
     if not source.is_file():
         return
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=30) as src:
-        with sqlite3.connect(destination, timeout=30) as dst:
-            src.backup(dst)
-            check = dst.execute("PRAGMA integrity_check").fetchone()
-            if not check or check[0] != "ok":
-                raise RuntimeError(f"SQLite integrity check failed for {source.name}: {check}")
+    # Open source in read‑only mode and destination for writing.
+    src = sqlite3.connect(source.as_uri() + "?mode=ro", uri=True, timeout=30)
+    dst = sqlite3.connect(destination, timeout=30)
+    try:
+        src.backup(dst)
+        # Verify integrity of the backed‑up database.
+        check = dst.execute("PRAGMA integrity_check").fetchone()
+        if not check or check[0] != "ok":
+            raise RuntimeError(f"SQLite integrity check failed for {source.name}: {check}")
+    finally:
+        # Explicitly close both connections.
+        dst.close()
+        src.close()
 
 def main() -> int:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -49,14 +64,15 @@ def main() -> int:
             "secrets_included": False,
         }
         (root / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-        temporary = archive.with_suffix(archive.suffix + ".tmp")
-        try:
-            with tarfile.open(temporary, "w:gz") as bundle:
-                bundle.add(root, arcname="vosi")
-            os.chmod(temporary, 0o600)
-            temporary.replace(archive)
-        finally:
-            temporary.unlink(missing_ok=True)
+        # Create the tar.gz archive directly in the output directory using shutil.make_archive.
+        archive_base = OUTPUT_DIR / f"vosi-backup-{stamp}"
+        archive_path = shutil.make_archive(str(archive_base), 'gztar', root_dir=root.parent, base_dir=root.name)
+        archive = Path(archive_path)
+        os.chmod(archive, 0o600)
+        # Remove the temporary source directory to avoid file locks during cleanup.
+        shutil.rmtree(root, ignore_errors=True)
+
+
     print(json.dumps({"backup": str(archive), "databases": [x["name"] for x in entries], "uploads_included": UPLOAD_DIR.is_dir()}))
     return 0
 

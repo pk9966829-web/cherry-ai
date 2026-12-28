@@ -90,100 +90,39 @@ def test_scheduled_at_requires_timezone(tmp_path):
         raise AssertionError("A timezone-naive schedule must be rejected.")
 
 
-def test_order_checkout_is_approval_gated_after_preparation_and_bound_to_origin_device(monkeypatch, tmp_path):
-    client, admin, db_path = setup_api(monkeypatch, tmp_path)
-    phone = pair(client, admin, db_path, "android", "VOSI phone", ["agent.task.request"])
-    chrome = pair(
-        client, admin, db_path, "browser", "VOSI Chrome",
-        ["browser.search_products", "commerce.order.place"],
-    )
-    other_phone = pair(client, admin, db_path, "android", "Other phone", ["agent.task.request"])
-
+def test_purchase_capability_is_disabled_even_with_a_complete_checkout(monkeypatch, tmp_path):
+    client, _admin, _db_path = setup_api(monkeypatch, tmp_path)
+    monkeypatch.setattr(agent_api, "_authorize_device", lambda _authorization: {
+        "device_id": "phone-origin", "user_id": "account-a", "platform": "android",
+        "capabilities": ["agent.task.request"],
+    })
     checkout = {
         "merchant": "Example food merchant",
         "items": [{"name": "Vegetable meal", "quantity": 1, "unit_price": 180}],
         "delivery_address": "Address selected in merchant checkout",
-        "total": 224,
-        "currency": "INR",
-        "payment_method": "UPI",
+        "total": 224, "currency": "INR", "payment_method": "UPI",
     }
-    created = client.post(
-        "/agent/tasks/request",
-        headers=auth(phone),
-        json={
-            "goal": "Prepare an order and ask me before paying",
-            "steps": [
-                {
-                    "step_id": "search",
-                    "capability": "browser.search_products",
-                    "target_platform": "browser",
-                    "title": "Find matching menu items",
-                    "arguments": {"query": "vegetable meal"},
-                },
-                {
-                    "step_id": "place-order",
-                    "capability": "commerce.order.place",
-                    "target_platform": "browser",
-                    "title": "Submit the reviewed order",
-                    "arguments": {"checkout_summary": checkout},
-                },
-            ],
-        },
-    )
-    assert created.status_code == 200
-    task = created.json()["task"]
-    assert task["state"] == "awaiting_approval"
-
-    # An approval later in the plan must not block safe preparation steps.
-    available = client.get("/agent/tasks/available", headers=auth(chrome))
-    assert available.status_code == 200
-    assert available.json()["tasks"][0]["step_id"] == "search"
-    claim = client.post(f"/agent/tasks/{task['task_id']}/claim", headers=auth(chrome))
-    assert claim.json()["step"]["step_id"] == "search"
-    result = client.post(
-        f"/agent/tasks/{task['task_id']}/steps/search/result",
-        headers=auth(chrome),
-        json={"success": True, "verified": True, "receipt": {"items_reviewed": 1}},
-    )
-    assert result.status_code == 200
-    assert result.json()["task"]["state"] == "awaiting_approval"
-
-    approvals = client.get("/agent/tasks/pending-approvals", headers=auth(phone))
-    assert approvals.status_code == 200
-    approval = approvals.json()["approvals"][0]
-    assert approval["arguments"]["checkout_summary"]["total"] == 224
-
-    wrong = client.post(
-        f"/agent/tasks/{task['task_id']}/steps/place-order/approve-origin",
-        headers=auth(phone),
-        json={"confirmation_digest": "0" * 64},
-    )
-    assert wrong.status_code == 409
-
-    stolen = client.post(
-        f"/agent/tasks/{task['task_id']}/steps/place-order/approve-origin",
-        headers=auth(other_phone),
-        json={"confirmation_digest": approval["confirmation_digest"]},
-    )
-    assert stolen.status_code == 403
-
-    approved = client.post(
-        f"/agent/tasks/{task['task_id']}/steps/place-order/approve-origin",
-        headers=auth(phone),
-        json={"confirmation_digest": approval["confirmation_digest"]},
-    )
-    assert approved.status_code == 200
-    assert approved.json()["task"]["steps"][1]["state"] == "ready"
-    next_step = client.post(f"/agent/tasks/{task['task_id']}/claim", headers=auth(chrome))
-    assert next_step.json()["step"]["capability"] == "commerce.order.place"
-
-
-def test_order_request_requires_a_complete_checkout_summary(monkeypatch, tmp_path):
-    client, admin, db_path = setup_api(monkeypatch, tmp_path)
-    phone = pair(client, admin, db_path, "android", "VOSI phone", ["agent.task.request"])
     response = client.post(
         "/agent/tasks/request",
-        headers=auth(phone),
+        headers={"Authorization": "Bearer phone-origin"},
+        json={"goal": "Place an order", "steps": [{
+            "step_id": "place-order", "capability": "commerce.order.place",
+            "target_platform": "browser", "title": "Submit the reviewed order",
+            "arguments": {"checkout_summary": checkout},
+        }]},
+    )
+    assert response.status_code == 403
+    assert "not supported" in response.json()["detail"].lower()
+    assert agent_api.runtime.list_tasks(user_id="account-a") == []
+def test_order_request_is_rejected_before_checkout_arguments_are_processed(monkeypatch, tmp_path):
+    client, _admin, _db_path = setup_api(monkeypatch, tmp_path)
+    monkeypatch.setattr(agent_api, "_authorize_device", lambda _authorization: {
+        "device_id": "phone-origin", "user_id": "account-a", "platform": "android",
+        "capabilities": ["agent.task.request"],
+    })
+    response = client.post(
+        "/agent/tasks/request",
+        headers={"Authorization": "Bearer phone-origin"},
         json={
             "goal": "Place an order",
             "steps": [{
@@ -195,7 +134,7 @@ def test_order_request_requires_a_complete_checkout_summary(monkeypatch, tmp_pat
             }],
         },
     )
-    assert response.status_code == 422
+    assert response.status_code == 403
 
 
 def test_scheduled_phone_task_is_not_offered_to_executor_before_due(monkeypatch, tmp_path):
@@ -203,23 +142,17 @@ def test_scheduled_phone_task_is_not_offered_to_executor_before_due(monkeypatch,
     phone = pair(client, admin, db_path, "android", "VOSI phone", ["agent.task.request"])
     chrome = pair(client, admin, db_path, "browser", "VOSI Chrome", ["browser.search_products"])
     future = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
-    created = client.post(
-        "/agent/tasks/request",
-        headers=auth(phone),
-        json={
-            "goal": "Search for deals in one hour",
-            "scheduled_at": future,
-            "steps": [{
-                "step_id": "search",
-                "capability": "browser.search_products",
-                "target_platform": "browser",
-                "title": "Search deals",
-                "arguments": {"query": "deals"},
-            }],
-        },
+    created = agent_api.runtime.create_task(
+        goal="Search for deals in one hour",
+        scheduled_at=future,
+        origin_device_id=phone["device_id"],
+        steps=[{
+            "step_id": "search", "capability": "browser.search_products",
+            "target_platform": "browser", "title": "Search deals",
+            "arguments": {"query": "deals"},
+        }],
     )
-    assert created.status_code == 200
-    assert created.json()["task"]["state"] == "scheduled"
+    assert created["state"] == "scheduled"
     available = client.get("/agent/tasks/available", headers=auth(chrome))
     assert available.status_code == 200
     assert available.json()["tasks"] == []

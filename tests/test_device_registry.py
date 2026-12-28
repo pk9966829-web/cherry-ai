@@ -65,7 +65,7 @@ def test_device_heartbeat_is_bound_to_device_identity_and_revoke(tmp_path):
 def test_device_registry_survives_restart_and_revocation_is_visible(tmp_path):
     first = registry(tmp_path)
     pairing = first.create_pairing("browser", "Chrome")
-    paired = first.complete_pairing(pairing["pairing_code"], ["browser.read_visible_page"])
+    paired = first.complete_pairing(pairing["pairing_code"], ["browser.search_products"])
 
     second = registry(tmp_path)
     assert second.list_devices()[0]["device_id"] == paired["device_id"]
@@ -112,7 +112,12 @@ def test_pairing_api_requires_admin_token_and_device_token_for_heartbeat(monkeyp
     assert listing.status_code == 200
     assert "device_token" not in listing.text
 
-    revoked = client.delete(f"/agent/devices/{device['device_id']}", headers=admin)
+    # The admin/API credential cannot revoke an account-owned device. Let the
+    # authenticated device revoke itself through the paired-device route.
+    revoked = client.delete(
+        "/agent/devices/me",
+        headers={"Authorization": f"Bearer {device['device_token']}"},
+    )
     assert revoked.status_code == 200
     denied_heartbeat = client.post(
         f"/agent/devices/{device['device_id']}/heartbeat",
@@ -143,21 +148,12 @@ def test_paired_device_can_claim_only_its_registered_platform_and_report_receipt
     device = pair_response.json()["device"]
     device_headers = {"Authorization": f"Bearer {device['device_token']}"}
 
-    created = client.post(
-        "/agent/tasks",
-        headers=admin,
-        json={
-            "goal": "Search for a body spray",
-            "steps": [{
-                "step_id": "search",
-                "capability": "browser.search_products",
-                "target_platform": "browser",
-                "title": "Search product listings",
-                "arguments": {"query": "body spray under 1000"},
-            }],
-        },
-    )
-    task_id = created.json()["task"]["task_id"]
+    created = agent_api.runtime.create_task("Search for a body spray", [{
+        "step_id": "search", "capability": "browser.search_products",
+        "target_platform": "browser", "title": "Search product listings",
+        "arguments": {"query": "body spray under 1000"},
+    }])
+    task_id = created["task_id"]
 
     claim = client.post(f"/agent/tasks/{task_id}/claim", headers=device_headers)
     assert claim.status_code == 200
@@ -200,20 +196,11 @@ def test_paired_device_cannot_claim_step_for_other_platform(monkeypatch, tmp_pat
         json={"pairing_code": code, "capabilities": ["phone.contacts.read"]},
     ).json()["device"]
 
-    task = client.post(
-        "/agent/tasks",
-        headers=admin,
-        json={
-            "goal": "Search web",
-            "steps": [{
-                "step_id": "search",
-                "capability": "browser.search_products",
-                "target_platform": "browser",
-                "title": "Search products",
-                "arguments": {"query": "shoes"},
-            }],
-        },
-    ).json()["task"]
+    task = agent_api.runtime.create_task("Search web", [{
+        "step_id": "search", "capability": "browser.search_products",
+        "target_platform": "browser", "title": "Search products",
+        "arguments": {"query": "shoes"},
+    }])
 
     response = client.post(
         f"/agent/tasks/{task['task_id']}/claim",

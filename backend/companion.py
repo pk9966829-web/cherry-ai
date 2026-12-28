@@ -53,7 +53,7 @@ def sync_whatsapp(
 
     global _messages, _last_sync
     safe_messages = [
-        item.dict()
+        item.model_dump() if hasattr(item, "model_dump") else item.dict()
         for item in sorted(
             request.messages,
             key=lambda item: item.postedAt,

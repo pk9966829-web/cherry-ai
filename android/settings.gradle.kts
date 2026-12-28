@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "VOSI-Android-Companion"
+rootProject.name = "CHERRY-AI-Android"
 include(":app")

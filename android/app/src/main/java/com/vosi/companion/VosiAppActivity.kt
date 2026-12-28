@@ -267,10 +267,12 @@ private fun CherryMobileRoot(onOpenCompanion: () -> Unit, onOpenProfileSetup: ()
     var settingsSection by remember { mutableStateOf<VosiSettingSection?>(null) }
     var settingsSearch by remember { mutableStateOf("") }
     var chatDraft by remember { mutableStateOf("") }
+    var showMemoryManager by remember { mutableStateOf(false) }
     val context = LocalContext.current
 
-    BackHandler(enabled = settingsSection != null || settingsOpen || tab != CherryTab.HOME) {
+    BackHandler(enabled = showMemoryManager || settingsSection != null || settingsOpen || tab != CherryTab.HOME) {
         when {
+            showMemoryManager -> showMemoryManager = false
             settingsSection != null -> { settingsSection = null; settingsOpen = true }
             settingsOpen -> settingsOpen = false
             tab != CherryTab.HOME -> tab = CherryTab.HOME
@@ -421,6 +423,7 @@ private fun CherryMobileRoot(onOpenCompanion: () -> Unit, onOpenProfileSetup: ()
                 onAction = { action ->
                     when (action) {
                         "profile" -> { settingsSection = null; tab = CherryTab.PROFILE }
+                        "memory" -> { settingsSection = null; showMemoryManager = true }
                         "backend" -> { settingsSection = null; showServerSettings = true; tab = CherryTab.PROFILE }
                         "chat" -> { settingsSection = null; tab = CherryTab.CHAT }
                         "tasks" -> { settingsSection = null; tab = CherryTab.TASKS }
@@ -454,6 +457,14 @@ private fun CherryMobileRoot(onOpenCompanion: () -> Unit, onOpenProfileSetup: ()
                         "about-info" -> Toast.makeText(context, "CHERRY AI support and documentation links are not configured in this build yet.", Toast.LENGTH_LONG).show()
                     }
                 }
+            )
+        }
+
+        if (showMemoryManager) {
+            PersonalMemoryManagerScreen(
+                backendUrl = backend,
+                accountToken = AccountSessionStore.load(),
+                onClose = { showMemoryManager = false }
             )
         }
     }
