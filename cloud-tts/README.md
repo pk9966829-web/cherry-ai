@@ -37,10 +37,14 @@ In the RunPod console:
 2. Select the pushed image and choose a queue-based **Flex** endpoint.
 3. Start with **0 minimum workers** and **1 maximum worker**.
 4. Set the shortest practical idle timeout and a bounded execution timeout.
-5. Enable FlashBoot/model caching where available and verify that the
+5. Add `HF_TOKEN` as a **secret environment variable** on the RunPod endpoint.
+   The model repository requires accepting its Hugging Face access conditions;
+   first accept them with the Hugging Face account that owns this token. Never
+   put this token in the Docker image, source code, client app, or Git history.
+6. Enable FlashBoot/model caching where available and verify that the
    model weights are cached before relying on this optimization.
-6. Keep active workers disabled / minimum workers at zero for scale-to-zero.
-7. Select a GPU only after confirming available VRAM and measuring model
+7. Keep active workers disabled / minimum workers at zero for scale-to-zero.
+8. Select a GPU only after confirming available VRAM and measuring model
    load and generation time on a test deployment.
 
 ## Configure the CHERRY AI backend
