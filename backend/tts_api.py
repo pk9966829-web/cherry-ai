@@ -18,14 +18,15 @@ SUPPORTED_LANGUAGES = ["hindi", "english", "kannada", "tamil", "telugu"]
 class SpeakRequest(BaseModel):
     text: str = Field(..., min_length=1, max_length=800)
     language: str = Field(default="hindi", pattern="^(hindi|english|kannada|tamil|telugu)$")
-    speaker: str = Field(default="Divya", min_length=1, max_length=80)
+    speaker: str = Field(default="auto", min_length=1, max_length=40)
+    style: str = Field(default="neutral", pattern="^(neutral|warm|cheerful|calm|empathetic|curious|expressive)$")
 
 
 @router.post("/speak")
 async def speak(req: SpeakRequest):
     try:
         audio_bytes = await asyncio.to_thread(
-            generate_speech, req.text.strip(), req.language, req.speaker.strip()
+            generate_speech, req.text.strip(), req.language, req.speaker.strip(), req.style
         )
         return Response(
             content=audio_bytes,
