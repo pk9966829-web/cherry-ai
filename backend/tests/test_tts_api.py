@@ -59,10 +59,10 @@ def test_tts_speak_rejects_unsupported_language_before_generation(monkeypatch):
 
 
 def test_tts_health_does_not_expose_service_token(monkeypatch):
-    monkeypatch.setenv("CHERRY_TTS_URL", "https://tts.example")
-    monkeypatch.setenv("CHERRY_TTS_SERVICE_TOKEN", "never-return-this-secret")
+    monkeypatch.setenv("RUNPOD_API_KEY", "runpod-test-secret")
+    monkeypatch.setenv("RUNPOD_TTS_ENDPOINT_ID", "endpoint_123")
     response = make_client().get("/tts/health")
     assert response.status_code == 200
     assert response.json()["status"] == "configured"
-    assert "never-return-this-secret" not in response.text
+    assert "runpod-test-secret" not in response.text
     assert response.json()["loaded_locally"] is False
