@@ -1,14 +1,18 @@
 """Cloud-backed CHERRY AI speech generation API.
 
 Speech synthesis is optional and isolated from the companion intelligence pipeline.
+Only paired companion devices may request synthesis, preventing public abuse of the
+billable cloud inference worker.
 """
 import asyncio
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
+from companion_core_api import _paired_account_device
 from tts_client import TTSServiceError, generate_speech, is_tts_configured
+from voice_api import _authenticate_voice_device
 
 router = APIRouter(prefix="/tts", tags=["CHERRY AI TTS"])
 
@@ -22,8 +26,22 @@ class SpeakRequest(BaseModel):
     style: str = Field(default="neutral", pattern="^(neutral|warm|cheerful|calm|empathetic|curious|expressive)$")
 
 
+def _authorize_tts_device(authorization: str | None, account_token: str | None):
+    if account_token:
+        _paired_account_device(authorization, f"Bearer {account_token.strip()}")
+    else:
+        _authenticate_voice_device(authorization)
+
+
 @router.post("/speak")
-async def speak(req: SpeakRequest):
+async def speak(
+    req: SpeakRequest,
+    authorization: str | None = Header(default=None),
+    x_vosi_account_token: str | None = Header(default=None),
+):
+    _authorize_tts_device(authorization, x_vosi_account_token)
+    if not req.text.strip():
+        raise HTTPException(status_code=422, detail="Speech text cannot be empty.")
     try:
         audio_bytes = await asyncio.to_thread(
             generate_speech, req.text.strip(), req.language, req.speaker.strip(), req.style
