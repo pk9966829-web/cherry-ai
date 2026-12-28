@@ -26,6 +26,15 @@ from orchestration.contracts import OrchestrationError, PermissionDeniedError
 from orchestration.orchestrator import MissionOrchestrator
 from orchestration.store import MissionStore
 from orchestration.workflows import build_workflow_packages, list_workflows
+from security_audit import SecurityAudit
+
+from orchestration.security import (
+    SecurityPolicyError,
+    constant_time_secret_matches,
+    resolve_single_tenant_account,
+    validate_admin_secret,
+    validate_service_secret,
+)
 
 router = APIRouter(prefix="/orchestration", tags=["CHERRY AI Part 3 Orchestration"])
 
@@ -33,6 +42,7 @@ _db_path = Path(os.getenv("VOSI_AGENT_DB_PATH", str(Path(__file__).with_name("vo
 store = MissionStore(_db_path)
 registry = create_default_registry()
 _provider_candidates, _provider_worker = build_provider_workers(registry)
+security_audit = SecurityAudit(_db_path)
 orchestrator = MissionOrchestrator(
     store=store,
     registry=registry,
@@ -47,11 +57,13 @@ def _bearer(authorization: str | None) -> str | None:
 
 
 def _authorize(authorization: str | None) -> None:
-    expected = os.getenv("VOSI_AGENT_TOKEN", "").strip()
-    if not expected:
-        raise HTTPException(status_code=503, detail="Orchestration API is disabled until VOSI_AGENT_TOKEN is configured.")
+    expected = os.getenv("VOSI_AGENT_TOKEN", "")
+    try:
+        validate_service_secret(expected)
+    except SecurityPolicyError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     supplied = _bearer(authorization)
-    if not supplied or not hmac.compare_digest(supplied, expected):
+    if not constant_time_secret_matches(supplied, expected):
         raise HTTPException(status_code=401, detail="Invalid agent bearer token.")
 
 
@@ -76,12 +88,27 @@ def _require_account(account_id: str | None, account_token: str | None = None) -
             raise HTTPException(status_code=403, detail="The requested account does not match the authenticated session.")
         return authenticated_account
 
-    if not cleaned or len(cleaned) > 100:
-        raise HTTPException(status_code=400, detail="X-Cherry-Account-Id header is required.")
-    bound_account = os.getenv("VOSI_ORCHESTRATION_ACCOUNT_ID", "").strip()
-    if bound_account and not hmac.compare_digest(cleaned, bound_account):
-        raise HTTPException(status_code=403, detail="The requested orchestration account is not authorized.")
-    return cleaned
+    try:
+        return resolve_single_tenant_account(
+            cleaned or None, os.getenv("VOSI_ORCHESTRATION_ACCOUNT_ID", "")
+        )
+    except SecurityPolicyError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+def _authorize_admin(authorization: str | None, admin_token: str | None) -> None:
+    _authorize(authorization)
+    service_token = os.getenv("VOSI_AGENT_TOKEN", "").strip()
+    admin_secret = os.getenv("VOSI_ORCHESTRATION_ADMIN_TOKEN", "")
+    try:
+        validate_admin_secret(service_token, admin_secret)
+    except SecurityPolicyError as exc:
+        # Record a fixed event name only; never persist credentials or request metadata.
+        security_audit.record("orchestration.admin_access_denied", outcome="denied")
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    if not constant_time_secret_matches(admin_token, admin_secret):
+        security_audit.record("orchestration.admin_access_denied", outcome="denied")
+        raise HTTPException(status_code=403, detail="Orchestration administrator authorization is required.")
 
 
 def _handle_error(exc: Exception) -> HTTPException:
@@ -162,8 +189,9 @@ def list_specialists(authorization: str | None = Header(default=None)):
 def register_specialist(
     request: SpecialistRegisterRequest,
     authorization: str | None = Header(default=None),
+    x_vosi_admin_token: str | None = Header(default=None),
 ):
-    _authorize(authorization)
+    _authorize_admin(authorization, x_vosi_admin_token)
     try:
         profile = SpecialistProfile(
             role=request.role,
@@ -179,6 +207,12 @@ def register_specialist(
             verification_policy=request.verification_policy,
         )
         registry.register(profile)
+        # Store only the specialist role as a bounded subject identifier.
+        security_audit.record(
+            "orchestration.specialist_registered",
+            subject_id=profile.role,
+            outcome="success",
+        )
         return {"success": True, "specialist": profile.to_dict()}
     except Exception as exc:
         raise _handle_error(exc) from exc

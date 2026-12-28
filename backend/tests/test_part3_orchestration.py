@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 import orchestration_api
@@ -521,9 +521,9 @@ def test_provider_worker_is_disabled_without_credentials(monkeypatch):
 
 
 def test_orchestration_api_surface(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("VOSI_AGENT_TOKEN", "test-secret-token")
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "test-service-token-with-more-than-32-characters")
     monkeypatch.setenv("VOSI_MULTI_TENANT", "false")
-    monkeypatch.delenv("VOSI_ORCHESTRATION_ACCOUNT_ID", raising=False)
+    monkeypatch.setenv("VOSI_ORCHESTRATION_ACCOUNT_ID", "user_42")
     test_store = MissionStore(tmp_path / "api_test.db")
     test_orch = MissionOrchestrator(store=test_store, registry=orchestration_api.registry)
     monkeypatch.setattr(orchestration_api, "store", test_store)
@@ -532,7 +532,7 @@ def test_orchestration_api_surface(tmp_path: Path, monkeypatch):
     app = FastAPI()
     app.include_router(orchestration_api.router)
     client = TestClient(app)
-    headers = {"Authorization": "Bearer test-secret-token", "X-Cherry-Account-Id": "user_42"}
+    headers = {"Authorization": "Bearer test-service-token-with-more-than-32-characters", "X-Cherry-Account-Id": "user_42"}
 
     assert client.get("/orchestration/health").status_code == 200
     assert client.get("/orchestration/specialists").status_code == 401
@@ -604,8 +604,8 @@ def test_orchestration_api_surface(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("VOSI_MULTI_TENANT", "false")
 
     # Cross-account isolation via API.
-    other_headers = {"Authorization": "Bearer test-secret-token", "X-Cherry-Account-Id": "intruder"}
-    assert client.get(f"/orchestration/missions/{mid}", headers=other_headers).status_code == 404
+    other_headers = {"Authorization": "Bearer test-service-token-with-more-than-32-characters", "X-Cherry-Account-Id": "intruder"}
+    assert client.get(f"/orchestration/missions/{mid}", headers=other_headers).status_code == 403
 
     audit = client.get(f"/orchestration/missions/{mid}/audit", headers=headers)
     assert audit.status_code == 200
@@ -673,3 +673,39 @@ def test_unauthorized_cancel_does_not_signal_another_accounts_mission(tmp_path: 
     assert event.is_set() is False
     assert orch.get_mission_snapshot(mission_id, account_id="owner")["state"] == MissionState.PLANNED.value
 
+
+
+
+def test_orchestration_single_tenant_fails_closed_without_server_account_binding(monkeypatch):
+    monkeypatch.setenv("VOSI_MULTI_TENANT", "false")
+    monkeypatch.delenv("VOSI_ORCHESTRATION_ACCOUNT_ID", raising=False)
+    with pytest.raises(HTTPException) as error:
+        orchestration_api._require_account("client-selected-account")
+    assert getattr(error.value, "status_code", None) == 503
+
+
+def test_global_specialist_registration_requires_distinct_admin_secret(monkeypatch, tmp_path):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "test-service-token-with-more-than-32-characters")
+    monkeypatch.setenv("VOSI_ORCHESTRATION_ADMIN_TOKEN", "a-distinct-admin-token-that-is-long-enough-123456")
+    payload = {
+        "role": "test_security_admin",
+        "display_name": "Security Admin Test",
+        "description": "Test-only specialist registration boundary.",
+    }
+    from security_audit import SecurityAudit
+    test_audit = SecurityAudit(tmp_path / "orchestration-security-audit.db")
+    monkeypatch.setattr(orchestration_api, "security_audit", test_audit)
+    app = FastAPI()
+    app.include_router(orchestration_api.router)
+    client = TestClient(app)
+    service_headers = {"Authorization": "Bearer test-service-token-with-more-than-32-characters"}
+    assert client.post("/orchestration/specialists", headers=service_headers, json=payload).status_code == 403
+    assert test_audit.list_events()[0]["event_type"] == "orchestration.admin_access_denied"
+    wrong_admin = {**service_headers, "X-VOSI-Admin-Token": "wrong-admin-secret"}
+    assert client.post("/orchestration/specialists", headers=wrong_admin, json=payload).status_code == 403
+    valid_admin = {**service_headers, "X-VOSI-Admin-Token": "a-distinct-admin-token-that-is-long-enough-123456"}
+    assert client.post("/orchestration/specialists", headers=valid_admin, json=payload).status_code == 200
+    events = test_audit.list_events()
+    assert events[0]["event_type"] == "orchestration.specialist_registered"
+    assert events[0]["subject_id"] == "test_security_admin"
+    assert events[0]["outcome"] == "success"
