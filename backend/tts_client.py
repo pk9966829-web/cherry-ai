@@ -87,8 +87,8 @@ class RunPodTTSClient:
             "style": style,
         }})
         job_id = submitted.get("id")
-        if not isinstance(job_id, str) or not job_id:
-            raise TTSUnavailable("RunPod did not return a job identifier.")
+        if not isinstance(job_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", job_id):
+            raise TTSUnavailable("RunPod did not return a valid job identifier.")
 
         deadline = time.monotonic() + self.timeout
         while time.monotonic() < deadline:
