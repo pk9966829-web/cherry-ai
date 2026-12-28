@@ -44,6 +44,7 @@
         if (accountArea) accountArea.classList.toggle("hidden", !signedIn);
         const label = document.getElementById("pair-account-email");
         if (label) label.textContent = current.email;
+        window.dispatchEvent(new CustomEvent("cherry-account-session", { detail: { email: current.email || "", signedIn: signedIn } }));
         if (signedIn) setStatus("Signed in. Generate a new QR code when your Android phone is ready.");
     }
 

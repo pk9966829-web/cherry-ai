@@ -59,6 +59,9 @@ class MainActivity : Activity() {
     private lateinit var cancelDeviceTaskButton: Button
     private lateinit var reviewTaskApprovalsButton: Button
     private lateinit var voiceConversationButton: Button
+    private lateinit var speakResponseButton: Button
+    private lateinit var dismissSpeechButton: Button
+    private var pendingSpeechText: String? = null
     @Volatile private var activityResumed = false
     @Volatile private var textToSpeechReady = false
     private var textToSpeech: TextToSpeech? = null
@@ -243,6 +246,36 @@ class MainActivity : Activity() {
             text = "Talk to CHERRY AI"
             setOnClickListener { startVoiceConversation() }
         }
+        speakResponseButton = Button(this).apply {
+            text = "Speak"
+            isEnabled = false
+            setOnClickListener {
+                if (text == "Stop") {
+                    stopCompanionSpeech()
+                    pendingSpeechText = null
+                    text = "Speak"
+                    isEnabled = false
+                    dismissSpeechButton.isEnabled = false
+                    return@setOnClickListener
+                }
+                val pending = pendingSpeechText ?: return@setOnClickListener
+                isEnabled = false
+                speakCompanionSpeech(pending, "vosi-approved-${System.currentTimeMillis()}")
+                text = "Stop"
+                isEnabled = true
+            }
+        }
+        dismissSpeechButton = Button(this).apply {
+            text = "Not now"
+            isEnabled = false
+            setOnClickListener {
+                pendingSpeechText = null
+                stopCompanionSpeech()
+                isEnabled = false
+                speakResponseButton.isEnabled = false
+                speakResponseButton.text = "Speak"
+            }
+        }
         heartbeatDeviceButton = Button(this).apply {
             text = "Check CHERRY AI connection"
             setOnClickListener { heartbeatPhoneDevice() }
@@ -273,19 +306,12 @@ class MainActivity : Activity() {
         root.addView(cancelDeviceTaskButton, matchWidth())
         root.addView(reviewTaskApprovalsButton, matchWidth())
         root.addView(voiceConversationButton, matchWidth())
+        root.addView(speakResponseButton, matchWidth())
+        root.addView(dismissSpeechButton, matchWidth())
         root.addView(Switch(this).apply {
-            text = "Speak browser recommendations"
-            isChecked = getSharedPreferences("vosi_companion_settings", MODE_PRIVATE)
-                .getBoolean("spoken_browser_results", false)
-            setOnCheckedChangeListener { _, enabled ->
-                getSharedPreferences("vosi_companion_settings", MODE_PRIVATE)
-                    .edit().putBoolean("spoken_browser_results", enabled).apply()
-                deviceStatus.text = if (enabled) {
-                    "Spoken browser recommendations enabled. CHERRY AI speaks only while this app is open."
-                } else {
-                    "Spoken browser recommendations disabled."
-                }
-            }
+            text = "Ask before speaking browser results"
+            isChecked = true
+            isEnabled = false
         }, matchWidth())
 
         root.addView(TextView(this).apply {
@@ -780,7 +806,7 @@ class MainActivity : Activity() {
                     voiceTurnInProgress = false
                     deviceStatus.text = "You: $transcript\nCHERRY AI: $answer"
                     voiceConversationButton.isEnabled = true
-                    speakCompanionSpeech(answer, "vosi-voice-${System.currentTimeMillis()}")
+                    offerCompanionSpeech(answer)
                 }
             } catch (_: Exception) {
                 runOnUiThread {
@@ -1488,12 +1514,33 @@ class MainActivity : Activity() {
         releaseSpeechAudioFocus()
     }
 
+    private fun offerCompanionSpeech(message: String) {
+        val text = message.trim()
+        stopCompanionSpeech()
+        if (text.isEmpty()) {
+            pendingSpeechText = null
+            speakResponseButton.isEnabled = false
+            dismissSpeechButton.isEnabled = false
+            return
+        }
+        val mode = getSharedPreferences("vosi_companion_settings", MODE_PRIVATE)
+            .getString("speech_mode", "ask") ?: "ask"
+        if (mode == "text") {
+            pendingSpeechText = null
+            speakResponseButton.isEnabled = false
+            dismissSpeechButton.isEnabled = false
+            return
+        }
+        pendingSpeechText = text
+        speakResponseButton.text = "Speak"
+        speakResponseButton.isEnabled = true
+        dismissSpeechButton.isEnabled = mode != "manual"
+        deviceStatus.append(if (mode == "manual") "\nPress Speak to hear this response." else "\nWould you like me to speak this response?")
+    }
+
     private fun speakBrowserRecommendation(message: String) {
-        if (!activityResumed || !textToSpeechReady ||
-            !getSharedPreferences("vosi_companion_settings", MODE_PRIVATE)
-                .getBoolean("spoken_browser_results", false)
-        ) return
-        speakCompanionSpeech(message, "vosi-browser-${System.currentTimeMillis()}")
+        if (!activityResumed) return
+        offerCompanionSpeech(message)
     }
 
     private fun refreshOriginTaskUpdates(baseUrl: String, token: String) {

@@ -1,0 +1,14 @@
+# Optional local speech for the Windows computer that should speak.
+# Do not add this file to the main backend install.
+# The model is gated: the Windows user must accept the Hugging Face license for
+# ai4bharat/indic-parler-tts and be logged in before the first download.
+# Install a matching torch and torchaudio pair, CPU or CUDA, not one of each.
+# parler-tts 0.2.3 imports only with transformers 4.46.1.
+transformers==4.46.1
+parler-tts==0.2.3
+descript-audio-codec-unofficial
+descript-audiotools-unofficial
+protobuf>=4
+soundfile
+numpy
+sentencepiece

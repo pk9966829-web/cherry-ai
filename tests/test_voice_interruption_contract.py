@@ -35,11 +35,11 @@ def test_new_recognition_session_cancels_current_speech():
 
 
 def test_stale_speech_end_cannot_restart_hands_free_after_cancel():
-    speak = HTML.index("function speakCherryAI(text)")
-    body = HTML[speak:speak + 2600]
+    play = HTML.index("async function playApprovedSpeech(offer, button)")
+    body = HTML[play:play + 1800]
     assert "const generation = speechGeneration;" in body
-    assert "generation !== speechGeneration || activeSpeechUtterance !== utterance" in body
-    assert "&& vosiSettings.voiceInput) startVoiceRecognition('handsfree')" in body
+    assert "activeSpeechUtterance !== playback" in body
+    assert "&& vosiSettings.voiceInput) startVoiceRecognition('handsfree')" in HTML
 
 
 def test_voice_reply_toggle_and_settings_reset_cancel_generation_safely():
@@ -130,9 +130,10 @@ def test_hands_free_start_failure_uses_the_same_bounded_recovery_path():
 
 
 def test_speech_playback_error_restores_hands_free_listening():
-    speak = HTML.index("function speakCherryAI(text)")
-    body = HTML[speak:speak + 3200]
-    error = body[body.index("utterance.onerror"):body.index("window.speechSynthesis.speak", body.index("utterance.onerror"))]
-    assert "activeSpeechUtterance = null;" in error
-    assert "setting-hands-free" in error
-    assert "startVoiceRecognition('handsfree')" in error
+    play = HTML.index("async function playSpeechBlob(")
+    body = HTML[play:play + 1800]
+    assert "audio.onerror" in body
+    assert "activeSpeechUtterance = null;" in body
+    assert "setting-hands-free" in body
+    assert "startVoiceRecognition('handsfree')" in body
+    assert "Browser voice was not used." in body

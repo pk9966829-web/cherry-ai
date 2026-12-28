@@ -111,6 +111,8 @@ def _start_specialist_supervisor():
 def _stop_specialist_supervisor():
     if _specialist_supervisor is not None:
         _specialist_supervisor.stop()
+    from tts_api import shutdown_tts
+    shutdown_tts()
 GMAIL_READ_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
 GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"
 GMAIL_SCOPES = [GMAIL_READ_SCOPE, GMAIL_SEND_SCOPE]
