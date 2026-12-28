@@ -109,3 +109,8 @@ def generate_wav(text: str, language: str, speaker: str, style: str) -> bytes:
         return output.getvalue()
     finally:
         _generation_lock.release()
+
+
+def warmup() -> None:
+    """Load weights once during worker startup, before it receives a job."""
+    _load()
