@@ -43,10 +43,10 @@ def is_tts_configured() -> bool:
         return False
 
 
-def generate_speech(text: str, language: str = "hindi", speaker: str = "Divya") -> bytes:
+def generate_speech(text: str, language: str = "hindi", speaker: str = "auto", style: str = "neutral") -> bytes:
     base_url, token, timeout = _service_config()
     payload = json.dumps(
-        {"text": text, "language": language, "speaker": speaker},
+        {"text": text, "language": language, "speaker": speaker, "style": style},
         ensure_ascii=False,
     ).encode("utf-8")
     request = Request(
