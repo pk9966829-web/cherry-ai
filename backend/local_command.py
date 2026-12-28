@@ -92,6 +92,33 @@ def _safe_eval(node: ast.AST) -> float | int:
         if isinstance(node.op, ast.Pow): return a**b
     raise ValueError("Unsupported expression.")
 
+def _set_windows_brightness(percent: int) -> tuple[bool, str]:
+    """Set display brightness through the Windows monitor WMI interface."""
+    if platform.system() != "Windows":
+        return False, "Screen brightness control is supported on Windows only."
+    script = (
+        "$m=Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods "
+        "-ErrorAction SilentlyContinue; "
+        "if(-not $m){Write-Error 'No controllable display brightness interface was found.'; exit 3}; "
+        "$ok=$false; foreach($d in $m){"
+        "$r=Invoke-CimMethod -InputObject $d -MethodName WmiSetBrightness "
+        "-Arguments @{Timeout=1;Brightness=" + str(percent) + "} -ErrorAction SilentlyContinue; "
+        "if($r -and $r.ReturnValue -eq 0){$ok=$true}}; "
+        "if(-not $ok){Write-Error 'The display did not accept the brightness change.'; exit 4}"
+    )
+    try:
+        result = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+        if result.returncode == 0:
+            return True, f"Set Windows display brightness to {percent}%."
+        detail = (result.stderr or result.stdout or "").strip()
+        return False, detail or "This display may not expose a software brightness control."
+    except Exception as exc:
+        return False, f"Brightness control failed: {exc}"
+
+
 def route_local_command(message: str) -> dict[str, Any] | None:
     """Return a response for recognized API-free commands, otherwise None."""
     text = (message or "").strip()
@@ -176,13 +203,16 @@ def route_local_command(message: str) -> dict[str, Any] | None:
         ok = _open_target(settings_uri) if platform.system() == "Windows" else False
         return {"success": ok, "local_command": True, "understanding": "Opened Windows settings. Use the settings page to change the radio state." if ok else "Windows settings shortcut is supported on Windows only."}
 
-    volume_match = re.match(r"^(?:set\s+)?volume\s+(?:to\s+)?(\d{1,3})\s*(?:%|percent)?$", low)
+    volume_match = re.match(
+        r"^(?:(?:please\s+)?(?:set|change|make|adjust|turn)\s+(?:my\s+)?(?:system\s+)?volume\s+(?:to\s+)?"
+        r"(\d{1,3})\s*(?:%|percent)?|(?:volume|my volume)\s+(?:at\s+)?(\d{1,3})\s*(?:%|percent)?)$",
+        low,
+    )
     if volume_match:
-        pct = int(volume_match.group(1))
+        pct = int(volume_match.group(1) or volume_match.group(2))
         if not 0 <= pct <= 100: return {"success": False, "local_command": True, "understanding": "Volume must be between 0 and 100%."}
         if platform.system() == "Windows":
             try:
-                # Windows multimedia master volume API; no shell or AI/API.
                 level = round(65535 * pct / 100)
                 ctypes.windll.winmm.waveOutSetVolume(0, level | (level << 16))
                 return {"success": True, "local_command": True, "understanding": f"Set Windows master volume to {pct}%."}
@@ -190,9 +220,35 @@ def route_local_command(message: str) -> dict[str, Any] | None:
                 return {"success": False, "local_command": True, "understanding": f"Could not set volume: {exc}"}
         return {"success": False, "local_command": True, "understanding": "Volume control is supported on Windows desktop only."}
 
-    if low in {"mute", "mute volume", "unmute", "unmute volume", "volume up", "volume down", "increase volume", "decrease volume"}:
+    brightness_match = re.match(
+        r"^(?:(?:please\s+)?(?:set|change|make|adjust)\s+(?:my\s+)?(?:screen\s+|display\s+)?brightness\s+(?:to\s+)?"
+        r"(\d{1,3})\s*(?:%|percent)?|(?:brightness|screen brightness)\s+(?:at\s+)?(\d{1,3})\s*(?:%|percent)?)$",
+        low,
+    )
+    if brightness_match:
+        pct = int(brightness_match.group(1) or brightness_match.group(2))
+        if not 0 <= pct <= 100:
+            return {"success": False, "local_command": True, "understanding": "Brightness must be between 0 and 100%."}
+        ok, detail = _set_windows_brightness(pct)
+        return {"success": ok, "local_command": True, "understanding": detail}
+
+    if low in {"increase brightness", "brightness up", "increase screen brightness", "screen brightness up",
+               "decrease brightness", "brightness down", "decrease screen brightness", "screen brightness down"}:
+        return {"success": False, "local_command": True,
+                "understanding": "Please specify a brightness percentage, for example: set screen brightness to 70%."}
+
+    volume_action_aliases = {
+        "mute": "mute", "mute volume": "mute", "mute my volume": "mute", "turn volume off": "mute",
+        "unmute": "unmute", "unmute volume": "unmute", "unmute my volume": "unmute", "turn volume on": "unmute",
+        "volume up": "up", "turn volume up": "up", "increase volume": "up", "increase my volume": "up",
+        "raise volume": "up", "turn up the volume": "up", "volume down": "down",
+        "turn volume down": "down", "decrease volume": "down", "decrease my volume": "down",
+        "lower volume": "down", "turn down the volume": "down",
+    }
+    volume_action = volume_action_aliases.get(low)
+    if volume_action:
         if platform.system() == "Windows":
-            key = {"mute":"0xAD","mute volume":"0xAD","unmute":"0xAD","unmute volume":"0xAD","volume up":"0xAF","increase volume":"0xAF","volume down":"0xAE","decrease volume":"0xAE"}[low]
+            key = {"mute":"0xAD","unmute":"0xAD","up":"0xAF","down":"0xAE"}[volume_action]
             # Windows key event; mute/unmute toggles, so cannot guarantee state.
             ctypes.windll.user32.keybd_event(int(key, 16), 0, 0, 0)
             ctypes.windll.user32.keybd_event(int(key, 16), 0, 2, 0)

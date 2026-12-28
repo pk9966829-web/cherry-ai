@@ -40,15 +40,15 @@ def test_agent_api_creates_and_reads_task(monkeypatch, tmp_path):
     client = make_client()
     headers = {"Authorization": "Bearer secret-token"}
     payload = {
-        "goal": "Find a body spray under 1000 rupees",
+        "goal": "Set phone volume",
         "origin_device_id": "desktop-1",
         "idempotency_key": "goal-001",
         "steps": [{
-            "step_id": "search-products",
-            "capability": "browser.search_products",
-            "target_platform": "browser",
-            "title": "Search supported product listings",
-            "arguments": {"query": "body spray under 1000 rupees"},
+            "step_id": "set-volume",
+            "capability": "device.volume.set",
+            "target_platform": "android",
+            "title": "Set phone volume",
+            "arguments": {"volume": 45},
         }],
     }
 
@@ -82,20 +82,11 @@ def test_device_task_queue_is_scoped_to_paired_platform_and_capabilities(monkeyp
 
     browser = pair("browser", "Chrome", ["browser.search_products"])
     android = pair("android", "Phone", ["phone.contacts.read"])
-    created = client.post(
-        "/agent/tasks",
-        headers=admin,
-        json={
-            "goal": "Search body spray",
-            "steps": [{
-                "step_id": "search",
-                "capability": "browser.search_products",
-                "target_platform": "browser",
-                "title": "Search product listings",
-                "arguments": {"query": "body spray under 1000"},
-            }],
-        },
-    ).json()["task"]
+    created = agent_api.runtime.create_task("Search body spray", [{
+        "step_id": "search", "capability": "browser.search_products",
+        "target_platform": "browser", "title": "Search product listings",
+        "arguments": {"query": "body spray under 1000"},
+    }])
 
     browser_headers = {"Authorization": f"Bearer {browser['device_token']}"}
     android_headers = {"Authorization": f"Bearer {android['device_token']}"}
@@ -129,29 +120,17 @@ def test_device_queue_does_not_skip_an_earlier_step_for_another_platform(monkeyp
         "/agent/devices/pair",
         json={"pairing_code": pairing["pairing_code"], "capabilities": ["browser.search_products"]},
     ).json()["device"]
-    task = client.post(
-        "/agent/tasks",
-        headers=admin,
-        json={
-            "goal": "First inspect phone, then search products",
-            "steps": [
-                {
-                    "step_id": "phone-first",
-                    "capability": "phone.contacts.read",
-                    "target_platform": "android",
-                    "title": "Read the selected contact",
-                    "arguments": {"name": "Alex"},
-                },
-                {
-                    "step_id": "browser-second",
-                    "capability": "browser.search_products",
-                    "target_platform": "browser",
-                    "title": "Search products",
-                    "arguments": {"query": "body spray"},
-                },
-            ],
-        },
-    ).json()["task"]
+    task = agent_api.runtime.create_task(
+        goal="First inspect phone, then search products",
+        steps=[
+            {"step_id": "phone-first", "capability": "phone.contacts.read",
+             "target_platform": "android", "title": "Read the selected contact",
+             "arguments": {"name": "Alex"}},
+            {"step_id": "browser-second", "capability": "browser.search_products",
+             "target_platform": "browser", "title": "Search products",
+             "arguments": {"query": "body spray"}},
+        ],
+    )
     browser_headers = {"Authorization": f"Bearer {browser['device_token']}"}
 
     response = client.get("/agent/tasks/available", headers=browser_headers)
@@ -179,7 +158,7 @@ def test_paired_phone_can_request_only_low_risk_device_tasks(monkeypatch, tmp_pa
         "/agent/devices/pair",
         json={
             "pairing_code": pairing["pairing_code"],
-            "capabilities": ["agent.task.request"],
+            "capabilities": ["agent.task.request", "device.volume.set"],
         },
     ).json()["device"]
     phone_headers = {"Authorization": f"Bearer {phone['device_token']}"}
@@ -188,14 +167,14 @@ def test_paired_phone_can_request_only_low_risk_device_tasks(monkeypatch, tmp_pa
         "/agent/tasks/request",
         headers=phone_headers,
         json={
-            "goal": "Search Flipkart for body spray",
+            "goal": "Set phone volume",
             "idempotency_key": "phone-request-001",
             "steps": [{
-                "step_id": "search",
-                "capability": "browser.search_products",
-                "target_platform": "browser",
-                "title": "Search Flipkart",
-                "arguments": {"query": "body spray under 1000"},
+                "step_id": "set-volume",
+                "capability": "device.volume.set",
+                "target_platform": "android",
+                "title": "Set phone volume",
+                "arguments": {"volume": 45},
             }],
         },
     )
@@ -477,7 +456,7 @@ def test_phone_cannot_request_other_high_risk_capabilities(monkeypatch, tmp_path
 
 
 
-def test_phone_can_request_safe_chrome_open_and_read_tasks(monkeypatch, tmp_path):
+def test_phone_cannot_request_unintegrated_browser_interaction_tasks(monkeypatch, tmp_path):
     monkeypatch.setenv("VOSI_AGENT_TOKEN", "admin-secret")
     db_path = tmp_path / "browser-actions.sqlite3"
     agent_api.devices = DeviceRegistry(db_path)
@@ -501,7 +480,58 @@ def test_phone_can_request_safe_chrome_open_and_read_tasks(monkeypatch, tmp_path
                 "target_platform": "browser", "title": f"Run {capability}", "arguments": arguments,
             }],
         })
-        assert response.status_code == 200
+        assert response.status_code == 403
+
+
+def test_browser_research_requires_linked_origin_and_is_account_scoped(monkeypatch, tmp_path):
+    monkeypatch.setenv("VOSI_MULTI_TENANT", "true")
+    agent_api.runtime = AgentRuntime(tmp_path / "account-bound-browser.sqlite3")
+    client = make_client()
+    device = {
+        "device_id": "paired-phone-account-a",
+        "user_id": "account-a",
+        "platform": "android",
+        "capabilities": ["agent.task.request"],
+    }
+    monkeypatch.setattr(agent_api, "_authorize_device", lambda _authorization: dict(device))
+    response = client.post("/agent/tasks/request", headers={"Authorization": "Bearer phone-a"}, json={
+        "goal": "Research public products",
+        "steps": [{
+            "step_id": "search-products",
+            "capability": "browser.search_products",
+            "target_platform": "browser",
+            "title": "Search public listings",
+            "arguments": {"query": "wireless headphones"},
+        }],
+    })
+    assert response.status_code == 200
+    task = response.json()["task"]
+    assert task["owner_user_id"] == "account-a"
+    assert task["origin_device_id"] == "paired-phone-account-a"
+
+    # The account-B device cannot see account-A's browser task in its queue.
+    device.update(device_id="paired-phone-account-b", user_id="account-b")
+    available = client.get("/agent/tasks/available", headers={"Authorization": "Bearer phone-b"})
+    assert available.status_code == 200
+    assert available.json()["tasks"] == []
+
+
+def test_unlinked_device_cannot_create_browser_research_task(monkeypatch, tmp_path):
+    agent_api.runtime = AgentRuntime(tmp_path / "unlinked-browser.sqlite3")
+    client = make_client()
+    monkeypatch.setattr(agent_api, "_authorize_device", lambda _authorization: {
+        "device_id": "unlinked-phone", "user_id": None, "platform": "android",
+        "capabilities": ["agent.task.request"],
+    })
+    response = client.post("/agent/tasks/request", headers={"Authorization": "Bearer phone"}, json={
+        "goal": "Research public products",
+        "steps": [{
+            "step_id": "search-products", "capability": "browser.search_products",
+            "target_platform": "browser", "title": "Search public listings",
+            "arguments": {"query": "wireless headphones"},
+        }],
+    })
+    assert response.status_code == 403
 
 
 def test_phone_browser_open_tab_rejects_non_https_and_embedded_credentials(monkeypatch, tmp_path):
@@ -525,7 +555,7 @@ def test_phone_browser_open_tab_rejects_non_https_and_embedded_credentials(monke
                 "title": "Open site", "arguments": {"url": url},
             }],
         })
-        assert response.status_code == 422
+        assert response.status_code == 403
 
 
 def test_device_queue_exposes_claims_abandoned_by_a_crashed_worker(monkeypatch, tmp_path):
@@ -598,3 +628,247 @@ def test_device_result_api_accepts_bounded_retry_hint(monkeypatch, tmp_path):
     assert response.status_code == 200
     assert response.json()["task"]["state"] == "ready"
     assert response.json()["task"]["steps"][0]["attempt_count"] == 1
+
+def test_desktop_text_entry_task_is_bounded_and_local_approval_gated(monkeypatch, tmp_path):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "admin-secret")
+    db_path = tmp_path / "desktop-text-entry.sqlite3"
+    agent_api.devices = DeviceRegistry(db_path)
+    agent_api.runtime = AgentRuntime(db_path)
+    client = make_client()
+    admin = {"Authorization": "Bearer admin-secret"}
+
+    def pair(platform, label, capabilities):
+        pairing = client.post("/agent/devices/pairing", headers=admin, json={
+            "platform": platform, "label": label,
+        }).json()["pairing"]
+        return client.post("/agent/devices/pair", json={
+            "pairing_code": pairing["pairing_code"], "capabilities": capabilities,
+        }).json()["device"]
+
+    phone = pair("android", "Phone", ["agent.task.request"])
+    pair("desktop", "PC", ["device.keyboard.type_text"])
+    phone_headers = {"Authorization": f"Bearer {phone['device_token']}"}
+    response = client.post("/agent/tasks/request", headers=phone_headers, json={
+        "goal": "Type a short note into the active app",
+        "steps": [{
+            "step_id": "type-note",
+            "capability": "device.keyboard.type_text",
+            "target_platform": "desktop",
+            "title": "Type the approved note",
+            "arguments": {"text": "Hello from CHERRY AI"},
+        }],
+    })
+    assert response.status_code == 200
+    task = response.json()["task"]
+    assert task["steps"][0]["capability"] == "device.keyboard.type_text"
+    assert task["state"] == "awaiting_approval"
+
+    invalid = client.post("/agent/tasks/request", headers=phone_headers, json={
+        "goal": "Type invalid text",
+        "steps": [{
+            "step_id": "invalid-text",
+            "capability": "device.keyboard.type_text",
+            "target_platform": "desktop",
+            "title": "Invalid text",
+            "arguments": {"text": "bad" + chr(10) + "input"},
+        }],
+    })
+    assert invalid.status_code == 422
+
+def test_desktop_shortcut_tasks_are_allow_listed_and_local_approval_gated(monkeypatch, tmp_path):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "admin-secret")
+    db_path = tmp_path / "desktop-shortcut.sqlite3"
+    agent_api.devices = DeviceRegistry(db_path)
+    agent_api.runtime = AgentRuntime(db_path)
+    client = make_client()
+    admin = {"Authorization": "Bearer admin-secret"}
+
+    def pair(platform, label, capabilities):
+        pairing = client.post("/agent/devices/pairing", headers=admin, json={
+            "platform": platform, "label": label,
+        }).json()["pairing"]
+        return client.post("/agent/devices/pair", json={
+            "pairing_code": pairing["pairing_code"], "capabilities": capabilities,
+        }).json()["device"]
+
+    phone = pair("android", "Phone", ["agent.task.request"])
+    pair("desktop", "PC", ["device.keyboard.shortcut"])
+    phone_headers = {"Authorization": f"Bearer {phone['device_token']}"}
+    accepted = client.post("/agent/tasks/request", headers=phone_headers, json={
+        "goal": "Save the current document",
+        "steps": [{
+            "step_id": "save",
+            "capability": "device.keyboard.shortcut",
+            "target_platform": "desktop",
+            "title": "Save using shortcut",
+            "arguments": {"shortcut": "CTRL+S"},
+        }],
+    })
+    assert accepted.status_code == 200
+    assert accepted.json()["task"]["state"] == "awaiting_approval"
+
+    rejected = client.post("/agent/tasks/request", headers=phone_headers, json={
+        "goal": "Try an unsupported shortcut",
+        "steps": [{
+            "step_id": "unsafe",
+            "capability": "device.keyboard.shortcut",
+            "target_platform": "desktop",
+            "title": "Unsupported shortcut",
+            "arguments": {"shortcut": "CTRL+ALT+DELETE"},
+        }],
+    })
+    assert rejected.status_code == 422
+
+def test_desktop_foreground_wait_is_allowlisted_and_bounded(monkeypatch, tmp_path):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "admin-secret")
+    db_path = tmp_path / "desktop-focus.sqlite3"
+    agent_api.devices = DeviceRegistry(db_path)
+    agent_api.runtime = AgentRuntime(db_path)
+    client = make_client()
+    admin = {"Authorization": "Bearer admin-secret"}
+
+    def pair(platform, label, capabilities):
+        pairing = client.post("/agent/devices/pairing", headers=admin, json={
+            "platform": platform, "label": label,
+        }).json()["pairing"]
+        return client.post("/agent/devices/pair", json={
+            "pairing_code": pairing["pairing_code"], "capabilities": capabilities,
+        }).json()["device"]
+
+    phone = pair("android", "Phone", ["agent.task.request"])
+    pair("desktop", "PC", ["device.app.wait_foreground"])
+    headers = {"Authorization": "Bearer " + phone["device_token"]}
+
+    accepted = client.post("/agent/tasks/request", headers=headers, json={
+        "goal": "Wait for Notepad",
+        "steps": [{
+            "step_id": "wait-notepad", "capability": "device.app.wait_foreground",
+            "target_platform": "desktop", "title": "Confirm Notepad is focused",
+            "arguments": {"app": "notepad", "timeout_seconds": 10},
+        }],
+    })
+    assert accepted.status_code == 200
+    assert accepted.json()["task"]["steps"][0]["arguments"] == {"app": "notepad", "timeout_seconds": 10}
+
+    invalid = client.post("/agent/tasks/request", headers=headers, json={
+        "goal": "Wait for arbitrary app",
+        "steps": [{
+            "step_id": "wait-chrome", "capability": "device.app.wait_foreground",
+            "target_platform": "desktop", "title": "Wait for unsupported app",
+            "arguments": {"app": "chrome", "timeout_seconds": 10},
+        }],
+    })
+    assert invalid.status_code == 422
+
+
+def test_explorer_folder_request_rejects_arbitrary_paths(monkeypatch, tmp_path):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "admin-secret")
+    db_path = tmp_path / "explorer-folders.sqlite3"
+    agent_api.devices = DeviceRegistry(db_path)
+    agent_api.runtime = AgentRuntime(db_path)
+    client = make_client()
+    admin = {"Authorization": "Bearer admin-secret"}
+
+    def pair(platform, label, capabilities):
+        pairing = client.post("/agent/devices/pairing", headers=admin, json={
+            "platform": platform, "label": label,
+        }).json()["pairing"]
+        return client.post("/agent/devices/pair", json={
+            "pairing_code": pairing["pairing_code"], "capabilities": capabilities,
+        }).json()["device"]
+
+    phone = pair("android", "Phone", ["agent.task.request"])
+    pair("desktop", "PC", ["device.explorer.open_known_folder"])
+    headers = {"Authorization": "Bearer " + phone["device_token"]}
+
+    accepted = client.post("/agent/tasks/request", headers=headers, json={
+        "goal": "Open Downloads",
+        "steps": [{
+            "step_id": "downloads", "capability": "device.explorer.open_known_folder",
+            "target_platform": "desktop", "title": "Open Downloads folder",
+            "arguments": {"folder": "downloads"},
+        }],
+    })
+    assert accepted.status_code == 200
+
+    rejected = client.post("/agent/tasks/request", headers=headers, json={
+        "goal": "Open arbitrary path",
+        "steps": [{
+            "step_id": "arbitrary", "capability": "device.explorer.open_known_folder",
+            "target_platform": "desktop", "title": "Open arbitrary path",
+            "arguments": {"folder": "C:\\Users\\Public"},
+        }],
+    })
+    assert rejected.status_code == 422
+
+
+def test_desktop_mouse_tasks_are_bounded_and_approval_gated(monkeypatch, tmp_path):
+    monkeypatch.setenv("VOSI_AGENT_TOKEN", "admin-secret")
+    db_path = tmp_path / "desktop-mouse.sqlite3"
+    agent_api.devices = DeviceRegistry(db_path)
+    agent_api.runtime = AgentRuntime(db_path)
+    client = make_client()
+    admin = {"Authorization": "Bearer admin-secret"}
+
+    def pair(platform, label, capabilities):
+        pairing = client.post("/agent/devices/pairing", headers=admin, json={
+            "platform": platform, "label": label,
+        }).json()["pairing"]
+        return client.post("/agent/devices/pair", json={
+            "pairing_code": pairing["pairing_code"], "capabilities": capabilities,
+        }).json()["device"]
+
+    phone = pair("android", "Phone", ["agent.task.request"])
+    pair("desktop", "PC", ["device.mouse.click", "device.mouse.scroll"])
+    phone_headers = {"Authorization": f"Bearer {phone['device_token']}"}
+
+    click = client.post("/agent/tasks/request", headers=phone_headers, json={
+        "goal": "Click a UI control",
+        "steps": [{
+            "step_id": "click-one",
+            "capability": "device.mouse.click",
+            "target_platform": "desktop",
+            "title": "Click the requested screen point",
+            "arguments": {"x": 640, "y": 360},
+        }],
+    })
+    assert click.status_code == 200
+    assert click.json()["task"]["state"] == "awaiting_approval"
+
+    scroll = client.post("/agent/tasks/request", headers=phone_headers, json={
+        "goal": "Scroll the current app",
+        "steps": [{
+            "step_id": "scroll-down",
+            "capability": "device.mouse.scroll",
+            "target_platform": "desktop",
+            "title": "Scroll down",
+            "arguments": {"x": 640, "y": 360, "delta": -240},
+        }],
+    })
+    assert scroll.status_code == 200
+    assert scroll.json()["task"]["state"] == "awaiting_approval"
+
+    invalid_click = client.post("/agent/tasks/request", headers=phone_headers, json={
+        "goal": "Click outside bounds",
+        "steps": [{
+            "step_id": "click-outside",
+            "capability": "device.mouse.click",
+            "target_platform": "desktop",
+            "title": "Invalid click",
+            "arguments": {"x": -1, "y": 999999},
+        }],
+    })
+    assert invalid_click.status_code == 422
+
+    invalid_scroll = client.post("/agent/tasks/request", headers=phone_headers, json={
+        "goal": "Scroll too far",
+        "steps": [{
+            "step_id": "scroll-too-far",
+            "capability": "device.mouse.scroll",
+            "target_platform": "desktop",
+            "title": "Invalid scroll",
+            "arguments": {"x": 640, "y": 360, "delta": -1320},
+        }],
+    })
+    assert invalid_scroll.status_code == 422
+

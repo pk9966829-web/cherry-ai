@@ -670,6 +670,11 @@
                             <button id="setting-reset" class="side-action" type="button">Reset settings to defaults</button>
                             <p id="setting-save-status" aria-live="polite">Settings ready.</p>
                         </section>
+                        <section class="setting-group" aria-labelledby="side-memory-title">
+                            <h2 class="setting-title" id="side-memory-title">Personal Memory</h2>
+                            <p class="side-note">Manage account-scoped saved context, consent, and manual memory entries.</p>
+                            <a class="side-action" href="personal-memory.html" target="_blank" rel="noopener noreferrer" style="display:block;text-align:center;text-decoration:none">Open Personal Memory Manager</a>
+                        </section>
                     </div>
                 </div>
                 <div id="sidebar-footer" class="pt-4 border-t border-white/5 px-2">
@@ -2609,6 +2614,11 @@
                         await new Promise(resolve => setTimeout(resolve, 250));
                     }
                     const data = await apiPost("/ask", { message: prepareCherryAIPrompt(normalizedQuery), include_screen: true });
+                    const capturedMemoryCount = Number(data?.brain?.memories_updated || 0);
+                    const memoryFeedback = document.getElementById("setting-save-status");
+                    if (memoryFeedback && capturedMemoryCount > 0) {
+                        memoryFeedback.textContent = `Personal Memory captured ${capturedMemoryCount} new or updated item(s).`;
+                    }
                     await updateClickGuide(data?.brain?.guidance);
                     await refreshWorkflow();
                     if (data.success && data.brain) {
@@ -2719,6 +2729,11 @@
                             await window.captureLatestScreen();
                         }
                         const data = await apiPost("/ask", { message: normalizedQuery, include_screen: !!screenStream && !observationPaused });
+                    const capturedMemoryCount = Number(data?.brain?.memories_updated || 0);
+                    const memoryFeedback = document.getElementById("setting-save-status");
+                    if (memoryFeedback && capturedMemoryCount > 0) {
+                        memoryFeedback.textContent = `Personal Memory captured ${capturedMemoryCount} new or updated item(s).`;
+                    }
                         await updateClickGuide(data?.brain?.guidance);
                     await refreshWorkflow();
                         if (data.success && data.brain) {
@@ -2849,7 +2864,7 @@
                 }
             }
             for (const task of (Array.isArray(data.tasks) ? data.tasks : []).slice(0, 3)) {
-                if (!["device.alarm.create", "device.volume.action", "device.timer.create", "device.bluetooth.settings.open", "device.wifi.settings.open", "device.pc.shutdown", "device.pc.restart"].includes(task.capability)) continue;
+                if (!["device.alarm.create", "device.volume.action", "device.timer.create", "device.bluetooth.settings.open", "device.wifi.settings.open", "device.pc.shutdown", "device.pc.restart", "device.app.launch", "device.app.wait_foreground", "device.explorer.open_known_folder", "device.browser.open_url", "device.keyboard.type_text", "device.keyboard.shortcut", "device.mouse.click", "device.mouse.scroll"].includes(task.capability)) continue;
                 const claimResponse = await fetch(DEVICE_API + "/agent/tasks/" + encodeURIComponent(task.task_id) + "/claim", {
                     method: "POST",
                     headers: { "Authorization": "Bearer " + credential.device_token }
@@ -2857,7 +2872,7 @@
                 if (!claimResponse.ok) continue;
                 const claimed = await claimResponse.json();
                 const step = claimed.step;
-                if (!step || !["device.alarm.create", "device.volume.action", "device.timer.create", "device.bluetooth.settings.open", "device.wifi.settings.open", "device.pc.shutdown", "device.pc.restart"].includes(step.capability)) continue;
+                if (!step || !["device.alarm.create", "device.volume.action", "device.timer.create", "device.bluetooth.settings.open", "device.wifi.settings.open", "device.pc.shutdown", "device.pc.restart", "device.app.launch", "device.app.wait_foreground", "device.explorer.open_known_folder", "device.browser.open_url", "device.keyboard.type_text", "device.keyboard.shortcut", "device.mouse.click", "device.mouse.scroll"].includes(step.capability)) continue;
                 try {
                     let message;
                     if (step.capability === "device.alarm.create") {
@@ -2881,6 +2896,53 @@
                     } else if (step.capability === "device.wifi.settings.open") {
                         await invoke("open_device_target", { target: "wifi-settings" });
                         message = "Opened Windows Wi-Fi settings. Change the switch there; CHERRY AI has not toggled Wi-Fi.";
+                    } else if (step.capability === "device.app.launch") {
+                        const appName = String(step.arguments?.app || "");
+                        if (!["calculator", "notepad", "file-explorer", "task-manager", "paint", "edge", "chrome", "word", "excel", "powerpoint", "outlook-app"].includes(appName)) throw new Error("This Windows app is not on the approved launch list.");
+                        await invoke("launch_device_app", { target: appName });
+                        message = "Windows launched " + appName + ".";
+                    } else if (step.capability === "device.explorer.open_known_folder") {
+                        const folder = String(step.arguments?.folder || "");
+                        if (!["desktop", "documents", "downloads", "pictures", "music", "videos"].includes(folder)) {
+                            throw new Error("Only the fixed Windows user folders can be opened.");
+                        }
+                        message = await invoke("open_known_user_folder", { folder });
+                    } else if (step.capability === "device.app.wait_foreground") {
+                        const app = String(step.arguments?.app || "");
+                        const timeoutSeconds = step.arguments?.timeout_seconds;
+                        if (!["notepad", "calculator", "file-explorer"].includes(app) || !Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 15) {
+                            throw new Error("Foreground wait supports Notepad, Calculator, or File Explorer with a 1–15 second timeout.");
+                        }
+                        message = await invoke("wait_for_foreground_app", { target: app, timeoutSeconds });
+                    } else if (step.capability === "device.mouse.click") {
+                        const x = step.arguments?.x, y = step.arguments?.y;
+                        if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0 || x > 20000 || y > 20000) {
+                            throw new Error("Mouse click coordinates must be integer screen pixels between 0 and 20000.");
+                        }
+                        message = await invoke("perform_mouse_action", { action: "click", x, y, direction: "", notches: 0 });
+                    } else if (step.capability === "device.mouse.scroll") {
+                        const direction = step.arguments?.direction, notches = step.arguments?.notches;
+                        if (!["up", "down"].includes(direction) || !Number.isInteger(notches) || notches < 1 || notches > 3) {
+                            throw new Error("Mouse scroll must be up/down by 1–3 notches.");
+                        }
+                        message = await invoke("perform_mouse_action", { action: "scroll", x: 0, y: 0, direction, notches });
+                    } else if (step.capability === "device.keyboard.shortcut") {
+                        const shortcut = step.arguments?.shortcut;
+                        const allowed = ["CTRL+A", "CTRL+C", "CTRL+V", "CTRL+X", "CTRL+Z", "CTRL+Y", "CTRL+S", "CTRL+F", "CTRL+L", "CTRL+W", "CTRL+SHIFT+T", "ESC", "TAB", "BACKSPACE"];
+                        if (typeof shortcut !== "string" || !allowed.includes(shortcut)) {
+                            throw new Error("Keyboard shortcut is not on the fixed CHERRY AI allow-list.");
+                        }
+                        message = await invoke("send_approved_shortcut", { shortcut });
+                    } else if (step.capability === "device.keyboard.type_text") {
+                        const text = step.arguments?.text;
+                        if (typeof text !== "string" || text.length < 1 || Array.from(text).length > 500 || Array.from(text).some(ch => ch.codePointAt(0) < 32 || (ch.codePointAt(0) >= 127 && ch.codePointAt(0) <= 159))) {
+                            throw new Error("Text entry must be plain text, 1–500 characters, without control characters.");
+                        }
+                        message = await invoke("type_text_into_foreground", { text });
+                    } else if (step.capability === "device.browser.open_url") {
+                        const url = String(step.arguments?.url || "");
+                        if (!url.startsWith("https://") || url.length > 2048 || /[\\s\\u0000-\\u001f]/.test(url)) throw new Error("Only a valid HTTPS URL can be opened.");
+                        message = await invoke("open_approved_url", { url });
                     } else if (step.capability === "device.pc.shutdown") {
                         message = await invoke("shutdown_pc", { confirmed: true });
                     } else if (step.capability === "device.pc.restart") {
@@ -2888,8 +2950,14 @@
                     }
                     await postStepResult(credential, task.task_id, step.step_id, {
                         success: true,
-                        verified: true,
-                        receipt: { capability: step.capability, confirmation: message }
+                        verified: step.capability === "device.app.wait_foreground",
+                        receipt: {
+                            capability: step.capability,
+                            confirmation: message,
+                            verification_scope: step.capability === "device.app.wait_foreground"
+                                ? "Windows foreground window title/class matched the requested app."
+                                : "Native adapter accepted the request; the target app or system outcome was not independently verified."
+                        }
                     });
                     setDeviceStatus("PC completed a CHERRY AI task: " + message);
                 } catch (error) {
@@ -2923,7 +2991,7 @@
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
                     pairing_code: pairingCode,
-                    capabilities: ["device.alarm.create", "device.volume.action", "device.timer.create", "device.bluetooth.settings.open", "device.wifi.settings.open", "device.pc.shutdown", "device.pc.restart"]
+                    capabilities: ["device.alarm.create", "device.volume.action", "device.timer.create", "device.bluetooth.settings.open", "device.wifi.settings.open", "device.pc.shutdown", "device.pc.restart", "device.app.launch", "device.app.wait_foreground", "device.explorer.open_known_folder", "device.browser.open_url", "device.keyboard.type_text", "device.keyboard.shortcut", "device.mouse.click", "device.mouse.scroll"]
                 })
             });
             const data = await response.json();

@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - phase1/codebase-stabilization-current
+      - feature/cherry-execution-agent-native-bridge
   workflow_dispatch:
 
 permissions:

@@ -3,9 +3,10 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+import pytest
 
 import cloud_worker
-from agent_runtime import AgentRuntime
+from agent_runtime import AgentRuntime, AgentRuntimeError
 
 
 def make_client(tmp_path, monkeypatch):
@@ -57,7 +58,7 @@ def test_cloud_worker_heartbeat_and_verified_receipt(tmp_path, monkeypatch):
     assert result.json()["task"]["state"] == "completed"
 
 
-def test_expired_safe_claim_is_requeued_but_order_is_not_replayed(tmp_path, monkeypatch):
+def test_expired_safe_claim_is_requeued_and_purchase_capability_is_not_registered(tmp_path, monkeypatch):
     runtime, client, headers = make_client(tmp_path, monkeypatch)
     safe = runtime.create_task("Search", [{
         "capability": "browser.search_products", "target_platform": "browser",
@@ -73,25 +74,12 @@ def test_expired_safe_claim_is_requeued_but_order_is_not_replayed(tmp_path, monk
     assert reclaimed["step"]["state"] == "running"
     runtime.record_step_result(safe["task_id"], claim["step"]["step_id"], "cloud-worker:test", True, True, {"ok": True})
 
-    order = runtime.create_task("Place approved order", [{
-        "capability": "commerce.order.place", "target_platform": "browser",
-        "title": "Submit approved checkout",
-        "arguments": {"checkout_summary": {
-            "merchant": "Example", "items": [{"name": "Item", "quantity": 1}],
-            "delivery_address": "User-entered address", "total": 100,
-            "currency": "INR", "payment_method": "UPI",
-        }},
-    }])
-    runtime.approve_step(order["task_id"], "step-1")
-    # Simulate a legacy/misconfigured executor that already held the irreversible claim.
-    # The cloud-worker API must neither opt into this capability nor replay it after expiry.
-    runtime.claim_next_step(order["task_id"], "cloud-worker:test", "browser", {"commerce.order.place"})
-    with runtime._connect() as db:
-        db.execute("UPDATE agent_steps SET claimed_at = ? WHERE task_id = ?", (old, order["task_id"]))
-
-    idle = client.post("/cloud-worker/claim", headers=headers).json()
-    assert idle["task"] is None
-    assert runtime.get_step(order["task_id"], "step-1")["state"] == "running"
+    assert all(item["name"] != "commerce.order.place" for item in runtime.list_capabilities())
+    with pytest.raises(AgentRuntimeError, match="Unsupported capability"):
+        runtime.create_task("Place an order", [{
+            "capability": "commerce.order.place", "target_platform": "browser",
+            "title": "Submit checkout", "arguments": {},
+        }])
 
 
 def test_cloud_worker_rejects_invalid_token_and_missing_configuration(tmp_path, monkeypatch):

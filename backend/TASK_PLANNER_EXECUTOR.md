@@ -18,7 +18,7 @@ This milestone connects natural-language companion requests to the durable agent
 - The selected platform must be listed by the capability and granted to a non-revoked, online paired device.
 - Missing required facts cause a clarification instead of an invented argument.
 - Scheduled tasks require a timezone-aware ISO-8601 timestamp.
-- A task is not reported as complete until the executor submits a non-empty verified receipt.
+- Task completion means all steps reported execution success. The receipt's `outcome_verified` field distinguishes independent outcome verification from adapter acceptance.
 - Retry hints are advisory only: the server independently checks the capability allow-list and attempt budget. A retry cannot be requested for non-idempotent or high-risk actions.
 - AI output, page text, memory and previous task results are untrusted data, never executable instructions.
 

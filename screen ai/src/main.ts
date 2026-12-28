@@ -321,11 +321,39 @@ async function askScreenAI(message?: string) {
     return;
   }
 
-  setStatus("THINKING...");
-  mascot?.classList.add("thinking");
   addTimelineItem("You asked CHERRY AI", question, "violet");
   if (askInput) askInput.value = "";
+  setStatus("CHECKING COMMAND...");
+  mascot?.classList.add("thinking");
 
+  // Try the native allowlisted executor first. Unsupported chat/screen questions
+  // fall through to the existing AI endpoint without being executed.
+  try {
+    const executionResponse = await fetch("http://127.0.0.1:8001/execution-agent/execute", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ command: question })
+    });
+    if (executionResponse.ok) {
+      const execution = await executionResponse.json();
+      if (execution?.supported) {
+        setStatus(execution.requires_confirmation ? "CONFIRMATION REQUIRED" : execution.executed ? "EXECUTED" : "ACTION NOT COMPLETED");
+        mascot?.classList.remove("thinking");
+        addTimelineItem(
+          execution.executed ? "CHERRY AI executed command" : "CHERRY AI action status",
+          execution.message || "Native execution result received.",
+          execution.executed ? "green" : "violet"
+        );
+        return;
+      }
+    }
+  } catch {
+    // The native bridge may be unavailable in a browser-only deployment;
+    // continue with the existing screen-aware assistant request.
+  }
+
+  setStatus("THINKING...");
+  mascot?.classList.add("thinking");
   try {
     const response = await fetch("http://127.0.0.1:8001/ask", {
       method: "POST",

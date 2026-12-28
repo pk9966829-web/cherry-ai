@@ -55,6 +55,24 @@ fn open_device_target(app: tauri::AppHandle, target: String) -> Result<(), Strin
         .map_err(|error| format!("Could not open the requested page: {error}"))
 }
 
+/// Open a validated HTTPS URL requested by the user. Credentials and non-HTTPS schemes are rejected.
+#[tauri::command]
+fn open_approved_url(app: tauri::AppHandle, url: String) -> Result<String, String> {
+    let value = url.trim();
+    if value.len() > 2048 || value.chars().any(|ch| ch.is_control() || ch.is_whitespace()) {
+        return Err("The requested URL is invalid or too long.".into());
+    }
+    let rest = value.strip_prefix("https://").ok_or("Only HTTPS pages can be opened by a desktop task.")?;
+    let authority = rest.split('/').next().unwrap_or_default();
+    if authority.is_empty() || authority.contains('@') || authority.starts_with('.') || authority.ends_with('.')
+        || !authority.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | ':')) {
+        return Err("The requested HTTPS host is invalid.".into());
+    }
+    app.opener().open_url(value, None::<&str>)
+        .map_err(|error| format!("Could not open the requested page: {error}"))?;
+    Ok(format!("Opened {value} in the default browser."))
+}
+
 /// Search a fixed, trusted provider. The query is treated only as encoded URL data.
 #[tauri::command]
 fn search_device_web(app: tauri::AppHandle, provider: String, query: String) -> Result<(), String> {
@@ -122,6 +140,420 @@ fn launch_device_app(target: String) -> Result<(), String> {
     {
         let _ = target;
         Err("Built-in app shortcuts are available in the Windows VOSI app.".into())
+    }
+}
+
+/// Open one fixed Windows user folder in File Explorer without invoking a shell command.
+#[tauri::command]
+fn open_known_user_folder(folder: String) -> Result<String, String> {
+    #[cfg(target_os = "windows")]
+    {
+        let shell_location = match folder.as_str() {
+            "desktop" => "shell:Desktop",
+            "documents" => "shell:Personal",
+            "downloads" => "shell:Downloads",
+            "pictures" => "shell:My Pictures",
+            "music" => "shell:My Music",
+            "videos" => "shell:My Video",
+            _ => return Err("That Windows user folder is not on the approved list.".into()),
+        };
+        Command::new("explorer.exe")
+            .arg(shell_location)
+            .spawn()
+            .map(|_| format!("Opened the Windows {} folder in File Explorer.", folder))
+            .map_err(|error| format!("Could not open the requested user folder: {error}"))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = folder;
+        Err("Known-folder navigation is available only in the Windows desktop app.".into())
+    }
+}
+
+/// Wait for a specific built-in Windows app to become the foreground window.
+/// This is a bounded observation only: it does not steal focus or send input.
+#[tauri::command]
+async fn wait_for_foreground_app(target: String, timeout_seconds: u64) -> Result<String, String> {
+    if !(1..=15).contains(&timeout_seconds) {
+        return Err("Foreground wait timeout must be between 1 and 15 seconds.".into());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        type Hwnd = *mut std::ffi::c_void;
+        #[link(name = "user32")]
+        extern "system" {
+            fn GetForegroundWindow() -> Hwnd;
+            fn GetWindowTextW(hwnd: Hwnd, text: *mut u16, max_count: i32) -> i32;
+            fn GetClassNameW(hwnd: Hwnd, class_name: *mut u16, max_count: i32) -> i32;
+        }
+        let started = std::time::Instant::now();
+        loop {
+            let hwnd = unsafe { GetForegroundWindow() };
+            if !hwnd.is_null() {
+                let mut title_buffer = [0u16; 512];
+                let title_len = unsafe { GetWindowTextW(hwnd, title_buffer.as_mut_ptr(), title_buffer.len() as i32) };
+                let title = String::from_utf16_lossy(&title_buffer[..title_len.max(0) as usize]);
+                let mut class_buffer = [0u16; 256];
+                let class_len = unsafe { GetClassNameW(hwnd, class_buffer.as_mut_ptr(), class_buffer.len() as i32) };
+                let class_name = String::from_utf16_lossy(&class_buffer[..class_len.max(0) as usize]);
+                let title_lower = title.to_ascii_lowercase();
+                let class_lower = class_name.to_ascii_lowercase();
+                let matches = match target.as_str() {
+                    "notepad" => title_lower.contains("notepad") || class_lower == "notepad",
+                    "calculator" => title_lower.contains("calculator"),
+                    "file-explorer" => class_lower == "cabinetwclass",
+                    _ => return Err("Foreground waiting currently supports Notepad, Calculator, and File Explorer only.".into()),
+                };
+                if matches {
+                    return Ok(format!("Confirmed {} is the foreground window: {}", target, if title.is_empty() { class_name } else { title }));
+                }
+            }
+            if started.elapsed() >= std::time::Duration::from_secs(timeout_seconds) {
+                return Err(format!("Timed out after {timeout_seconds} seconds waiting for {} to become the foreground app. No input was sent.", target));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(150));
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (target, timeout_seconds);
+        Err("Foreground app checks are available only in the Windows desktop app.".into())
+    }
+}
+
+/// Send one fixed, allow-listed keyboard shortcut to the foreground Windows app after local approval.
+#[tauri::command]
+fn send_approved_shortcut(shortcut: String) -> Result<String, String> {
+    let (modifiers, key): (Vec<u16>, u16) = match shortcut.as_str() {
+        "CTRL+A" => (vec![0x11], 0x41),
+        "CTRL+C" => (vec![0x11], 0x43),
+        "CTRL+V" => (vec![0x11], 0x56),
+        "CTRL+X" => (vec![0x11], 0x58),
+        "CTRL+Z" => (vec![0x11], 0x5A),
+        "CTRL+Y" => (vec![0x11], 0x59),
+        "CTRL+S" => (vec![0x11], 0x53),
+        "CTRL+F" => (vec![0x11], 0x46),
+        "CTRL+L" => (vec![0x11], 0x4C),
+        "CTRL+W" => (vec![0x11], 0x57),
+        "CTRL+SHIFT+T" => (vec![0x11, 0x10], 0x54),
+        "ESC" => (vec![], 0x1B),
+        "TAB" => (vec![], 0x09),
+        "BACKSPACE" => (vec![], 0x08),
+        _ => return Err("Shortcut is not on CHERRY AI's fixed allow-list.".into()),
+    };
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::mem::size_of;
+        type Hwnd = *mut std::ffi::c_void;
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        struct KeybdInput { w_vk: u16, w_scan: u16, dw_flags: u32, time: u32, dw_extra_info: usize }
+        #[repr(C)]
+        union InputUnion { ki: KeybdInput, #[cfg(target_pointer_width = "64")] padding: [usize; 4], #[cfg(target_pointer_width = "32")] padding: [usize; 6] }
+        #[repr(C)]
+        struct Input { input_type: u32, data: InputUnion }
+        const INPUT_KEYBOARD: u32 = 1;
+        const KEYEVENTF_KEYUP: u32 = 0x0002;
+        const MB_YESNO: u32 = 0x00000004;
+        const MB_ICONWARNING: u32 = 0x00000030;
+        const MB_TOPMOST: u32 = 0x00040000;
+        const IDYES: i32 = 6;
+        #[link(name = "user32")]
+        extern "system" {
+            fn GetForegroundWindow() -> Hwnd;
+            fn GetWindowTextW(hwnd: Hwnd, text: *mut u16, max_count: i32) -> i32;
+            fn SendInput(count: u32, inputs: *const Input, size: i32) -> u32;
+            fn SetForegroundWindow(hwnd: Hwnd) -> i32;
+            fn MessageBoxW(hwnd: Hwnd, text: *const u16, caption: *const u16, flags: u32) -> i32;
+        }
+        let hwnd = unsafe { GetForegroundWindow() };
+        if hwnd.is_null() { return Err("No foreground window is available.".into()); }
+        let mut title_buffer = [0u16; 512];
+        let title_len = unsafe { GetWindowTextW(hwnd, title_buffer.as_mut_ptr(), title_buffer.len() as i32) };
+        let title = String::from_utf16_lossy(&title_buffer[..title_len.max(0) as usize]);
+        if title.trim().is_empty() || title.to_ascii_lowercase().contains("cherry ai") || title.to_ascii_lowercase().contains("vosi") {
+            return Err("Refusing to send a shortcut to CHERRY AI or an unidentified window. Focus the destination app.".into());
+        }
+        let prompt = format!("CHERRY AI wants to send shortcut {} to foreground window \"{}\". This may change or close content in that app. Continue?", shortcut, title);
+        let prompt_w: Vec<u16> = prompt.encode_utf16().chain(std::iter::once(0)).collect();
+        let caption_w: Vec<u16> = "Approve CHERRY AI keyboard shortcut".encode_utf16().chain(std::iter::once(0)).collect();
+        if unsafe { MessageBoxW(hwnd, prompt_w.as_ptr(), caption_w.as_ptr(), MB_YESNO | MB_ICONWARNING | MB_TOPMOST) } != IDYES {
+            return Err("User declined the keyboard shortcut.".into());
+        }
+        if unsafe { SetForegroundWindow(hwnd) } == 0 || unsafe { GetForegroundWindow() } != hwnd {
+            return Err("Could not restore the target app after approval; shortcut not sent.".into());
+        }
+        let mut inputs: Vec<Input> = Vec::with_capacity((modifiers.len() + 1) * 2);
+        for vk in &modifiers {
+            inputs.push(Input { input_type: INPUT_KEYBOARD, data: InputUnion { ki: KeybdInput { w_vk: *vk, w_scan: 0, dw_flags: 0, time: 0, dw_extra_info: 0 } } });
+        }
+        inputs.push(Input { input_type: INPUT_KEYBOARD, data: InputUnion { ki: KeybdInput { w_vk: key, w_scan: 0, dw_flags: 0, time: 0, dw_extra_info: 0 } } });
+        inputs.push(Input { input_type: INPUT_KEYBOARD, data: InputUnion { ki: KeybdInput { w_vk: key, w_scan: 0, dw_flags: KEYEVENTF_KEYUP, time: 0, dw_extra_info: 0 } } });
+        for vk in modifiers.iter().rev() {
+            inputs.push(Input { input_type: INPUT_KEYBOARD, data: InputUnion { ki: KeybdInput { w_vk: *vk, w_scan: 0, dw_flags: KEYEVENTF_KEYUP, time: 0, dw_extra_info: 0 } } });
+        }
+        if unsafe { GetForegroundWindow() } != hwnd { return Err("Target focus changed; shortcut not sent.".into()); }
+        let sent = unsafe { SendInput(inputs.len() as u32, inputs.as_ptr(), size_of::<Input>() as i32) };
+        if sent != inputs.len() as u32 {
+            let release_inputs: Vec<Input> = std::iter::once(key).chain(modifiers.iter().copied()).map(|vk| Input {
+                input_type: INPUT_KEYBOARD,
+                data: InputUnion { ki: KeybdInput { w_vk: vk, w_scan: 0, dw_flags: KEYEVENTF_KEYUP, time: 0, dw_extra_info: 0 } },
+            }).collect();
+            let _ = unsafe { SendInput(release_inputs.len() as u32, release_inputs.as_ptr(), size_of::<Input>() as i32) };
+            return Err(format!("Windows accepted only {sent} of {} shortcut events. Key release cleanup was attempted.", inputs.len()));
+        }
+        return Ok(format!("Windows accepted all {} events for {} in \"{}\". App outcome is not verified.", sent, shortcut, title));
+    }
+    #[cfg(not(target_os = "windows"))]
+    { let _ = shortcut; Err("Keyboard shortcuts are available only in the Windows desktop app.".into()) }
+}
+
+/// Type bounded plain text into the foreground Windows app after an OS-level local approval prompt.
+#[tauri::command]
+fn type_text_into_foreground(text: String) -> Result<String, String> {
+    if text.is_empty() || text.chars().count() > 500 || text.encode_utf16().count() > 1000 {
+        return Err("Text input must contain 1–500 characters (maximum 1,000 UTF-16 units).".into());
+    }
+    if text.chars().any(|ch| ch.is_control()) {
+        return Err("Text input cannot contain control characters, tabs, or line breaks.".into());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::mem::size_of;
+        type Hwnd = *mut std::ffi::c_void;
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        struct KeybdInput { w_vk: u16, w_scan: u16, dw_flags: u32, time: u32, dw_extra_info: usize }
+        #[repr(C)]
+        union InputUnion { ki: KeybdInput, #[cfg(target_pointer_width = "64")] padding: [usize; 4], #[cfg(target_pointer_width = "32")] padding: [usize; 6] }
+        #[repr(C)]
+        struct Input { input_type: u32, data: InputUnion }
+
+        const INPUT_KEYBOARD: u32 = 1;
+        const KEYEVENTF_UNICODE: u32 = 0x0004;
+        const KEYEVENTF_KEYUP: u32 = 0x0002;
+        const MB_YESNO: u32 = 0x00000004;
+        const MB_ICONWARNING: u32 = 0x00000030;
+        const MB_TOPMOST: u32 = 0x00040000;
+        const IDYES: i32 = 6;
+
+        #[link(name = "user32")]
+        extern "system" {
+            fn GetForegroundWindow() -> Hwnd;
+            fn GetWindowTextW(hwnd: Hwnd, text: *mut u16, max_count: i32) -> i32;
+            fn SendInput(count: u32, inputs: *const Input, size: i32) -> u32;
+            fn SetForegroundWindow(hwnd: Hwnd) -> i32;
+            fn MessageBoxW(hwnd: Hwnd, text: *const u16, caption: *const u16, flags: u32) -> i32;
+        }
+
+        let hwnd = unsafe { GetForegroundWindow() };
+        if hwnd.is_null() {
+            return Err("No foreground application is available. Focus the destination app and retry.".into());
+        }
+        let mut title_buffer = [0u16; 512];
+        let title_len = unsafe { GetWindowTextW(hwnd, title_buffer.as_mut_ptr(), title_buffer.len() as i32) };
+        let title = String::from_utf16_lossy(&title_buffer[..title_len.max(0) as usize]);
+        if title.trim().is_empty() {
+            return Err("The foreground window has no readable title; refusing to type.".into());
+        }
+        if title.to_ascii_lowercase().contains("cherry ai") || title.to_ascii_lowercase().contains("vosi") {
+            return Err("Refusing to type into CHERRY AI itself. Focus the destination app first.".into());
+        }
+
+        let prompt = format!("CHERRY AI wants to type the following plain text into the foreground window:\n\nTarget: {}\n\nText preview:\n{}\n\nOnly plain text will be typed. No Enter, Tab, or shortcuts will be sent. Continue?", title, text);
+        let prompt_w: Vec<u16> = prompt.encode_utf16().chain(std::iter::once(0)).collect();
+        let caption_w: Vec<u16> = "Approve CHERRY AI text entry".encode_utf16().chain(std::iter::once(0)).collect();
+        let decision = unsafe { MessageBoxW(hwnd, prompt_w.as_ptr(), caption_w.as_ptr(), MB_YESNO | MB_ICONWARNING | MB_TOPMOST) };
+        if decision != IDYES {
+            return Err("User declined text entry. Nothing was typed.".into());
+        }
+        if unsafe { SetForegroundWindow(hwnd) } == 0 || unsafe { GetForegroundWindow() } != hwnd {
+            return Err("Could not safely restore the target app after approval. Nothing was typed.".into());
+        }
+
+        let mut inputs: Vec<Input> = Vec::with_capacity(text.encode_utf16().count() * 2);
+        for unit in text.encode_utf16() {
+            inputs.push(Input { input_type: INPUT_KEYBOARD, data: InputUnion { ki: KeybdInput {
+                w_vk: 0, w_scan: unit, dw_flags: KEYEVENTF_UNICODE, time: 0, dw_extra_info: 0
+            } } });
+            inputs.push(Input { input_type: INPUT_KEYBOARD, data: InputUnion { ki: KeybdInput {
+                w_vk: 0, w_scan: unit, dw_flags: KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, time: 0, dw_extra_info: 0
+            } } });
+        }
+        if unsafe { GetForegroundWindow() } != hwnd {
+            return Err("The foreground app changed after approval. Nothing was typed.".into());
+        }
+        let sent = unsafe { SendInput(inputs.len() as u32, inputs.as_ptr(), size_of::<Input>() as i32) };
+        if sent != inputs.len() as u32 {
+            let release_inputs: Vec<Input> = text.encode_utf16().map(|unit| Input {
+                input_type: INPUT_KEYBOARD,
+                data: InputUnion { ki: KeybdInput {
+                    w_vk: 0, w_scan: unit, dw_flags: KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, time: 0, dw_extra_info: 0
+                } },
+            }).collect();
+            let _ = unsafe { SendInput(release_inputs.len() as u32, release_inputs.as_ptr(), size_of::<Input>() as i32) };
+            return Err(format!("Windows accepted only {sent} of {} keyboard events. Input may be incomplete; key-release cleanup was attempted.", inputs.len()));
+        }
+        return Ok(format!("Windows accepted all {sent} Unicode keyboard events for the foreground window \"{}\" after local approval. This verifies input delivery only, not application processing or saving.", title));
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = text;
+        Err("Foreground text entry is available only in the Windows desktop app.".into())
+    }
+}
+
+
+/// Perform one tightly bounded mouse action in the current foreground Windows application.
+#[tauri::command]
+fn perform_mouse_action(action: String, x: i32, y: i32, direction: String, notches: i32) -> Result<String, String> {
+    if action != "click" && action != "scroll" {
+        return Err("Mouse action must be click or scroll.".into());
+    }
+    if action == "click" && (x < 0 || y < 0) {
+        return Err("Click coordinates must be non-negative screen pixels.".into());
+    }
+    if action == "scroll" && (!matches!(direction.as_str(), "up" | "down") || !(1..=3).contains(&notches)) {
+        return Err("Scroll direction must be up/down and amount must be 1–3 notches.".into());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::mem::size_of;
+        type Hwnd = *mut std::ffi::c_void;
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        struct MouseInput { dx: i32, dy: i32, mouse_data: u32, dw_flags: u32, time: u32, dw_extra_info: usize }
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        struct KeybdInput { w_vk: u16, w_scan: u16, dw_flags: u32, time: u32, dw_extra_info: usize }
+        #[repr(C)]
+        union InputUnion {
+            mi: MouseInput,
+            ki: KeybdInput,
+            #[cfg(target_pointer_width = "64")] padding: [usize; 4],
+            #[cfg(target_pointer_width = "32")] padding: [usize; 6],
+        }
+        #[repr(C)]
+        struct Input { input_type: u32, data: InputUnion }
+        const INPUT_MOUSE: u32 = 0;
+        const MOUSEEVENTF_MOVE: u32 = 0x0001;
+        const MOUSEEVENTF_LEFTDOWN: u32 = 0x0002;
+        const MOUSEEVENTF_LEFTUP: u32 = 0x0004;
+        const MOUSEEVENTF_ABSOLUTE: u32 = 0x8000;
+        const MOUSEEVENTF_WHEEL: u32 = 0x0800;
+        const SM_CXSCREEN: i32 = 0;
+        const SM_CYSCREEN: i32 = 1;
+        const MB_YESNO: u32 = 0x00000004;
+        const MB_ICONWARNING: u32 = 0x00000030;
+        const MB_TOPMOST: u32 = 0x00040000;
+        const IDYES: i32 = 6;
+        const GA_ROOT: u32 = 2;
+        #[repr(C)]
+        struct Point { x: i32, y: i32 }
+        #[link(name = "user32")]
+        extern "system" {
+            fn GetForegroundWindow() -> Hwnd;
+            fn GetWindowTextW(hwnd: Hwnd, text: *mut u16, max_count: i32) -> i32;
+            fn GetCursorPos(point: *mut Point) -> i32;
+            fn WindowFromPoint(point: Point) -> Hwnd;
+            fn GetAncestor(hwnd: Hwnd, flags: u32) -> Hwnd;
+            fn GetSystemMetrics(index: i32) -> i32;
+            fn SendInput(count: u32, inputs: *const Input, size: i32) -> u32;
+            fn SetForegroundWindow(hwnd: Hwnd) -> i32;
+            fn MessageBoxW(hwnd: Hwnd, text: *const u16, caption: *const u16, flags: u32) -> i32;
+        }
+        let hwnd = unsafe { GetForegroundWindow() };
+        if hwnd.is_null() { return Err("No foreground application is available.".into()); }
+        let mut title_buffer = [0u16; 512];
+        let title_len = unsafe { GetWindowTextW(hwnd, title_buffer.as_mut_ptr(), title_buffer.len() as i32) };
+        let title = String::from_utf16_lossy(&title_buffer[..title_len.max(0) as usize]);
+        let lowered = title.to_ascii_lowercase();
+        if title.trim().is_empty() || lowered.contains("cherry ai") || lowered.contains("vosi") {
+            return Err("Refusing mouse input on CHERRY AI or an unidentified window.".into());
+        }
+        if action == "scroll" {
+            let mut cursor = Point { x: 0, y: 0 };
+            if unsafe { GetCursorPos(&mut cursor) } == 0 {
+                return Err("Could not verify the current mouse pointer position; scroll cancelled.".into());
+            }
+            let under_pointer = unsafe { WindowFromPoint(cursor) };
+            if under_pointer.is_null() || unsafe { GetAncestor(under_pointer, GA_ROOT) } != hwnd {
+                return Err("Move the mouse pointer inside the foreground app before requesting a scroll.".into());
+            }
+        }
+        let prompt = if action == "click" {
+            let width = unsafe { GetSystemMetrics(SM_CXSCREEN) };
+            let height = unsafe { GetSystemMetrics(SM_CYSCREEN) };
+            if width <= 0 || height <= 0 || x >= width || y >= height {
+                return Err(format!("Click must be within the primary display ({}×{} pixels).", width, height));
+            }
+            let point = Point { x, y };
+            let under_point = unsafe { WindowFromPoint(point) };
+            if under_point.is_null() || unsafe { GetAncestor(under_point, GA_ROOT) } != hwnd {
+                return Err("The requested click point is not inside the approved foreground application.".into());
+            }
+            format!("CHERRY AI requests one LEFT click at screen position ({}, {}) in foreground app \"{}\". This may activate controls or change content. Continue?", x, y, title)
+        } else {
+            format!("CHERRY AI requests scrolling {} by {} notch(es) in foreground app \"{}\". Continue?", direction, notches, title)
+        };
+        let prompt_w: Vec<u16> = prompt.encode_utf16().chain(std::iter::once(0)).collect();
+        let caption_w: Vec<u16> = "Approve CHERRY AI mouse action".encode_utf16().chain(std::iter::once(0)).collect();
+        if unsafe { MessageBoxW(hwnd, prompt_w.as_ptr(), caption_w.as_ptr(), MB_YESNO | MB_ICONWARNING | MB_TOPMOST) } != IDYES {
+            return Err("User declined the mouse action.".into());
+        }
+        if unsafe { SetForegroundWindow(hwnd) } == 0 || unsafe { GetForegroundWindow() } != hwnd {
+            return Err("Could not restore the target app after approval; mouse action not sent.".into());
+        }
+        let mut inputs: Vec<Input> = Vec::new();
+        if action == "click" {
+            let width = unsafe { GetSystemMetrics(SM_CXSCREEN) };
+            let height = unsafe { GetSystemMetrics(SM_CYSCREEN) };
+            if width <= 0 || height <= 0 || x >= width || y >= height {
+                return Err("Display geometry changed after approval; click cancelled.".into());
+            }
+            let point = Point { x, y };
+            let under_point = unsafe { WindowFromPoint(point) };
+            if under_point.is_null() || unsafe { GetAncestor(under_point, GA_ROOT) } != hwnd {
+                return Err("The click point no longer belongs to the approved foreground app; click cancelled.".into());
+            }
+            let dx = ((x as i64 * 65535) / (width as i64 - 1).max(1)) as i32;
+            let dy = ((y as i64 * 65535) / (height as i64 - 1).max(1)) as i32;
+            for flags in [MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP] {
+                inputs.push(Input { input_type: INPUT_MOUSE, data: InputUnion { mi: MouseInput { dx, dy, mouse_data: 0, dw_flags: flags, time: 0, dw_extra_info: 0 } } });
+            }
+        } else {
+            let delta = if direction == "up" { 120i32 } else { -120i32 } * notches;
+            inputs.push(Input { input_type: INPUT_MOUSE, data: InputUnion { mi: MouseInput { dx: 0, dy: 0, mouse_data: delta as u32, dw_flags: MOUSEEVENTF_WHEEL, time: 0, dw_extra_info: 0 } } });
+        }
+        if unsafe { GetForegroundWindow() } != hwnd { return Err("Foreground app changed after approval; mouse action cancelled.".into()); }
+        if action == "scroll" {
+            let mut cursor = Point { x: 0, y: 0 };
+            if unsafe { GetCursorPos(&mut cursor) } == 0 {
+                return Err("Could not recheck the mouse pointer; scroll cancelled.".into());
+            }
+            let under_pointer = unsafe { WindowFromPoint(cursor) };
+            if under_pointer.is_null() || unsafe { GetAncestor(under_pointer, GA_ROOT) } != hwnd {
+                return Err("Mouse pointer left the foreground app after approval; scroll cancelled.".into());
+            }
+        }
+        let sent = unsafe { SendInput(inputs.len() as u32, inputs.as_ptr(), size_of::<Input>() as i32) };
+        if sent != inputs.len() as u32 {
+            return Err(format!("Windows accepted only {sent} of {} mouse events. Action may be incomplete.", inputs.len()));
+        }
+        return Ok(if action == "click" {
+            format!("Windows accepted one left-click at ({}, {}) for foreground app \"{}\". Application response is not verified.", x, y, title)
+        } else {
+            format!("Windows accepted a {}-notch {} scroll for foreground app \"{}\". Application response is not verified.", notches, direction, title)
+        });
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (action, x, y, direction, notches);
+        Err("Mouse control is available only in the Windows desktop app.".into())
     }
 }
 
@@ -359,7 +791,7 @@ async fn hide_voice_companion(app: tauri::AppHandle) -> Result<(), String> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet, open_device_target, search_device_web, play_youtube_video, launch_device_app, control_volume, set_alarm, set_timer, lock_pc, shutdown_pc, restart_pc, show_companion, hide_companion, show_guide, hide_guide, show_voice_companion, hide_voice_companion, save_agent_device_credential, load_agent_device_credential, clear_agent_device_credential])
+        .invoke_handler(tauri::generate_handler![greet, open_device_target, open_approved_url, search_device_web, play_youtube_video, launch_device_app, open_known_user_folder, wait_for_foreground_app, control_volume, set_alarm, set_timer, lock_pc, shutdown_pc, restart_pc, show_companion, hide_companion, show_guide, hide_guide, show_voice_companion, hide_voice_companion, send_approved_shortcut, type_text_into_foreground, perform_mouse_action, save_agent_device_credential, load_agent_device_credential, clear_agent_device_credential])
         .setup(|app| {
             #[cfg(desktop)]
             {
