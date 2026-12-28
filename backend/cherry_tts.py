@@ -24,6 +24,8 @@ class CherryTTS:
             "hindi": f"{speaker} speaks Hindi in a natural, warm, friendly and expressive female voice. She speaks clearly at a moderate conversational speed with balanced pitch. The recording is clear and has no background noise.",
             "english": f"{speaker} speaks English in a natural, warm, friendly and expressive female voice. She speaks clearly at a moderate conversational speed with balanced pitch. The recording is clear and has no background noise.",
             "kannada": "Anu speaks Kannada in a natural, warm, friendly and expressive female voice. She speaks clearly at a moderate conversational speed with balanced pitch. The recording is clear and has no background noise.",
+            "tamil": "Kavitha speaks Tamil in a natural, warm, friendly and expressive female voice. She speaks clearly at a moderate conversational speed with balanced pitch. The recording is clear and has no background noise.",
+            "telugu": "Lalitha speaks Telugu in a natural, warm, friendly and expressive female voice. She speaks clearly at a moderate conversational speed with balanced pitch. The recording is clear and has no background noise.",
         }
         description = descriptions.get(language.lower(), descriptions["hindi"])
 
