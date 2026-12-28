@@ -327,7 +327,7 @@ expandButton?.addEventListener("click", () => {
 
 window.setInterval(() => {
   void invoke("place_dynamic_island", { force: false }).catch(() => undefined);
-}, 3000);
+}, 8000);
 
 render();
 streamGeneration += 1;

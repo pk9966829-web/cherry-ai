@@ -595,19 +595,22 @@ async function startScreenCapture() {
   await video.play();
 
   const canvas = document.createElement("canvas");
-  // A tiny sample is enough to estimate whether the shared screen is mostly light or dark.
   const contrastCanvas = document.createElement("canvas");
   contrastCanvas.width = 16;
   contrastCanvas.height = 16;
   const contrastContext = contrastCanvas.getContext("2d", { willReadFrequently: true });
   let lastCompanionTheme: "light" | "dark" | null = null;
+  let lastFrameSignature = "";
+  const screenPolicy = { maxEdge: 1280, jpegQuality: 0.72, intervalMs: 2500 };
 
-  const sendFrame = async () => {
+  const sendFrame = async (force = false) => {
     if (!screenStream || captureInProgress || !video.videoWidth || !video.videoHeight) return;
     captureInProgress = true;
     try {
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
+      const edge = Math.max(video.videoWidth, video.videoHeight);
+      const scale = edge > screenPolicy.maxEdge ? screenPolicy.maxEdge / edge : 1;
+      canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+      canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
       const context = canvas.getContext("2d");
       if (!context) return;
       context.drawImage(video, 0, 0, canvas.width, canvas.height);
@@ -633,12 +636,18 @@ async function startScreenCapture() {
         }
       }
 
-      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.78));
+      const sample = context.getImageData(0, 0, Math.min(16, canvas.width), Math.min(16, canvas.height)).data;
+      let signature = `${canvas.width}x${canvas.height}`;
+      for (let index = 0; index < sample.length; index += 16) signature += `:${sample[index]}`;
+      if (!force && signature === lastFrameSignature) return;
+
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", screenPolicy.jpegQuality));
       if (!blob || !screenStream) return;
       const form = new FormData();
       form.append("file", blob, "screen.jpg");
       const response = await fetch("http://127.0.0.1:8001/screen", { method: "POST", body: form });
       if (!response.ok) throw new Error(`Screen upload failed (${response.status})`);
+      lastFrameSignature = signature;
     } catch (error) {
       console.warn("CHERRY AI screen frame upload failed:", error);
     } finally {
@@ -646,8 +655,23 @@ async function startScreenCapture() {
     }
   };
 
-  void sendFrame();
-  captureTimer = window.setInterval(() => { void sendFrame(); }, 2000);
+  void fetch("http://127.0.0.1:8001/system/resources").then(async (response) => {
+    if (!response.ok) return;
+    const data = await response.json();
+    const screen = data.screen || {};
+    if (screen.max_edge) screenPolicy.maxEdge = Number(screen.max_edge);
+    if (screen.jpeg_quality) screenPolicy.jpegQuality = Number(screen.jpeg_quality);
+    if (screen.interval_ms) screenPolicy.intervalMs = Number(screen.interval_ms);
+  }).catch(() => undefined);
+  void sendFrame(true);
+  const scheduleFrame = () => {
+    captureTimer = window.setTimeout(() => {
+      void sendFrame(false).finally(() => {
+        if (screenStream) scheduleFrame();
+      });
+    }, screenPolicy.intervalMs);
+  };
+  scheduleFrame();
   stream.getVideoTracks()[0]?.addEventListener("ended", () => {
     void setAwareness(false, true);
   });
@@ -655,7 +679,7 @@ async function startScreenCapture() {
 
 function stopScreenCapture() {
   if (captureTimer !== null) {
-    window.clearInterval(captureTimer);
+    window.clearTimeout(captureTimer);
     captureTimer = null;
   }
   const oldStream = screenStream;

@@ -177,6 +177,8 @@ class MissionOrchestrator:
         cancel_event.clear()
 
         concurrency = max_concurrency_override if max_concurrency_override is not None else int(mission["max_concurrency"])
+        from resource_manager import resources
+        concurrency = resources.effective_workers(concurrency)
         require_strict_int(concurrency, "max_concurrency", minimum=1, maximum=MAX_WORK_CONCURRENCY)
         deadline_dt = parse_utc_iso(mission["deadline_at"], "deadline_at") if mission.get("deadline_at") else None
 
