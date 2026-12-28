@@ -156,6 +156,9 @@ def _now() -> str:
 
 CLAIM_LEASE_SECONDS = 300
 
+# Only idempotent, low-risk operations may opt into one bounded retry.
+RETRYABLE_CAPABILITIES = {"device.volume.set", "browser.search_products", "browser.read_visible_page"}
+
 
 def _claim_timestamp_is_stale(claimed_at: str | None) -> bool:
     if not claimed_at:
@@ -188,6 +191,7 @@ class AgentRuntime:
                     idempotency_key TEXT UNIQUE,
                     goal TEXT NOT NULL,
                     origin_device_id TEXT,
+                    owner_user_id TEXT,
                     state TEXT NOT NULL,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
@@ -213,6 +217,8 @@ class AgentRuntime:
                     idempotency_key TEXT NOT NULL,
                     claimed_by TEXT,
                     claimed_at TEXT,
+                    attempt_count INTEGER NOT NULL DEFAULT 0,
+                    max_attempts INTEGER NOT NULL DEFAULT 1,
                     finished_at TEXT,
                     receipt_json TEXT,
                     error TEXT,
@@ -224,6 +230,14 @@ class AgentRuntime:
             columns = {row["name"] for row in db.execute("PRAGMA table_info(agent_tasks)").fetchall()}
             if "scheduled_at" not in columns:
                 db.execute("ALTER TABLE agent_tasks ADD COLUMN scheduled_at TEXT")
+            if "owner_user_id" not in columns:
+                db.execute("ALTER TABLE agent_tasks ADD COLUMN owner_user_id TEXT")
+            db.execute("CREATE INDEX IF NOT EXISTS idx_agent_tasks_owner_created ON agent_tasks(owner_user_id, created_at)")
+            step_columns = {row["name"] for row in db.execute("PRAGMA table_info(agent_steps)").fetchall()}
+            if "attempt_count" not in step_columns:
+                db.execute("ALTER TABLE agent_steps ADD COLUMN attempt_count INTEGER NOT NULL DEFAULT 0")
+            if "max_attempts" not in step_columns:
+                db.execute("ALTER TABLE agent_steps ADD COLUMN max_attempts INTEGER NOT NULL DEFAULT 1")
             db.execute("CREATE INDEX IF NOT EXISTS idx_agent_steps_ready ON agent_steps(task_id, position, state)")
 
     def _connect(self):
@@ -245,6 +259,7 @@ class AgentRuntime:
         idempotency_key: str | None = None,
         expires_at: str | None = None,
         scheduled_at: str | None = None,
+        owner_user_id: str | None = None,
     ) -> dict[str, Any]:
         goal = str(goal or "").strip()
         if not goal or len(goal) > 2000:
@@ -254,6 +269,9 @@ class AgentRuntime:
         if idempotency_key is not None and (not isinstance(idempotency_key, str) or not 1 <= len(idempotency_key) <= 128):
             raise AgentRuntimeError("Invalid idempotency key.")
 
+        stored_idempotency_key = (
+            f"{owner_user_id or 'legacy'}:{idempotency_key}" if idempotency_key else None
+        )
         normalized: list[dict[str, Any]] = []
         seen_ids: set[str] = set()
         for position, raw in enumerate(steps):
@@ -284,6 +302,7 @@ class AgentRuntime:
                 "title": title,
                 "arguments": arguments,
                 "approval_required": bool(metadata["requires_approval"]),
+                "max_attempts": 2 if capability in RETRYABLE_CAPABILITIES else 1,
                 "state": "awaiting_approval" if metadata["requires_approval"] else "pending",
                 "idempotency_key": uuid.uuid4().hex,
             })
@@ -304,27 +323,27 @@ class AgentRuntime:
             if idempotency_key:
                 existing = db.execute(
                     "SELECT task_id FROM agent_tasks WHERE idempotency_key = ?",
-                    (idempotency_key,),
+                    (stored_idempotency_key,),
                 ).fetchone()
                 if existing:
                     return self.get_task(existing["task_id"])
             db.execute(
                 """INSERT INTO agent_tasks
-                   (task_id, idempotency_key, goal, origin_device_id, state, created_at, updated_at, expires_at, scheduled_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (task_id, idempotency_key, goal, origin_device_id, initial_state, now, now, expires_at, scheduled_at),
+                   (task_id, idempotency_key, goal, origin_device_id, owner_user_id, state, created_at, updated_at, expires_at, scheduled_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (task_id, stored_idempotency_key, goal, origin_device_id, owner_user_id, initial_state, now, now, expires_at, scheduled_at),
             )
             for step in normalized:
                 db.execute(
                     """INSERT INTO agent_steps
                        (task_id, step_id, position, capability, target_platform, title, arguments_json,
-                        state, approval_required, idempotency_key)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        state, approval_required, idempotency_key, max_attempts)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (
                         task_id, step["step_id"], step["position"], step["capability"],
                         step["target_platform"], step["title"],
                         json.dumps(step["arguments"], ensure_ascii=False),
-                        step["state"], int(step["approval_required"]), step["idempotency_key"],
+                        step["state"], int(step["approval_required"]), step["idempotency_key"], step["max_attempts"],
                     ),
                 )
         return self.get_task(task_id)
@@ -430,7 +449,7 @@ class AgentRuntime:
                 db.commit()
                 return None
             db.execute(
-                """UPDATE agent_steps SET state = 'running', claimed_by = ?, claimed_at = ?
+                """UPDATE agent_steps SET state = 'running', claimed_by = ?, claimed_at = ?, attempt_count = attempt_count + 1
                    WHERE task_id = ? AND step_id = ?
                      AND (state IN ('pending', 'ready') OR (state = 'running' AND claimed_at = ?))""",
                 (device_id, _now(), task_id, row["step_id"], row["claimed_at"]),
@@ -448,31 +467,45 @@ class AgentRuntime:
         verified: bool,
         receipt: dict[str, Any] | None = None,
         error: str | None = None,
+        retryable: bool = False,
     ) -> dict[str, Any]:
         if not isinstance(receipt or {}, dict) or len(json.dumps(receipt or {}, ensure_ascii=False)) > 10000:
             raise AgentRuntimeError("Execution receipt must be an object under 10 KB.")
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             step = db.execute(
-                "SELECT state, claimed_by FROM agent_steps WHERE task_id = ? AND step_id = ?",
+                "SELECT state, claimed_by, capability, attempt_count, max_attempts FROM agent_steps WHERE task_id = ? AND step_id = ?",
                 (task_id, step_id),
             ).fetchone()
             if not step:
                 raise AgentRuntimeError("Step not found.")
             if step["state"] != "running" or step["claimed_by"] != device_id:
                 raise AgentRuntimeError("Only the device holding the active execution claim can submit a result.")
-            completed = bool(success and verified and receipt)
-            state = "completed" if completed else "failed"
-            db.execute(
-                """UPDATE agent_steps SET state = ?, finished_at = ?, receipt_json = ?, error = ?
-                   WHERE task_id = ? AND step_id = ?""",
-                (state, _now(), json.dumps(receipt or {}, ensure_ascii=False), None if completed else (error or "Execution was not verified."), task_id, step_id),
-            )
             task_row = db.execute("SELECT state FROM agent_tasks WHERE task_id = ?", (task_id,)).fetchone()
             if not task_row:
                 raise AgentRuntimeError("Task not found.")
             if task_row["state"] == "cancelled":
                 raise AgentRuntimeError("Cancelled tasks cannot accept execution results.")
+            completed = bool(success and verified and receipt)
+            should_retry = bool(
+                not completed
+                and retryable
+                and step["capability"] in RETRYABLE_CAPABILITIES
+                and step["attempt_count"] < step["max_attempts"]
+            )
+            state = "completed" if completed else ("pending" if should_retry else "failed")
+            db.execute(
+                """UPDATE agent_steps SET state = ?, finished_at = ?, receipt_json = ?, error = ?
+                   WHERE task_id = ? AND step_id = ?""",
+                (
+                    state,
+                    None if should_retry else _now(),
+                    json.dumps(receipt or {}, ensure_ascii=False),
+                    None if completed else (error or "Execution was not verified."),
+                    task_id,
+                    step_id,
+                ),
+            )
             remaining = db.execute(
                 "SELECT COUNT(*) AS count FROM agent_steps WHERE task_id = ? AND state IN ('pending', 'ready', 'awaiting_approval', 'running')",
                 (task_id,),
@@ -542,6 +575,7 @@ class AgentRuntime:
             "task_id": task["task_id"],
             "goal": task["goal"],
             "origin_device_id": task["origin_device_id"],
+            "owner_user_id": task["owner_user_id"],
             "state": task["state"],
             "created_at": task["created_at"],
             "updated_at": task["updated_at"],
@@ -560,10 +594,21 @@ class AgentRuntime:
             "steps": step_items,
         }
 
-    def list_tasks(self, limit: int = 20) -> list[dict[str, Any]]:
+    def list_tasks(self, limit: int = 20, user_id: str | None = None) -> list[dict[str, Any]]:
         limit = max(1, min(int(limit), 100))
         with self._connect() as db:
-            rows = db.execute("SELECT task_id FROM agent_tasks ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()
+            if user_id is None:
+                rows = db.execute("SELECT task_id FROM agent_tasks ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()
+            elif user_id == "":
+                rows = db.execute(
+                    "SELECT task_id FROM agent_tasks WHERE owner_user_id IS NULL ORDER BY created_at DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+            else:
+                rows = db.execute(
+                    "SELECT task_id FROM agent_tasks WHERE owner_user_id = ? ORDER BY created_at DESC LIMIT ?",
+                    (user_id, limit),
+                ).fetchall()
         return [self.get_task(row["task_id"]) for row in rows]
 
     @staticmethod
@@ -581,6 +626,8 @@ class AgentRuntime:
             "idempotency_key": row["idempotency_key"],
             "claimed_by": row["claimed_by"],
             "claimed_at": row["claimed_at"],
+            "attempt_count": row["attempt_count"],
+            "max_attempts": row["max_attempts"],
             "finished_at": row["finished_at"],
             "receipt": json.loads(row["receipt_json"]) if row["receipt_json"] else None,
             "error": row["error"],
