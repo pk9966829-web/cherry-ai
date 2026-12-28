@@ -1,5 +1,4 @@
-fastapi==0.115.12
-uvicorn[standard]==0.34.2
+runpod>=1.7.0,<2
 transformers==4.51.3
 accelerate==1.6.0
 soundfile==0.13.1
