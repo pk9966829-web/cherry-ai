@@ -1,11 +1,11 @@
 import io
-import torch
-from parler_tts import ParlerTTSForConditionalGeneration
-from transformers import AutoTokenizer
-import soundfile as sf
 
 class CherryTTS:
     def __init__(self, model_id="ai4bharat/indic-parler-tts"):
+        import torch
+        from parler_tts import ParlerTTSForConditionalGeneration
+        from transformers import AutoTokenizer
+
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
         print(f"[CherryTTS] Loading model on {self.device}...")
         self.model = ParlerTTSForConditionalGeneration.from_pretrained(
@@ -20,6 +20,8 @@ class CherryTTS:
         print("[CherryTTS] Ready.")
 
     def speak(self, text: str, language: str = "hindi", speaker: str = "Divya") -> bytes:
+        import soundfile as sf
+
         descriptions = {
             "hindi": f"{speaker} speaks Hindi in a natural, warm, friendly and expressive female voice. She speaks clearly at a moderate conversational speed with balanced pitch. The recording is clear and has no background noise.",
             "english": f"{speaker} speaks English in a natural, warm, friendly and expressive female voice. She speaks clearly at a moderate conversational speed with balanced pitch. The recording is clear and has no background noise.",
@@ -32,7 +34,7 @@ class CherryTTS:
         desc_inputs = self.desc_tokenizer(description, return_tensors="pt").to(self.device)
         prompt_inputs = self.tokenizer(text, return_tensors="pt").to(self.device)
 
-        with torch.inference_mode():
+        with __import__("torch").inference_mode():
             generation = self.model.generate(
                 input_ids=desc_inputs.input_ids,
                 attention_mask=desc_inputs.attention_mask,
