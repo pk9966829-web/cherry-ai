@@ -7,7 +7,7 @@ import os
 
 from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from tts_client import RunPodTTSClient, TTSUnavailable
 from voice_api import _authenticate_voice_device
@@ -15,6 +15,21 @@ from voice_api import _authenticate_voice_device
 router = APIRouter(prefix="/tts", tags=["CHERRY AI TTS"])
 
 _client = None
+
+SPEAKERS_BY_LANGUAGE = {
+    "hindi": {"Divya", "Rohit"},
+    "english": {"Mary", "Thoma"},
+    "kannada": {"Anu", "Suresh"},
+    "tamil": {"Jaya", "Kavitha"},
+    "telugu": {"Lalitha", "Prakash"},
+}
+DEFAULT_SPEAKERS = {
+    "hindi": "Divya",
+    "english": "Mary",
+    "kannada": "Anu",
+    "tamil": "Jaya",
+    "telugu": "Lalitha",
+}
 
 
 def get_tts():
@@ -27,11 +42,20 @@ def get_tts():
 class SpeakRequest(BaseModel):
     text: str = Field(..., min_length=1, max_length=800)
     language: str = Field(default="hindi", pattern="^(hindi|english|kannada|tamil|telugu)$")
-    speaker: str = Field(default="Divya", pattern="^(Divya|Anu|Kavitha|Lalitha)$")
+    speaker: str | None = Field(
+        default=None,
+        pattern="^(Divya|Rohit|Mary|Thoma|Anu|Suresh|Jaya|Kavitha|Lalitha|Prakash)$",
+    )
     style: str = Field(
         default="conversational",
         pattern="^(conversational|warm|cheerful|calm|professional)$",
     )
+
+    @model_validator(mode="after")
+    def validate_speaker_for_language(self):
+        if self.speaker is not None and self.speaker not in SPEAKERS_BY_LANGUAGE[self.language]:
+            raise ValueError("Speaker is not supported for the selected language.")
+        return self
 
 
 @router.post("/speak")
@@ -46,7 +70,7 @@ async def speak(
             get_tts().speak,
             req.text.strip(),
             language=req.language,
-            speaker=req.speaker,
+            speaker=req.speaker or DEFAULT_SPEAKERS[req.language],
             style=req.style,
         )
     except TTSUnavailable as exc:
@@ -73,5 +97,6 @@ async def health():
         "engine": "ai4bharat/indic-parler-tts",
         "execution": "runpod_serverless_flex",
         "languages": ["hindi", "english", "kannada", "tamil", "telugu"],
+        "speakers": {language: sorted(speakers) for language, speakers in SPEAKERS_BY_LANGUAGE.items()},
         "loaded_locally": False,
     }
