@@ -1,27 +1,34 @@
-# CHERRY AI Cloud TTS
+# CHERRY AI RunPod Serverless TTS worker
 
-A separate GPU inference service for Indic Parler-TTS. The main CHERRY AI backend must not install PyTorch or model weights.
+A queue-based RunPod Serverless GPU worker for Indic Parler-TTS. The main CHERRY AI backend remains lightweight and does not install PyTorch or model weights.
 
-## Required runtime secrets
+## Required secrets
 
-- `CHERRY_TTS_SERVICE_TOKEN`: long random service-to-service bearer secret. Use a different secret from all CHERRY account/device tokens.
-- `HF_TOKEN`: Hugging Face token with access to the gated `ai4bharat/indic-parler-tts` model. Accept the model access conditions on Hugging Face before deploying.
-- Optional `CHERRY_TTS_MODEL_ID` (defaults to `ai4bharat/indic-parler-tts`).
-- Optional `CHERRY_TTS_MAX_CONCURRENCY` (defaults to 1; maximum 2).
+Configure these in the RunPod worker template's environment/secrets:
+
+- `HF_TOKEN`: Hugging Face token with access to `ai4bharat/indic-parler-tts`. Accept the gated model conditions on Hugging Face first.
+- `CHERRY_TTS_MODEL_ID` (optional; defaults to `ai4bharat/indic-parler-tts`).
+
+The RunPod endpoint API key is used by the CHERRY backend as `CHERRY_TTS_SERVICE_TOKEN`; do not put it in the worker image or source code.
 
 ## Deploy
 
-Build this directory as a Docker image on a CUDA-capable GPU worker with at least 16 GB VRAM recommended for initial evaluation. Configure the two secrets above in the provider's secret manager. Expose port 8000 over HTTPS and restrict ingress to the CHERRY backend where the provider supports it.
+Build this directory as a Docker image and create a **queue-based Serverless endpoint**. Start with GPU VRAM of 24 GB (L4-class or comparable), minimum workers 0, maximum workers 1, and a short idle timeout. Use one worker process per GPU. Model loading runs once in the worker prestart hook, not on each request.
 
-The model loads once during worker startup. A worker is not ready until model loading completes. Use one Uvicorn worker per GPU process; multiple workers would each load another copy of the model.
+The handler is invoked by RunPod's queue worker protocol. It returns a JSON result containing base64-encoded WAV audio.
 
-## API
+## Main backend configuration
 
-- `GET /health`: readiness only; never returns secrets.
-- `POST /speak`: requires `Authorization: Bearer <CHERRY_TTS_SERVICE_TOKEN>`; JSON fields: `text` (max 800 chars), `language`, `speaker` (or `auto`), and `style`.
+- `CHERRY_TTS_SERVICE_URL=https://api.runpod.ai/v2/<ENDPOINT_ID>`
+- `CHERRY_TTS_SERVICE_TOKEN=<RUNPOD_API_KEY>`
+- `CHERRY_TTS_TIMEOUT_SECONDS=120`
 
-Supported initial language set: Hindi, English, Kannada, Tamil and Telugu. Speaker names are restricted to model-card voices for each language. Audio is returned as WAV/PCM16. This is request/response synthesis, not native streaming.
+The backend calls the endpoint's `/runsync` operation and decodes the returned WAV. Keep the endpoint API key only in the main backend secret store.
 
-## Cost and scaling
+## Input contract
 
-Use a scale-to-zero/Flex worker with minimum active workers 0 and maximum workers 1 for the first test. Model cold-start and idle-shutdown time are billable on serverless platforms. Keep model caching/storage policy explicit and monitor usage limits.
+The handler accepts `text` (max 800 characters), `language`, `speaker` (`auto` or an allowed model-card voice), and `style`. Initial language coverage is Hindi, English, Kannada, Tamil and Telugu. Output is WAV/PCM16. This is request/response synthesis, not native streaming.
+
+## Cost controls
+
+RunPod Serverless bills worker lifecycle time, including startup/model loading and idle timeout. Minimum workers 0 allows scale-to-zero; storage charges may remain separate. Watch endpoint usage and keep maximum workers at 1 during initial evaluation.
