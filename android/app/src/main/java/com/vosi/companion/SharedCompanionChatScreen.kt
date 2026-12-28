@@ -26,10 +26,55 @@ import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.concurrent.thread
 
-private val ChatInk = Color(0xFF080A12)
-private val ChatPanel = Color(0xFF141827)
-private val ChatAccent = Color(0xFFB69CFF)
+private val ChatInk = Color(0xFF0B0B0F)
+private val ChatPanel = Color(0xB9151119)
+private val ChatAccent = Color(0xFFFF70C5)
 private val ChatMuted = Color(0xFF9BA5BC)
+
+
+private fun normalizeOfflineText(value: String): String =
+    value.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim().replace(Regex("\\s+"), " ")
+
+private fun findOfflineAnswer(context: Context, question: String): String? {
+    val query = normalizeOfflineText(question)
+    if (query.isBlank()) return null
+    val queryTokens = query.split(" ").filter { it.length > 2 }.toSet()
+    return try {
+        val raw = context.assets.open("cherry-ai-knowledge.json").bufferedReader().use { it.readText() }
+        val root = JSONObject(raw)
+        val candidates = mutableListOf<Pair<String, String>>()
+        val facts = root.optJSONArray("facts")
+        if (facts != null) for (i in 0 until facts.length()) {
+            val item = facts.optJSONObject(i) ?: continue
+            val q = item.optString("q").trim(); val a = item.optString("a").trim()
+            if (q.isNotEmpty() && a.isNotEmpty()) candidates.add(q to a)
+        }
+        val greetings = root.optJSONArray("greetings")
+        if (greetings != null) for (i in 0 until greetings.length()) {
+            val group = greetings.optJSONObject(i) ?: continue
+            val triggers = group.optJSONArray("t") ?: continue
+            val responses = group.optJSONArray("r") ?: continue
+            if (responses.length() == 0) continue
+            val answer = responses.optString((0 until responses.length()).random())
+            for (j in 0 until triggers.length()) {
+                val trigger = triggers.optString(j).trim()
+                if (trigger.isNotEmpty()) candidates.add(trigger to answer)
+            }
+        }
+        candidates.firstOrNull { normalizeOfflineText(it.first) == query }?.second
+            ?: candidates.map { pair ->
+                val key = normalizeOfflineText(pair.first)
+                val tokens = key.split(" ").filter { it.length > 2 }
+                val overlap = tokens.count { it in queryTokens }
+                val score = overlap.toDouble() / maxOf(1, tokens.size, queryTokens.size)
+                Triple(pair.second, score, key)
+            }.filter { (answer, score, key) ->
+                queryTokens.size >= 2 && key.split(" ").count { it.length > 2 } >= 2 && (query.contains(key) || key.contains(query) || score >= 0.78)
+            }.maxByOrNull { (_, score, key) -> if (query.contains(key) || key.contains(query)) 1.0 else score }?.first
+    } catch (_: Exception) {
+        null
+    }
+}
 
 private data class CompanionChatMessage(val text: String, val fromUser: Boolean)
 
@@ -38,21 +83,21 @@ fun SharedCompanionChatScreen(initialDraft: String = "") {
     val context = LocalContext.current
     var messages by remember {
         mutableStateOf(
-            listOf(CompanionChatMessage("Hi, I'm VOSI. Your conversations can continue across your paired devices.", false))
+            listOf(CompanionChatMessage("Hi, I'm CHERRY AI. Your conversations can continue across your paired devices.", false))
         )
     }
     var draft by remember { mutableStateOf(initialDraft) }
     var busy by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf("Connecting to your paired VOSI phone…") }
+    var status by remember { mutableStateOf("Connecting to your paired CHERRY AI phone…") }
     val listState = rememberLazyListState()
 
     LaunchedEffect(Unit) {
         val credential = DeviceCredentialStore.load(context)
         val accountToken = AccountSessionStore.load()
         if (credential == null) {
-            status = "Pair this phone with VOSI in the device workspace to start shared chat."
+            status = "Offline knowledge is ready. Pair this phone to use private shared chat."
         } else if (accountToken.isNullOrBlank()) {
-            status = "Sign in to your VOSI account in Profile to use private shared chat."
+            status = "Offline knowledge is ready. Sign in to Profile to use private shared chat."
         } else {
             status = "Loading your private shared conversation…"
             thread {
@@ -93,13 +138,13 @@ fun SharedCompanionChatScreen(initialDraft: String = "") {
     }
 
     Column(
-        Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF0B1020), ChatInk, ChatInk))).padding(horizontal = 18.dp, vertical = 16.dp),
+        Modifier.fillMaxSize().background(Color.Transparent).padding(horizontal = 18.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(
                 Modifier.size(48.dp).background(
-                    Brush.radialGradient(listOf(Color(0xFF8D78F0), Color(0xFF273B67), ChatPanel)),
+                    Brush.radialGradient(listOf(Color(0xFFFF3FB4), Color(0xFF8A35B8), ChatPanel)),
                     RoundedCornerShape(50)
                 ),
                 contentAlignment = Alignment.Center
@@ -107,8 +152,8 @@ fun SharedCompanionChatScreen(initialDraft: String = "") {
                 Icon(Icons.Outlined.AllInclusive, null, tint = Color.White, modifier = Modifier.size(29.dp))
             }
             Column {
-                Text("Talk to VOSI", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                Text("One conversation. All your devices.", color = ChatMuted, fontSize = 11.sp)
+                Text("CHERRY AI", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White, letterSpacing = 1.sp)
+                Text("Your conversation", color = ChatMuted, fontSize = 11.sp)
             }
         }
 
@@ -124,7 +169,7 @@ fun SharedCompanionChatScreen(initialDraft: String = "") {
                     horizontalArrangement = if (message.fromUser) Arrangement.End else Arrangement.Start
                 ) {
                     Surface(
-                        color = if (message.fromUser) Color(0xFF51447E) else ChatPanel,
+                        color = if (message.fromUser) Color(0xB95D2B57) else ChatPanel,
                         shape = RoundedCornerShape(
                             topStart = 18.dp, topEnd = 18.dp,
                             bottomStart = if (message.fromUser) 18.dp else 5.dp,
@@ -155,7 +200,7 @@ fun SharedCompanionChatScreen(initialDraft: String = "") {
                 value = draft,
                 onValueChange = { draft = it },
                 modifier = Modifier.weight(1f),
-                placeholder = { Text("Message VOSI…") },
+                placeholder = { Text("Message CHERRY AI…") },
                 enabled = !busy,
                 maxLines = 4,
                 shape = RoundedCornerShape(20.dp),
@@ -173,20 +218,31 @@ fun SharedCompanionChatScreen(initialDraft: String = "") {
                 onClick = {
                     val message = draft.trim()
                     if (message.isEmpty() || busy) return@FilledIconButton
+                    // Always try bundled offline knowledge first. Local answers must not require
+                    // device pairing, account sign-in, an API key, or an internet connection.
+                    val offlineAnswer = findOfflineAnswer(context, message)
+                    if (offlineAnswer != null) {
+                        messages = messages + CompanionChatMessage(message, true) + CompanionChatMessage(offlineAnswer, false)
+                        draft = ""
+                        status = "Answered from offline knowledge."
+                        return@FilledIconButton
+                    }
+
+                    // Only unknown questions continue to private, paired backend chat.
                     val credential = DeviceCredentialStore.load(context)
                     val accountToken = AccountSessionStore.load()
                     if (credential == null) {
-                        status = "Pair this phone with VOSI before sending a message."
+                        status = "I couldn't find that in offline knowledge. Pair this phone to use private AI chat."
                         return@FilledIconButton
                     }
                     if (accountToken.isNullOrBlank()) {
-                        status = "Sign in to your VOSI account in Profile before sending a private message."
+                        status = "I couldn't find that in offline knowledge. Sign in to Profile to use private AI chat."
                         return@FilledIconButton
                     }
                     messages = messages + CompanionChatMessage(message, true)
                     draft = ""
                     busy = true
-                    status = "VOSI is thinking…"
+                    status = "CHERRY AI is thinking…"
                     thread {
                         try {
                             val result = companionChatRequest(
@@ -199,7 +255,7 @@ fun SharedCompanionChatScreen(initialDraft: String = "") {
                             )
                             val answer = result.optString("response").trim()
                             if (!result.optBoolean("success") || answer.isEmpty()) {
-                                throw IllegalStateException(answer.ifEmpty { "VOSI couldn't prepare a response. Please try again." })
+                                throw IllegalStateException(answer.ifEmpty { "CHERRY AI couldn't prepare a response. Please try again." })
                             }
                             Handler(Looper.getMainLooper()).post {
                                 messages = messages + CompanionChatMessage(answer, false)
@@ -240,7 +296,7 @@ private fun companionChatRequest(
     accountToken: String
 ): JSONObject {
     require(baseUrl.startsWith("https://") || baseUrl.startsWith("http://")) {
-        "Your paired VOSI backend URL is invalid. Re-pair this phone if needed."
+        "Your paired CHERRY AI backend URL is invalid. Re-pair this phone if needed."
     }
     val connection = URL(baseUrl.trimEnd('/') + path).openConnection() as HttpURLConnection
     try {
@@ -261,7 +317,7 @@ private fun companionChatRequest(
         val response = JSONObject(raw)
         if (code !in 200..299) {
             throw IllegalStateException(
-                response.optString("detail", "VOSI chat request failed (HTTP $code).")
+                response.optString("detail", "CHERRY AI chat request failed (HTTP $code).")
             )
         }
         return response
