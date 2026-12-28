@@ -34,7 +34,7 @@ class TTSClientTests(unittest.TestCase):
         response.__enter__.return_value = response
         mocked_urlopen.return_value = response
 
-        result = generate_speech("ನಮಸ್ಕಾರ", "kannada", "Anu")
+        result = generate_speech("ನಮಸ್ಕಾರ", "kannada", "Anu", "warm")
 
         self.assertEqual(result, wav_bytes())
         request = mocked_urlopen.call_args.args[0]
@@ -42,6 +42,7 @@ class TTSClientTests(unittest.TestCase):
         self.assertEqual(request.get_header("Authorization"), "Bearer test-secret")
         self.assertIn(b'"language": "kannada"', request.data)
         self.assertIn(b'"speaker": "Anu"', request.data)
+        self.assertIn(b'"style": "warm"', request.data)
 
     @patch.dict("os.environ", {
         "CHERRY_TTS_SERVICE_URL": "https://tts.example.test",
