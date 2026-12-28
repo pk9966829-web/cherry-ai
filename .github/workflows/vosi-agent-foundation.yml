@@ -12,6 +12,9 @@ on:
       - feature/vosi-personal-identity-onboarding
       - feature/vosi-shared-user-identity-backend
       - feature/vosi-native-android-app
+      - feature/vosi-companion-core
+      - feature/vosi-android-shared-chat
+      - feature/vosi-android-background-worker
   pull_request:
     branches:
       - main
@@ -24,6 +27,9 @@ on:
       - feature/vosi-cloud-browser-executor
       - feature/vosi-personal-identity-onboarding
       - feature/vosi-shared-user-identity-backend
+      - feature/vosi-companion-core
+      - feature/vosi-android-shared-chat
+      - feature/vosi-android-background-worker
   workflow_dispatch:
 
 jobs:
@@ -61,7 +67,7 @@ jobs:
           PY
       - name: Test VOSI agent runtime
         working-directory: backend
-        run: python -m pytest ../tests/test_agent_runtime.py ../tests/test_agent_api.py ../tests/test_device_registry.py ../tests/test_browser_bridge_auth.py ../tests/test_companion.py ../tests/test_companion_brain.py ../tests/test_companion_voice.py ../tests/test_task_orchestrator.py ../tests/test_cloud_worker.py ../tests/test_cloud_browser_worker.py ../tests/test_identity_api.py -q
+        run: python -m pytest ../tests/test_agent_runtime.py ../tests/test_agent_api.py ../tests/test_device_registry.py ../tests/test_browser_bridge_auth.py ../tests/test_companion.py ../tests/test_companion_brain.py ../tests/test_companion_voice.py ../tests/test_task_orchestrator.py ../tests/test_cloud_worker.py ../tests/test_cloud_browser_worker.py ../tests/test_identity_api.py tests/test_companion_core_api.py -q
 
   android-build:
     runs-on: ubuntu-latest
