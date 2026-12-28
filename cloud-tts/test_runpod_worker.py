@@ -1,8 +1,13 @@
 import base64
 
 import pytest
+import runpod
 
 import runpod_worker
+
+
+def test_installed_runpod_sdk_supports_prestart_hooks():
+    assert callable(runpod.serverless.register_prestart_hook)
 
 
 def test_handler_returns_base64_wav(monkeypatch):
