@@ -980,7 +980,7 @@ class DesktopExecutor:
         return {"success": True, "listing": listing}
 
     @staticmethod
-    def _dispatch_approved_mouse(kind: str, x: int, y: int, value: int | str) -> dict[str, Any]:
+    def _dispatch_approved_mouse(kind: str, x: int, y: int, value: int | str, cancel_check=None) -> dict[str, Any]:
         """Dispatch one bounded mouse action after target-bound Windows consent."""
         if not _is_windows_platform():
             raise UnsupportedCapability("Approved mouse input is available only on Windows.")
@@ -1059,6 +1059,9 @@ class DesktopExecutor:
             and final_rect.top <= y < final_rect.bottom
         ):
             raise UnsupportedCapability("Foreground focus or target bounds changed before mouse dispatch.")
+        from desktop.cursor_events import automation_stopped, cursor_event
+        if automation_stopped(cancel_check):
+            raise UnsupportedCapability("Mouse automation was stopped. No click or scroll was sent.")
         sent = int(user32.SendInput(len(events), input_array(*events), ctypes.sizeof(INPUT)))
         if sent != len(events):
             # If Windows accepted a button-down but not its matching release,
@@ -1073,7 +1076,12 @@ class DesktopExecutor:
             )
         return {"success": True, "accepted_events": sent, "target_window": title,
                 "target": {"x": x, "y": y}, "method": "SendInput_after_native_local_approval",
-                "application_outcome_verified": False}
+                "application_outcome_verified": False,
+                "cursor": cursor_event(
+                    "click" if kind == "click" and value == "left" else "right_click" if kind == "click" else "scroll",
+                    x, y, status="completed",
+                    detail="Windows accepted the mouse input. The application's response was not verified.",
+                )}
 
     def _dispatch_approved_keyboard(self, kind: str, value: str) -> dict[str, Any]:
         """Dispatch bounded keyboard input only after a native Windows consent prompt."""
@@ -1702,12 +1710,12 @@ class DesktopExecutor:
                     specification["root"], specification["relative_path"]
                 )
             elif specification.get("kind") == "mouse_click":
-                local_result = self._dispatch_approved_mouse("click", specification["x"], specification["y"], specification["button"])
+                local_result = self._dispatch_approved_mouse("click", specification["x"], specification["y"], specification["button"], self.stop_event.is_set)
             elif specification.get("kind") == "mouse_scroll":
                 if specification.get("anchor") == "foreground_center":
                     center_x, center_y = self._foreground_window_center()
                     specification = {**specification, "x": center_x, "y": center_y}
-                local_result = self._dispatch_approved_mouse("scroll", specification["x"], specification["y"], specification["delta"])
+                local_result = self._dispatch_approved_mouse("scroll", specification["x"], specification["y"], specification["delta"], self.stop_event.is_set)
             else:
                 local_result = route_local_command(command)
             if not isinstance(local_result, dict):

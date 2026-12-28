@@ -42,6 +42,25 @@
         "closable": false
       },
       {
+        "label": "cursor",
+        "title": "CHERRY AI cursor",
+        "url": "cursor-feedback.html",
+        "width": 72,
+        "height": 72,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "visible": false,
+        "focus": false,
+        "center": false,
+        "maximizable": false,
+        "minimizable": false,
+        "closable": false
+      },
+      {
         "label": "guide",
         "title": "CHERRY AI Click Guide",
         "url": "screen-guide.html",

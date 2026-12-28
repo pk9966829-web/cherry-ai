@@ -19,7 +19,7 @@
     restart_pc: ["device.pc.restart", "Restarting this PC"],
     send_approved_shortcut: ["device.keyboard.shortcut", "Sending a keyboard shortcut"],
     type_text_into_foreground: ["device.keyboard.type_text", "Typing into the foreground app"],
-    perform_mouse_action: ["device.mouse.action", "Using the mouse"]
+    perform_mouse_action: ["device.mouse.action", "Mouse action requested"]
   };
   const quiet = new Set(["type_text_into_foreground", "send_approved_shortcut"]);
   function apiBase() {

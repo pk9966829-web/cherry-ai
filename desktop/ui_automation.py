@@ -264,13 +264,18 @@ def click_foreground_element_by_name(
         wrapper.click_input()
     except Exception as exc:
         raise UIAutomationError(f"Windows could not deliver the named UI click: {type(exc).__name__}.") from exc
-    return {
+    from desktop.cursor_events import bounds_center, cursor_event
+    center = bounds_center(fresh["bounds"]) if isinstance(fresh.get("bounds"), dict) else None
+    result = {
         "success": True,
         "clicked_element": target,
         "method": "windows_uia_exact_unique_label_click",
         "application_outcome_verified": False,
         "detail": "Windows delivered a click to the exact, unique, freshly re-identified accessible control. The application's resulting state is not verified.",
     }
+    if center is not None:
+        result["cursor"] = cursor_event("click", center[0], center[1], status="completed", detail=result["detail"], bounds=fresh["bounds"])
+    return result
 
 
 def click_foreground_element(element_id: str) -> dict[str, Any]:
@@ -311,10 +316,15 @@ def click_foreground_element(element_id: str) -> dict[str, Any]:
         wrapper.click_input()
     except Exception as exc:
         raise UIAutomationError(f"Windows could not deliver the click to the selected UI element: {type(exc).__name__}.") from exc
-    return {
+    from desktop.cursor_events import bounds_center, cursor_event
+    center = bounds_center(fresh["bounds"]) if isinstance(fresh.get("bounds"), dict) else None
+    result = {
         "success": True,
         "clicked_element": target,
         "method": "windows_uia_reidentified_element_click",
         "application_outcome_verified": False,
         "detail": "Windows UI Automation delivered a click to the freshly re-identified control. The application's resulting state is not yet verified.",
     }
+    if center is not None:
+        result["cursor"] = cursor_event("click", center[0], center[1], status="completed", detail=result["detail"], bounds=fresh["bounds"])
+    return result
