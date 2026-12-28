@@ -15,13 +15,13 @@ The RunPod endpoint API key is used by the CHERRY backend as `CHERRY_TTS_SERVICE
 
 Build this directory as a Docker image and create a **queue-based Serverless endpoint**. Start with GPU VRAM of 24 GB (L4-class or comparable), minimum workers 0, maximum workers 1, and a short idle timeout. Use one worker process per GPU. Model loading runs once in the worker prestart hook, not on each request.
 
-The handler is invoked by RunPod's queue worker protocol. It returns a JSON result containing base64-encoded WAV audio.
+The handler is invoked by RunPod's queue worker protocol. The main backend submits with `/run`, polls `/status/{job_id}`, and receives a JSON result containing base64-encoded WAV audio. This async flow tolerates worker cold starts and avoids the short synchronous result-retention window.
 
 ## Main backend configuration
 
 - `CHERRY_TTS_SERVICE_URL=https://api.runpod.ai/v2/<ENDPOINT_ID>`
 - `CHERRY_TTS_SERVICE_TOKEN=<RUNPOD_API_KEY>`
-- `CHERRY_TTS_TIMEOUT_SECONDS=120`
+- `CHERRY_TTS_TIMEOUT_SECONDS=180`
 
 The backend calls the endpoint's `/runsync` operation and decodes the returned WAV. Keep the endpoint API key only in the main backend secret store.
 
