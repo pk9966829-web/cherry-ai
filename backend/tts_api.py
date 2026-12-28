@@ -1,45 +1,77 @@
-from fastapi import APIRouter, HTTPException
+"""Paired-device API for cloud-hosted CHERRY AI speech synthesis.
+
+The application backend never imports PyTorch or loads the Parler-TTS model.
+"""
+import asyncio
+import os
+
+from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
+from tts_client import CloudTTSClient, TTSUnavailable
+from voice_api import _authenticate_voice_device
+
 router = APIRouter(prefix="/tts", tags=["CHERRY AI TTS"])
 
-_tts = None
-_load_error = None
+_client = None
+
 
 def get_tts():
-    global _tts, _load_error
-    if _tts is not None:
-        return _tts
-    try:
-        from cherry_tts import CherryTTS
-        _tts = CherryTTS()
-        _load_error = None
-        return _tts
-    except Exception as exc:
-        _load_error = str(exc)
-        raise
+    global _client
+    if _client is None:
+        _client = CloudTTSClient()
+    return _client
+
 
 class SpeakRequest(BaseModel):
     text: str = Field(..., min_length=1, max_length=800)
     language: str = Field(default="hindi", pattern="^(hindi|english|kannada|tamil|telugu)$")
-    speaker: str = Field(default="Divya")
+    speaker: str = Field(default="Divya", pattern="^(Divya|Anu|Kavitha|Lalitha)$")
+    style: str = Field(
+        default="conversational",
+        pattern="^(conversational|warm|cheerful|calm|professional)$",
+    )
+
 
 @router.post("/speak")
-async def speak(req: SpeakRequest):
+async def speak(
+    req: SpeakRequest,
+    authorization: str | None = Header(default=None),
+):
+    # Reuse the same paired Android/desktop device authentication as voice turns.
+    _authenticate_voice_device(authorization)
     try:
-        engine = get_tts()
-        audio_bytes = engine.speak(req.text, language=req.language, speaker=req.speaker)
-        return Response(content=audio_bytes, media_type="audio/wav")
-    except Exception as e:
-        raise HTTPException(status_code=503, detail=f"TTS generation failed: {str(e)}")
+        audio_bytes = await asyncio.to_thread(
+            get_tts().speak,
+            req.text.strip(),
+            language=req.language,
+            speaker=req.speaker,
+            style=req.style,
+        )
+    except TTSUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Speech generation is temporarily unavailable.",
+        ) from exc
+    return Response(
+        content=audio_bytes,
+        media_type="audio/wav",
+        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+    )
+
 
 @router.get("/health")
 async def health():
     return {
-        "status": "ok" if _tts is not None else "not_loaded",
+        "status": "configured" if (
+            os.getenv("CHERRY_TTS_URL", "").strip()
+            and os.getenv("CHERRY_TTS_SERVICE_TOKEN", "").strip()
+        ) else "not_configured",
         "engine": "ai4bharat/indic-parler-tts",
-        "loaded": _tts is not None,
-        "error": _load_error,
+        "execution": "cloud",
         "languages": ["hindi", "english", "kannada", "tamil", "telugu"],
+        "loaded_locally": False,
     }
