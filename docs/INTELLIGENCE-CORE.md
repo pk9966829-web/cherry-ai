@@ -481,3 +481,95 @@ identifiers and bounded excerpts instead of silently discarding research
 records because their field names differed. The excerpts remain untrusted
 reference data, and persisted records are always marked unverified. Citation
 presence is not source verification or proof of claim truth.
+
+
+## Evidence-based mission learning
+
+The runtime now has a separate, account-scoped mission-learning ledger. A paired
+device can request that a completed task be evaluated for learning; the server
+loads the task itself and verifies the append-only event hash chain. Client
+claims are not accepted as evidence.
+
+- **Outcome classification:** a mission is a verified success only when its
+  durable task state is completed, its full audit chain is valid, and every
+  unique planned step has a successful execution receipt plus an explicit
+  outcome-verification record. Failed/rejected work is recorded as failure;
+  incomplete, cancelled, malformed or unverifiable work is marked unverified.
+- **Verified-only strategy extraction:** reusable strategy candidates are
+  derived only from verified successes. They contain capability/platform
+  sequences and hashed intent fingerprints, never raw prompts, arguments,
+  screen data, receipt bodies or user memory. They are advisory templates and
+  cannot dispatch or authorize actions.
+- **Failure feedback:** failures update the matching strategy's evidence counts.
+  Repeated failures can suppress a strategy; ambiguous outcomes never count as
+  successes or failures.
+- **Confidence and eligibility:** a conservative Beta(1,1) posterior is exposed
+  as a confidence estimate, with explicit sample counts. A strategy is usable
+  only after at least two verified successes and a posterior of at least 0.60.
+  It is suppressed after at least two failures when failures outnumber successes.
+  These are heuristic evidence thresholds, not calibrated probabilities.
+- **Retention and isolation:** outcomes and strategies are stored per account,
+  pruned to bounded age/count limits, and never touch explicit personal-memory
+  records. Idempotent mission IDs prevent duplicate learning from repeated API
+  calls.
+- **Auditability:** the strategy listing includes evidence counts, state,
+  timestamps, and bounded outcome history. The API requires an account-linked
+  paired device and checks task ownership before recording or reading learning.
+
+Learning is never automatic execution. Strategy candidates do not bypass
+planning validation, device capability grants, approvals, live permissions,
+or verified execution receipts.
+
+
+Mission learning additionally cross-checks each current receipt's canonical SHA-256
+against the per-step digest committed in the runtime's `task_completed` audit
+event. A valid hash chain by itself is not enough: the receipt set, step IDs,
+execution-success flags and outcome-verification flags must match the completion
+event exactly. Failed missions affect strategy feedback only when a matching
+audited failed-step event exists. This prevents later receipt mutation or a
+client-only completion claim from training a strategy.
+
+### Mission strategy feedback and safe recommendations
+
+Users can explicitly accept, reject or clear feedback for an account-owned learned
+strategy. Feedback is append-only, account-scoped and capped at 200 retained decisions per account; it is separate from verified
+mission evidence and cannot increase confidence or authorize execution. A rejected
+strategy is excluded from suggestions. Recommendations require an exact intent
+fingerprint, at least two verified successes, explicit user acceptance, and a
+complete capability/platform match against the currently authenticated paired
+device. The recommendation response contains only capability/platform descriptors,
+never prior arguments or receipts. Every suggestion requires a fresh plan and
+the ordinary permission/approval path; no learned strategy is replayed.
+
+## Mission-learning evolution policies
+
+The optional `mission_learning_evolution` policy module adds six conservative,
+pure functions around learned strategies. It does not add model calls, storage,
+execution authority, or UI changes:
+
+1. **Context adaptation checks** preserve the verified sequence and require an
+   exact intent fingerprint, explicit user acceptance, matching platform,
+   registered capabilities and (when present) matching app family. The output
+   is a compatibility assessment, not a rewritten or executable plan.
+2. **Verified strategy composition** joins accepted, evidence-usable sub-strategies
+   in caller-declared order, creates a simple dependency chain, and rejects
+   cross-platform, malformed, duplicate or oversized compositions. The result
+   still requires fresh plan validation and user approval.
+3. **Conservative maturity evaluation** combines minimum sample thresholds,
+   freshness, failure suppression and a Wilson lower confidence bound. It
+   explicitly labels its estimates as non-calibrated and prevents tiny samples
+   from being promoted as mature.
+4. **Negative-transfer detection** compares sufficiently sampled, distinct
+   contexts and flags a material success-rate drop only for the target context.
+   It never globally disables a strategy or assumes app/device cohorts are
+   interchangeable.
+5. **Reason-coded explainability** reports compact machine-readable reasons for
+   recommending or withholding a strategy, including rejection and negative
+   transfer. It excludes raw goals, prompts, arguments and receipts.
+6. **Bounded health diagnostics** returns aggregate status and verified outcome
+   counts for at most 100 strategy records, without exposing stored descriptors.
+
+All recommendations remain advisory. Composition and context checks cannot
+bypass a fresh planner, live capability checks, normal approval, or verified
+runtime receipts. These policies do not automatically adapt, replay, dispatch,
+or authorize a learned strategy.

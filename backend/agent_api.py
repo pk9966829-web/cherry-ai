@@ -2,12 +2,13 @@
 import hashlib
 import hmac
 import json
+import logging
 import os
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, Header, HTTPException, Request, Query
 from pydantic import BaseModel, Field
 
 from agent_runtime import AgentRuntime, AgentRuntimeError
@@ -15,12 +16,15 @@ from device_registry import DeviceRegistry
 from receipt_security import ReceiptVerificationError, arguments_sha256, verify_receipt
 from execution_limits import claim_slot
 from task_presentation import task_presentation
+from mission_learning import MissionLearningStore
 
 router = APIRouter(prefix="/agent", tags=["VOSI Agent"])
 
 _database_path = Path(os.getenv("VOSI_AGENT_DB_PATH", str(Path(__file__).with_name("vosi_agent.db"))))
 runtime = AgentRuntime(_database_path)
 devices = DeviceRegistry(_database_path)
+mission_learning = MissionLearningStore(_database_path)
+_logger = logging.getLogger(__name__)
 
 
 def _bearer(authorization: str | None) -> str | None:
@@ -51,6 +55,40 @@ def _runtime_call(callback, *args, **kwargs):
         message = str(exc)
         status = 404 if message in {"Task not found.", "Step not found.", "Device not found."} else 422
         raise HTTPException(status_code=status, detail=message) from exc
+
+
+def _record_learning_if_terminal(task: Mapping[str, Any]) -> None:
+    """Persist terminal outcomes from the server-owned runtime snapshot exactly once."""
+    user_id = task.get("owner_user_id") if isinstance(task, Mapping) else None
+    task_id = task.get("task_id") if isinstance(task, Mapping) else None
+    if not isinstance(user_id, str) or not user_id or not isinstance(task_id, str):
+        return
+    if task.get("state") not in {"completed", "failed", "cancelled", "rejected", "expired"}:
+        return
+    try:
+        integrity = _runtime_call(runtime.verify_audit_chain, task_id)
+        events = _runtime_call(runtime.list_audit_events, task_id, 100, None, user_id=user_id)
+        mission_learning.record_task(user_id, task, integrity, events.get("events", []))
+    except Exception:
+        # Learning is advisory; a learning-store outage must never turn a
+        # committed device execution result into an apparent execution failure.
+        _logger.exception("Mission learning capture failed for task %s", task_id)
+
+
+
+
+
+
+
+
+class StrategyFeedbackRequest(BaseModel):
+    decision: str = Field(min_length=1, max_length=16)
+
+
+
+
+
+
 
 
 class AgentTaskCreateRequest(BaseModel):
@@ -607,6 +645,72 @@ def verify_agent_task_event_ledger(
     return {"success": True, "integrity": integrity}
 
 
+@router.post("/tasks/{task_id}/learning/record")
+def record_agent_task_learning(task_id: str, authorization: str | None = Header(default=None)):
+    """Record an explainable learning outcome from the durable task ledger."""
+    device = _authorize_device(authorization)
+    user_id = device.get("user_id")
+    if not isinstance(user_id, str) or not user_id:
+        raise HTTPException(status_code=403, detail="Mission learning requires an account-linked paired device.")
+    task = _runtime_call(runtime.get_task, task_id)
+    if task.get("owner_user_id") != user_id:
+        raise HTTPException(status_code=403, detail="This task belongs to another account.")
+    integrity = _runtime_call(runtime.verify_audit_chain, task_id)
+    events = _runtime_call(runtime.list_audit_events, task_id, 100, None, user_id=user_id)
+    result = mission_learning.record_task(user_id, task, integrity, events.get("events", []))
+    return {"success": True, "learning": result}
+
+
+@router.get("/learning/strategies")
+def list_agent_learning_strategies(limit: int = 30, authorization: str | None = Header(default=None)):
+    """Return account-scoped strategy candidates and their evidence-based status."""
+    device = _authorize_device(authorization)
+    user_id = device.get("user_id")
+    if not isinstance(user_id, str) or not user_id:
+        raise HTTPException(status_code=403, detail="Mission learning requires an account-linked paired device.")
+    return {"success": True, **mission_learning.list_strategies(user_id, limit=limit)}
+
+
+@router.post("/learning/strategies/{strategy_key}/feedback")
+def set_agent_strategy_feedback(
+    strategy_key: str,
+    request: "StrategyFeedbackRequest",
+    authorization: str | None = Header(default=None),
+):
+    """Record explicit user preference without altering mission evidence or permissions."""
+    device = _authorize_device(authorization)
+    user_id = device.get("user_id")
+    if not isinstance(user_id, str) or not user_id:
+        raise HTTPException(status_code=403, detail="Mission learning requires an account-linked paired device.")
+    try:
+        feedback = mission_learning.set_strategy_feedback(user_id, strategy_key, request.decision)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Strategy not found.") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"success": True, "feedback": feedback}
+
+
+@router.get("/learning/recommendations")
+def get_agent_learning_recommendations(
+    goal: str = Query(min_length=1, max_length=2000),
+    limit: int = 5,
+    authorization: str | None = Header(default=None),
+):
+    """Suggest accepted, verified strategies compatible with this paired device; never execute them."""
+    device = _authorize_device(authorization)
+    user_id = device.get("user_id")
+    if not isinstance(user_id, str) or not user_id:
+        raise HTTPException(status_code=403, detail="Mission learning requires an account-linked paired device.")
+    try:
+        result = mission_learning.recommend_strategies(
+            user_id, goal, device.get("platform", ""), device.get("capabilities", []), limit=limit,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"success": True, **result}
+
+
 @router.get("/tasks/{task_id}/trust-summary")
 def get_agent_task_trust_summary(task_id: str, authorization: str | None = Header(default=None)):
     """Account-scoped task ledger summary with integrity and evidence state, not raw receipts."""
@@ -951,7 +1055,9 @@ def record_agent_step_result(
         request.retryable,
         receipt_id=receipt_id,
     )
+    _record_learning_if_terminal(task)
     return {"success": True, "task": task}
+
 
 @router.post("/tasks/{task_id}/steps/{step_id}/verify")
 def verify_agent_step_outcome(
@@ -975,4 +1081,5 @@ def verify_agent_step_outcome(
         raise HTTPException(status_code=403, detail="This paired device has not been granted the requested verification capability.")
     evidence = {"method": capability, "evidence": request.evidence, "observed_at": request.observed_at}
     verified = _runtime_call(runtime.record_step_verification, task_id, step_id, device["device_id"], evidence)
+    _record_learning_if_terminal(verified)
     return {"success": True, "task": verified}
