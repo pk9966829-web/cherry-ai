@@ -20,7 +20,7 @@ _client = None
 def get_tts():
     global _client
     if _client is None:
-        _client = CloudTTSClient()
+        _client = RunPodTTSClient()
     return _client
 
 
