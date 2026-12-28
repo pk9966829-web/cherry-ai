@@ -230,6 +230,24 @@ class MissionStore:
                 """
             )
 
+    def _lock_mission(self, conn: Any, mission_id: str) -> None:
+        """Backend hook for cross-process mission serialization."""
+        return None
+
+    def _lock_outbox_event(self, conn: Any, event_id: str) -> None:
+        """Backend hook for cross-process outbox publication serialization."""
+        return None
+
+    def _enforce_quota(
+        self, conn: Any, *, account_id: str, now: str, token_budget: int,
+        cost_budget_usd: float, policy: MissionQuotaPolicy,
+    ) -> None:
+        enforce_mission_quota(
+            conn, account_id=account_id, now=now, token_budget=token_budget,
+            cost_budget_usd=cost_budget_usd, policy=policy,
+            terminal_states=tuple(sorted(TERMINAL_MISSION_STATES)),
+        )
+
     def _append_audit_locked(
         self,
         conn: sqlite3.Connection,
@@ -240,6 +258,7 @@ class MissionStore:
         package_id: str | None = None,
         payload: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
+        self._lock_mission(conn, mission_id)
         row = conn.execute(
             "SELECT event_hash FROM p3_audit_events WHERE mission_id = ? ORDER BY seq DESC LIMIT 1",
             (mission_id,),
@@ -289,6 +308,7 @@ class MissionStore:
         return {"valid": True, "event_count": len(rows), "broken_event_id": None}
 
     def _require_mission_row(self, conn: sqlite3.Connection, mission_id: str, account_id: str) -> sqlite3.Row:
+        self._lock_mission(conn, mission_id)
         row = conn.execute(
             "SELECT * FROM p3_missions WHERE mission_id = ? AND account_id = ?",
             (mission_id, account_id),
@@ -338,10 +358,9 @@ class MissionStore:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 if quota_policy is not None:
-                    enforce_mission_quota(
+                    self._enforce_quota(
                         conn, account_id=account_id, now=now, token_budget=token_budget,
                         cost_budget_usd=cost_budget_usd, policy=quota_policy,
-                        terminal_states=tuple(sorted(TERMINAL_MISSION_STATES)),
                     )
                 conn.execute(
                     """
@@ -469,6 +488,7 @@ class MissionStore:
         with self._lock, self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
+                self._lock_outbox_event(conn, event_id)
                 row = conn.execute(
                     "SELECT mission_id, published_at, queue_job_id FROM p3_outbox_events WHERE event_id = ?",
                     (event_id,),
@@ -481,7 +501,7 @@ class MissionStore:
                     conn.execute("COMMIT")
                     return same_receipt
                 now = utc_now_iso()
-                conn.execute(
+                updated = conn.execute(
                     """
                     UPDATE p3_outbox_events
                     SET published_at = ?, queue_job_id = ?, last_error = NULL, next_attempt_at = NULL
@@ -489,6 +509,9 @@ class MissionStore:
                     """,
                     (now, queue_job_id, event_id),
                 )
+                if updated.rowcount != 1:
+                    conn.execute("COMMIT")
+                    return False
                 self._append_audit_locked(
                     conn,
                     mission_id=row["mission_id"],
@@ -623,6 +646,7 @@ class MissionStore:
         with self._lock, self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
+                self._lock_mission(conn, mission_id)
                 # Prune expired locks first.
                 conn.execute(
                     "DELETE FROM p3_resource_locks WHERE mission_id = ? AND expires_at <= ?",
