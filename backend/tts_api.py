@@ -26,6 +26,7 @@ from cherry_tts import (
     normalize_voice,
     select_execution_device,
     voice_catalog,
+    runtime_resources,
 )
 
 router = APIRouter(prefix="/tts", tags=["CHERRY AI TTS"])
@@ -223,6 +224,7 @@ def health():
         "identity_verified": IDENTITY_VERIFIED,
         "emotion_verified": EMOTION_VERIFIED,
         "loading": False,
+        "resources": runtime_resources(cuda),
     }
 
 

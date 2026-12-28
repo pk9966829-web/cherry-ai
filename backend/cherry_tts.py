@@ -12,6 +12,9 @@ import wave
 from typing import Any
 
 MODEL_ID = "ai4bharat/indic-parler-tts"
+# Measured from the Hugging Face file listing for model.safetensors. Not a listening result.
+WEIGHT_FILE_MB = 3751
+CPU_HEADROOM_MB = 1200
 
 VOICES: dict[str, dict[str, str]] = {
     "divya": {
@@ -121,6 +124,66 @@ def build_description(voice: str, language: str, emotion: str = "neutral", speak
     return f"{base} The speaker is speaking {LANGUAGES[language_key]}.{EMOTIONS[emotion_key]}"
 
 
+def available_memory_mb() -> int | None:
+    """Best-effort free RAM. None means this computer did not report it."""
+    try:
+        import ctypes
+
+        if hasattr(ctypes, "windll"):
+            class MemoryStatus(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", ctypes.c_ulong),
+                    ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+
+            status = MemoryStatus()
+            status.dwLength = ctypes.sizeof(status)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+                return int(status.ullAvailPhys / (1024 * 1024))
+    except Exception:
+        pass
+    try:
+        for line in open("/proc/meminfo", encoding="utf-8"):
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) // 1024
+    except Exception:
+        return None
+    return None
+
+
+def runtime_resources(cuda_available: bool = False) -> dict[str, Any]:
+    available = available_memory_mb()
+    cpu_fits = available is None or available >= WEIGHT_FILE_MB + CPU_HEADROOM_MB
+    return {
+        "cuda_available": bool(cuda_available),
+        "gpu_tested": False,
+        "memory_available_mb": available,
+        "weight_file_mb": WEIGHT_FILE_MB,
+        "cpu_headroom_mb": CPU_HEADROOM_MB,
+        "cpu_load_possible": bool(cpu_fits),
+        "identity_verified": IDENTITY_VERIFIED,
+        "emotion_verified": EMOTION_VERIFIED,
+    }
+
+
+def ensure_cpu_memory() -> None:
+    available = available_memory_mb()
+    if available is None:
+        return
+    needed = WEIGHT_FILE_MB + CPU_HEADROOM_MB
+    if available < needed:
+        raise VoiceConfigError(
+            f"This computer has about {available} MB free. Indic Parler-TTS weights are {WEIGHT_FILE_MB} MB and need about {needed} MB free before CPU speech can start."
+        )
+
+
 def select_execution_device(preference: str, cuda_available: bool) -> str:
     choice = str(preference or "auto").strip().lower()
     if choice not in {"auto", "cpu", "gpu"}:
@@ -206,10 +269,9 @@ class CherryTTS:
                     cuda_ok = bool(torch.cuda.is_available())
                 except Exception:
                     cuda_ok = False
-                try:
-                    device = select_execution_device(self.device_preference, cuda_ok)
-                except VoiceConfigError:
-                    raise
+                device = select_execution_device(self.device_preference, cuda_ok)
+                if device == "cpu":
+                    ensure_cpu_memory()
                 dtype = torch.float16 if device == "cuda" else torch.float32
                 try:
                     model = ParlerTTSForConditionalGeneration.from_pretrained(self.model_id, torch_dtype=dtype).to(device)

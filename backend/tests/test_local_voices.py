@@ -112,6 +112,12 @@ def test_speak_route_uses_the_requested_voice_for_kannada(monkeypatch):
     validate_wav(response.content)
 
 
+def test_cpu_load_is_refused_when_free_memory_is_below_the_weights(monkeypatch):
+    monkeypatch.setattr("cherry_tts.available_memory_mb", lambda: 1000)
+    with pytest.raises(VoiceConfigError, match="1000 MB"):
+        CherryTTS().load()
+
+
 def test_remote_speech_without_a_device_token_is_rejected():
     app = FastAPI()
     app.include_router(router)
