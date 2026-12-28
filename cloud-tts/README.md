@@ -41,7 +41,7 @@ only through an authenticated HTTPS ingress or private network.
 
 ## GPU deployment and cost controls
 
-Deploy this container only to a GPU-backed container runtime. Keep one
+Deploy this container only to a CUDA GPU-backed container runtime; the worker refuses CPU inference by default (set `CHERRY_TTS_ALLOW_CPU=true` only for local development). Keep one
 inference process per GPU initially, cap request concurrency at one, set an
 execution timeout, and scale workers to zero when the selected platform
 supports scale-to-zero. Model download/startup time and any worker idle grace
