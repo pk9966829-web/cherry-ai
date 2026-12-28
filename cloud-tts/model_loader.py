@@ -43,6 +43,8 @@ def _load():
         from parler_tts import ParlerTTSForConditionalGeneration
         from transformers import AutoTokenizer
 
+        if not torch.cuda.is_available() and os.getenv("CHERRY_TTS_ALLOW_CPU", "false").strip().lower() not in {"1", "true", "yes"}:
+            raise RuntimeError("A CUDA GPU is required for cloud TTS inference.")
         _device = "cuda" if torch.cuda.is_available() else "cpu"
         dtype = torch.float16 if _device == "cuda" else torch.float32
         model = ParlerTTSForConditionalGeneration.from_pretrained(
