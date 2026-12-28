@@ -164,6 +164,8 @@ internal fun VosiSettingsDrawer(
                     DrawerQuickAction("Tasks", Icons.Outlined.TaskAlt, Modifier.weight(1f)) { onNavigate("tasks") }
                     DrawerQuickAction("Devices", Icons.Outlined.Devices, Modifier.weight(1f)) { onNavigate("devices") }
                 }
+                Spacer(Modifier.height(9.dp))
+                DrawerQuickAction("Connect phone with QR code", Icons.Outlined.QrCodeScanner, Modifier.fillMaxWidth()) { onNavigate("qr-pairing") }
                 Spacer(Modifier.height(16.dp))
                 Text("SETTINGS", color = Color(0xFF9A91A1), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
                 Spacer(Modifier.height(7.dp))
