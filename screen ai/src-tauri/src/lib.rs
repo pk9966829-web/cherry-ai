@@ -1,6 +1,9 @@
 use tauri::{Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
 use tauri_plugin_opener::OpenerExt;
 use std::process::Command;
+use std::sync::Mutex;
+
+static ISLAND_MONITOR: Mutex<String> = Mutex::new(String::new());
 
 #[tauri::command]
 fn greet(name: &str) -> String {
@@ -817,11 +820,80 @@ async fn hide_voice_companion(app: tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+fn monitor_signature(monitor: &tauri::Monitor) -> String {
+    let position = monitor.position();
+    let size = monitor.size();
+    format!(
+        "{}:{}:{}:{}:{}",
+        monitor.name().unwrap_or_default(),
+        position.x,
+        position.y,
+        size.width,
+        size.height
+    )
+}
+
+/// Keep the Dynamic Island centered on the monitor that contains the main window.
+/// `force` recenters immediately. A passive call recenters only when the display changes.
+#[tauri::command]
+fn place_dynamic_island(app: tauri::AppHandle, force: bool) -> Result<(), String> {
+    let window = app
+        .get_webview_window("island")
+        .ok_or("Dynamic Island window not found")?;
+    let monitor = app
+        .get_webview_window("main")
+        .and_then(|main| main.current_monitor().ok().flatten())
+        .or_else(|| window.current_monitor().ok().flatten())
+        .or_else(|| window.primary_monitor().ok().flatten());
+    let Some(monitor) = monitor else {
+        return Ok(());
+    };
+    let signature = monitor_signature(&monitor);
+    if !force {
+        if let Ok(previous) = ISLAND_MONITOR.lock() {
+            if *previous == signature {
+                return Ok(());
+            }
+        }
+    }
+    if let Ok(mut previous) = ISLAND_MONITOR.lock() {
+        *previous = signature;
+    }
+    let position = monitor.position();
+    let size = monitor.size();
+    let outer = window
+        .outer_size()
+        .unwrap_or(PhysicalSize::new(280, 72));
+    let x = position.x + (size.width as i32 - outer.width as i32) / 2;
+    let y = position.y + (16.0 * monitor.scale_factor()) as i32;
+    window
+        .set_position(PhysicalPosition::new(x, y))
+        .map_err(|error| error.to_string())?;
+    window
+        .set_always_on_top(true)
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn set_dynamic_island_size(app: tauri::AppHandle, width: f64, height: f64) -> Result<(), String> {
+    if !(180.0..=640.0).contains(&width) || !(56.0..=560.0).contains(&height) {
+        return Err("Island size is outside the supported range.".into());
+    }
+    let window = app
+        .get_webview_window("island")
+        .ok_or("Dynamic Island window not found")?;
+    window
+        .set_size(tauri::Size::Logical(tauri::LogicalSize::new(width, height)))
+        .map_err(|error| error.to_string())?;
+    place_dynamic_island(app, true)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet, open_device_target, open_approved_url, search_device_web, play_youtube_video, launch_device_app, open_known_user_folder, wait_for_foreground_app, control_volume, set_alarm, set_timer, lock_pc, shutdown_pc, restart_pc, show_companion, hide_companion, show_guide, hide_guide, show_voice_companion, hide_voice_companion, send_approved_shortcut, type_text_into_foreground, perform_mouse_action, load_agent_device_credential, clear_agent_device_credential])
+        .invoke_handler(tauri::generate_handler![greet, open_device_target, open_approved_url, search_device_web, play_youtube_video, launch_device_app, open_known_user_folder, wait_for_foreground_app, control_volume, set_alarm, set_timer, lock_pc, shutdown_pc, restart_pc, show_companion, hide_companion, show_guide, hide_guide, show_voice_companion, hide_voice_companion, place_dynamic_island, set_dynamic_island_size, send_approved_shortcut, type_text_into_foreground, perform_mouse_action, load_agent_device_credential, clear_agent_device_credential])
         .setup(|app| {
             #[cfg(desktop)]
             {
@@ -845,6 +917,11 @@ pub fn run() {
                 // before VOSI emits the first click-guidance event.
                 let _ = window.set_always_on_top(true);
                 let _ = window.set_ignore_cursor_events(true);
+                let _ = window.show();
+            }
+            if let Some(window) = app.get_webview_window("island") {
+                let _ = window.set_always_on_top(true);
+                let _ = place_dynamic_island(app.handle().clone(), true);
                 let _ = window.show();
             }
             Ok(())

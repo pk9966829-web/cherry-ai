@@ -616,6 +616,16 @@ class AgentRuntime:
     def list_capabilities() -> list[dict[str, Any]]:
         return [{"name": name, **details} for name, details in CAPABILITIES.items()]
 
+    def _publish_live_action(self, task: dict[str, Any] | None, *, step_id: str | None = None, phase: str | None = None) -> None:
+        """Notify the desktop island. Display delivery never changes the ledger result."""
+        if not isinstance(task, dict):
+            return
+        try:
+            from action_event_bridge import publish_task_transition
+            publish_task_transition(task, step_id=step_id, phase=phase)
+        except Exception:
+            return
+
     def create_task(
         self,
         goal: str,
@@ -760,7 +770,9 @@ class AgentRuntime:
                 ).fetchone()
                 if existing:
                     db.commit()
-                    return self.get_task(existing["task_id"])
+                    existing_task = self.get_task(existing["task_id"])
+                    self._publish_live_action(existing_task)
+                    return existing_task
             db.execute(
                 """INSERT INTO agent_tasks
                    (task_id, idempotency_key, goal, origin_device_id, owner_user_id, state, created_at, updated_at, expires_at, scheduled_at)
@@ -792,7 +804,9 @@ class AgentRuntime:
                     ),
                 )
             db.commit()
-        return self.get_task(task_id)
+        created = self.get_task(task_id)
+        self._publish_live_action(created)
+        return created
 
     def approve_step(self, task_id: str, step_id: str) -> dict[str, Any]:
         with self._connect() as db:
@@ -864,7 +878,9 @@ class AgentRuntime:
                 db, task_id, task["state"], state, outcome="step_approved"
             )
             db.commit()
-        return self.get_task(task_id)
+        approved = self.get_task(task_id)
+        self._publish_live_action(approved, step_id=step_id)
+        return approved
 
     @staticmethod
     def _task_expired(task_id: str, db: sqlite3.Connection) -> bool:
@@ -912,7 +928,9 @@ class AgentRuntime:
                 metadata={"state": "cancelled", "outcome": "user_rejected"},
             )
             db.commit()
-        return self.get_task(task_id)
+        rejected = self.get_task(task_id)
+        self._publish_live_action(rejected, step_id=step_id, phase="REJECTED")
+        return rejected
 
     @staticmethod
     def is_claim_stale(step: dict[str, Any]) -> bool:
@@ -1127,7 +1145,13 @@ class AgentRuntime:
                 metadata={"capability": row["capability"], "state": "running", "attempt": row["attempt_count"] + 1},
             )
             db.commit()
-        return self.get_step(task_id, row["step_id"])
+        claimed = self.get_step(task_id, row["step_id"])
+        if claimed is not None:
+            try:
+                self._publish_live_action(self.get_task(task_id), step_id=claimed["step_id"], phase="STARTED")
+            except AgentRuntimeError:
+                pass
+        return claimed
 
     def renew_step_claim(
         self, task_id: str, step_id: str, device_id: str, claim_attempt: int,
@@ -1387,7 +1411,9 @@ class AgentRuntime:
                 outcome="checkpoint_reached" if pause_at_checkpoint else "step_result_processed",
             )
             db.commit()
-        return self.get_task(task_id)
+        recorded = self.get_task(task_id)
+        self._publish_live_action(recorded, step_id=step_id)
+        return recorded
 
     def record_step_verification(self, task_id: str, step_id: str, device_id: str, evidence: dict[str, Any]) -> dict[str, Any]:
         """Accept independent, bounded outcome evidence for a step awaiting verification."""
@@ -1461,7 +1487,9 @@ class AgentRuntime:
                 self._record_audit_event(db, task_id, "task_completed", actor_device_id=device_id, metadata={"state": "completed", "outcome": "all_steps_verified_or_not_required", "step_results": step_results})
             self._record_task_state_change(db, task_id, task["state"], new_state, actor_device_id=device_id, outcome="outcome_verified")
             db.commit()
-        return self.get_task(task_id)
+        verified = self.get_task(task_id)
+        self._publish_live_action(verified, step_id=step_id)
+        return verified
 
     def resume_task(self, task_id: str, actor_device_id: str | None = None) -> dict[str, Any]:
         """Resume only a task paused at a completed, successful explicit checkpoint."""
@@ -1486,7 +1514,9 @@ class AgentRuntime:
             self._record_audit_event(db, task_id, "checkpoint_resumed", step_id=task["checkpoint_step_id"], actor_device_id=actor_device_id, metadata={"state": "ready", "outcome": "owner_confirmed_continue"})
             self._record_task_state_change(db, task_id, "paused", "ready", actor_device_id=actor_device_id, outcome="checkpoint_resumed")
             db.commit()
-        return self.get_task(task_id)
+        resumed = self.get_task(task_id)
+        self._publish_live_action(resumed, phase="APPROVED")
+        return resumed
 
     def reschedule_task(self, task_id: str, scheduled_at: str, actor_device_id: str | None = None) -> dict[str, Any]:
         """Move an entirely unstarted task within a bounded 30-day scheduling window."""
@@ -1541,7 +1571,9 @@ class AgentRuntime:
                     actor_device_id=actor_device_id, outcome="task_rescheduled",
                 )
             db.commit()
-        return self.get_task(task_id)
+        rescheduled = self.get_task(task_id)
+        self._publish_live_action(rescheduled, phase="WAITING")
+        return rescheduled
 
     def list_scheduled_tasks(self, user_id: str, limit: int = 50) -> list[dict[str, Any]]:
         """List only this account's future scheduled tasks."""
@@ -1630,7 +1662,9 @@ class AgentRuntime:
                     metadata={"state": "cancelled", "outcome": "cancelled_by_origin_or_owner"},
                 )
             db.commit()
-        return self.get_task(task_id)
+        cancelled = self.get_task(task_id)
+        self._publish_live_action(cancelled, phase="CANCELLED")
+        return cancelled
 
     def get_step(self, task_id: str, step_id: str) -> dict[str, Any] | None:
         with self._connect() as db:

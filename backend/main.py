@@ -68,6 +68,7 @@ from connectors_dispatch_api import router as connectors_dispatch_router
 from orchestration_api import router as orchestration_router
 from mcp_compat_api import router as mcp_compat_router
 from desktop_session_api import router as desktop_session_router
+from action_event_dispatcher import router as action_event_router
 app.include_router(agent_router)
 app.include_router(orchestration_router)
 app.include_router(voice_router)
@@ -88,6 +89,7 @@ app.include_router(connectors_drive_router)
 app.include_router(connectors_dispatch_router)
 app.include_router(mcp_compat_router)
 app.include_router(desktop_session_router)
+app.include_router(action_event_router)
 from tts_api import router as tts_router
 app.include_router(tts_router)
 

@@ -17,7 +17,11 @@ async function readDesktopCredential():Promise<VoiceCredential>{
  let credential:VoiceCredential;try{credential=JSON.parse(String(raw)) as VoiceCredential}catch{throw new Error("Saved PC pairing is invalid. Disconnect and pair this PC again.")}
  if(!credential.device_token||credential.platform!=="desktop")throw new Error("A valid paired Windows PC credential is required.");return credential
 }
-function speak(text:string){if(!("speechSynthesis"in window)||!text.trim())return;window.speechSynthesis.cancel();const utterance=new SpeechSynthesisUtterance(text);utterance.lang="en-IN";utterance.rate=1;window.speechSynthesis.speak(utterance)}
+function speak(text:string){if(!("speechSynthesis"in window)||!text.trim())return;window.speechSynthesis.cancel();const utterance=new SpeechSynthesisUtterance(text);utterance.lang="en-IN";utterance.rate=1;utterance.onstart=()=>{void reportVoice("voice.speak","STARTED","Speaking")};utterance.onend=()=>{void reportVoice("voice.speak","COMPLETED","Finished speaking")};utterance.onerror=()=>{void reportVoice("voice.speak","FAILED","Speech playback failed")};window.speechSynthesis.speak(utterance)}
+async function reportVoice(action:"voice.listen"|"voice.speak"|"voice.think",status:"STARTED"|"COMPLETED"|"FAILED",description:string){
+ try{const credential=await readDesktopCredential();await fetch(API+"/agent/action-events",{method:"POST",headers:{"Authorization":"Bearer "+credential.device_token,"Content-Type":"application/json"},body:JSON.stringify({action_name:action,status,description,application:"Windows"})})}
+ catch{/* A voice event must not interrupt the conversation. */}
+}
 let approvalTimer=0;
 function approvalIdOk(value:string){return /^[A-Za-z0-9_.:-]{1,100}$/.test(value)}
 function renderPendingApprovals(approvals:any[],credential:VoiceCredential){
@@ -61,17 +65,17 @@ function watchPendingApprovals(credential:VoiceCredential){
  approvalTimer=window.setInterval(()=>{void loadPendingApprovals(credential).catch(()=>{})},8000);
 }
 async function sendToCHERRYAI(message:string){
- const clean=message.trim();if(!clean||busy)return;busy=true;if(talkButton)talkButton.disabled=true;if(textInput)textInput.disabled=true;if(transcriptBox)transcriptBox.textContent=clean;setStatus("CHERRY AI is thinking...");
+ const clean=message.trim();if(!clean||busy)return;busy=true;if(talkButton)talkButton.disabled=true;if(textInput)textInput.disabled=true;if(transcriptBox)transcriptBox.textContent=clean;setStatus("CHERRY AI is thinking...");void reportVoice("voice.think","STARTED","Thinking");
  try{const credential=await readDesktopCredential();const response=await fetch(API+"/companion/voice",{method:"POST",headers:{"Authorization":"Bearer "+credential.device_token,"Content-Type":"application/json"},body:JSON.stringify({transcript:clean})});const payload=await response.json().catch(()=>({}));if(!response.ok)throw new Error(String(payload.detail||"CHERRY AI backend returned HTTP "+response.status));const answer=String(payload.response||"I couldn't prepare a reply.");if(replyBox)replyBox.textContent=answer;watchPendingApprovals(credential);setStatus(payload.success?"CHERRY AI replied":"AI provider needs attention");speak(answer)}
- catch(error){const messageText=error instanceof Error?error.message:String(error);if(replyBox)replyBox.textContent=messageText;setStatus("Connection or pairing issue")}
+ catch(error){const messageText=error instanceof Error?error.message:String(error);if(replyBox)replyBox.textContent=messageText;setStatus("Connection or pairing issue");void reportVoice("voice.think","FAILED","Voice turn failed")}
  finally{busy=false;if(talkButton)talkButton.disabled=false;if(textInput)textInput.disabled=false}
 }
 function startListening(){
  const SpeechRecognitionApi=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SpeechRecognitionApi){setStatus("Speech recognition is unavailable here. Type your message below instead.");return}if(busy||recognition)return;
  try{const activeRecognition=new SpeechRecognitionApi();recognition=activeRecognition;activeRecognition.lang="en-IN";activeRecognition.continuous=false;activeRecognition.interimResults=false;activeRecognition.maxAlternatives=1;
  activeRecognition.onresult=(event:any)=>{const result=event.results?.[event.results.length-1]?.[0];const spoken=String(result?.transcript||"").trim();if(spoken)void sendToCHERRYAI(spoken)};
- activeRecognition.onerror=(event:any)=>{const reason=String(event.error||"unknown");setStatus(reason==="not-allowed"?"Microphone permission was denied. Allow it in Windows privacy settings.":"Speech recognition stopped: "+reason)};
- activeRecognition.onend=()=>{recognition=null;setListening(false);if(!busy&&statusElement?.textContent==="Listening...")setStatus("Ready when you are")};setListening(true);setStatus("Listening...");activeRecognition.start()}
+ activeRecognition.onerror=(event:any)=>{const reason=String(event.error||"unknown");setStatus(reason==="not-allowed"?"Microphone permission was denied. Allow it in Windows privacy settings.":"Speech recognition stopped: "+reason);void reportVoice("voice.listen","FAILED","Listening failed")};
+ activeRecognition.onend=()=>{recognition=null;setListening(false);void reportVoice("voice.listen","COMPLETED","Listening finished");if(!busy&&statusElement?.textContent==="Listening...")setStatus("Ready when you are")};setListening(true);setStatus("Listening...");void reportVoice("voice.listen","STARTED","Listening");activeRecognition.start()}
  catch(error){recognition=null;setListening(false);setStatus("Could not start speech recognition: "+String(error))}
 }
 talkButton?.addEventListener("click",startListening);
