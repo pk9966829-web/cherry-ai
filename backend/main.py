@@ -9,6 +9,7 @@ from uuid import uuid4
 from datetime import datetime
 import re
 import base64
+import hashlib
 from email.mime.text import MIMEText
 from docx import Document
 from docx.shared import Inches, Pt
@@ -34,6 +35,7 @@ from agent_api import router as agent_router, devices as agent_devices, runtime 
 from agent_runtime import AgentRuntimeError
 from voice_api import router as voice_router
 from cloud_worker import router as cloud_worker_router
+import identity_api
 from identity_api import router as identity_router
 app.include_router(agent_router)
 app.include_router(voice_router)
@@ -90,6 +92,7 @@ def _run_gmail_oauth():
 
 @app.post("/gmail/connect")
 def connect_gmail():
+    _require_single_tenant_local_integration()
     if not gmail_auth_lock.acquire(blocking=False):
         return {"success": True, **gmail_auth_state, "message": "Gmail authorization is already running."}
     gmail_auth_state.update({"status": "connecting", "error": None})
@@ -99,6 +102,7 @@ def connect_gmail():
 
 @app.get("/gmail/status")
 def gmail_status():
+    _require_single_tenant_local_integration()
     if gmail_auth_state["status"] == "connecting":
         return {"success": True, **gmail_auth_state}
     try:
@@ -128,6 +132,7 @@ class GmailSendRequest(BaseModel):
 
 @app.post("/gmail/send")
 def send_gmail_message(req: GmailSendRequest):
+    _require_single_tenant_local_integration()
     recipient = (req.recipient or "").strip()
     subject = (req.subject or "Message from VOSI").strip()
     body = (req.body or "").strip()
@@ -407,6 +412,7 @@ def _gmail_natural_query(text: str):
 
 @app.post("/gmail/search")
 def search_gmail_natural(req: GmailSearchRequest):
+    _require_single_tenant_local_integration()
     original = (req.query or "").strip()
     if not original or len(original) > 500:
         return {"success": False, "error": "Enter a Gmail search under 500 characters."}
@@ -457,6 +463,7 @@ def search_gmail_natural(req: GmailSearchRequest):
 
 @app.get("/gmail/messages")
 def latest_gmail_messages(count: int = 5, q: str = ""):
+    _require_single_tenant_local_integration()
     """Read latest Gmail messages, or search using Gmail's native query syntax."""
     safe_count = max(1, min(count, 10))
     search_query = (q or "").strip()[:200]
@@ -510,6 +517,7 @@ class BrowserResultsRequest(BaseModel):
 
 @app.post("/browser/search")
 def queue_browser_search(req: BrowserSearchRequest):
+    _require_single_tenant_local_integration()
     global browser_pending_command
     query = (req.query or "").strip()
     if not query or len(query) > 180 or len(req.request_id) > 100:
@@ -532,11 +540,13 @@ def _require_paired_browser(authorization: Optional[str]):
 
 @app.get("/browser/command")
 def get_browser_command(authorization: Optional[str] = Header(default=None)):
+    _require_single_tenant_local_integration()
     _require_paired_browser(authorization)
     return {"success": True, "command": browser_pending_command}
 
 @app.post("/browser/ack/{request_id}")
 def acknowledge_browser_command(request_id: str, authorization: Optional[str] = Header(default=None)):
+    _require_single_tenant_local_integration()
     _require_paired_browser(authorization)
     global browser_pending_command
     if browser_pending_command and browser_pending_command.get("request_id") == request_id:
@@ -545,6 +555,7 @@ def acknowledge_browser_command(request_id: str, authorization: Optional[str] = 
 
 @app.post("/browser/results")
 def receive_browser_results(req: BrowserResultsRequest, authorization: Optional[str] = Header(default=None)):
+    _require_single_tenant_local_integration()
     _require_paired_browser(authorization)
     if len(req.products) > 30:
         req.products = req.products[:30]
@@ -553,13 +564,25 @@ def receive_browser_results(req: BrowserResultsRequest, authorization: Optional[
 
 @app.get("/browser/results/{request_id}")
 def read_browser_results(request_id: str):
+    _require_single_tenant_local_integration()
     result = browser_results.get(request_id)
     if not result:
         return {"success": False, "pending": True}
     return {"success": True, "results": result}
 
 
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+_cors_origins = [
+    origin.strip() for origin in os.getenv("VOSI_CORS_ORIGINS", "*").split(",")
+    if origin.strip()
+]
+_cors_origins = _cors_origins or ["*"]
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_cors_origins,
+    allow_credentials="*" not in _cors_origins,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 UPLOAD_DIR = Path("uploads")
 UPLOAD_DIR.mkdir(exist_ok=True)
@@ -567,6 +590,64 @@ LETTER_DIR = Path.home() / "Documents" / "VOSI" / "Letters"
 LETTER_DIR.mkdir(parents=True, exist_ok=True)
 app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
 pipeline = ScreenPipeline()
+_account_pipelines = {}
+_account_pipelines_lock = threading.Lock()
+_ACCOUNT_PIPELINE_LIMIT = 32
+_ACCOUNT_UPLOAD_ROOT = Path(os.getenv(
+    "VOSI_ACCOUNT_UPLOAD_DIR",
+    str(Path(__file__).resolve().parent / "account_uploads"),
+)).expanduser()
+# Live screen frames are ephemeral; remove stale frame files after a process restart.
+if _ACCOUNT_UPLOAD_ROOT.is_dir():
+    for stale_frame in _ACCOUNT_UPLOAD_ROOT.glob("*/screen_*"):
+        try:
+            stale_frame.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _account_user_id(account_token: str | None) -> str | None:
+    if not account_token:
+        if os.getenv("VOSI_MULTI_TENANT", "").strip().lower() in {"1", "true", "yes"}:
+            raise HTTPException(status_code=401, detail="Sign in to your VOSI account to access private data.")
+        return None
+    try:
+        return identity_api.store.authenticate(account_token.strip())["user_id"]
+    except identity_api.IdentityError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+def _require_single_tenant_local_integration():
+    if os.getenv("VOSI_MULTI_TENANT", "").strip().lower() in {"1", "true", "yes"}:
+        raise HTTPException(
+            status_code=503,
+            detail="This local integration is not account-isolated yet and is disabled in multi-tenant mode.",
+        )
+
+
+def _pipeline_for_user(user_id: str | None):
+    if user_id is None:
+        return pipeline
+    with _account_pipelines_lock:
+        instance = _account_pipelines.get(user_id)
+        if instance is None:
+            instance = ScreenPipeline(user_id=user_id)
+            _account_pipelines[user_id] = instance
+            while len(_account_pipelines) > _ACCOUNT_PIPELINE_LIMIT:
+                oldest_user = next(iter(_account_pipelines))
+                if oldest_user == user_id and len(_account_pipelines) > 1:
+                    oldest_user = next(key for key in _account_pipelines if key != user_id)
+                _account_pipelines.pop(oldest_user, None)
+        return instance
+
+
+def _screen_upload_dir(user_id: str | None) -> Path:
+    if user_id is None:
+        return UPLOAD_DIR
+    account_key = hashlib.sha256(user_id.encode("utf-8")).hexdigest()[:32]
+    directory = _ACCOUNT_UPLOAD_ROOT / account_key
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory
 
 
 class AskRequest(BaseModel):
@@ -603,59 +684,136 @@ def root():
     }
 
 
+@app.get("/health/live")
+def health_live():
+    """Liveness probe: the API process is responding."""
+    return {"status": "alive"}
+
+
+@app.get("/health/ready")
+def health_ready():
+    """Verify persistent stores and required production security configuration."""
+    try:
+        from database import initialize_database, get_connection
+
+        initialize_database()
+        with get_connection() as db:
+            db.execute("SELECT 1")
+        with agent_runtime._connect() as db:
+            db.execute("SELECT 1")
+        with identity_api.store._connect() as db:
+            db.execute("SELECT 1")
+        get_companion_memories(limit=1)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="VOSI storage is not ready.") from exc
+
+    multi_tenant = os.getenv("VOSI_MULTI_TENANT", "").strip().lower() in {"1", "true", "yes"}
+    if multi_tenant:
+        if len(os.getenv("VOSI_AGENT_TOKEN", "").strip()) < 32:
+            raise HTTPException(status_code=503, detail="VOSI_AGENT_TOKEN must contain at least 32 characters in multi-tenant mode.")
+        if len(os.getenv("VOSI_IDENTITY_CHALLENGE_SECRET", "").strip()) < 32:
+            raise HTTPException(status_code=503, detail="VOSI_IDENTITY_CHALLENGE_SECRET must contain at least 32 characters.")
+        if not all(os.getenv(key, "").strip() for key in (
+            "VOSI_SMTP_HOST", "VOSI_SMTP_USERNAME", "VOSI_SMTP_PASSWORD", "VOSI_SMTP_FROM",
+        )):
+            raise HTTPException(status_code=503, detail="SMTP verification delivery must be configured in multi-tenant mode.")
+        allowed_native_origins = {"tauri://localhost", "http://localhost", "http://127.0.0.1"}
+        if "*" in _cors_origins or any(
+            not origin.startswith("https://") and origin not in allowed_native_origins
+            for origin in _cors_origins
+        ):
+            raise HTTPException(
+                status_code=503,
+                detail="Set VOSI_CORS_ORIGINS to explicit HTTPS trusted origins and approved local native-app origins in multi-tenant mode.",
+            )
+
+    return {
+        "status": "ready",
+        "mode": "multi-tenant" if multi_tenant else "single-user",
+        "storage": "sqlite-single-instance",
+    }
+
+
 @app.get("/state")
-def get_state():
-    return {"success": True, **pipeline.get_state()}
+def get_state(x_vosi_account_token: str | None = Header(default=None)):
+    user_id = _account_user_id(x_vosi_account_token)
+    active_pipeline = _pipeline_for_user(user_id)
+    return {"success": True, **active_pipeline.get_state()}
 
 
 @app.get("/history")
-def get_history(limit: int = 20):
+def get_history(limit: int = 20, x_vosi_account_token: str | None = Header(default=None)):
+    user_id = _account_user_id(x_vosi_account_token)
     """Return persisted VOSI chat interactions, task history, and screen observation metadata."""
     safe_limit = max(1, min(limit, 100))
     return {
         "success": True,
-        "interactions": get_recent_interactions(safe_limit),
-        "tasks": get_recent_tasks(safe_limit),
-        "observations": get_recent_observations(safe_limit),
+        "interactions": get_recent_interactions(safe_limit, user_id=user_id),
+        "tasks": get_recent_tasks(safe_limit, user_id=user_id),
+        "observations": get_recent_observations(safe_limit, user_id=user_id),
         "privacy_note": "The database stores chat text, task progress, and screenshot metadata; image files themselves are not stored in SQLite.",
     }
 
 
 @app.get("/workflow")
-def get_workflow():
-    """Return recent screen context, task tracker state, and recent Q&A for this backend session."""
+def get_workflow(x_vosi_account_token: str | None = Header(default=None)):
+    """Return only this account's recent screen context, task state, and Q&A."""
+    user_id = _account_user_id(x_vosi_account_token)
+    active_pipeline = _pipeline_for_user(user_id)
     return {
         "success": True,
-        "task_state": pipeline.task.get_task_state(),
-        "recent_screens": pipeline.get_state().get("recent_screens", []),
-        "screen_changes": pipeline.get_recent_screen_changes(limit=10),
-        "recent_interactions": get_recent_interactions(limit=20),
+        "task_state": active_pipeline.task.get_task_state(),
+        "recent_screens": active_pipeline.get_state().get("recent_screens", []),
+        "screen_changes": active_pipeline.get_recent_screen_changes(limit=10),
+        "recent_interactions": get_recent_interactions(limit=20, user_id=user_id),
         "note": "Chat interactions and task progress are persisted in the local SQLite database.",
     }
 
 
 @app.post("/screen")
-async def receive_screen(file: UploadFile = File(...)):
-    # Generate a server-side filename so client filenames cannot become paths.
-    suffix = ".png" if file.content_type == "image/png" else ".jpg"
-    file_path = UPLOAD_DIR / f"screen_{uuid4().hex}{suffix}"
-    file_path.write_bytes(await file.read())
-    return pipeline.process_image(str(file_path))
+async def receive_screen(
+    file: UploadFile = File(...),
+    x_vosi_account_token: str | None = Header(default=None),
+):
+    user_id = _account_user_id(x_vosi_account_token)
+    active_pipeline = _pipeline_for_user(user_id)
+    # Keep account screenshots outside the public /uploads static mount.
+    content_type = (file.content_type or "").lower()
+    suffix_by_type = {
+        "image/png": ".png",
+        "image/jpeg": ".jpg",
+        "image/jpg": ".jpg",
+        "image/webp": ".webp",
+    }
+    suffix = suffix_by_type.get(content_type)
+    if not suffix:
+        raise HTTPException(status_code=415, detail="Upload a PNG, JPEG or WebP screen image.")
+    payload = await file.read(8 * 1024 * 1024 + 1)
+    if len(payload) > 8 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Screen image exceeds the 8 MB upload limit.")
+    file_path = _screen_upload_dir(user_id) / f"screen_{uuid4().hex}{suffix}"
+    file_path.write_bytes(payload)
+    return active_pipeline.process_image(str(file_path))
 
 
 @app.post("/ask")
-def ask_screen_ai(req: AskRequest):
+def ask_screen_ai(
+    req: AskRequest,
+    x_vosi_account_token: str | None = Header(default=None),
+):
+    user_id = _account_user_id(x_vosi_account_token)
+    active_pipeline = _pipeline_for_user(user_id)
     message = (req.message or "").strip()
     if not message:
         return {"success": False, "error": "Message cannot be empty"}
 
-    state = pipeline.get_state()
-    recent_frames = pipeline.get_recent_screen_frames() if req.include_screen else []
+    state = active_pipeline.get_state()
+    recent_frames = active_pipeline.get_recent_screen_frames() if req.include_screen else []
     recent_paths = [frame["path"] for frame in recent_frames]
     latest_path = recent_paths[-1] if recent_paths else (
-        pipeline.latest_screen_path if req.include_screen else None
+        active_pipeline.latest_screen_path if req.include_screen else None
     )
-    prior_interactions = get_recent_interactions(limit=8)
+    prior_interactions = get_recent_interactions(limit=8, user_id=user_id)
 
     # Keep the existing visual-screen analysis path intact. Text-only chat now
     # uses the unified companion brain, so the existing frontend needs no changes.
@@ -667,11 +825,11 @@ def ask_screen_ai(req: AskRequest):
             state.get("task") or {},
             image_paths=recent_paths if req.include_screen else [],
             interactions=prior_interactions,
-            screen_changes=pipeline.get_recent_screen_changes(limit=10),
+            screen_changes=active_pipeline.get_recent_screen_changes(limit=10),
         )
         result["companion_brain"] = False
     else:
-        paired_devices = agent_devices.list_devices()
+        paired_devices = agent_devices.list_devices(user_id=user_id)
         # The existing desktop UI contract has no device-id field. When exactly one
         # online desktop is paired, safely attribute tasks to that local executor so
         # its task updates and approval prompts return to the originating machine.
@@ -688,17 +846,18 @@ def ask_screen_ai(req: AskRequest):
             runtime=agent_runtime,
             paired_devices=paired_devices,
             origin_device_id=origin_device_id,
+            user_id=user_id,
         )
         result["companion_brain"] = True
 
     progress_data = result.get("workflow_update") or {}
     if result.get("success") and progress_data:
-        state["task"] = pipeline.task.apply_workflow_update(progress_data)
+        state["task"] = active_pipeline.task.apply_workflow_update(progress_data)
         if state["task"].get("task"):
-            save_task_state(state["task"], status="active")
+            save_task_state(state["task"], status="active", user_id=user_id)
 
     answer = result.get("understanding", "")
-    interaction = pipeline.context.add_interaction(
+    interaction = active_pipeline.context.add_interaction(
         message,
         answer,
         screens_considered=result.get("screens_considered", 0),
@@ -709,6 +868,7 @@ def ask_screen_ai(req: AskRequest):
         answer,
         screens_considered=result.get("screens_considered", 0),
         task=state.get("task") or {},
+        user_id=user_id,
     )
 
     return {
@@ -718,23 +878,31 @@ def ask_screen_ai(req: AskRequest):
         "task_state": state.get("task") or {},
         "recent_context": state.get("recent_context") or [],
         "recent_screens": state.get("recent_screens") or [],
-        "screen_changes": pipeline.get_recent_screen_changes(limit=10),
-        "recent_interactions": get_recent_interactions(limit=8),
+        "screen_changes": active_pipeline.get_recent_screen_changes(limit=10),
+        "recent_interactions": get_recent_interactions(limit=8, user_id=user_id),
         "interaction_recorded": bool(interaction) and bool(persisted_interaction),
         "screen_used": bool(latest_path and req.include_screen),
     }
 
 
 @app.get("/companion/memories")
-def list_companion_memories(limit: int = 50):
-    """List non-sensitive facts VOSI has retained for continuity."""
-    return {"success": True, "memories": get_companion_memories(limit=limit)}
+def list_companion_memories(
+    limit: int = 50,
+    x_vosi_account_token: str | None = Header(default=None),
+):
+    """List only this account's non-sensitive companion memories."""
+    user_id = _account_user_id(x_vosi_account_token)
+    return {"success": True, "memories": get_companion_memories(limit=limit, user_id=user_id)}
 
 
 @app.delete("/companion/memories/{memory_id}")
-def remove_companion_memory(memory_id: int):
-    """Let the user remove an individual stored companion memory."""
-    removed = delete_companion_memory(memory_id)
+def remove_companion_memory(
+    memory_id: int,
+    x_vosi_account_token: str | None = Header(default=None),
+):
+    """Let the user remove only a memory belonging to this account."""
+    user_id = _account_user_id(x_vosi_account_token)
+    removed = delete_companion_memory(memory_id, user_id=user_id)
     if not removed:
         raise HTTPException(status_code=404, detail="Memory not found.")
     return {"success": True, "deleted": True, "memory_id": memory_id}
@@ -742,6 +910,7 @@ def remove_companion_memory(memory_id: int):
 
 @app.post("/letter/draft")
 def create_letter_draft(req: LetterDraftRequest):
+    _require_single_tenant_local_integration()
     recipient = (req.recipient or "").strip()
     purpose = (req.purpose or "").strip()
     if not recipient:
@@ -789,6 +958,7 @@ def create_letter_draft(req: LetterDraftRequest):
 
 @app.get("/letter/file/{filename}")
 def download_letter_draft(filename: str):
+    _require_single_tenant_local_integration()
     if not re.fullmatch(r"VOSI-Letter-\d{8}-\d{6}-[a-f0-9]{6}\.docx", filename):
         return {"success": False, "error": "Invalid letter file name."}
     file_path = (LETTER_DIR / filename).resolve()
@@ -802,43 +972,53 @@ def download_letter_draft(filename: str):
 
 
 @app.post("/task")
-def manage_task(req: TaskRequest):
+def manage_task(
+    req: TaskRequest,
+    x_vosi_account_token: str | None = Header(default=None),
+):
+    user_id = _account_user_id(x_vosi_account_token)
+    active_pipeline = _pipeline_for_user(user_id)
     action = (req.action or "").lower().strip()
     if action == "start":
-        state = pipeline.start_task(req.task_name or "Untitled task")
-        save_task_state(state, status="active")
+        state = active_pipeline.start_task(req.task_name or "Untitled task")
+        save_task_state(state, status="active", user_id=user_id)
         return {"success": True, "action": "start", "task_state": state}
     if action == "stop":
-        previous_state = pipeline.task.get_task_state()
+        previous_state = active_pipeline.task.get_task_state()
         if previous_state.get("task"):
-            save_task_state(previous_state, status="stopped")
-        pipeline.task.task = None
-        pipeline.task.current_step = None
-        pipeline.task.completed_steps = []
-        pipeline.task.next_step = None
-        pipeline.task.created_at = None
-        pipeline.task.task_key = None
-        return {"success": True, "action": "stop", "task_state": pipeline.task.get_task_state()}
+            save_task_state(previous_state, status="stopped", user_id=user_id)
+        active_pipeline.task.task = None
+        active_pipeline.task.current_step = None
+        active_pipeline.task.completed_steps = []
+        active_pipeline.task.next_step = None
+        active_pipeline.task.created_at = None
+        active_pipeline.task.task_key = None
+        return {"success": True, "action": "stop", "task_state": active_pipeline.task.get_task_state()}
     if action in {"set_step", "complete_step", "next_step"}:
         if not req.step:
             return {"success": False, "error": "step is required"}
         if action == "set_step":
-            state = pipeline.set_current_step(req.step)
+            state = active_pipeline.set_current_step(req.step)
         elif action == "complete_step":
-            state = pipeline.complete_step(req.step)
+            state = active_pipeline.complete_step(req.step)
         else:
-            state = pipeline.set_next_step(req.step)
+            state = active_pipeline.set_next_step(req.step)
         if state.get("task"):
-            save_task_state(state, status="active")
+            save_task_state(state, status="active", user_id=user_id)
         return {"success": True, "action": action, "task_state": state}
     return {"success": False, "error": "Unknown action. Use start|stop|set_step|complete_step|next_step"}
 
 
 @app.post("/awareness")
-def set_awareness(req: AwarenessRequest):
+def set_awareness(
+    req: AwarenessRequest,
+    x_vosi_account_token: str | None = Header(default=None),
+):
+    user_id = _account_user_id(x_vosi_account_token)
+    active_pipeline = _pipeline_for_user(user_id)
     return {
         "success": True,
         "awareness_enabled": req.enabled,
         "message": "Screen awareness enabled. Client should start capturing." if req.enabled else "Screen awareness disabled.",
-        "state": pipeline.get_state(),
+        "state": active_pipeline.get_state(),
     }
