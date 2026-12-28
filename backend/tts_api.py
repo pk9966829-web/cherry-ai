@@ -9,7 +9,7 @@ from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from tts_client import CloudTTSClient, TTSUnavailable
+from tts_client import RunPodTTSClient, TTSUnavailable
 from voice_api import _authenticate_voice_device
 
 router = APIRouter(prefix="/tts", tags=["CHERRY AI TTS"])
@@ -67,11 +67,11 @@ async def speak(
 async def health():
     return {
         "status": "configured" if (
-            os.getenv("CHERRY_TTS_URL", "").strip()
-            and os.getenv("CHERRY_TTS_SERVICE_TOKEN", "").strip()
+            os.getenv("RUNPOD_API_KEY", "").strip()
+            and os.getenv("RUNPOD_TTS_ENDPOINT_ID", "").strip()
         ) else "not_configured",
         "engine": "ai4bharat/indic-parler-tts",
-        "execution": "cloud",
+        "execution": "runpod_serverless_flex",
         "languages": ["hindi", "english", "kannada", "tamil", "telugu"],
         "loaded_locally": False,
     }
