@@ -26,11 +26,11 @@ def handler(job: dict) -> dict:
 
     if not isinstance(text, str) or not text.strip() or len(text) > MAX_TEXT_LENGTH:
         raise ValueError("Text must contain 1 to 800 characters.")
-    if language not in ALLOWED_LANGUAGES:
+    if not isinstance(language, str) or language not in ALLOWED_LANGUAGES:
         raise ValueError("Unsupported language.")
-    if speaker not in ALLOWED_SPEAKERS:
+    if not isinstance(speaker, str) or speaker not in ALLOWED_SPEAKERS:
         raise ValueError("Unsupported speaker.")
-    if style not in ALLOWED_STYLES:
+    if not isinstance(style, str) or style not in ALLOWED_STYLES:
         raise ValueError("Unsupported speaking style.")
 
     wav_bytes = model_loader.generate_wav(text.strip(), language, speaker, style)
