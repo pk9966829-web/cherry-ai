@@ -33,6 +33,7 @@ VISUAL_STATES = {
     "THINKING",
     "PLANNING",
     "WORKING",
+    "OBSERVING",
     "MULTI_AGENT",
     "WAITING",
     "APPROVAL_REQUIRED",

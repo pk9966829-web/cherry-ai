@@ -26,6 +26,7 @@
       display: flex;
       flex-direction: column;
       min-height: 0;
+      animation: island-in 0.45s ease-out;
     }
     #pill {
       display: flex;
@@ -104,11 +105,18 @@
     #island[data-state="thinking"] .waves i,
     #island[data-state="planning"] .waves i,
     #island[data-state="working"] .waves i,
+    #island[data-state="observing"] .waves i,
     #island[data-state="multi_agent"] .waves i {
       animation: wave 1.3s ease-in-out infinite;
       background: #a5b4fc;
     }
+    #island[data-state="observing"] { border-color: rgba(125, 211, 252, 0.9); }
+    #island[data-state="connecting"] #detail { color: #fde68a; }
     #island[data-state="approval_required"] { border-color: rgba(251, 191, 36, 0.8); }
+    @keyframes island-in {
+      from { transform: translateY(-14px); opacity: 0; }
+      to { transform: none; opacity: 1; }
+    }
     #island[data-state="success"] { border-color: rgba(52, 211, 153, 0.75); }
     #island[data-state="error"] { border-color: rgba(251, 113, 133, 0.8); }
     #island[data-state="cancelled"] { border-color: rgba(148, 163, 184, 0.7); }

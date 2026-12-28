@@ -64,16 +64,33 @@ export function reduceIsland(events: IslandEvent[]): IslandSnapshot {
   }
   const history = [...byId.values()].sort((left, right) => left.sequence - right.sequence).slice(-40);
   const latestByTask = new Map<string, IslandEvent>();
-  const loose: IslandEvent[] = [];
+  const looseLatest = new Map<string, IslandEvent>();
   for (const event of history) {
     if (event.task_id) latestByTask.set(event.task_id, event);
-    else loose.push(event);
+    else looseLatest.set(event.action_name, event);
   }
   const activeTasks = [...latestByTask.values()].filter((event) => isActiveStatus(event.status));
-  const activeLoose = loose.filter((event) => isActiveStatus(event.status)).slice(-1);
+  const activeLoose = [...looseLatest.values()].filter((event) => isActiveStatus(event.status));
   const active = [...activeTasks, ...activeLoose];
   const primary = active[active.length - 1] ?? history[history.length - 1] ?? null;
-  const otherCount = Math.max(0, active.length - (primary ? 1 : 0));
+  const observationEnded = Boolean(
+    primary
+    && primary.action_name === "desktop.observation.session"
+    && isTerminalStatus(primary.status)
+    && active.length === 0,
+  );
+  if (!primary || observationEnded) {
+    return {
+      visual: "IDLE",
+      title: "CHERRY AI",
+      detail: "Ready",
+      primary: null,
+      otherCount: 0,
+      history: history.slice().reverse(),
+      active: [],
+    };
+  }
+  const otherCount = Math.max(0, active.length - 1);
   const visual = !primary
     ? "IDLE"
     : otherCount > 0 && isActiveStatus(primary.status)
@@ -99,6 +116,8 @@ export function reduceIsland(events: IslandEvent[]): IslandSnapshot {
                     ? "Waiting"
                     : visual === "PLANNING"
                       ? "Planning"
+                      : visual === "OBSERVING"
+                        ? "Observing"
                       : visual === "MULTI_AGENT"
                         ? "Several tasks"
                         : "Working";
@@ -109,4 +128,14 @@ export function reduceIsland(events: IslandEvent[]): IslandSnapshot {
     ? [primary.description, counts].filter(Boolean).join(" · ")
     : "Ready";
   return { visual, title, detail, primary, otherCount, history: history.slice().reverse(), active };
+}
+
+export type LinkState = "starting" | "connecting" | "ready" | "reconnecting" | "needs-pairing";
+
+export function startupDetail(link: LinkState): string {
+  if (link === "ready") return "Ready";
+  if (link === "connecting") return "Connecting";
+  if (link === "reconnecting") return "Reconnecting";
+  if (link === "needs-pairing") return "Pair this PC to show live actions";
+  return "Starting";
 }

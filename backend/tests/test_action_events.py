@@ -213,6 +213,13 @@ def test_pause_holds_only_the_selected_task_and_does_not_undo_the_running_step(t
     assert "not undo" in message
 
 
+def test_screen_observation_uses_the_observing_state_without_a_second_island():
+    from action_event_engine import visual_state_for
+
+    assert visual_state_for("desktop.observation.session", "STARTED") == "OBSERVING"
+    assert visual_state_for("desktop.observation.session", "COMPLETED") == "SUCCESS"
+
+
 def test_animation_registry_covers_every_capability_and_names_unused_motions():
     import json
     from pathlib import Path

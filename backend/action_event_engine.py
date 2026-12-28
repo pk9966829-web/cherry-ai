@@ -70,6 +70,8 @@ def visual_state_for(action_name: str, status: str, *, concurrent: bool = False)
         return "SPEAKING"
     if action_name == "voice.think" and status in {"STARTED", "IN_PROGRESS"}:
         return "THINKING"
+    if action_name == "desktop.observation.session" and status in {"STARTED", "IN_PROGRESS"}:
+        return "OBSERVING"
     if status in {"STARTED", "IN_PROGRESS", "APPROVED"}:
         return "WORKING"
     return "NOTIFICATION"

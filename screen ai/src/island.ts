@@ -1,5 +1,5 @@
 import { motionFor } from "./dynamic-island/animations.ts";
-import { reduceIsland, type IslandEvent, type IslandSnapshot } from "./dynamic-island/state.ts";
+import { reduceIsland, startupDetail, type IslandEvent, type IslandSnapshot, type LinkState } from "./dynamic-island/state.ts";
 
 type Credential = { device_token: string; device_id: string; signing_key_ready?: boolean };
 type Approval = { task_id: string; step_id: string; confirmation_digest: string; title?: string; goal?: string };
@@ -19,6 +19,7 @@ let pinned = false;
 let credential: Credential | null = null;
 let collapseTimer = 0;
 let streamGeneration = 0;
+let linkState: LinkState = "starting";
 
 function apiBase(): string {
   try {
@@ -53,11 +54,13 @@ function render(): void {
   const snapshot = reduceIsland(events);
   const motion = motionFor(snapshot.primary?.action_name, snapshot.primary?.status || "IDLE");
   if (!root || !titleNode || !detailNode || !countNode || !historyNode || !controls) return;
-  root.dataset.state = snapshot.visual.toLowerCase();
+  root.dataset.state = snapshot.visual === "IDLE"
+    ? (linkState === "ready" ? "idle" : "connecting")
+    : snapshot.visual.toLowerCase();
   root.dataset.motion = snapshot.primary ? motion.motion : "idle";
   root.classList.toggle("expanded", expanded);
   titleNode.textContent = snapshot.primary ? motion.label : "CHERRY AI";
-  detailNode.textContent = snapshot.detail;
+  detailNode.textContent = snapshot.visual === "IDLE" ? startupDetail(linkState) : snapshot.detail;
   countNode.hidden = snapshot.otherCount < 1;
   countNode.textContent = snapshot.otherCount > 0 ? `+${snapshot.otherCount}` : "";
   historyNode.replaceChildren();
@@ -83,11 +86,24 @@ function render(): void {
 function paintControls(snapshot: IslandSnapshot): void {
   if (!controls) return;
   controls.replaceChildren();
+  const windowRow = document.createElement("div");
+  windowRow.className = "row";
+  windowRow.append(button("Hide Island", () => {
+    void invoke("hide_dynamic_island").catch((error) => {
+      setMessage(error instanceof Error ? error.message : "The Island could not be hidden.");
+    });
+  }));
+  windowRow.append(button("Exit CHERRY AI", () => {
+    void invoke("exit_cherry_ai").catch((error) => {
+      setMessage(error instanceof Error ? error.message : "CHERRY AI could not exit.");
+    });
+  }));
+  controls.append(windowRow);
   const tasks = snapshot.active.length ? snapshot.active : snapshot.primary ? [snapshot.primary] : [];
   if (!tasks.length) {
     const idle = document.createElement("p");
     idle.className = "hint";
-    idle.textContent = "Actions appear here when CHERRY AI actually runs them.";
+    idle.textContent = "Actions appear here when CHERRY AI actually runs them. Hiding the Island does not stop them.";
     controls.append(idle);
     return;
   }
@@ -271,21 +287,28 @@ async function connect(generation: number): Promise<void> {
     try {
       credential = await readCredential();
       if (!credential) {
-        setMessage("Pair this PC to show live actions.");
+        linkState = "needs-pairing";
+        render();
         await wait(delay);
         delay = Math.min(delay + 1000, 15000);
         continue;
       }
+      linkState = delay === 1000 ? "connecting" : "reconnecting";
+      render();
       const response = await fetch(apiBase() + "/agent/action-events/stream", {
         headers: { Authorization: `Bearer ${credential.device_token}`, Accept: "text/event-stream" },
         cache: "no-store",
       });
       if (!response.ok) throw new Error("Event stream rejected.");
+      linkState = "ready";
       setMessage("");
+      render();
       delay = 1000;
       await consume(response, generation);
     } catch {
+      linkState = "reconnecting";
       setMessage("Reconnecting to CHERRY AI…");
+      render();
     }
     await wait(delay);
     delay = Math.min(delay * 2, 15000);
