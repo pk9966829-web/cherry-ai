@@ -1,45 +1,54 @@
+"""Cloud-backed CHERRY AI speech generation API.
+
+Speech synthesis is optional and isolated from the companion intelligence pipeline.
+"""
+import asyncio
+
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
+from tts_client import TTSServiceError, generate_speech, is_tts_configured
+
 router = APIRouter(prefix="/tts", tags=["CHERRY AI TTS"])
 
-_tts = None
-_load_error = None
+SUPPORTED_LANGUAGES = ["hindi", "english", "kannada", "tamil", "telugu"]
 
-def get_tts():
-    global _tts, _load_error
-    if _tts is not None:
-        return _tts
-    try:
-        from cherry_tts import CherryTTS
-        _tts = CherryTTS()
-        _load_error = None
-        return _tts
-    except Exception as exc:
-        _load_error = str(exc)
-        raise
 
 class SpeakRequest(BaseModel):
     text: str = Field(..., min_length=1, max_length=800)
     language: str = Field(default="hindi", pattern="^(hindi|english|kannada|tamil|telugu)$")
-    speaker: str = Field(default="Divya")
+    speaker: str = Field(default="Divya", min_length=1, max_length=80)
+
 
 @router.post("/speak")
 async def speak(req: SpeakRequest):
     try:
-        engine = get_tts()
-        audio_bytes = engine.speak(req.text, language=req.language, speaker=req.speaker)
-        return Response(content=audio_bytes, media_type="audio/wav")
-    except Exception as e:
-        raise HTTPException(status_code=503, detail=f"TTS generation failed: {str(e)}")
+        audio_bytes = await asyncio.to_thread(
+            generate_speech, req.text.strip(), req.language, req.speaker.strip()
+        )
+        return Response(
+            content=audio_bytes,
+            media_type="audio/wav",
+            headers={"Cache-Control": "no-store"},
+        )
+    except TTSServiceError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Speech generation is temporarily unavailable.",
+        ) from exc
+
 
 @router.get("/health")
 async def health():
+    configured = is_tts_configured()
     return {
-        "status": "ok" if _tts is not None else "not_loaded",
+        "status": "ready" if configured else "not_configured",
         "engine": "ai4bharat/indic-parler-tts",
-        "loaded": _tts is not None,
-        "error": _load_error,
-        "languages": ["hindi", "english", "kannada", "tamil", "telugu"],
+        "mode": "remote",
+        "configured": configured,
+        "loaded": None,
+        "languages": SUPPORTED_LANGUAGES,
     }
