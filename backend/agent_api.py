@@ -836,6 +836,38 @@ def reschedule_agent_task(
     updated = _runtime_call(runtime.reschedule_task, task_id, request.scheduled_at, device.get("device_id"))
     return {"success": True, "task": updated}
 
+@router.post("/tasks/{task_id}/pause")
+def pause_account_agent_task(task_id: str, authorization: str | None = Header(default=None)):
+    """Stop new steps for this task only. A running step is not marked interrupted."""
+    device = _authorize_device(authorization)
+    task = _runtime_call(runtime.get_task, task_id)
+    if task.get("owner_user_id") != device.get("user_id") or (
+        not device.get("user_id") and task.get("origin_device_id") != device.get("device_id")
+    ):
+        raise HTTPException(status_code=404, detail="Task not found for this account or device.")
+    return _runtime_call(runtime.request_pause, task_id)
+
+
+@router.post("/tasks/{task_id}/resume")
+def resume_account_agent_task(task_id: str, authorization: str | None = Header(default=None)):
+    """Resume only a validated checkpoint. A scheduling hold is not a checkpoint."""
+    device = _authorize_device(authorization)
+    task = _runtime_call(runtime.get_task, task_id)
+    if task.get("owner_user_id") != device.get("user_id") or (
+        not device.get("user_id") and task.get("origin_device_id") != device.get("device_id")
+    ):
+        raise HTTPException(status_code=404, detail="Task not found for this account or device.")
+    if task.get("origin_device_id") and task.get("origin_device_id") != device.get("device_id"):
+        raise HTTPException(status_code=403, detail="Only the originating device may resume this checkpoint.")
+    try:
+        updated = runtime.resume_paused_task(task_id, device.get("device_id"))
+    except AgentRuntimeError as exc:
+        message = str(exc)
+        status = 409 if message.startswith("No checkpoint is saved.") else 422
+        raise HTTPException(status_code=status, detail=message) from exc
+    return {"success": True, "resumed_from_checkpoint": True, "task": updated}
+
+
 @router.post("/tasks/{task_id}/cancel")
 def cancel_agent_task(task_id: str, authorization: str | None = Header(default=None)):
     _authorize(authorization)

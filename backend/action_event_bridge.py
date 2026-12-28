@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import Any
 
 from action_event_engine import get_engine
-from action_event_models import TERMINAL_STATUSES
+from action_event_models import LIFECYCLE_STATUSES, TERMINAL_STATUSES
 
 
 _TASK_STATUS = {
@@ -74,7 +74,7 @@ def publish_task_transition(
         focused = next((step for step in steps if step.get("state") == "running"), None)
     if focused is None:
         focused = next((step for step in steps if step.get("state") == "awaiting_approval"), None)
-    status = phase if phase in _TASK_STATUS.values() or phase in {"REJECTED", "STARTED"} else None
+    status = phase if phase in LIFECYCLE_STATUSES else None
     if status is None:
         status = _TASK_STATUS.get(str(task.get("state") or ""), "IN_PROGRESS")
     running = [step for step in steps if step.get("state") == "running"]

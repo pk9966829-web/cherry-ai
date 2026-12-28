@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from action_event_models import (
+    ANDROID_ACTIONS,
     LIFECYCLE_STATUSES,
     LOCAL_ACTIONS,
     VISUAL_STATES,
@@ -45,6 +46,12 @@ def redact_text(value: Any, limit: int) -> str | None:
 def visual_state_for(action_name: str, status: str, *, concurrent: bool = False) -> str:
     if status == "APPROVAL_REQUIRED":
         return "APPROVAL_REQUIRED"
+    if status in {"PAUSE_REQUESTED", "PAUSED"}:
+        return "PAUSED"
+    if status == "CANCELLATION_REQUESTED":
+        return "CANCELLED"
+    if status == "RESUME_REQUESTED":
+        return "WORKING"
     if status == "REJECTED" or status == "FAILED":
         return "ERROR"
     if status == "CANCELLED":
@@ -155,7 +162,7 @@ class ActionEventEngine:
                 approval_required=bool(approval_required),
                 resumable=bool(resumable),
                 cancellable=bool(cancellable) and bool(task_id) and status not in {"COMPLETED", "FAILED", "CANCELLED", "REJECTED"},
-                source=source if source in {"ledger", "desktop", "voice", "browser"} else "ledger",
+                source=source if source in {"ledger", "desktop", "voice", "browser", "android"} else "ledger",
             )
             history = self._history.setdefault(account, deque(maxlen=_HISTORY_LIMIT))
             history.append(event)
@@ -188,6 +195,9 @@ class ActionEventEngine:
 
     def allows_local_action(self, action_name: str) -> bool:
         return action_name in LOCAL_ACTIONS
+
+    def allows_android_action(self, action_name: str) -> bool:
+        return action_name in ANDROID_ACTIONS
 
     def _prune_locked(self, now: float) -> None:
         expired = [key for key, seen in self._recent.items() if now - seen > 30]

@@ -59,8 +59,14 @@ def report_local_action(report: LocalActionReport, authorization: str | None = H
         raise HTTPException(status_code=422, detail="Progress percentages cannot be supplied by the client.")
     if report.status not in LOCAL_STATUSES:
         raise HTTPException(status_code=422, detail="This endpoint cannot approve, reject, or invent a task result.")
-    if not engine.allows_local_action(report.action_name):
-        raise HTTPException(status_code=422, detail="This local action is not reportable.")
+    android_action = engine.allows_android_action(report.action_name)
+    local_action = engine.allows_local_action(report.action_name)
+    if android_action and device.get("platform") != "android":
+        raise HTTPException(status_code=403, detail="Android activity events are accepted only from a paired Android device.")
+    if not android_action and not local_action:
+        raise HTTPException(status_code=422, detail="This action is not reportable.")
+    if android_action and report.action_name == "android.notification.received" and (report.result or report.error):
+        raise HTTPException(status_code=422, detail="Notification contents are not accepted.")
     if report.task_id:
         try:
             task = runtime.get_task(report.task_id)
@@ -70,19 +76,22 @@ def report_local_action(report: LocalActionReport, authorization: str | None = H
             task = None
         if task is not None and task.get("owner_user_id") != account_id:
             raise HTTPException(status_code=404, detail="Task not found for this account.")
-    quiet = report.action_name in {"device.keyboard.type_text", "device.keyboard.shortcut", "voice.listen", "voice.speak"}
+    quiet = report.action_name in {
+        "device.keyboard.type_text", "device.keyboard.shortcut", "voice.listen", "voice.speak",
+        "android.notification.received", "android.speech.completed", "android.voice.completed",
+    } or android_action
     event = engine.publish(
         account_id=account_id,
         task_id=report.task_id,
         step_id=report.step_id,
         agent_id=str(device.get("device_id") or ""),
         action_name=report.action_name,
-        application=report.application or ("Android" if device.get("platform") == "android" else "Windows"),
+        application="Android" if android_action or device.get("platform") == "android" else (report.application or "Windows"),
         description=report.description,
         status=report.status,
-        source="voice" if report.action_name.startswith("voice.") else "desktop",
+        source="android" if android_action else ("voice" if report.action_name.startswith("voice.") else "desktop"),
         result=None if quiet else report.result,
-        error=report.error,
+        error=None if report.action_name == "android.notification.received" else report.error,
         cancellable=False,
     )
     if event is None:

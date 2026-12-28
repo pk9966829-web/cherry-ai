@@ -948,6 +948,10 @@ class AgentRuntime:
             if task["state"] in {"completed", "failed", "cancelled", "skipped", "paused"}:
                 db.commit()
                 return None
+            self._ensure_pause_hold_table(db)
+            if db.execute("SELECT 1 FROM agent_task_pause_holds WHERE task_id = ?", (task_id,)).fetchone():
+                db.commit()
+                return None
             if task["scheduled_at"] and task["scheduled_at"] > _now():
                 db.commit()
                 return None
@@ -1413,6 +1417,8 @@ class AgentRuntime:
             db.commit()
         recorded = self.get_task(task_id)
         self._publish_live_action(recorded, step_id=step_id)
+        if self._pause_hold(task_id) and not any(step.get("state") == "running" for step in recorded.get("steps") or []):
+            self._publish_live_action(recorded, step_id=step_id, phase="PAUSED")
         return recorded
 
     def record_step_verification(self, task_id: str, step_id: str, device_id: str, evidence: dict[str, Any]) -> dict[str, Any]:
@@ -1515,6 +1521,7 @@ class AgentRuntime:
             self._record_task_state_change(db, task_id, "paused", "ready", actor_device_id=actor_device_id, outcome="checkpoint_resumed")
             db.commit()
         resumed = self.get_task(task_id)
+        self._clear_pause_hold(task_id)
         self._publish_live_action(resumed, phase="APPROVED")
         return resumed
 
@@ -1664,7 +1671,88 @@ class AgentRuntime:
             db.commit()
         cancelled = self.get_task(task_id)
         self._publish_live_action(cancelled, phase="CANCELLED")
+        self._clear_pause_hold(task_id)
         return cancelled
+
+    @staticmethod
+    def _ensure_pause_hold_table(db: sqlite3.Connection) -> None:
+        db.execute(
+            """CREATE TABLE IF NOT EXISTS agent_task_pause_holds (
+                task_id TEXT PRIMARY KEY,
+                requested_at TEXT NOT NULL,
+                running_step_id TEXT
+            )"""
+        )
+
+    def _pause_hold(self, task_id: str) -> bool:
+        with self._connect() as db:
+            self._ensure_pause_hold_table(db)
+            return db.execute(
+                "SELECT 1 FROM agent_task_pause_holds WHERE task_id = ?",
+                (task_id,),
+            ).fetchone() is not None
+
+    def _clear_pause_hold(self, task_id: str) -> None:
+        with self._connect() as db:
+            self._ensure_pause_hold_table(db)
+            db.execute("DELETE FROM agent_task_pause_holds WHERE task_id = ?", (task_id,))
+
+    def request_pause(self, task_id: str) -> dict[str, Any]:
+        """Stop scheduling new steps without claiming a running action was interrupted."""
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._ensure_pause_hold_table(db)
+            task = db.execute(
+                "SELECT state, checkpoint_step_id FROM agent_tasks WHERE task_id = ?",
+                (task_id,),
+            ).fetchone()
+            if not task:
+                raise AgentRuntimeError("Task not found.")
+            if task["state"] in {"completed", "failed", "cancelled", "skipped"}:
+                raise AgentRuntimeError("Terminal tasks cannot be paused.")
+            running = db.execute(
+                "SELECT step_id FROM agent_steps WHERE task_id = ? AND state = 'running' ORDER BY position LIMIT 1",
+                (task_id,),
+            ).fetchone()
+            running_step_id = running["step_id"] if running else None
+            db.execute(
+                """INSERT INTO agent_task_pause_holds (task_id, requested_at, running_step_id)
+                   VALUES (?, ?, ?)
+                   ON CONFLICT(task_id) DO UPDATE SET
+                     requested_at = excluded.requested_at,
+                     running_step_id = excluded.running_step_id""",
+                (task_id, _now(), running_step_id),
+            )
+            db.commit()
+            checkpoint_available = task["state"] == "paused" and bool(task["checkpoint_step_id"])
+        view = self.get_task(task_id)
+        phase = "PAUSE_REQUESTED" if running_step_id else "PAUSED"
+        self._publish_live_action(view, step_id=running_step_id, phase=phase)
+        if running_step_id:
+            message = "Pause requested. The current step will finish. New steps will not start. The action already running is not interrupted or undone."
+        elif checkpoint_available:
+            message = "This task is already paused at a checkpoint. New steps will not start until that checkpoint is resumed."
+        else:
+            message = "Paused. Steps that have not started will not run. No checkpoint was saved, and nothing already finished was undone."
+        return {
+            "success": True,
+            "task_id": task_id,
+            "pause_state": phase,
+            "running_step_id": running_step_id,
+            "checkpoint_available": checkpoint_available,
+            "interrupts_running_action": False,
+            "message": message,
+        }
+
+    def resume_paused_task(self, task_id: str, actor_device_id: str | None = None) -> dict[str, Any]:
+        task = self.get_task(task_id)
+        if task.get("state") == "paused" and task.get("checkpoint_step_id"):
+            self._publish_live_action(task, phase="RESUME_REQUESTED")
+            return self.resume_task(task_id, actor_device_id)
+        raise AgentRuntimeError(
+            "No checkpoint is saved. Pause only stopped steps that had not started. "
+            "It does not undo a step that already ran, and there is no execution context to restore."
+        )
 
     def get_step(self, task_id: str, step_id: str) -> dict[str, Any] | None:
         with self._connect() as db:

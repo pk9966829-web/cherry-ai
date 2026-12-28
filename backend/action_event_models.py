@@ -17,6 +17,10 @@ LIFECYCLE_STATUSES = {
     "APPROVAL_REQUIRED",
     "APPROVED",
     "REJECTED",
+    "PAUSE_REQUESTED",
+    "PAUSED",
+    "RESUME_REQUESTED",
+    "CANCELLATION_REQUESTED",
     "COMPLETED",
     "FAILED",
     "CANCELLED",
@@ -32,6 +36,7 @@ VISUAL_STATES = {
     "MULTI_AGENT",
     "WAITING",
     "APPROVAL_REQUIRED",
+    "PAUSED",
     "SUCCESS",
     "ERROR",
     "CANCELLED",
@@ -57,9 +62,25 @@ LOCAL_ACTIONS = {
     "voice.listen",
     "voice.speak",
     "voice.think",
+    "desktop.observation.session",
 }
 
 LOCAL_STATUSES = {"STARTED", "IN_PROGRESS", "COMPLETED", "FAILED", "CANCELLED"}
+
+ANDROID_ACTIONS = {
+    "android.device.connected",
+    "android.device.disconnected",
+    "android.voice.started",
+    "android.voice.completed",
+    "android.speech.completed",
+    "android.speech.cancelled",
+    "android.tts.started",
+    "android.tts.completed",
+    "android.operation.started",
+    "android.operation.completed",
+    "android.operation.failed",
+    "android.notification.received",
+}
 
 TERMINAL_STATUSES = {"COMPLETED", "FAILED", "CANCELLED", "REJECTED"}
 

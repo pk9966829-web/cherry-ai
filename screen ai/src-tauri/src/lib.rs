@@ -889,11 +889,22 @@ fn set_dynamic_island_size(app: tauri::AppHandle, width: f64, height: f64) -> Re
     place_dynamic_island(app, true)
 }
 
+/// Show the island without focusing it, including after Start observing.
+#[tauri::command]
+fn show_dynamic_island(app: tauri::AppHandle) -> Result<(), String> {
+    let window = app
+        .get_webview_window("island")
+        .ok_or("Dynamic Island window not found")?;
+    place_dynamic_island(app, true)?;
+    window.show().map_err(|error| error.to_string())?;
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet, open_device_target, open_approved_url, search_device_web, play_youtube_video, launch_device_app, open_known_user_folder, wait_for_foreground_app, control_volume, set_alarm, set_timer, lock_pc, shutdown_pc, restart_pc, show_companion, hide_companion, show_guide, hide_guide, show_voice_companion, hide_voice_companion, place_dynamic_island, set_dynamic_island_size, send_approved_shortcut, type_text_into_foreground, perform_mouse_action, load_agent_device_credential, clear_agent_device_credential])
+        .invoke_handler(tauri::generate_handler![greet, open_device_target, open_approved_url, search_device_web, play_youtube_video, launch_device_app, open_known_user_folder, wait_for_foreground_app, control_volume, set_alarm, set_timer, lock_pc, shutdown_pc, restart_pc, show_companion, hide_companion, show_guide, hide_guide, show_voice_companion, hide_voice_companion, place_dynamic_island, set_dynamic_island_size, show_dynamic_island, send_approved_shortcut, type_text_into_foreground, perform_mouse_action, load_agent_device_credential, clear_agent_device_credential])
         .setup(|app| {
             #[cfg(desktop)]
             {

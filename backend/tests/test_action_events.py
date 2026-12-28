@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from action_event_bridge import publish_browser_task, publish_task_transition
 from action_event_engine import get_engine
-from agent_runtime import AgentRuntime
+from agent_runtime import CAPABILITIES, AgentRuntime
 
 
 def setup_function():
@@ -170,7 +170,122 @@ def test_local_report_cannot_approve_or_invent_progress(monkeypatch):
     assert listed.json()["events"][-1]["event_id"] == body["event_id"]
 
 
-def test_subscribers_only_receive_their_account():
+def test_pause_holds_only_the_selected_task_and_does_not_undo_the_running_step(tmp_path):
+    runtime = AgentRuntime(tmp_path / "agent.sqlite3")
+    held = runtime.create_task(
+        goal="Adjust volume then open settings",
+        owner_user_id="account-1",
+        origin_device_id="desktop-1",
+        steps=[
+            {"step_id": "volume", "title": "Change volume", "capability": "device.volume.action", "target_platform": "desktop", "arguments": {"action": "up"}},
+            {"step_id": "timer", "title": "Start timer", "capability": "device.timer.create", "target_platform": "desktop", "arguments": {"seconds": 30}},
+        ],
+    )
+    other = runtime.create_task(
+        goal="Open a folder",
+        owner_user_id="account-1",
+        origin_device_id="desktop-1",
+        steps=[{"step_id": "folder", "title": "Open folder", "capability": "device.explorer.open_known_folder", "target_platform": "desktop", "arguments": {"folder": "documents"}}],
+    )
+    claimed = runtime.claim_next_step(held["task_id"], "desktop-1", "desktop", {"device.volume.action", "device.timer.create"})
+    assert claimed is not None and claimed["step_id"] == "volume"
+    pause = runtime.request_pause(held["task_id"])
+    assert pause["pause_state"] == "PAUSE_REQUESTED"
+    assert pause["interrupts_running_action"] is False
+    assert runtime.claim_next_step(held["task_id"], "desktop-1", "desktop", {"device.volume.action", "device.timer.create"}) is None
+    assert runtime.claim_next_step(other["task_id"], "desktop-1", "desktop", {"device.explorer.open_known_folder"}) is not None
+    runtime.record_step_result(
+        held["task_id"], "volume", "desktop-1",
+        success=True, verified=True, receipt={"execution_accepted": True},
+        claim_attempt=claimed["attempt_count"],
+    )
+    assert runtime.claim_next_step(held["task_id"], "desktop-1", "desktop", {"device.timer.create"}) is None
+    statuses = [event.status for event in get_engine().history("account-1") if event.task_id == held["task_id"]]
+    assert "PAUSE_REQUESTED" in statuses
+    assert "PAUSED" in statuses
+    try:
+        runtime.resume_paused_task(held["task_id"], "desktop-1")
+    except Exception as exc:
+        message = str(exc)
+    else:
+        raise AssertionError("resume without a checkpoint should fail")
+    assert message.startswith("No checkpoint is saved.")
+    assert "not undo" in message
+
+
+def test_animation_registry_covers_every_capability_and_names_unused_motions():
+    import json
+    from pathlib import Path
+
+    registry = json.loads(Path("screen ai/src/dynamic-island/capability-animations.json").read_text())
+    missing = sorted(set(CAPABILITIES) - set(registry["actions"]))
+    assert missing == []
+    assert registry["actions"]["device.mouse.click"]["motion"] == "click"
+    assert registry["actions"]["device.keyboard.type_text"]["motion"] == "typing"
+    assert registry["actions"]["device.app.launch"]["motion"] == "launch"
+    assert registry["actions"]["device.browser.open_url"]["motion"] == "browse"
+    assert registry["actions"]["screen.capture_ocr"]["motion"] == "capture"
+    assert registry["actions"]["agent.task.request"]["motion"] == "delegate"
+    assert registry["fallback"]["integrated"] is False
+    for name in ("download", "upload", "brightness", "terminal", "python", "double-click", "drag"):
+        assert name in registry["defined_but_unused"]
+        assert name not in registry["actions"]
+
+
+def test_android_events_require_a_paired_android_device_and_drop_notification_text(monkeypatch):
+    from fastapi import FastAPI, HTTPException
+    from fastapi.testclient import TestClient
+
+    from action_event_dispatcher import router
+
+    app = FastAPI()
+    app.include_router(router)
+    devices = {
+        "android": {"user_id": "account-1", "device_id": "phone-1", "platform": "android"},
+        "desktop": {"user_id": "account-1", "device_id": "desktop-1", "platform": "desktop"},
+    }
+
+    def authorize(authorization):
+        token = (authorization or "").removeprefix("Bearer ").strip()
+        if token not in devices:
+            raise HTTPException(status_code=401, detail="Invalid or revoked device token.")
+        return devices[token]
+
+    monkeypatch.setattr("action_event_dispatcher._authorize_device", authorize)
+    client = TestClient(app)
+    connected = client.post("/agent/action-events", headers={"Authorization": "Bearer android"}, json={
+        "action_name": "android.device.connected",
+        "status": "COMPLETED",
+        "description": "Android phone connected",
+    })
+    assert connected.status_code == 200
+    assert connected.json()["event"]["source"] == "android"
+    rejected = client.post("/agent/action-events", headers={"Authorization": "Bearer desktop"}, json={
+        "action_name": "android.device.disconnected",
+        "status": "COMPLETED",
+        "description": "Android phone disconnected",
+    })
+    assert rejected.status_code == 403
+    unauthenticated = client.post("/agent/action-events", headers={"Authorization": "Bearer nope"}, json={
+        "action_name": "android.device.connected",
+        "status": "COMPLETED",
+        "description": "Android phone connected",
+    })
+    assert unauthenticated.status_code == 401
+    leaked = client.post("/agent/action-events", headers={"Authorization": "Bearer android"}, json={
+        "action_name": "android.notification.received",
+        "status": "COMPLETED",
+        "description": "A WhatsApp notification was observed on this phone",
+        "result": "secret message body",
+    })
+    assert leaked.status_code == 422
+    duplicate = client.post("/agent/action-events", headers={"Authorization": "Bearer android"}, json={
+        "action_name": "android.device.connected",
+        "status": "COMPLETED",
+        "description": "Android phone connected",
+    })
+    assert duplicate.status_code == 429
+
     engine = get_engine()
     own = engine.subscribe("account-a")
     other = engine.subscribe("account-b")

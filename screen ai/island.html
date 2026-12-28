@@ -64,8 +64,10 @@
     }
     #body { display: none; padding: 0 12px 12px; min-height: 0; overflow: auto; }
     #island.expanded #body { display: block; }
-    #controls { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+    #controls { display: grid; gap: 8px; margin-bottom: 8px; }
     #controls[hidden] { display: none; }
+    .task { display: grid; gap: 4px; }
+    .row { display: flex; flex-wrap: wrap; gap: 6px; }
     button.action, #controls button {
       border: 0;
       border-radius: 999px;
@@ -113,6 +115,33 @@
     .waves i:nth-child(2) { animation-delay: 0.1s; }
     .waves i:nth-child(3) { animation-delay: 0.2s; }
     .waves i:nth-child(4) { animation-delay: 0.3s; }
+    .motion { width: 18px; height: 18px; position: relative; flex: none; }
+    .motion::before, .motion::after { content: ""; position: absolute; inset: 4px; border-radius: 99px; border: 2px solid #67e8f9; }
+    #island[data-motion="click"] .motion::after { animation: ripple 0.7s ease-out infinite; }
+    #island[data-motion="typing"] .motion::before { inset: 7px 2px; border: 0; background: repeating-linear-gradient(90deg, #67e8f9 0 2px, transparent 2px 4px); animation: type 0.8s steps(3) infinite; }
+    #island[data-motion="shortcut"] .motion::before { inset: 5px; border-radius: 3px; }
+    #island[data-motion="scroll"] .motion::before { inset: 2px 7px; border-radius: 2px; animation: scroll 0.8s linear infinite; }
+    #island[data-motion="launch"] .motion::before { animation: launch 0.9s ease-in-out infinite; }
+    #island[data-motion="browse"] .motion::before, #island[data-motion="search"] .motion::before { border-radius: 3px; animation: scan 1.1s linear infinite; }
+    #island[data-motion="capture"] .motion::before { inset: 2px; animation: flash 1s ease-in-out infinite; }
+    #island[data-motion="scan"] .motion::after, #island[data-motion="reading"] .motion::after, #island[data-motion="vision"] .motion::after, #island[data-motion="ocr"] .motion::after, #island[data-motion="target"] .motion::after, #island[data-motion="identify"] .motion::after { animation: scan 1.2s linear infinite; }
+    #island[data-motion="volume"] .motion::before { clip-path: polygon(0 40%, 40% 40%, 70% 10%, 70% 90%, 40% 60%, 0 60%); background: #67e8f9; border: 0; }
+    #island[data-motion="file"] .motion::before { border-radius: 2px 6px 2px 2px; }
+    #island[data-motion="listen"] .waves i, #island[data-motion="speak"] .waves i, #island[data-motion="transcribe"] .waves i { animation: wave 0.8s ease-in-out infinite; }
+    #island[data-motion="think"] .motion::before { animation: spin 1s linear infinite; }
+    #island[data-motion="delegate"] .motion::after { left: 10px; animation: launch 0.9s ease-in-out infinite; }
+    #island[data-motion="android"] .motion::before { border-color: #86efac; }
+    #island[data-motion="approval"] .motion::before, #island[data-motion="paused"] .motion::before { border-color: #fbbf24; }
+    #island[data-motion="cancel"] .motion::before, #island[data-state="error"] .motion::before { border-color: #fb7185; }
+    #island[data-motion="fallback"] .motion::before { animation: wave 1.4s ease-in-out infinite; }
+    #island[data-state="success"] .motion::before { border-color: #34d399; }
+    @keyframes ripple { from { transform: scale(0.6); opacity: 1; } to { transform: scale(1.5); opacity: 0; } }
+    @keyframes type { from { opacity: 0.3; } to { opacity: 1; } }
+    @keyframes scroll { from { transform: translateY(3px); } to { transform: translateY(-3px); } }
+    @keyframes launch { 50% { transform: translateY(-3px) scale(1.08); } }
+    @keyframes scan { 50% { opacity: 0.35; } }
+    @keyframes flash { 40% { background: rgba(255,255,255,0.85); } }
+    @keyframes spin { to { transform: rotate(360deg); } }
     @keyframes wave {
       0%, 100% { height: 4px; }
       50% { height: 15px; }
@@ -127,6 +156,7 @@
     <div id="pill">
       <img src="./src/assets/logo.png" alt="" />
       <div class="waves" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      <div id="motion" class="motion" aria-hidden="true"></div>
       <div id="copy">
         <div id="title">CHERRY AI</div>
         <div id="detail">Ready</div>

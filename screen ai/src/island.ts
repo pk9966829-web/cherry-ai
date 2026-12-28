@@ -1,3 +1,4 @@
+import { motionFor } from "./dynamic-island/animations.ts";
 import { reduceIsland, type IslandEvent, type IslandSnapshot } from "./dynamic-island/state.ts";
 
 type Credential = { device_token: string; device_id: string; signing_key_ready?: boolean };
@@ -50,10 +51,12 @@ async function fitWindow(snapshot: IslandSnapshot): Promise<void> {
 
 function render(): void {
   const snapshot = reduceIsland(events);
+  const motion = motionFor(snapshot.primary?.action_name, snapshot.primary?.status || "IDLE");
   if (!root || !titleNode || !detailNode || !countNode || !historyNode || !controls) return;
   root.dataset.state = snapshot.visual.toLowerCase();
+  root.dataset.motion = snapshot.primary ? motion.motion : "idle";
   root.classList.toggle("expanded", expanded);
-  titleNode.textContent = snapshot.title;
+  titleNode.textContent = snapshot.primary ? motion.label : "CHERRY AI";
   detailNode.textContent = snapshot.detail;
   countNode.hidden = snapshot.otherCount < 1;
   countNode.textContent = snapshot.otherCount > 0 ? `+${snapshot.otherCount}` : "";
@@ -80,33 +83,56 @@ function render(): void {
 function paintControls(snapshot: IslandSnapshot): void {
   if (!controls) return;
   controls.replaceChildren();
-  const primary = snapshot.primary;
-  if (!primary) {
+  const tasks = snapshot.active.length ? snapshot.active : snapshot.primary ? [snapshot.primary] : [];
+  if (!tasks.length) {
     const idle = document.createElement("p");
     idle.className = "hint";
     idle.textContent = "Actions appear here when CHERRY AI actually runs them.";
     controls.append(idle);
     return;
   }
-  if (primary.cancellable && primary.task_id) {
-    controls.append(button("Cancel", () => act("cancel", primary)));
-  } else if (!isDone(primary.status)) {
-    const hint = document.createElement("p");
-    hint.className = "hint";
-    hint.textContent = "Pause is not available for this action. Cancel stops steps that have not run.";
-    controls.append(hint);
-  }
-  if (primary.resumable && primary.task_id) {
-    controls.append(button("Resume", () => act("resume", primary)));
-  }
-  if (primary.status === "APPROVAL_REQUIRED" && primary.source === "ledger" && primary.task_id && primary.step_id) {
-    controls.append(button("Approve", () => act("approve", primary)));
-    controls.append(button("Reject", () => act("reject", primary)));
-  } else if (primary.status === "APPROVAL_REQUIRED") {
-    const hint = document.createElement("p");
-    hint.className = "hint";
-    hint.textContent = "Use the existing CHERRY AI approval for this action. Nothing runs until that approval succeeds.";
-    controls.append(hint);
+  for (const task of tasks) {
+    const block = document.createElement("div");
+    block.className = "task";
+    const heading = document.createElement("p");
+    heading.textContent = task.task_id ? `${motionFor(task.action_name, task.status).label} · ${task.task_id.slice(0, 8)}` : motionFor(task.action_name, task.status).label;
+    block.append(heading);
+    const row = document.createElement("div");
+    row.className = "row";
+    if (!isDone(task.status) && task.task_id && task.source === "ledger") {
+      row.append(button("Pause", () => act("pause", task)));
+      row.append(button("Cancel", () => act("cancel", task)));
+    }
+    if ((task.status === "PAUSED" || task.status === "PAUSE_REQUESTED" || task.resumable) && task.task_id) {
+      row.append(button("Resume", () => act("resume", task)));
+    }
+    if (task.status === "APPROVAL_REQUIRED" && task.source === "ledger" && task.task_id && task.step_id) {
+      row.append(button("Approve", () => act("approve", task)));
+      row.append(button("Reject", () => act("reject", task)));
+    }
+    if (isDone(task.status)) {
+      row.append(button("Dismiss", () => dismiss(task)));
+    }
+    block.append(row);
+    if (task.status === "PAUSE_REQUESTED" || (task.status === "PAUSED" && !task.resumable)) {
+      const hint = document.createElement("p");
+      hint.className = "hint";
+      hint.textContent = "New steps are held. A step already running will finish and is not undone. Resume works only when a checkpoint exists.";
+      block.append(hint);
+    }
+    if (task.status === "APPROVAL_REQUIRED" && task.source !== "ledger") {
+      const hint = document.createElement("p");
+      hint.className = "hint";
+      hint.textContent = "Use the existing CHERRY AI approval for this action. Nothing runs until that approval succeeds.";
+      block.append(hint);
+    }
+    if (task.status === "FAILED") {
+      const hint = document.createElement("p");
+      hint.className = "hint";
+      hint.textContent = task.error || "This step failed. Automatic retry exists only for steps the ledger already marks retryable.";
+      block.append(hint);
+    }
+    controls.append(block);
   }
 }
 
@@ -148,18 +174,29 @@ async function send(path: string, body?: unknown): Promise<Record<string, unknow
   return payload;
 }
 
-async function act(kind: "cancel" | "resume" | "approve" | "reject", event: IslandEvent): Promise<void> {
+function dismiss(event: IslandEvent): void {
+  const index = events.findIndex((item) => item.event_id === event.event_id);
+  if (index >= 0) events.splice(index, 1);
+  render();
+}
+
+async function act(kind: "cancel" | "resume" | "approve" | "reject" | "pause", event: IslandEvent): Promise<void> {
   if (!event.task_id) return;
-  setMessage(kind === "cancel" ? "Cancelling…" : kind === "resume" ? "Resuming…" : kind === "approve" ? "Approving…" : "Rejecting…");
+  setMessage(kind === "cancel" ? "Cancelling…" : kind === "pause" ? "Requesting pause…" : kind === "resume" ? "Checking checkpoint…" : kind === "approve" ? "Approving…" : "Rejecting…");
   try {
+    if (kind === "pause") {
+      const payload = await send(`/agent/tasks/${encodeURIComponent(event.task_id)}/pause`);
+      setMessage(String(payload.message || "Pause request recorded."));
+      return;
+    }
     if (kind === "cancel") {
       await send(`/agent/tasks/${encodeURIComponent(event.task_id)}/cancel/device`);
-      setMessage("Cancellation was recorded. Steps already running may still finish.");
+      setMessage("Cancellation was recorded. Steps that already ran were not undone. A step already running may still finish.");
       return;
     }
     if (kind === "resume") {
-      await send(`/agent/tasks/${encodeURIComponent(event.task_id)}/checkpoints/resume`);
-      setMessage("Checkpoint resumed.");
+      await send(`/agent/tasks/${encodeURIComponent(event.task_id)}/resume`);
+      setMessage("Resumed from the saved checkpoint.");
       return;
     }
     if (!event.step_id) throw new Error("This approval has no step to confirm.");
