@@ -415,9 +415,6 @@ fn type_text_into_foreground(text: String) -> Result<String, String> {
     }
 }
 
-
-use std::sync::atomic::{AtomicBool, Ordering};
-
 static MOUSE_AUTOMATION_STOPPED: AtomicBool = AtomicBool::new(false);
 
 #[tauri::command]
