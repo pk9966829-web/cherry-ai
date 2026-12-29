@@ -107,14 +107,17 @@ class LiveObserveActLoop:
         sink: ActionSink | None = None,
         transcript: StreamingTranscript | None = None,
         signing_private_key_pem: str | None = None,
-        planner_interval: float = 0.35,
+        planner_interval: float | None = None,
     ) -> None:
         self.capture = capture or LiveCapturePipeline(default_frame_source(), target_fps=8.0)
         self.planner = planner
         self.sink = sink or RecordingActionSink()
         self.transcript = transcript or StreamingTranscript()
         self.signing_private_key_pem = signing_private_key_pem
-        self.planner_interval = planner_interval
+        default_interval = 0.35
+        if planner is not None:
+            default_interval = float(getattr(planner, "plan_interval_seconds", default_interval) or default_interval)
+        self.planner_interval = float(planner_interval if planner_interval is not None else default_interval)
         self._stop = threading.Event()
         self._paused = threading.Event()
         self._threads: list[threading.Thread] = []
@@ -130,6 +133,7 @@ class LiveObserveActLoop:
         self._needs_fresh_observation = False
         self._last_planned_digest = ""
         self._last_planned_transcript = ""
+        self._last_plan_monotonic = 0.0
         self._acting = False
         self._planner_busy = False
         self.mode = "preview"
@@ -173,6 +177,7 @@ class LiveObserveActLoop:
         self._paused.clear()
         self.capture.stop()
         self.capture.revoke_consent()
+        self.capture.stats.started_at = 0.0
         for thread in self._threads:
             thread.join(timeout=2.0)
         self._threads = []
@@ -264,12 +269,15 @@ class LiveObserveActLoop:
             frame = self.capture.latest()
             transcript = self.transcript.planner_text()
             digest = frame.digest if frame else ""
+            due = (time.monotonic() - getattr(self, "_last_plan_monotonic", 0.0)) >= self.planner_interval
             if (
                 frame is not None
+                and due
                 and (digest != self._last_planned_digest or transcript != self._last_planned_transcript)
             ):
                 self._plan_from_frame(frame)
-            self._stop.wait(self.planner_interval)
+                self._last_plan_monotonic = time.monotonic()
+            self._stop.wait(min(0.1, self.planner_interval))
 
     def _action_worker(self) -> None:
         while not self._stop.is_set():
