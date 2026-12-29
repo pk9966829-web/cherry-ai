@@ -76,6 +76,10 @@ backend\.venv\Scripts\python.exe -m pytest -q
 
 CI also runs the frontend production build and Android debug build.
 
+## Live observe-act loop
+
+CHERRY AI can watch the desktop as a downscaled frame stream and plan through the existing `VOSI_PROVIDER_CHAIN` (NVIDIA first, then Groq) or a local NIM/vLLM/Ollama server, while keeping the existing safety gates. Setup, model choice, and Windows run steps are in [docs/SKYDIVE_LIVE_LOOP.md](docs/SKYDIVE_LIVE_LOOP.md). Capture stays off until the floating panel records explicit consent.
+
 ## Security / local configuration
 
 - Keep API keys, OAuth tokens, credentials, and local database files out of Git.

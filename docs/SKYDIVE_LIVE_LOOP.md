@@ -1,0 +1,163 @@
+# CHERRY AI live observe-act loop
+
+This slice moves CHERRY AI toward a continuously watching computer-use assistant. A local NVIDIA Nemotron multimodal model is the planner. Existing safety contracts stay in force: capability allow-list, `plan_guard`, risk classification, observation barriers, approvals, native consent on the Windows executor, and signed receipts.
+
+The live loop is a vertical slice. It does not replace the paired desktop executor. Preview mode records gated actions and never posts OS input. Drive-mode OS input still has to go through `DesktopExecutor.execute_step`.
+
+## Architecture
+
+```
+Windows desktop / fake frame source
+        │  consent required
+        ▼
+LiveCapturePipeline  (5–10+ FPS, downscale, JPEG, digest dedup, privacy masks)
+        │
+        ├── latest frame ──► overlay / panel status
+        │
+        ▼
+Nemotron OpenAI-compatible planner  (or degrade with no invented actions)
+        │  JSON watching + incremental steps
+        ▼
+live_safety.gate_live_steps
+  allow-list → insert_observation_barriers → plan_guard → risk → approval hold
+        │
+        ├── held HIGH/CRITICAL steps wait for the floating panel
+        ▼
+ActionSink
+  preview: RecordingActionSink (default)
+  drive:   ExecutorActionSink → DesktopExecutor.execute_step
+        │
+        ▼
+hashed or P-256 signed receipt  (screenshots never retained)
+```
+
+Capture, planning, and action run on separate threads. Capture keeps producing frames while the planner is waiting on the model and while an action is in flight.
+
+Streaming voice is a transcript, not a second executor. The panel posts partial and final text to `/live/transcript`. The planner can start from a partial utterance once it is long enough to be useful. Nemotron 3 Nano Omni can also accept `input_audio` WAV chunks through the same OpenAI-compatible client when a caller supplies them.
+
+## Model choice
+
+Researched servable Nemotron multimodal models (late 2026):
+
+| Model | Why it was considered | Fit for a local Windows brain |
+| --- | --- | --- |
+| **Nemotron 3 Nano Omni 30B-A3B** | Text, image, video, and audio in one model; OpenAI-compatible NIM/vLLM; workstation GPUs | **Default.** Omnimodal and practical to serve locally. |
+| Nemotron 3.5 Super VL 120B-A12B | Stronger VL/agent accuracy, NIM + vLLM | Optional. Needs H200 / DGX Spark / multi-GPU class hardware. |
+| Nemotron 3.5 Bolt 74B-A9B 24GB | Local VLM quantized for 24 GB | Optional if the PC has a 24 GB NVIDIA GPU and a Bolt-capable runtime. |
+| Nemotron 3.5 Bolt E4B 4GB | Small conversational model | Not used as the vision brain; it is text-oriented. |
+
+Default served name: `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`  
+vLLM weight id: `nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16`
+
+Hosted NVIDIA API Catalog (`GET https://integrate.api.nvidia.com/v1/models`) currently lists both vision/omni ids:
+
+- `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` (default)
+- `nvidia/nemotron-3.5-super-vl-120b-a12b`
+
+`nvidia/nemotron-3.5-bolt-e4b` is on the catalog but is not used as the vision brain.
+
+The live loop reuses the existing VOSI provider chain. A working owner `.env` can stay unchanged:
+
+```
+VOSI_PROVIDER_CHAIN=nvidia,groq
+VOSI_NVIDIA_API_KEY=
+VOSI_NVIDIA_BASE_URL=https://integrate.api.nvidia.com/v1
+VOSI_NVIDIA_MODEL=nvidia/nemotron-3.5-lightning-30b-a3b
+```
+
+`nvidia/nemotron-3.5-lightning-30b-a3b` is text-only. Frames therefore use optional `VOSI_NVIDIA_VISION_MODEL`, which defaults to `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`. If that vision model is unavailable, the loop runs local OCR and sends the text to Lightning, then Groq. Put real keys only in `backend/.env`. Status never returns a key. Hosted calls sample and resize frames and retry 429/503 with backoff. If every planner is down, the loop invents no desktop actions.
+
+## Serving Nemotron locally
+
+### NVIDIA NIM
+
+Requires an NVIDIA GPU, current driver, Docker, and NGC_API_KEY.
+
+```powershell
+docker run -it --rm --gpus all --shm-size=32GB `
+  -e NGC_API_KEY=$Env:NGC_API_KEY `
+  -p 8000:8000 `
+  nvcr.io/nim/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:latest
+```
+
+Point `CHERRY_NEMOTRON_BASE_URL` at `http://127.0.0.1:8000/v1`.
+
+### vLLM
+
+Nano Omni needs a recent vLLM with audio extras (project notes currently cite vLLM 0.20+ / 0.28 depending on the cookbook). Example:
+
+```bash
+python3 -m vllm.entrypoints.openai.api_server \
+  --model nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-BF16 \
+  --served-model-name nvidia/nemotron-3-nano-omni-30b-a3b-reasoning \
+  --trust-remote-code \
+  --host 127.0.0.1 \
+  --port 8000
+```
+
+Supported GPU families named by NVIDIA for Nano Omni include A100, H100, H200, L40S, RTX 6000, B200, and DGX Spark. BF16 30B-A3B is the practical local default; FP8/NVFP4 reduce memory.
+
+### Ollama / TensorRT-LLM
+
+Ollama can run some Nemotron 3 text builds. Vision GGUF support has lagged because multimodal projector files are separate; llama.cpp or vLLM/NIM is the reliable vision path. TensorRT-LLM is supported by NVIDIA for Nano Omni on the same GPU families as NIM.
+
+This repository's tests use `backend/nemotron_mock_server.py`. No GPU is required for CI.
+
+## Run on a Windows PC
+
+1. Keep the existing `VOSI_PROVIDER_CHAIN=nvidia,groq` settings in `backend/.env`, or start a local Nemotron server as above.
+2. Optionally set `VOSI_NVIDIA_VISION_MODEL` if Lightning should not use the default Nano Omni vision model.
+3. Start the backend on port 8001:
+
+```powershell
+cd backend
+.\.venv\Scripts\python.exe -m uvicorn main:app --reload --host 127.0.0.1 --port 8001
+```
+
+4. Start the Tauri app:
+
+```powershell
+cd "screen ai"
+npm.cmd ci
+npm.cmd run tauri dev
+```
+
+5. The floating **CHERRY AI live loop** panel appears. Click **Start with consent**. Capture does not begin before that click.
+6. Optional: pair and run the existing executor if you later enable a drive sink. Preview mode never clicks.
+
+```powershell
+$Env:PYTHONPATH = (Resolve-Path .).Path
+py -3.12 -m desktop.live_loop --consent --seconds 5
+```
+
+Linux/macOS development uses a fake frame source. Real `ImageGrab` capture is Windows-only.
+
+## Safety
+
+- Session consent is mandatory. Pause and Stop revoke acting immediately; Stop also revokes capture consent.
+- Sensitive foreground windows (password managers, credential titles) block frames.
+- Unknown capabilities never reach an action sink.
+- Four input actions without observation fail `plan_guard`.
+- HIGH/CRITICAL steps stay held until the panel Approve button.
+- MEDIUM input still requires a fresh observation before more input.
+- Receipts hash arguments; a device P-256 key signs them when present.
+- Screenshots are not written to disk.
+
+## HTTP
+
+| Route | Purpose |
+| --- | --- |
+| `GET /live/status` | Loop, capture FPS, transcript, Nemotron reachability |
+| `POST /live/start` | `{ "consent": true, "fps": 8 }` |
+| `POST /live/pause` `/resume` `/stop` | Session control |
+| `POST /live/approve` | `{ "step_id": "..." }` |
+| `POST /live/transcript` | `{ "text": "...", "final": false }` |
+| `GET /live/overlay` | Watching boxes and pending target |
+
+## What this slice does not finish
+
+- Binding the live drive sink to a paired `DesktopExecutor` in the Tauri process
+- Native WASAPI audio-token streaming at model FPS
+- Multi-monitor capture and per-window 3D overlays
+- Replacing per-action Windows MessageBox consent with a session grant for drive mode
+- Full Phase 4 / Phase 11 completion on real hardware

@@ -25,7 +25,8 @@ The roadmap consolidates the earlier foundation/chat work with the current brows
 
 - **Current active focus: Phase 3 — Browser Intelligence.**
 - Phase 3 has a working foundation for bounded research and isolated browser actions, but approval UX, authenticated owner identity/account scoping, unified execution receipts, and complete chat/voice/desktop action dispatch still need to be finished and verified.
-- **Phase 4 — Full Device Execution** is the next major phase after Phase 3 is safely completed.
+- **Phase 4 — Full Device Execution** is the next major phase after Phase 3 is safely completed. A permissioned Windows executor already exists; live drive-mode still has to reuse that executor rather than a second input path.
+- **Phase 11 — Vision and Real-Time Awareness** now has a consent-gated live frame loop, Nemotron planner client, streaming transcript, overlay, and floating control panel. See `docs/SKYDIVE_LIVE_LOOP.md`. Phase 11 is not complete until Windows capture, privacy, and device validation pass on real hardware.
 - A phase is not considered complete merely because its code exists or a narrow CI workflow passes. Completion requires the relevant security checks, integration tests, and device/platform validation for that phase.
 
 ## Roadmap maintenance rule
