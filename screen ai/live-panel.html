@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CHERRY AI live loop</title>
+  <style>
+    :root { color-scheme: dark; }
+    html, body { margin: 0; background: transparent; font-family: "Segoe UI", sans-serif; }
+    #panel {
+      margin: 8px; padding: 12px 14px; width: 320px;
+      background: rgba(7, 16, 32, 0.92); color: #e2e8f0;
+      border: 1px solid rgba(103, 232, 249, 0.35); border-radius: 16px;
+      box-shadow: 0 12px 40px rgba(0,0,0,0.35);
+    }
+    h1 { font-size: 14px; margin: 0 0 8px; letter-spacing: 0.04em; }
+    .row { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+    button {
+      border: 0; border-radius: 999px; padding: 6px 10px; cursor: pointer;
+      background: #164e63; color: #ecfeff; font-size: 12px;
+    }
+    button.stop { background: #7f1d1d; }
+    button.approve { background: #365314; }
+    #status, #speak, #held { font-size: 12px; line-height: 1.4; color: #cbd5e1; }
+    #transcript { width: 100%; box-sizing: border-box; margin-top: 6px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: #e2e8f0; padding: 6px; }
+  </style>
+</head>
+<body>
+  <div id="panel">
+    <h1>CHERRY AI live loop</h1>
+    <div id="status">Idle. Capture stays off until you consent.</div>
+    <div class="row">
+      <button id="startBtn">Start with consent</button>
+      <button id="pauseBtn">Pause</button>
+      <button id="resumeBtn">Resume</button>
+      <button id="stopBtn" class="stop">Stop</button>
+      <button id="approveBtn" class="approve">Approve held</button>
+      <button id="listenBtn">Listen</button>
+    </div>
+    <div id="speak"></div>
+    <div id="held"></div>
+    <input id="transcript" placeholder="Streaming transcript (partial speech appears here)" />
+  </div>
+  <script type="module" src="/src/live-panel.ts"></script>
+</body>
+</html>
