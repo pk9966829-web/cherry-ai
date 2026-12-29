@@ -33,7 +33,13 @@ hashed or P-256 signed receipt  (screenshots never retained)
 
 Capture, planning, and action run on separate threads. Capture keeps producing frames while the planner is waiting on the model and while an action is in flight.
 
-Streaming voice is a transcript, not a second executor. The panel posts partial and final text to `/live/transcript`. The planner can start from a partial utterance once it is long enough to be useful. Nemotron 3 Nano Omni can also accept `input_audio` WAV chunks through the same OpenAI-compatible client when a caller supplies them.
+Streaming voice is a transcript, not a second executor. The panel posts partial and final text to `/live/transcript`. The planner can start from a partial utterance once it is long enough to be useful.
+
+The planner requests OpenAI-compatible SSE (`stream: true`) from the VOSI provider chain: NVIDIA first, then Groq, then local. Complete step objects are parsed as tokens arrive and still pass `gate_live_steps` before they can run. Partial or invalid JSON is ignored until a step object closes. Barge-in and Stop cancel the stream. If the endpoint returns ordinary JSON instead of SSE, the client reads that reply. 429/503 still back off.
+
+## Audio input
+
+NVIDIA's hosted chat schema for `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning` lists `audio_url` and `input_audio` "when supported by the model schema", and SSE streaming on the same endpoint. This environment has no `VOSI_NVIDIA_API_KEY`, so a live hosted request was not sent. Direct audio stays off unless `VOSI_NVIDIA_AUDIO=true`. The default path remains transcript streaming through `/live/transcript` and `/live/audio` ASR.
 
 ## Model choice
 
@@ -105,9 +111,11 @@ This repository's tests use `backend/nemotron_mock_server.py`. No GPU is require
 
 ## Run on a Windows PC
 
+The helper `scripts/start-live.ps1` (or `scripts/start-live.bat`) checks Python 3.12 and Node, creates `backend/.venv`, installs backend and desktop requirements, confirms `backend/.env` contains `VOSI_NVIDIA_API_KEY`, `VOSI_NVIDIA_BASE_URL`, and `VOSI_NVIDIA_MODEL` without printing secret values, starts the backend on port 8001, and starts the Tauri app.
+
 1. Keep the existing `VOSI_PROVIDER_CHAIN=nvidia,groq` settings in `backend/.env`, or start a local Nemotron server as above.
 2. Optionally set `VOSI_NVIDIA_VISION_MODEL` if Lightning should not use the default Nano Omni vision model.
-3. Start the backend on port 8001:
+3. Or start the backend on port 8001 manually:
 
 ```powershell
 cd backend
@@ -153,6 +161,7 @@ Linux/macOS development uses a fake frame source. Real `ImageGrab` capture is Wi
 | `POST /live/approve` | `{ "step_id": "..." }` |
 | `POST /live/transcript` | `{ "text": "...", "final": false }` |
 | `GET /live/overlay` | Watching boxes and pending target |
+| `GET /live/selfcheck` | Model latency, vision model, capture FPS, executor pairing, ASR, and TTS |
 
 ## Gap analysis
 
@@ -164,7 +173,8 @@ Cherry AI can now watch, accept speech, plan, and drive gated actions. A fluid w
 | Full frames on every plan | Hosted vision calls stay large | Changed-region crops when the diff is local |
 | New HTTP client per plan | Extra connection setup | Keep-alive client cache on the provider chain |
 | One action at a time without a goal | Spoken tasks do not run to completion | Goal/subgoal tracker, retries, give-up reason, model-visible history |
-| Silent acting | The user cannot hear what the assistant is doing | Interruptible narration; barge-in stops speech and restarts the goal |
+| Silent acting | The user cannot hear what the assistant is doing | Panel plays `cherry_tts` or browser speech; mute and barge-in stop playback |
+| Full reply before the first action | Hosted planning waited for the complete JSON | SSE token stream; first gated step can start while tokens are still arriving |
 | Coordinate-only clicks | Vision coordinates miss small controls | UI Automation match when a unique name exists, else coordinates |
 | No CI task score | Regressions are invisible | Scripted eval harness with fake executor and recorded frames |
 
@@ -172,8 +182,8 @@ Safety checks stay mandatory. Cached gate results are reused only for an identic
 
 ## What this slice does not finish
 
-- Binding the live drive sink to a paired `DesktopExecutor` in the Tauri process
-- Native WASAPI audio-token streaming at model FPS
-- Multi-monitor capture and per-window 3D overlays
+- Real Windows capture FPS, DPI alignment, drive clicks, and paired-executor receipts still need the owner's PC
+- Hosted Nano Omni `input_audio` was not live-verified here; transcript streaming remains the default
+- Panel TTS falls back to the browser voice when local Parler weights are not loaded
 - Replacing per-action Windows MessageBox consent with a session grant for drive mode
 - Full Phase 4 / Phase 11 completion on real hardware
