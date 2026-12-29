@@ -1082,12 +1082,34 @@
         }
 
         async function apiPost(path, body) {
-            const res = await fetch(API_BASE + path, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(body)
-            });
-            return res.json();
+            const url = API_BASE + path;
+            let res;
+            try {
+                res = await fetch(url, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(body)
+                });
+            } catch (error) {
+                const detail = error instanceof Error ? error.message : String(error);
+                throw new Error(
+                    "Could not reach " + url + ". Check that the CHERRY AI FastAPI backend is running and that this app origin is allowed by VOSI_CORS_ORIGINS. Browser detail: " + detail
+                );
+            }
+
+            const responseText = await res.text();
+            let data;
+            try {
+                data = responseText ? JSON.parse(responseText) : {};
+            } catch (_) {
+                throw new Error("Backend returned invalid JSON (HTTP " + res.status + ") from " + url + ". Response: " + responseText.slice(0, 500));
+            }
+
+            if (!res.ok) {
+                const detail = data.detail || data.error || data.message || responseText || res.statusText;
+                throw new Error("Backend request failed (HTTP " + res.status + "): " + String(detail).slice(0, 700));
+            }
+            return data;
         }
 
         let companionWindow = null;
@@ -3153,12 +3175,16 @@
                             console.error("CHERRY AI AI error:", data);
                         }
                     } catch (err) {
-                        const offlineMessage = "Backend is offline. Start the FastAPI server on port 8001 to get real answers.";
-                        showResponse(
-                            `You asked: "${query}"`,
-                            offlineMessage
-                        );
-                        speakCherryAI(offlineMessage);
+                        const errorMessage = err instanceof Error ? err.message : String(err);
+                        console.error("CHERRY AI request failed:", {
+                            apiBase: API_BASE,
+                            origin: window.location.origin,
+                            error: errorMessage,
+                            cause: err
+                        });
+                        const diagnosticMessage = "CHERRY AI could not complete the request. " + errorMessage;
+                        showResponse(`You asked: "${query}"`, diagnosticMessage);
+                        speakCherryAI(diagnosticMessage);
                     }
                 });
             }
