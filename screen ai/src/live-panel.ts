@@ -31,6 +31,10 @@ function render(status: any) {
       ? `${nemotron.provider || "planner"} ${nemotron.model}`
       : `Planner unavailable (${nemotron.reason || "offline"})`,
     status.degraded_reason ? `degraded: ${status.degraded_reason}` : "",
+    status.timings?.last_ms
+      ? `model ${status.timings.last_ms.model ?? "-"}ms · safety ${status.timings.last_ms.safety ?? "-"}ms · exec ${status.timings.last_ms.execution ?? "-"}ms`
+      : "",
+    status.goal?.goal ? `goal ${status.goal.status}` : "",
   ].filter(Boolean).join(" · ");
   if (speakEl) speakEl.textContent = status.speak || "";
   const held = Array.isArray(status.held) ? status.held : [];

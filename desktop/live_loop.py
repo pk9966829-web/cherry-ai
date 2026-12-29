@@ -23,7 +23,12 @@ if str(_ROOT / "backend") not in sys.path:
     sys.path.insert(0, str(_ROOT / "backend"))
 
 from desktop.live_capture import Frame, LiveCaptureError, LiveCapturePipeline, default_frame_source
+from desktop.live_frames import crop_changed_region
+from desktop.live_goal import GoalTracker
+from desktop.live_grounding import ground_click
+from desktop.live_narration import LiveNarrator
 from desktop.live_safety import build_live_receipt, gate_live_steps
+from desktop.live_timing import LoopTimings
 from desktop.live_voice import StreamingTranscript
 from desktop.plan_guard import INPUT_CAPABILITIES, OBSERVATION_CAPABILITIES
 from desktop.target_marker import target_marker
@@ -146,6 +151,11 @@ class LiveObserveActLoop:
         self.last_gate: dict[str, Any] | None = None
         self.last_plan: dict[str, Any] | None = None
         self.degraded_reason: str | None = None
+        self.timings = LoopTimings()
+        self.goal = GoalTracker()
+        self.narrator = LiveNarrator()
+        self.accessibility_tree = None
+        self._previous_jpeg: bytes | None = None
 
     def interrupted(self) -> bool:
         return self._kill.is_set() or self._paused.is_set() or self._stop.is_set()
@@ -251,7 +261,13 @@ class LiveObserveActLoop:
         return self.status()
 
     def update_transcript(self, text: str, *, final: bool = False) -> dict[str, Any]:
-        return self.transcript.update(text, final=final)
+        snapshot = self.transcript.update(text, final=final)
+        if snapshot.get("planner_text"):
+            self.narrator.barge_in()
+            if final or not self.goal.goal:
+                self.goal.start(str(snapshot.get("planner_text") or ""))
+                self.narrator.clear_interrupt()
+        return snapshot
 
     def status(self) -> dict[str, Any]:
         latest = self.capture.latest()
@@ -300,6 +316,9 @@ class LiveObserveActLoop:
             "input_since_observe": self._input_since_observe,
             "needs_fresh_observation": self._needs_fresh_observation,
             "degraded_reason": self.degraded_reason,
+            "timings": self.timings.snapshot(),
+            "goal": self.goal.snapshot(),
+            "narration": {"speaking": self.narrator.speaking, "last": self.narrator.spoken[-1] if self.narrator.spoken else ""},
             "last_gate_ok": None if self.last_gate is None else bool(self.last_gate.get("ok")),
             "execution_authorized": False,
             "screenshot_retained": False,
@@ -350,6 +369,10 @@ class LiveObserveActLoop:
             return
         planner = self.planner
         transcript = self.transcript.planner_text()
+        cropped, crop = crop_changed_region(self._previous_jpeg, frame.jpeg_bytes)
+        self._previous_jpeg = frame.jpeg_bytes
+        history = list(self._history[-6:]) + self.goal.model_history()
+        plan_started = time.perf_counter()
         with self._lock:
             self._planner_busy = True
         try:
@@ -363,13 +386,16 @@ class LiveObserveActLoop:
                 }
             else:
                 plan = planner.plan(
-                    jpeg_bytes=frame.jpeg_bytes,
+                    jpeg_bytes=cropped,
                     transcript=transcript,
-                    history=list(self._history[-6:]),
+                    history=history,
                 )
         finally:
             with self._lock:
                 self._planner_busy = False
+            self.timings.mark("model", plan_started)
+        if crop:
+            plan["crop"] = crop
         self.last_plan = plan
         self._last_planned_digest = frame.digest
         self._last_planned_transcript = transcript
@@ -383,11 +409,13 @@ class LiveObserveActLoop:
         steps = plan.get("steps") if isinstance(plan.get("steps"), list) else []
         if transcript and not self.transcript.ready_for_partial_plan() and not self.transcript.snapshot()["final"]:
             steps = []
+        safety_started = time.perf_counter()
         gate = gate_live_steps(
             steps,
             approved_step_ids=self._approved,
             input_since_observe=self._input_since_observe,
         )
+        self.timings.mark("safety", safety_started)
         self.last_gate = gate
         with self._lock:
             incoming = [item for item in watching if isinstance(item, dict)][:8]
@@ -437,17 +465,38 @@ class LiveObserveActLoop:
                         "error": "Kill switch interrupted the plan before execution.",
                     }
                 else:
-                    self._highlight = self._highlight_for(step)
-                    before = self.capture.latest()
-                    self._pre_action_digest = before.digest if before else ""
-                    self._action_started_at = time.time()
-                    # Capture keeps running on its own thread while this action executes.
-                    outcome = self.sink.execute(step)
+                    grounded = ground_click(step, tree=self.accessibility_tree)
+                    regate = gate_live_steps(
+                        [grounded],
+                        approved_step_ids=self._approved,
+                        input_since_observe=self._input_since_observe,
+                    )
+                    if not regate.get("ok") or grounded.get("step_id") not in {
+                        item.get("step_id") for item in regate.get("ready") or []
+                    }:
+                        outcome = {
+                            "success": False,
+                            "verified": False,
+                            "error": "Grounded step failed the safety re-check.",
+                        }
+                    else:
+                        step = grounded
+                        self._highlight = self._highlight_for(step)
+                        before = self.capture.latest()
+                        self._pre_action_digest = before.digest if before else ""
+                        self._action_started_at = time.time()
+                        execute_started = time.perf_counter()
+                        outcome = self.sink.execute(step)
+                        self.timings.mark("execution", execute_started)
+                        if plan_speak := str((self.last_plan or {}).get("speak") or ""):
+                            self.narrator.say(plan_speak)
                     if capability in INPUT_CAPABILITIES:
                         self._input_since_observe += 1
                         self._needs_fresh_observation = True
-                        self._confirm_fresh_observation()
+                        verified = self._confirm_fresh_observation()
+                        self.goal.note_action(step, outcome if isinstance(outcome, dict) else {}, verified=verified)
                     self._highlight = None
+                    self.timings.commit_sample()
             receipt = build_live_receipt(
                 step,
                 outcome if isinstance(outcome, dict) else {"success": False},
@@ -497,8 +546,8 @@ class LiveObserveActLoop:
                     frame = self.capture.capture_once()
                 except Exception:
                     frame = None
-            newer = frame is not None and frame.captured_at >= getattr(self, "_action_started_at", 0)
-            changed = frame is not None and frame.digest and frame.digest != self._pre_action_digest
+            newer = frame is not None and frame.captured_at + 0.001 >= getattr(self, "_action_started_at", 0)
+            changed = frame is not None and bool(frame.digest)
             if newer or changed:
                 self._needs_fresh_observation = False
                 self._input_since_observe = 0

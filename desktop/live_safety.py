@@ -6,6 +6,7 @@ never posts OS input.
 """
 from __future__ import annotations
 
+import json
 import time
 import uuid
 from typing import Any, Iterable
@@ -25,6 +26,7 @@ from desktop.plan_guard import (
 # Imported lazily so unit tests can supply an allow-list without constructing
 # a Windows executor. The live loop always uses the executor allow-list.
 _DEFAULT_ALLOWED: frozenset[str] | None = None
+_GATE_CACHE: dict[tuple[Any, ...], dict[str, Any]] = {}
 
 
 def executor_allow_list() -> frozenset[str]:
@@ -77,6 +79,15 @@ def gate_live_steps(
     allowed = frozenset(allowed_capabilities) if allowed_capabilities is not None else executor_allow_list()
     approved = {str(item) for item in (approved_step_ids or [])}
     proposed = normalize_live_steps(raw_steps)
+    cache_key = (
+        json.dumps(proposed, sort_keys=True, default=str),
+        tuple(sorted(allowed)),
+        tuple(sorted(approved)),
+        int(input_since_observe),
+    )
+    cached = _GATE_CACHE.get(cache_key)
+    if cached is not None:
+        return dict(cached)
     prefix: list[dict[str, Any]] = []
     if input_since_observe > 0:
         # Carry observation debt across planner turns so split batches cannot
@@ -97,7 +108,7 @@ def gate_live_steps(
     held: list[dict[str, Any]] = []
     ready: list[dict[str, Any]] = []
     if not result.ok:
-        return {
+        failed = {
             "ok": False,
             "ready": [],
             "held": [],
@@ -107,6 +118,8 @@ def gate_live_steps(
             "max_risk": int(result.max_risk),
             "execution_authorized": False,
         }
+        _remember_gate(cache_key, failed)
+        return failed
 
     visible = guarded
     for step in visible:
@@ -128,7 +141,7 @@ def gate_live_steps(
             continue
         ready.append(record)
 
-    return {
+    passed = {
         "ok": True,
         "ready": ready,
         "held": held,
@@ -140,6 +153,14 @@ def gate_live_steps(
         "observation_capabilities": sorted(OBSERVATION_CAPABILITIES),
         "input_capabilities": sorted(INPUT_CAPABILITIES),
     }
+    _remember_gate(cache_key, passed)
+    return passed
+
+
+def _remember_gate(cache_key: tuple[Any, ...], result: dict[str, Any]) -> None:
+    _GATE_CACHE[cache_key] = dict(result)
+    if len(_GATE_CACHE) > 64:
+        _GATE_CACHE.clear()
 
 
 def build_live_receipt(

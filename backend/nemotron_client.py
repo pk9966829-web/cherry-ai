@@ -619,6 +619,7 @@ class FallbackPlanner:
         self.env = env
         self.client = client or NemotronClient(env=env)
         self.plan_interval_seconds = self.client.plan_interval_seconds
+        self._clients: dict[str, NemotronClient] = {self.client.provider: self.client}
 
     def plan(self, **kwargs: Any) -> dict[str, Any]:
         jpeg_bytes = kwargs.get("jpeg_bytes")
@@ -634,7 +635,13 @@ class FallbackPlanner:
                 "vision_model": self.client.vision_model or "",
                 "modalities": "",
             }]
-        clients = [NemotronClient(env=self.env, provider=item["name"]) for item in providers]
+        clients = []
+        for item in providers:
+            cached = self._clients.get(item["name"])
+            if cached is None:
+                cached = NemotronClient(env=self.env, provider=item["name"])
+                self._clients[item["name"]] = cached
+            clients.append(cached)
         # First pass: vision/omni models see the frame.
         if jpeg_bytes:
             for client, item in zip(clients, providers):
