@@ -154,6 +154,22 @@ Linux/macOS development uses a fake frame source. Real `ImageGrab` capture is Wi
 | `POST /live/transcript` | `{ "text": "...", "final": false }` |
 | `GET /live/overlay` | Watching boxes and pending target |
 
+## Gap analysis
+
+Cherry AI can now watch, accept speech, plan, and drive gated actions. A fluid watch-talk-act assistant still needs:
+
+| Gap | Why it matters | This phase |
+| --- | --- | --- |
+| End-to-end latency is unmeasured | The owner cannot see whether capture, model, safety, or execution is slow | Timing fields on `/live/status` and the panel |
+| Full frames on every plan | Hosted vision calls stay large | Changed-region crops when the diff is local |
+| New HTTP client per plan | Extra connection setup | Keep-alive client cache on the provider chain |
+| One action at a time without a goal | Spoken tasks do not run to completion | Goal/subgoal tracker, retries, give-up reason, model-visible history |
+| Silent acting | The user cannot hear what the assistant is doing | Interruptible narration; barge-in stops speech and restarts the goal |
+| Coordinate-only clicks | Vision coordinates miss small controls | UI Automation match when a unique name exists, else coordinates |
+| No CI task score | Regressions are invisible | Scripted eval harness with fake executor and recorded frames |
+
+Safety checks stay mandatory. Cached gate results are reused only for an identical step, allow-list, approval set, and observation debt.
+
 ## What this slice does not finish
 
 - Binding the live drive sink to a paired `DesktopExecutor` in the Tauri process
