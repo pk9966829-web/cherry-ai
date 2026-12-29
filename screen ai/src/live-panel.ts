@@ -6,6 +6,7 @@ const statusEl = document.getElementById("status");
 const speakEl = document.getElementById("speak");
 const heldEl = document.getElementById("held");
 const transcriptEl = document.getElementById("transcript") as HTMLInputElement | null;
+const checksEl = document.getElementById("checks");
 
 async function post(path: string, body?: unknown) {
   const response = await fetch(API + path, {
@@ -55,7 +56,12 @@ async function refresh() {
   }
 }
 
+function clearChecks() {
+  if (checksEl) checksEl.textContent = "";
+}
+
 document.getElementById("driveBtn")?.addEventListener("click", async () => {
+  clearChecks();
   await post("/live/start", { consent: true, fps: 8, mode: "drive", drive_enabled: true });
   const invoke = (window as any).__TAURI__?.core?.invoke;
   if (invoke) {
@@ -64,6 +70,7 @@ document.getElementById("driveBtn")?.addEventListener("click", async () => {
   await refresh();
 });
 document.getElementById("startBtn")?.addEventListener("click", async () => {
+  clearChecks();
   await post("/live/start", { consent: true, fps: 8, mode: "preview" });
   const invoke = (window as any).__TAURI__?.core?.invoke;
   if (invoke) {
@@ -74,6 +81,8 @@ document.getElementById("startBtn")?.addEventListener("click", async () => {
 document.getElementById("pauseBtn")?.addEventListener("click", async () => { await post("/live/pause"); await refresh(); });
 document.getElementById("resumeBtn")?.addEventListener("click", async () => { await post("/live/resume"); await refresh(); });
 document.getElementById("stopBtn")?.addEventListener("click", async () => {
+  clearChecks();
+  stopSpeech();
   await post("/live/stop");
   const invoke = (window as any).__TAURI__?.core?.invoke;
   if (invoke) await invoke("hide_live_overlay");
@@ -104,6 +113,7 @@ document.getElementById("listenBtn")?.addEventListener("click", () => {
       final = final || event.results[i].isFinal;
     }
     if (transcriptEl) transcriptEl.value = text;
+    stopSpeech();
     void post("/live/transcript", { text, final });
   };
   recognition.start();
@@ -112,6 +122,7 @@ document.getElementById("listenBtn")?.addEventListener("click", () => {
 transcriptEl?.addEventListener("input", () => {
   window.clearTimeout(listenTimer);
   listenTimer = window.setTimeout(() => {
+    stopSpeech();
     void post("/live/transcript", { text: transcriptEl.value, final: false });
   }, 120);
 });
@@ -119,5 +130,67 @@ transcriptEl?.addEventListener("change", () => {
   void post("/live/transcript", { text: transcriptEl.value, final: true });
 });
 
-void refresh();
-window.setInterval(() => { void refresh(); }, 400);
+let muted = false;
+let lastSpoken = "";
+let currentAudio: HTMLAudioElement | null = null;
+
+function stopSpeech() {
+  currentAudio?.pause();
+  currentAudio = null;
+  window.speechSynthesis?.cancel();
+}
+
+async function playNarration(text: string) {
+  if (muted || !text || text === lastSpoken) return;
+  lastSpoken = text;
+  stopSpeech();
+  try {
+    const response = await fetch(API + "/tts/speak", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, voice: "divya", language: "auto" }),
+    });
+    if (response.ok) {
+      const blob = await response.blob();
+      currentAudio = new Audio(URL.createObjectURL(blob));
+      await currentAudio.play();
+      return;
+    }
+  } catch {
+    // Fall through to the browser voice when local TTS is unavailable.
+  }
+  if (window.speechSynthesis) {
+    window.speechSynthesis.speak(new SpeechSynthesisUtterance(text));
+  }
+}
+
+document.getElementById("muteBtn")?.addEventListener("click", () => {
+  muted = !muted;
+  if (muted) stopSpeech();
+  const button = document.getElementById("muteBtn");
+  if (button) button.textContent = muted ? "Unmute" : "Mute";
+});
+
+document.getElementById("checkBtn")?.addEventListener("click", async () => {
+  const response = await fetch(API + "/live/selfcheck");
+  const report = await response.json();
+  const lines = (report.checks || []).map((item: any) => `${item.ok ? "PASS" : "FAIL"} ${item.name}: ${item.detail}`);
+  if (checksEl) checksEl.textContent = lines.join(" · ") || "Self-check returned no results.";
+});
+
+const originalRefresh = refresh;
+async function refreshAndSpeak() {
+  await originalRefresh();
+  try {
+    const response = await fetch(API + "/live/status");
+    const status = await response.json();
+    const spoken = String(status.narration?.last || "");
+    if (status.transcript?.mid_utterance || status.degraded_reason) stopSpeech();
+    else void playNarration(spoken);
+  } catch {
+    // Status errors are already shown by refresh().
+  }
+}
+
+void refreshAndSpeak();
+window.setInterval(() => { void refreshAndSpeak(); }, 400);

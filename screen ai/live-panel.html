@@ -21,7 +21,7 @@
     }
     button.stop { background: #7f1d1d; }
     button.approve { background: #365314; }
-    #status, #speak, #held { font-size: 12px; line-height: 1.4; color: #cbd5e1; }
+    #status, #speak, #held, #checks { font-size: 12px; line-height: 1.4; color: #cbd5e1; }
     #transcript { width: 100%; box-sizing: border-box; margin-top: 6px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: #e2e8f0; padding: 6px; }
   </style>
 </head>
@@ -37,9 +37,12 @@
       <button id="stopBtn" class="stop">Stop</button>
       <button id="approveBtn" class="approve">Approve held</button>
       <button id="listenBtn">Listen</button>
+      <button id="muteBtn">Mute</button>
+      <button id="checkBtn">Self-check</button>
     </div>
     <div id="speak"></div>
     <div id="held"></div>
+    <div id="checks"></div>
     <input id="transcript" placeholder="Streaming transcript (partial speech appears here)" />
   </div>
   <script type="module" src="/src/live-panel.ts"></script>
