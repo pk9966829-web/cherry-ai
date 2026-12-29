@@ -122,8 +122,8 @@ npm.cmd ci
 npm.cmd run tauri dev
 ```
 
-5. The floating **CHERRY AI live loop** panel appears. Click **Start with consent**. Capture does not begin before that click.
-6. Optional: pair and run the existing executor if you later enable a drive sink. Preview mode never clicks.
+5. The floating **CHERRY AI live loop** panel appears. Click **Start with consent** for preview. Capture does not begin before that click.
+6. Pair the Windows executor first, then click **Start drive**. Drive mode re-checks the allow-list, plan_guard, risk, observation barriers, and approvals before `DesktopExecutor.execute_step`. Pause and Stop interrupt immediately.
 
 ```powershell
 $Env:PYTHONPATH = (Resolve-Path .).Path
