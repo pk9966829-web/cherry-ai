@@ -135,18 +135,34 @@ class UnavailableFrameSource:
 
 
 class WindowsFrameSource:
-    """Pillow ImageGrab of the primary display, with foreground identity."""
+    """mss when available, otherwise Pillow ImageGrab, with monitor/DPI metadata."""
 
     def grab(self) -> tuple[Any, dict[str, Any]]:
         if os.name != "nt":
             raise LiveCaptureError("Live Windows capture is available only on Windows.")
+        image = _grab_windows_image()
+        metadata = _windows_foreground_metadata()
+        from desktop.live_monitors import current_layout
+
+        metadata["layout"] = current_layout()
+        return image, metadata
+
+
+def _grab_windows_image() -> Any:
+    try:
+        import mss
+        from PIL import Image
+
+        with mss.mss() as grabber:
+            monitor = grabber.monitors[0]
+            raw = grabber.grab(monitor)
+            return Image.frombytes("RGB", raw.size, raw.rgb)
+    except Exception:
         try:
             from PIL import ImageGrab
         except ImportError as exc:
             raise LiveCaptureError("Install Pillow to capture the desktop.") from exc
-        image = ImageGrab.grab()
-        metadata = _windows_foreground_metadata()
-        return image, metadata
+        return ImageGrab.grab(all_screens=True)
 
 
 def _windows_foreground_metadata() -> dict[str, Any]:
