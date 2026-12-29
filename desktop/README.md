@@ -59,6 +59,15 @@ py -3.12 -m desktop.executor
 
 Stop with `Ctrl+C`.
 
+## Live observe-act loop
+
+The live loop is documented in `docs/SKYDIVE_LIVE_LOOP.md`. Preview mode captures consented frames and gates planner steps; it does not post mouse or keyboard input. Any future drive sink must call this executor.
+
+```powershell
+$Env:PYTHONPATH = (Resolve-Path .).Path
+py -3.12 -m desktop.live_loop --consent --seconds 5
+```
+
 Optional one-shot health check and task poll:
 
 ```powershell

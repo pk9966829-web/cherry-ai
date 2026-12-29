@@ -68,6 +68,7 @@ from connectors_dispatch_api import router as connectors_dispatch_router
 from orchestration_api import router as orchestration_router
 from mcp_compat_api import router as mcp_compat_router
 from desktop_session_api import router as desktop_session_router
+from live_loop_api import router as live_loop_router
 from action_event_dispatcher import router as action_event_router
 app.include_router(agent_router)
 app.include_router(orchestration_router)
@@ -89,6 +90,7 @@ app.include_router(connectors_drive_router)
 app.include_router(connectors_dispatch_router)
 app.include_router(mcp_compat_router)
 app.include_router(desktop_session_router)
+app.include_router(live_loop_router)
 app.include_router(action_event_router)
 from tts_api import router as tts_router
 from resource_api import router as resource_router
@@ -648,10 +650,10 @@ def read_browser_results(request_id: str):
 
 
 _cors_origins = [
-    origin.strip() for origin in os.getenv("VOSI_CORS_ORIGINS", "http://localhost:1420,http://127.0.0.1:1420,tauri://localhost,http://tauri.localhost,https://tauri.localhost").split(",")
+    origin.strip() for origin in os.getenv("VOSI_CORS_ORIGINS", "http://localhost:1420,http://127.0.0.1:1420,http://[::1]:1420,tauri://localhost,http://tauri.localhost,https://tauri.localhost").split(",")
     if origin.strip()
 ]
-_cors_origins = _cors_origins or ["http://localhost:1420", "http://127.0.0.1:1420", "tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"]
+_cors_origins = _cors_origins or ["http://localhost:1420", "http://127.0.0.1:1420", "http://[::1]:1420", "tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"]
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,

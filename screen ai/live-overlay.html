@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>CHERRY AI live overlay</title>
+  <style>
+    html, body { margin: 0; width: 100%; height: 100%; background: transparent; overflow: hidden; pointer-events: none; }
+    .box {
+      position: absolute; border: 2px solid #67e8f9; border-radius: 8px;
+      box-shadow: 0 0 0 1px rgba(8, 47, 73, 0.6), 0 0 18px rgba(103, 232, 249, 0.35);
+      color: #ecfeff; font: 12px/1.2 "Segoe UI", sans-serif;
+    }
+    .box span {
+      position: absolute; left: 0; top: -18px; background: rgba(8, 47, 73, 0.85);
+      padding: 1px 6px; border-radius: 6px; white-space: nowrap;
+    }
+    .pending { border-color: #fbbf24; }
+  </style>
+</head>
+<body>
+  <div id="layer"></div>
+  <script type="module" src="/src/live-overlay.ts"></script>
+</body>
+</html>

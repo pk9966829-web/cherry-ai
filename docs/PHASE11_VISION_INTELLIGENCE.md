@@ -17,6 +17,10 @@ Phase 11 adds privacy-aware screen observation and visual context while preservi
 - Validate on Windows with actual password manager/authentication/payment windows and normal productivity windows. Automated tests do not substitute for that manual smoke test.
 - Do not infer or authorize device actions from OCR text. Screen observation remains read-only.
 
+## Live loop slice
+
+A consent-gated continuous capture pipeline, local Nemotron planner client, overlapping observe-act loop, streaming transcript, and transparency overlay/panel are documented in `docs/SKYDIVE_LIVE_LOOP.md`. This does not complete Phase 11: real Windows capture, multi-monitor behavior, and drive-mode executor wiring still need device validation.
+
 ## Planned next slices (working decomposition)
 
 - 11.2 — Freshness/provenance-aware screen context for conversational requests.
