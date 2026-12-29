@@ -823,10 +823,17 @@
 
 <script>
         let API_BASE = (() => {
+            const localBackend = "http://127.0.0.1:8001";
             try {
-                const configured = window.CHERRY_API_BASE || localStorage.getItem("cherry_api_base") || "http://127.0.0.1:8001";
+                // The Tauri desktop app and its FastAPI service run on the same PC.
+                // Ignore stale LAN IPs saved by earlier pairing/network setups.
+                if (window.__TAURI__) {
+                    localStorage.setItem("cherry_api_base", localBackend);
+                    return localBackend;
+                }
+                const configured = window.CHERRY_API_BASE || localStorage.getItem("cherry_api_base") || localBackend;
                 return String(configured).trim().replace(/\/+$/, "");
-            } catch (_) { return "http://127.0.0.1:8001"; }
+            } catch (_) { return localBackend; }
         })();
 
         document.addEventListener('DOMContentLoaded', () => {
