@@ -136,7 +136,8 @@ def bind_drive_sink(
         kind = "injected"
         return sink, {"bound": True, "kind": kind, "device_id": getattr(executor, "device_id", None)}
 
-    if os.name != "nt" or os.getenv("VOSI_LIVE_DRIVE_FAKE", "").strip().lower() in {"1", "true", "yes"}:
+    fake_requested = os.getenv("VOSI_LIVE_DRIVE_FAKE", "").strip().lower() in {"1", "true", "yes"}
+    if os.name != "nt" or fake_requested or os.getenv("PYTEST_CURRENT_TEST"):
         fake = FakeDesktopExecutor()
         sink = GatedExecutorSink(
             fake,

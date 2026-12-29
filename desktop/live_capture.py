@@ -153,7 +153,8 @@ def _grab_windows_image() -> Any:
         import mss
         from PIL import Image
 
-        with mss.mss() as grabber:
+        grabber_cls = getattr(mss, "MSS", None) or mss.mss
+        with grabber_cls() as grabber:
             monitor = grabber.monitors[0]
             raw = grabber.grab(monitor)
             return Image.frombytes("RGB", raw.size, raw.rgb)
