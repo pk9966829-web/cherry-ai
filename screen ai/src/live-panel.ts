@@ -44,6 +44,17 @@ function render(status: any) {
       ? `Held for approval: ${held.map((step: any) => step.title || step.capability).join(", ")}`
       : "No actions waiting for approval.";
   }
+  const recoveryEl = document.getElementById("recovery");
+  if (recoveryEl) {
+    recoveryEl.textContent = status.awaiting_user
+      ? `Waiting for you: ${status.recovery?.reason || "unexpected dialog"}`
+      : (status.recovery?.reason ? `Recovery: ${status.recovery.action} · ${status.recovery.reason}` : "");
+  }
+  const timelineEl = document.getElementById("timeline");
+  if (timelineEl) {
+    const events = Array.isArray(status.timeline) ? status.timeline : [];
+    timelineEl.textContent = events.map((event: any) => `${event.kind}: ${event.capability || event.speak || event.reason || event.step_id || ""}`).join("\n");
+  }
   (window as any).__cherryHeldStepId = held[0]?.step_id || "";
 }
 
@@ -177,6 +188,48 @@ document.getElementById("checkBtn")?.addEventListener("click", async () => {
   const lines = (report.checks || []).map((item: any) => `${item.ok ? "PASS" : "FAIL"} ${item.name}: ${item.detail}`);
   if (checksEl) checksEl.textContent = lines.join(" · ") || "Self-check returned no results.";
 });
+
+document.getElementById("exportBtn")?.addEventListener("click", async () => {
+  const response = await fetch(API + "/live/timeline/export");
+  const payload = await response.json();
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = "cherry-live-timeline.json";
+  link.click();
+});
+
+async function loadSettings() {
+  const response = await fetch(API + "/live/settings");
+  const payload = await response.json();
+  const settings = payload.settings || {};
+  const set = (id: string, value: string) => {
+    const input = document.getElementById(id) as HTMLInputElement | null;
+    if (input && !input.value) input.value = value || "";
+  };
+  set("chainInput", settings.VOSI_PROVIDER_CHAIN);
+  set("modelInput", settings.VOSI_NVIDIA_MODEL);
+  set("visionInput", settings.VOSI_NVIDIA_VISION_MODEL);
+  set("asrInput", settings.VOSI_ASR_PROVIDER);
+  set("ttsInput", settings.VOSI_TTS_DEVICE);
+  set("fpsInput", settings.VOSI_LIVE_FPS);
+}
+
+document.getElementById("saveSettingsBtn")?.addEventListener("click", async () => {
+  const value = (id: string) => (document.getElementById(id) as HTMLInputElement | null)?.value || "";
+  await post("/live/settings", {
+    VOSI_PROVIDER_CHAIN: value("chainInput"),
+    VOSI_NVIDIA_MODEL: value("modelInput"),
+    VOSI_NVIDIA_VISION_MODEL: value("visionInput"),
+    VOSI_ASR_PROVIDER: value("asrInput"),
+    VOSI_TTS_DEVICE: value("ttsInput"),
+    VOSI_LIVE_FPS: value("fpsInput"),
+  });
+  const status = document.getElementById("settingsStatus");
+  if (status) status.textContent = "Settings saved. API keys stay in backend/.env and are not shown here.";
+});
+
+void loadSettings();
 
 const originalRefresh = refresh;
 async function refreshAndSpeak() {
