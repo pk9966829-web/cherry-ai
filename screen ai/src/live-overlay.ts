@@ -31,9 +31,21 @@ async function refresh() {
     for (const item of payload.watching || []) {
       layer.appendChild(box(item));
     }
-    const pending = payload.pending_target;
-    if (pending?.point) {
-      layer.appendChild(box({ ...pending, x: pending.point.x, y: pending.point.y, w: 48, h: 48 }, true));
+    const highlight = payload.highlight;
+    if (highlight?.region) {
+      layer.appendChild(box({
+        label: highlight.label || "target",
+        x: highlight.region.x,
+        y: highlight.region.y,
+        w: highlight.region.w,
+        h: highlight.region.h,
+        point: { x: highlight.region.x, y: highlight.region.y },
+      }, true));
+    } else {
+      const pending = payload.pending_target;
+      if (pending?.point) {
+        layer.appendChild(box({ ...pending, x: pending.point.x, y: pending.point.y, w: 48, h: 48 }, true));
+      }
     }
   } catch {
     layer.replaceChildren();

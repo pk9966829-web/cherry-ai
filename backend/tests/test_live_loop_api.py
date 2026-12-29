@@ -44,6 +44,19 @@ def test_transcript_and_overlay_status():
     client.post("/live/stop")
 
 
+def test_drive_start_requires_explicit_enable_and_binds_fake_executor():
+    client = _client()
+    denied = client.post("/live/start", json={"consent": True, "mode": "drive"})
+    assert denied.status_code == 403
+    started = client.post("/live/start", json={"consent": True, "mode": "drive", "drive_enabled": True})
+    assert started.status_code == 200
+    body = started.json()
+    assert body["mode"] == "drive"
+    assert body["drive"]["bound"] is True
+    assert body["execution_authorized"] is False
+    client.post("/live/stop")
+
+
 def test_approve_requires_step_id():
     client = _client()
     client.post("/live/start", json={"consent": True})

@@ -136,11 +136,38 @@ class LiveObserveActLoop:
         self._last_plan_monotonic = 0.0
         self._acting = False
         self._planner_busy = False
+        self._kill = threading.Event()
+        self._highlight: dict[str, Any] | None = None
+        self._pre_action_digest = ""
+        self._action_started_at = 0.0
         self.mode = "preview"
+        self.drive_binding: dict[str, Any] = {"bound": False, "kind": "preview"}
         self.started = False
         self.last_gate: dict[str, Any] | None = None
         self.last_plan: dict[str, Any] | None = None
         self.degraded_reason: str | None = None
+
+    def interrupted(self) -> bool:
+        return self._kill.is_set() or self._paused.is_set() or self._stop.is_set()
+
+    def bind_drive(self, executor: Any | None = None) -> dict[str, Any]:
+        from desktop.live_drive import bind_drive_sink
+
+        sink, binding = bind_drive_sink(
+            approved_step_ids=lambda: set(self._approved),
+            interrupt=self.interrupted,
+            input_since_observe=lambda: self._input_since_observe,
+            executor=executor,
+        )
+        self.drive_binding = binding
+        if sink is None:
+            self.mode = "preview"
+            return binding
+        self.sink = sink
+        self.mode = "drive"
+        if getattr(executor or getattr(sink, "executor", None), "signing_private_key_pem", None):
+            self.signing_private_key_pem = sink.executor.signing_private_key_pem
+        return binding
 
     def start(self, *, consent: bool) -> dict[str, Any]:
         if consent is not True:
@@ -151,6 +178,10 @@ class LiveObserveActLoop:
         self.capture.start()
         self._stop.clear()
         self._paused.clear()
+        self._kill.clear()
+        interrupt = getattr(getattr(self.sink, "executor", None), "interrupt", None)
+        if hasattr(interrupt, "clear"):
+            interrupt.clear()
         self.started = True
         self._threads = [
             threading.Thread(target=self._planner_worker, name="cherry-live-planner", daemon=True),
@@ -161,8 +192,15 @@ class LiveObserveActLoop:
         return self.status()
 
     def pause(self) -> dict[str, Any]:
+        self._kill.set()
         self._paused.set()
         self.capture.pause()
+        interrupt = getattr(self.sink, "interrupt_execution", None)
+        if callable(interrupt):
+            interrupt()
+        with self._lock:
+            self._ready.clear()
+            self._highlight = None
         return self.status()
 
     def resume(self) -> dict[str, Any]:
@@ -170,11 +208,22 @@ class LiveObserveActLoop:
             raise LiveCaptureError("The live loop is not running.")
         self.capture.resume()
         self._paused.clear()
+        self._kill.clear()
+        interrupt = getattr(getattr(self.sink, "executor", None), "interrupt", None)
+        if hasattr(interrupt, "clear"):
+            interrupt.clear()
+        stop_event = getattr(getattr(self.sink, "executor", None), "stop_event", None)
+        if hasattr(stop_event, "clear"):
+            stop_event.clear()
         return self.status()
 
     def stop(self) -> dict[str, Any]:
+        self._kill.set()
         self._stop.set()
         self._paused.clear()
+        interrupt = getattr(self.sink, "interrupt_execution", None)
+        if callable(interrupt):
+            interrupt()
         self.capture.stop()
         self.capture.revoke_consent()
         self.capture.stats.started_at = 0.0
@@ -186,6 +235,7 @@ class LiveObserveActLoop:
             self._ready.clear()
             self._held.clear()
             self._acting = False
+            self._highlight = None
         return self.status()
 
     def approve(self, step_id: str) -> dict[str, Any]:
@@ -238,6 +288,9 @@ class LiveObserveActLoop:
             "speak": speak,
             "watching": overlay,
             "pending_target": pending_marker,
+            "highlight": dict(self._highlight) if isinstance(self._highlight, dict) else None,
+            "drive": dict(self.drive_binding),
+            "kill_switch": self._kill.is_set(),
             "held": held,
             "ready": ready,
             "receipts": receipts,
@@ -258,7 +311,10 @@ class LiveObserveActLoop:
             raise LiveCaptureError("Live capture requires explicit session consent.")
         frame = self.capture.capture_once()
         self._plan_from_frame(frame or self.capture.latest())
-        self._drain_ready_once()
+        for _ in range(6):
+            if self.interrupted() or not self._ready:
+                break
+            self._drain_ready_once()
         return self.status()
 
     def _planner_worker(self) -> None:
@@ -373,12 +429,25 @@ class LiveObserveActLoop:
                 self._input_since_observe = 0
                 self._needs_fresh_observation = False
             else:
-                # Capture keeps running on its own thread while this action executes.
-                outcome = self.sink.execute(step)
-                if capability in INPUT_CAPABILITIES:
-                    self._input_since_observe += 1
-                    if step.get("requires_fresh_observation_after"):
+                if self.interrupted():
+                    outcome = {
+                        "success": False,
+                        "verified": False,
+                        "interrupted": True,
+                        "error": "Kill switch interrupted the plan before execution.",
+                    }
+                else:
+                    self._highlight = self._highlight_for(step)
+                    before = self.capture.latest()
+                    self._pre_action_digest = before.digest if before else ""
+                    self._action_started_at = time.time()
+                    # Capture keeps running on its own thread while this action executes.
+                    outcome = self.sink.execute(step)
+                    if capability in INPUT_CAPABILITIES:
+                        self._input_since_observe += 1
                         self._needs_fresh_observation = True
+                        self._confirm_fresh_observation()
+                    self._highlight = None
             receipt = build_live_receipt(
                 step,
                 outcome if isinstance(outcome, dict) else {"success": False},
@@ -389,6 +458,53 @@ class LiveObserveActLoop:
         finally:
             with self._lock:
                 self._acting = False
+
+    def _highlight_for(self, step: dict[str, Any]) -> dict[str, Any]:
+        marker = target_marker(step)
+        latest = self.capture.latest()
+        highlight = {
+            "label": marker.get("label"),
+            "capability": marker.get("capability"),
+            "point": marker.get("point"),
+            "phase": "before_action",
+            "step_id": step.get("step_id"),
+        }
+        point = marker.get("point") if isinstance(marker.get("point"), dict) else None
+        if point and latest is not None:
+            from desktop.live_monitors import map_screen_point
+
+            mapped = map_screen_point(
+                int(point["x"]),
+                int(point["y"]),
+                source_width=latest.source_width,
+                source_height=latest.source_height,
+            )
+            highlight["mapped"] = mapped
+            highlight["region"] = {
+                "x": mapped["overlay_x"] - 24,
+                "y": mapped["overlay_y"] - 24,
+                "w": 48,
+                "h": 48,
+            }
+        return highlight
+
+    def _confirm_fresh_observation(self) -> bool:
+        deadline = time.monotonic() + 1.2
+        while time.monotonic() < deadline and not self.interrupted():
+            frame = self.capture.latest()
+            if frame is None:
+                try:
+                    frame = self.capture.capture_once()
+                except Exception:
+                    frame = None
+            newer = frame is not None and frame.captured_at >= getattr(self, "_action_started_at", 0)
+            changed = frame is not None and frame.digest and frame.digest != self._pre_action_digest
+            if newer or changed:
+                self._needs_fresh_observation = False
+                self._input_since_observe = 0
+                return True
+            time.sleep(0.05)
+        return False
 
 
 _LOOP: LiveObserveActLoop | None = None

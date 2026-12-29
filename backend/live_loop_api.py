@@ -17,6 +17,7 @@ if str(_ROOT) not in sys.path:
 
 from desktop.live_capture import LiveCaptureError, LiveCapturePipeline, default_frame_source
 from desktop.live_loop import LiveObserveActLoop, RecordingActionSink, get_live_loop, reset_live_loop
+from live_asr import asr_config, transcribe_wav_chunk
 from nemotron_client import FallbackPlanner, NemotronClient
 
 router = APIRouter(prefix="/live", tags=["CHERRY live loop"])
@@ -35,6 +36,8 @@ def live_status() -> dict[str, Any]:
     payload = loop.status()
     client = NemotronClient()
     payload["nemotron"] = client.status()
+    asr = asr_config()
+    payload["asr"] = {k: v for k, v in asr.items() if k != "api_key"}
     payload["execution_authorized"] = False
     return payload
 
@@ -49,6 +52,7 @@ def live_start(body: dict[str, Any] | None = None) -> dict[str, Any]:
         fps_value = float(fps)
     except (TypeError, ValueError) as exc:
         raise HTTPException(status_code=422, detail="fps must be a number.") from exc
+    mode = str(body.get("mode") or "preview").strip().lower()
     loop = reset_live_loop(
         LiveObserveActLoop(
             capture=LiveCapturePipeline(default_frame_source(), target_fps=fps_value),
@@ -57,6 +61,12 @@ def live_start(body: dict[str, Any] | None = None) -> dict[str, Any]:
         )
     )
     loop.mode = "preview"
+    if mode == "drive":
+        if body.get("drive_enabled") is not True:
+            raise HTTPException(status_code=403, detail="Drive mode requires drive_enabled=true.")
+        binding = loop.bind_drive()
+        if not binding.get("bound"):
+            raise HTTPException(status_code=409, detail=binding.get("reason") or "Drive executor is unavailable.")
     try:
         status = loop.start(consent=True)
     except (LiveCaptureError, ValueError) as exc:
@@ -92,6 +102,30 @@ def live_approve(body: dict[str, Any] | None = None) -> dict[str, Any]:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@router.post("/audio")
+def live_audio(body: dict[str, Any] | None = None) -> dict[str, Any]:
+    body = body or {}
+    raw = body.get("wav_base64")
+    if not isinstance(raw, str) or not raw.strip():
+        raise HTTPException(status_code=422, detail="wav_base64 is required.")
+    import base64
+
+    try:
+        wav = base64.b64decode(raw, validate=True)
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail="wav_base64 is invalid.") from exc
+    result = transcribe_wav_chunk(wav)
+    snapshot = None
+    if result.get("ok") and result.get("text"):
+        snapshot = get_live_loop().update_transcript(str(result["text"]), final=body.get("final") is True)
+    return {
+        "success": bool(result.get("ok")),
+        "asr": {k: v for k, v in result.items() if k != "api_key"},
+        "transcript": snapshot,
+        "execution_authorized": False,
+    }
+
+
 @router.post("/transcript")
 def live_transcript(body: dict[str, Any] | None = None) -> dict[str, Any]:
     body = body or {}
@@ -109,6 +143,7 @@ def live_overlay() -> dict[str, Any]:
     return {
         "watching": status.get("watching") or [],
         "pending_target": status.get("pending_target"),
+        "highlight": status.get("highlight"),
         "held": status.get("held") or [],
         "speak": status.get("speak") or "",
         "paused": status.get("paused"),

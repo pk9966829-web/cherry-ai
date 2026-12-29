@@ -25,7 +25,7 @@ function render(status: any) {
   const capture = status.capture || {};
   const nemotron = status.nemotron || {};
   statusEl.textContent = [
-    status.running ? (status.paused ? "Paused" : "Watching") : "Stopped",
+    status.running ? (status.paused ? "Paused" : `${status.mode || "preview"} watching`) : "Stopped",
     `fps ${capture.fps_emitted ?? 0}/${capture.fps_target ?? 8}`,
     nemotron.reachable
       ? `${nemotron.provider || "planner"} ${nemotron.model}`
@@ -51,8 +51,16 @@ async function refresh() {
   }
 }
 
+document.getElementById("driveBtn")?.addEventListener("click", async () => {
+  await post("/live/start", { consent: true, fps: 8, mode: "drive", drive_enabled: true });
+  const invoke = (window as any).__TAURI__?.core?.invoke;
+  if (invoke) {
+    await invoke("show_live_overlay");
+  }
+  await refresh();
+});
 document.getElementById("startBtn")?.addEventListener("click", async () => {
-  await post("/live/start", { consent: true, fps: 8 });
+  await post("/live/start", { consent: true, fps: 8, mode: "preview" });
   const invoke = (window as any).__TAURI__?.core?.invoke;
   if (invoke) {
     await invoke("show_live_overlay");
