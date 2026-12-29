@@ -73,6 +73,13 @@ SUPPORTED_CAPABILITIES = (
     "screen.verify_change",
     "device.ui.click_element",
     "device.ui.click_named_element",
+    "device.window.list",
+    "device.window.focus",
+    "device.clipboard.read",
+    "device.clipboard.write",
+    "device.dialog.respond",
+    "device.dialog.file",
+    "device.browser.find",
 )
 
 ALLOWED_SHORTCUTS = {
@@ -788,6 +795,23 @@ class DesktopExecutor:
             if isinstance(x, bool) or not isinstance(x, int) or isinstance(y, bool) or not isinstance(y, int) or not (0 <= x <= 32767 and 0 <= y <= 32767):
                 raise UnsupportedCapability("Mouse scroll requires bounded integer screen coordinates.")
             return f"approved scroll {delta} at ({x}, {y})", {"kind": "mouse_scroll", "x": x, "y": y, "delta": delta}
+
+        if capability in {
+            "device.window.list",
+            "device.window.focus",
+            "device.clipboard.read",
+            "device.clipboard.write",
+            "device.dialog.respond",
+            "device.dialog.file",
+            "device.browser.find",
+        }:
+            from desktop.live_skills import SkillError, validate_skill
+
+            try:
+                spec = validate_skill(capability, arguments if isinstance(arguments, dict) else {})
+            except SkillError as exc:
+                raise UnsupportedCapability(str(exc)) from exc
+            return f"approved live skill {capability}", {"kind": "live_skill", "capability": capability, "arguments": spec}
 
         raise UnsupportedCapability(f"Unsupported desktop capability: {capability!r}.")
 
@@ -1711,6 +1735,17 @@ class DesktopExecutor:
                 )
             elif specification.get("kind") == "mouse_click":
                 local_result = self._dispatch_approved_mouse("click", specification["x"], specification["y"], specification["button"], self.stop_event.is_set)
+            elif specification.get("kind") == "live_skill":
+                from desktop.live_skills import SkillError, dispatch_skill
+
+                try:
+                    local_result = dispatch_skill(
+                        specification["capability"],
+                        specification.get("arguments") or {},
+                        executor=self,
+                    )
+                except SkillError as exc:
+                    raise UnsupportedCapability(str(exc)) from exc
             elif specification.get("kind") == "mouse_scroll":
                 if specification.get("anchor") == "foreground_center":
                     center_x, center_y = self._foreground_window_center()

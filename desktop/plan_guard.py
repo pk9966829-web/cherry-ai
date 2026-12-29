@@ -46,6 +46,11 @@ INPUT_CAPABILITIES = frozenset(
         "device.files.create_text",
         "device.ui.click_element",
         "device.ui.click_named_element",
+        "device.window.focus",
+        "device.clipboard.write",
+        "device.dialog.respond",
+        "device.dialog.file",
+        "device.browser.find",
     }
 )
 
@@ -292,6 +297,30 @@ def _validate_step_shape(
                     )
                 )
                 risk = RiskLevel.HIGH
+
+    if capability in {
+        "device.window.list",
+        "device.window.focus",
+        "device.clipboard.read",
+        "device.clipboard.write",
+        "device.dialog.respond",
+        "device.dialog.file",
+        "device.browser.find",
+    }:
+        from desktop.live_skills import SkillError, validate_skill
+
+        try:
+            validate_skill(capability, args)
+        except SkillError as exc:
+            issues.append(
+                PlanIssue(
+                    step_index=index,
+                    code="live_skill_arguments",
+                    message=str(exc),
+                    risk=RiskLevel.HIGH,
+                )
+            )
+            risk = RiskLevel.HIGH
 
     if capability == "device.browser.open_url":
         url = args.get("url")

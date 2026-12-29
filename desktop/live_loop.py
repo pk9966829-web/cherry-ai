@@ -28,6 +28,7 @@ from desktop.live_frames import crop_changed_region
 from desktop.live_goal import GoalTracker
 from desktop.live_grounding import ground_click
 from desktop.live_narration import LiveNarrator
+from desktop.live_recovery import assess_recovery
 from desktop.live_safety import build_live_receipt, gate_live_steps
 from desktop.live_timing import LoopTimings
 from desktop.live_voice import StreamingTranscript
@@ -159,6 +160,10 @@ class LiveObserveActLoop:
         self.narrator = LiveNarrator()
         self.accessibility_tree = None
         self._previous_jpeg: bytes | None = None
+        self._timeline: list[dict[str, Any]] = []
+        self.recovery: dict[str, Any] = {"action": "continue", "reason": ""}
+        self._awaiting_user = False
+        self._expected_window = ""
 
     def interrupted(self) -> bool:
         return self._kill.is_set() or self._paused.is_set() or self._stop.is_set()
@@ -253,6 +258,21 @@ class LiveObserveActLoop:
             self._highlight = None
         return self.status()
 
+    def timeline(self) -> list[dict[str, Any]]:
+        return list(self._timeline)
+
+    def export_timeline(self) -> dict[str, Any]:
+        return {
+            "events": list(self._timeline),
+            "receipts": list(self._receipts),
+            "execution_authorized": False,
+            "screenshot_retained": False,
+        }
+
+    def _note(self, kind: str, detail: dict[str, Any]) -> None:
+        self._timeline.append({"kind": kind, "at": time.time(), **detail})
+        self._timeline = self._timeline[-80:]
+
     def approve(self, step_id: str) -> dict[str, Any]:
         cleaned = str(step_id or "").strip()
         if not cleaned:
@@ -268,6 +288,7 @@ class LiveObserveActLoop:
     def update_transcript(self, text: str, *, final: bool = False) -> dict[str, Any]:
         snapshot = self.transcript.update(text, final=final)
         if snapshot.get("planner_text"):
+            self._awaiting_user = False
             self.narrator.barge_in()
             if final or not self.goal.goal:
                 self.goal.start(str(snapshot.get("planner_text") or ""))
@@ -324,6 +345,9 @@ class LiveObserveActLoop:
             "timings": self.timings.snapshot(),
             "goal": self.goal.snapshot(),
             "narration": {"speaking": self.narrator.speaking, "last": self.narrator.spoken[-1] if self.narrator.spoken else ""},
+            "recovery": dict(self.recovery),
+            "awaiting_user": self._awaiting_user,
+            "timeline": list(self._timeline[-20:]),
             "last_gate_ok": None if self.last_gate is None else bool(self.last_gate.get("ok")),
             "execution_authorized": False,
             "screenshot_retained": False,
@@ -407,6 +431,7 @@ class LiveObserveActLoop:
         if crop:
             plan["crop"] = crop
         self.last_plan = plan
+        self._note("plan", {"speak": str(plan.get("speak") or "")[:180], "steps": len(plan.get("steps") or [])})
         self._last_planned_digest = frame.digest
         self._last_planned_transcript = transcript
         if plan.get("degraded"):
@@ -435,12 +460,17 @@ class LiveObserveActLoop:
             self._speak = speak or self._speak
             if not gate.get("ok"):
                 self._history.append("plan_guard_rejected")
+                self._note("gate_rejected", {"issues": gate.get("issues") or []})
+                return
+            if self._awaiting_user:
+                self._note("ask_user", {"reason": self.recovery.get("reason")})
                 return
             held_ids = {step.get("step_id") for step in self._held}
             ready_ids = {step.get("step_id") for step in self._ready}
             for step in gate.get("held") or []:
                 if step.get("step_id") not in held_ids:
                     self._held.append(step)
+                    self._note("approval_required", {"step_id": step.get("step_id"), "capability": step.get("capability")})
             for step in gate.get("ready") or []:
                 if self._needs_fresh_observation and str(step.get("capability") or "") in INPUT_CAPABILITIES:
                     continue
@@ -499,6 +529,27 @@ class LiveObserveActLoop:
                         execute_started = time.perf_counter()
                         outcome = self.sink.execute(step)
                         self.timings.mark("execution", execute_started)
+                        after = self.capture.latest()
+                        self.recovery = assess_recovery(
+                            before_digest=self._pre_action_digest,
+                            after_digest=after.digest if after else "",
+                            capability=capability,
+                            expected_window=self._expected_window,
+                            foreground_title=str((outcome or {}).get("title") or ""),
+                            visible_text=" ".join(
+                                str(item.get("label") or "")
+                                for item in ((self.last_plan or {}).get("watching") or [])
+                                if isinstance(item, dict)
+                            ),
+                            success=bool(isinstance(outcome, dict) and outcome.get("success")),
+                        )
+                        if capability == "device.app.launch":
+                            self._expected_window = str((step.get("arguments") or {}).get("app") or "")
+                        if self.recovery.get("ask_user"):
+                            self._awaiting_user = True
+                        elif self.recovery.get("action") == "replan":
+                            self.goal.status = "replanning"
+                        self._note("recovery", dict(self.recovery))
                         if plan_speak := str((self.last_plan or {}).get("speak") or ""):
                             self.narrator.say(plan_speak)
                     if capability in INPUT_CAPABILITIES:
@@ -515,6 +566,7 @@ class LiveObserveActLoop:
             )
             with self._lock:
                 self._receipts.append(receipt)
+            self._note("receipt", {"step_id": receipt.get("step_id"), "capability": receipt.get("capability"), "success": receipt.get("success"), "signed": receipt.get("signed")})
         finally:
             with self._lock:
                 self._acting = False

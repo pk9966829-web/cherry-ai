@@ -90,6 +90,41 @@ CAPABILITIES: dict[str, dict[str, Any]] = {
         "reversible": False,
         "description": "Click one freshly identified accessible UI element after paired-device approval, local confirmation and live element re-identification.",
     },
+    "device.window.list": {
+        "platforms": ["desktop"], "risk": "low", "requires_permission": True,
+        "requires_approval": False, "reversible": True,
+        "description": "List visible window titles only.",
+    },
+    "device.window.focus": {
+        "platforms": ["desktop"], "risk": "medium", "requires_permission": True,
+        "requires_approval": True, "reversible": True,
+        "description": "Focus one visible window whose title uniquely contains the requested text.",
+    },
+    "device.clipboard.read": {
+        "platforms": ["desktop"], "risk": "high", "requires_permission": True,
+        "requires_approval": True, "reversible": True,
+        "description": "Read clipboard text after approval. The live receipt stores length only.",
+    },
+    "device.clipboard.write": {
+        "platforms": ["desktop"], "risk": "high", "requires_permission": True,
+        "requires_approval": True, "reversible": False,
+        "description": "Replace clipboard text after approval.",
+    },
+    "device.dialog.respond": {
+        "platforms": ["desktop"], "risk": "high", "requires_permission": True,
+        "requires_approval": True, "reversible": False,
+        "description": "Click one allow-listed dialog button after approval.",
+    },
+    "device.dialog.file": {
+        "platforms": ["desktop"], "risk": "high", "requires_permission": True,
+        "requires_approval": True, "reversible": False,
+        "description": "Type a bounded known-folder path into an already open file dialog.",
+    },
+    "device.browser.find": {
+        "platforms": ["desktop"], "risk": "medium", "requires_permission": True,
+        "requires_approval": True, "reversible": True,
+        "description": "Open find-on-page and type a short query.",
+    },
     "browser.search_products": {
         "platforms": ["browser"],
         "risk": "low",

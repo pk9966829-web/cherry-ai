@@ -18,6 +18,9 @@ if str(_ROOT) not in sys.path:
 from desktop.live_capture import LiveCaptureError, LiveCapturePipeline, default_frame_source
 from desktop.live_loop import LiveObserveActLoop, RecordingActionSink, get_live_loop, reset_live_loop
 from live_asr import asr_config, transcribe_wav_chunk
+from live_settings import apply_saved_settings, public_settings, save_settings
+
+apply_saved_settings()
 from nemotron_client import FallbackPlanner, NemotronClient
 
 router = APIRouter(prefix="/live", tags=["CHERRY live loop"])
@@ -222,6 +225,30 @@ def _executor_pairing() -> dict[str, Any]:
     if not real.device_token or not real.device_id:
         return {"name": "executor", "ok": False, "detail": "Desktop executor is not paired."}
     return {"name": "executor", "ok": True, "detail": "Desktop executor is paired."}
+
+
+@router.get("/timeline")
+def live_timeline() -> dict[str, Any]:
+    loop = get_live_loop()
+    return {"events": loop.timeline(), "execution_authorized": False}
+
+
+@router.get("/timeline/export")
+def live_timeline_export() -> dict[str, Any]:
+    return get_live_loop().export_timeline()
+
+
+@router.get("/settings")
+def live_settings_get() -> dict[str, Any]:
+    return public_settings()
+
+
+@router.post("/settings")
+def live_settings_set(body: dict[str, Any] | None = None) -> dict[str, Any]:
+    try:
+        return save_settings(body or {})
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.get("/overlay")
