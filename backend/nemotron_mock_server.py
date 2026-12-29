@@ -52,11 +52,24 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(404, {"error": "not_found"})
             return
         try:
-            json.loads(raw.decode("utf-8") or "{}")
+            request = json.loads(raw.decode("utf-8") or "{}")
         except json.JSONDecodeError:
             self._send(400, {"error": "invalid_json"})
             return
         content = json.dumps(type(self).plan)
+        if isinstance(request, dict) and request.get("stream") is True:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            step = max(8, len(content) // 4)
+            for index in range(0, len(content), step):
+                piece = content[index : index + step]
+                event = json.dumps({"choices": [{"delta": {"content": piece}}]})
+                self.wfile.write(f"data: {event}\n\n".encode("utf-8"))
+                self.wfile.flush()
+            self.wfile.write(b"data: [DONE]\n\n")
+            self.wfile.flush()
+            return
         self._send(
             200,
             {

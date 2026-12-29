@@ -442,6 +442,9 @@ class NemotronClient:
         attach_image: bool = True,
         ocr_text: str = "",
         model: str | None = None,
+        on_partial: Any = None,
+        cancel: Any = None,
+        stream: bool | None = None,
     ) -> dict[str, Any]:
         if not self.enabled or not self.base_url:
             return self._degraded("Planner provider is not configured.")
@@ -472,7 +475,8 @@ class NemotronClient:
             )
         else:
             content = prompt
-        if audio_wav_bytes and request_model == DEFAULT_NVIDIA_MODEL:
+        audio_enabled = str(os.getenv("VOSI_NVIDIA_AUDIO", "")).strip().lower() in {"1", "true", "yes", "on"}
+        if audio_wav_bytes and request_model == DEFAULT_NVIDIA_MODEL and (audio_enabled or self.provider != "nvidia"):
             if isinstance(content, str):
                 content = [{"type": "text", "text": content}]
             content.append(
@@ -497,18 +501,42 @@ class NemotronClient:
             payload["reasoning_budget"] = 256
         if self.provider == "nvidia" and request_model == DEFAULT_SUPER_VL_MODEL:
             payload["reasoning_effort"] = "low"
-        response = self._post_with_backoff(payload)
-        if response is None:
-            return self._degraded(self.last_error or "Planner request failed.")
-        if response.status_code >= 400:
-            self.last_error = f"http_{response.status_code}"
-            return self._degraded("Planner server rejected the request.")
-        try:
-            body = response.json()
-        except ValueError:
-            return self._degraded("Planner server returned non-JSON.")
-        text = _message_text(body)
-        parsed = _decode_json_object(text)
+        use_stream = stream if stream is not None else str(os.getenv("VOSI_PLANNER_STREAM", "true")).strip().lower() not in {"0", "false", "no", "off"}
+        if use_stream:
+            payload["stream"] = True
+            text = self._stream_text(payload, on_partial=on_partial, cancel=cancel)
+            if text is None and self.last_error != "cancelled":
+                payload.pop("stream", None)
+                response = self._post_with_backoff(payload)
+                if response is None:
+                    return self._degraded(self.last_error or "Planner request failed.")
+                if response.status_code >= 400:
+                    self.last_error = f"http_{response.status_code}"
+                    return self._degraded("Planner server rejected the request.")
+                try:
+                    body = response.json()
+                except ValueError:
+                    return self._degraded("Planner server returned non-JSON.")
+                text = _message_text(body)
+            elif text is None:
+                return self._degraded(self.last_error or "Planner stream failed.")
+            parsed = _decode_json_object(text)
+            if not parsed:
+                from live_stream import parse_partial_plan
+                parsed = parse_partial_plan(text)
+        else:
+            response = self._post_with_backoff(payload)
+            if response is None:
+                return self._degraded(self.last_error or "Planner request failed.")
+            if response.status_code >= 400:
+                self.last_error = f"http_{response.status_code}"
+                return self._degraded("Planner server rejected the request.")
+            try:
+                body = response.json()
+            except ValueError:
+                return self._degraded("Planner server returned non-JSON.")
+            text = _message_text(body)
+            parsed = _decode_json_object(text)
         self.reachable = True
         self.last_error = None
         return {
@@ -523,6 +551,73 @@ class NemotronClient:
             "used_image": bool(attach_image and sampled),
             "used_ocr": bool(ocr_text),
         }
+
+    def _stream_text(self, payload: dict[str, Any], *, on_partial: Any = None, cancel: Any = None) -> str | None:
+        from live_stream import iter_sse_deltas, parse_partial_plan
+
+        delay = 0.4
+        for attempt in range(self.max_retries):
+            if callable(cancel) and cancel():
+                self.last_error = "cancelled"
+                return None
+            try:
+                response = self.session.post(
+                    self.base_url + "/chat/completions",
+                    headers={**self._headers(), "Accept": "text/event-stream"},
+                    json=payload,
+                    timeout=self.timeout_seconds,
+                    stream=True,
+                )
+            except requests.RequestException:
+                self.last_error = "Planner endpoint is unreachable."
+                if attempt + 1 >= self.max_retries:
+                    return None
+                time.sleep(delay)
+                delay = min(delay * 2, 4.0)
+                continue
+            if response.status_code in {429, 503}:
+                self.last_error = f"http_{response.status_code}"
+                response.close()
+                if attempt + 1 >= self.max_retries:
+                    self._cooldown_until = time.monotonic() + delay
+                    return None
+                time.sleep(delay)
+                delay = min(delay * 2, 4.0)
+                continue
+            if response.status_code >= 400:
+                self.last_error = f"http_{response.status_code}"
+                response.close()
+                return None
+            content_type = str(response.headers.get("Content-Type") or "")
+            if "text/event-stream" not in content_type:
+                try:
+                    body = response.json()
+                except ValueError:
+                    response.close()
+                    self.last_error = "Planner server returned non-JSON."
+                    return None
+                response.close()
+                text = _message_text(body)
+                if callable(on_partial) and text:
+                    on_partial(parse_partial_plan(text))
+                self.reachable = True
+                self.last_error = None
+                return text
+            chunks: list[str] = []
+            try:
+                for delta in iter_sse_deltas(response.iter_lines(decode_unicode=True)):
+                    if callable(cancel) and cancel():
+                        self.last_error = "cancelled"
+                        return None
+                    chunks.append(delta)
+                    if callable(on_partial):
+                        on_partial(parse_partial_plan("".join(chunks)))
+            finally:
+                response.close()
+            self.reachable = True
+            self.last_error = None
+            return "".join(chunks)
+        return None
 
     def _post_with_backoff(self, payload: dict[str, Any]) -> requests.Response | None:
         delay = 0.4

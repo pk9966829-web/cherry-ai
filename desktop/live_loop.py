@@ -8,6 +8,7 @@ sink is a dry-run recorder; OS input requires an explicit drive sink.
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import os
 import sys
@@ -147,6 +148,8 @@ class LiveObserveActLoop:
         self._action_started_at = 0.0
         self.mode = "preview"
         self.drive_binding: dict[str, Any] = {"bound": False, "kind": "preview"}
+        self._last_audio_wav: bytes | None = None
+        self._plan_fingerprints: set[tuple[str, str, str]] = set()
         self.started = False
         self.last_gate: dict[str, Any] | None = None
         self.last_plan: dict[str, Any] | None = None
@@ -241,6 +244,8 @@ class LiveObserveActLoop:
             thread.join(timeout=2.0)
         self._threads = []
         self.started = False
+        self.goal.status = "idle"
+        self.narrator.barge_in()
         with self._lock:
             self._ready.clear()
             self._held.clear()
@@ -372,6 +377,8 @@ class LiveObserveActLoop:
         cropped, crop = crop_changed_region(self._previous_jpeg, frame.jpeg_bytes)
         self._previous_jpeg = frame.jpeg_bytes
         history = list(self._history[-6:]) + self.goal.model_history()
+        self._plan_fingerprints = set()
+        audio_enabled = os.getenv("VOSI_NVIDIA_AUDIO", "").strip().lower() in {"1", "true", "yes", "on"}
         plan_started = time.perf_counter()
         with self._lock:
             self._planner_busy = True
@@ -389,6 +396,9 @@ class LiveObserveActLoop:
                     jpeg_bytes=cropped,
                     transcript=transcript,
                     history=history,
+                    on_partial=self._accept_partial_plan,
+                    cancel=self.interrupted,
+                    audio_wav_bytes=self._last_audio_wav if audio_enabled else None,
                 )
         finally:
             with self._lock:
@@ -409,6 +419,7 @@ class LiveObserveActLoop:
         steps = plan.get("steps") if isinstance(plan.get("steps"), list) else []
         if transcript and not self.transcript.ready_for_partial_plan() and not self.transcript.snapshot()["final"]:
             steps = []
+        steps = self._unseen_steps(steps)
         safety_started = time.perf_counter()
         gate = gate_live_steps(
             steps,
@@ -507,6 +518,54 @@ class LiveObserveActLoop:
         finally:
             with self._lock:
                 self._acting = False
+
+    def _accept_partial_plan(self, partial: dict[str, Any]) -> None:
+        if self.interrupted() or not isinstance(partial, dict):
+            return
+        steps = partial.get("steps") if isinstance(partial.get("steps"), list) else []
+        transcript = self.transcript.planner_text()
+        if transcript and not self.transcript.ready_for_partial_plan() and not self.transcript.snapshot()["final"]:
+            return
+        steps = self._unseen_steps(steps)
+        if not steps:
+            return
+        gate = gate_live_steps(
+            steps,
+            approved_step_ids=self._approved,
+            input_since_observe=self._input_since_observe,
+        )
+        if not gate.get("ok"):
+            return
+        with self._lock:
+            ready_ids = {step.get("step_id") for step in self._ready}
+            held_ids = {step.get("step_id") for step in self._held}
+            for step in gate.get("held") or []:
+                if step.get("step_id") not in held_ids:
+                    self._held.append(step)
+            for step in gate.get("ready") or []:
+                if self._needs_fresh_observation and str(step.get("capability") or "") in INPUT_CAPABILITIES:
+                    continue
+                if step.get("step_id") not in ready_ids:
+                    self._ready.append(step)
+
+    def remember_audio(self, wav_bytes: bytes) -> None:
+        self._last_audio_wav = wav_bytes[: 512_000] if wav_bytes else None
+
+    def _unseen_steps(self, steps: list[Any]) -> list[dict[str, Any]]:
+        fresh: list[dict[str, Any]] = []
+        for step in steps:
+            if not isinstance(step, dict):
+                continue
+            fingerprint = (
+                str(step.get("capability") or ""),
+                json.dumps(step.get("arguments") or {}, sort_keys=True, default=str),
+                str(step.get("title") or ""),
+            )
+            if fingerprint in self._plan_fingerprints:
+                continue
+            self._plan_fingerprints.add(fingerprint)
+            fresh.append(step)
+        return fresh
 
     def _highlight_for(self, step: dict[str, Any]) -> dict[str, Any]:
         marker = target_marker(step)
