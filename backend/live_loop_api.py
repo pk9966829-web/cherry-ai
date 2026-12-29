@@ -115,6 +115,7 @@ def live_audio(body: dict[str, Any] | None = None) -> dict[str, Any]:
     except Exception as exc:
         raise HTTPException(status_code=422, detail="wav_base64 is invalid.") from exc
     result = transcribe_wav_chunk(wav)
+    get_live_loop().remember_audio(wav)
     snapshot = None
     if result.get("ok") and result.get("text"):
         snapshot = get_live_loop().update_transcript(str(result["text"]), final=body.get("final") is True)
@@ -135,6 +136,92 @@ def live_transcript(body: dict[str, Any] | None = None) -> dict[str, Any]:
     loop = get_live_loop()
     snapshot = loop.update_transcript(text, final=body.get("final") is True)
     return {"success": True, "transcript": snapshot, "execution_authorized": False}
+
+
+@router.get("/selfcheck")
+def live_selfcheck() -> dict[str, Any]:
+    import time
+
+    checks: list[dict[str, Any]] = []
+    client = NemotronClient()
+    started = time.perf_counter()
+    probe = client.probe()
+    latency_ms = round((time.perf_counter() - started) * 1000.0, 1)
+    checks.append({
+        "name": "model",
+        "ok": bool(probe.get("reachable")),
+        "detail": f"{client.provider} {client.model} {probe.get('reason')} in {latency_ms} ms",
+    })
+    vision = client.vision_model or ""
+    vision_listed = False
+    if probe.get("reachable") and vision:
+        try:
+            models = client.session.get(client.base_url + "/models", headers=client._headers(), timeout=4.0)
+            payload = models.json() if models.ok else {}
+            ids = [str(item.get("id") or "") for item in payload.get("data") or [] if isinstance(item, dict)]
+            vision_listed = vision in ids or not ids
+        except Exception:
+            vision_listed = False
+    checks.append({
+        "name": "vision_model",
+        "ok": bool(vision) and (vision_listed or not probe.get("reachable")),
+        "detail": (
+            f"{vision} is configured"
+            + (" and listed by the provider." if vision_listed else ".")
+            if vision
+            else "No vision model is configured; frames will use OCR plus the text model."
+        ),
+    })
+    loop = get_live_loop()
+    fps = loop.capture.stats.fps() if loop.capture.stats.started_at else 0.0
+    if loop.started:
+        capture_ok = fps >= 1.0
+        capture_detail = f"Capture is running at {fps} FPS."
+    else:
+        capture_ok = False
+        capture_detail = "Capture is idle. Start the live loop with consent, then run self-check again to measure FPS."
+    checks.append({"name": "capture", "ok": capture_ok, "detail": capture_detail})
+    pairing = _executor_pairing()
+    checks.append(pairing)
+    asr = asr_config()
+    checks.append({
+        "name": "asr",
+        "ok": asr.get("provider") == "browser" or bool(asr.get("api_key_configured") or asr.get("provider") == "local"),
+        "detail": f"ASR provider {asr.get('provider')}.",
+    })
+    try:
+        import cherry_tts  # noqa: F401
+        tts_ok = True
+        tts_detail = "cherry_tts import succeeded. Playback still needs the local voice weights."
+    except Exception as exc:
+        tts_ok = False
+        tts_detail = f"cherry_tts unavailable: {type(exc).__name__}. The panel can fall back to browser speech."
+    checks.append({"name": "tts", "ok": tts_ok, "detail": tts_detail})
+    return {
+        "ok": all(item["ok"] for item in checks),
+        "checks": checks,
+        "execution_authorized": False,
+    }
+
+
+def _executor_pairing() -> dict[str, Any]:
+    import os
+
+    if os.name != "nt" or os.getenv("PYTEST_CURRENT_TEST") or os.getenv("VOSI_LIVE_DRIVE_FAKE", "").strip().lower() in {"1", "true", "yes"}:
+        return {
+            "name": "executor",
+            "ok": True,
+            "detail": "This environment uses the fake drive executor. Pair the Windows desktop before Start drive on the owner's PC.",
+        }
+    try:
+        from desktop.executor import DesktopExecutor
+
+        real = DesktopExecutor(base_url=os.getenv("CHERRY_BACKEND_URL", "http://127.0.0.1:8001"))
+    except Exception as exc:
+        return {"name": "executor", "ok": False, "detail": f"Desktop executor could not start: {type(exc).__name__}."}
+    if not real.device_token or not real.device_id:
+        return {"name": "executor", "ok": False, "detail": "Desktop executor is not paired."}
+    return {"name": "executor", "ok": True, "detail": "Desktop executor is paired."}
 
 
 @router.get("/overlay")

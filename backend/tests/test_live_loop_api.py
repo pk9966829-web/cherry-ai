@@ -57,6 +57,19 @@ def test_drive_start_requires_explicit_enable_and_binds_fake_executor():
     client.post("/live/stop")
 
 
+def test_selfcheck_reports_named_checks_without_secrets():
+    client = _client()
+    report = client.get("/live/selfcheck")
+    assert report.status_code == 200
+    body = report.json()
+    names = [item["name"] for item in body["checks"]]
+    assert names == ["model", "vision_model", "capture", "executor", "asr", "tts"]
+    assert body["execution_authorized"] is False
+    dumped = str(body)
+    assert "VOSI_NVIDIA_API_KEY" not in dumped
+    assert "api_key" not in dumped
+
+
 def test_approve_requires_step_id():
     client = _client()
     client.post("/live/start", json={"consent": True})
