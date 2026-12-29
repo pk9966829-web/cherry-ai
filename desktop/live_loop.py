@@ -1,0 +1,428 @@
+"""Overlapping observe-act loop for CHERRY AI live desktop assistance.
+
+Capture continues while the planner thinks and while a gated action runs.
+Every action still passes live_safety (allow-list, plan_guard, risk,
+observation barriers, approvals) before an ActionSink sees it. The default
+sink is a dry-run recorder; OS input requires an explicit drive sink.
+"""
+from __future__ import annotations
+
+import argparse
+import logging
+import os
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any, Protocol
+
+_ROOT = Path(__file__).resolve().parents[1]
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+if str(_ROOT / "backend") not in sys.path:
+    sys.path.insert(0, str(_ROOT / "backend"))
+
+from desktop.live_capture import Frame, LiveCaptureError, LiveCapturePipeline, default_frame_source
+from desktop.live_safety import build_live_receipt, gate_live_steps
+from desktop.live_voice import StreamingTranscript
+from desktop.plan_guard import INPUT_CAPABILITIES, OBSERVATION_CAPABILITIES
+from desktop.target_marker import target_marker
+
+LOGGER = logging.getLogger("cherry_ai.live_loop")
+
+
+class Planner(Protocol):
+    def plan(self, **kwargs: Any) -> dict[str, Any]:
+        ...
+
+
+class ActionSink(Protocol):
+    def execute(self, step: dict[str, Any]) -> dict[str, Any]:
+        ...
+
+
+class RecordingActionSink:
+    """Preview sink: records gated steps and never touches the OS."""
+
+    def __init__(self) -> None:
+        self.executed: list[dict[str, Any]] = []
+        self.delay_seconds = 0.0
+
+    def execute(self, step: dict[str, Any]) -> dict[str, Any]:
+        if self.delay_seconds:
+            time.sleep(self.delay_seconds)
+        self.executed.append(dict(step))
+        capability = str(step.get("capability") or "")
+        observed = capability in OBSERVATION_CAPABILITIES
+        return {
+            "success": True,
+            "verified": observed,
+            "dry_run": True,
+            "posted": False,
+            "capability": capability,
+        }
+
+
+class ExecutorActionSink:
+    """Drive sink that reuses DesktopExecutor.execute_step and its native consent."""
+
+    def __init__(self, executor: Any) -> None:
+        self.executor = executor
+
+    def execute(self, step: dict[str, Any]) -> dict[str, Any]:
+        outcome = self.executor.execute_step(step)
+        if isinstance(outcome, dict):
+            outcome = dict(outcome)
+            outcome["dry_run"] = False
+            outcome["posted"] = True
+            return outcome
+        return {"success": False, "verified": False, "dry_run": False, "error": "invalid_executor_outcome"}
+
+
+class ScriptedPlanner:
+    def __init__(self, turns: list[dict[str, Any]] | None = None) -> None:
+        self.turns = list(turns or [])
+        self.calls: list[dict[str, Any]] = []
+
+    def plan(self, **kwargs: Any) -> dict[str, Any]:
+        self.calls.append(kwargs)
+        if self.turns:
+            turn = dict(self.turns.pop(0))
+        else:
+            turn = {"ok": True, "speak": "", "watching": [], "steps": []}
+        turn.setdefault("ok", True)
+        turn.setdefault("degraded", False)
+        turn.setdefault("watching", [])
+        turn.setdefault("steps", [])
+        turn.setdefault("speak", "")
+        return turn
+
+
+class LiveObserveActLoop:
+    def __init__(
+        self,
+        *,
+        capture: LiveCapturePipeline | None = None,
+        planner: Planner | None = None,
+        sink: ActionSink | None = None,
+        transcript: StreamingTranscript | None = None,
+        signing_private_key_pem: str | None = None,
+        planner_interval: float = 0.35,
+    ) -> None:
+        self.capture = capture or LiveCapturePipeline(default_frame_source(), target_fps=8.0)
+        self.planner = planner
+        self.sink = sink or RecordingActionSink()
+        self.transcript = transcript or StreamingTranscript()
+        self.signing_private_key_pem = signing_private_key_pem
+        self.planner_interval = planner_interval
+        self._stop = threading.Event()
+        self._paused = threading.Event()
+        self._threads: list[threading.Thread] = []
+        self._lock = threading.Lock()
+        self._approved: set[str] = set()
+        self._held: list[dict[str, Any]] = []
+        self._ready: list[dict[str, Any]] = []
+        self._receipts: list[dict[str, Any]] = []
+        self._history: list[str] = []
+        self._watching: list[dict[str, Any]] = []
+        self._speak = ""
+        self._input_since_observe = 0
+        self._needs_fresh_observation = False
+        self._last_planned_digest = ""
+        self._last_planned_transcript = ""
+        self._acting = False
+        self._planner_busy = False
+        self.mode = "preview"
+        self.started = False
+        self.last_gate: dict[str, Any] | None = None
+        self.last_plan: dict[str, Any] | None = None
+        self.degraded_reason: str | None = None
+
+    def start(self, *, consent: bool) -> dict[str, Any]:
+        if consent is not True:
+            raise LiveCaptureError("Starting the live loop requires explicit session consent.")
+        if self.started:
+            return self.status()
+        self.capture.grant_consent()
+        self.capture.start()
+        self._stop.clear()
+        self._paused.clear()
+        self.started = True
+        self._threads = [
+            threading.Thread(target=self._planner_worker, name="cherry-live-planner", daemon=True),
+            threading.Thread(target=self._action_worker, name="cherry-live-action", daemon=True),
+        ]
+        for thread in self._threads:
+            thread.start()
+        return self.status()
+
+    def pause(self) -> dict[str, Any]:
+        self._paused.set()
+        self.capture.pause()
+        return self.status()
+
+    def resume(self) -> dict[str, Any]:
+        if not self.started:
+            raise LiveCaptureError("The live loop is not running.")
+        self.capture.resume()
+        self._paused.clear()
+        return self.status()
+
+    def stop(self) -> dict[str, Any]:
+        self._stop.set()
+        self._paused.clear()
+        self.capture.stop()
+        self.capture.revoke_consent()
+        for thread in self._threads:
+            thread.join(timeout=2.0)
+        self._threads = []
+        self.started = False
+        with self._lock:
+            self._ready.clear()
+            self._held.clear()
+            self._acting = False
+        return self.status()
+
+    def approve(self, step_id: str) -> dict[str, Any]:
+        cleaned = str(step_id or "").strip()
+        if not cleaned:
+            raise ValueError("A held step_id is required.")
+        with self._lock:
+            self._approved.add(cleaned)
+            held = [step for step in self._held if step.get("step_id") == cleaned]
+            self._held = [step for step in self._held if step.get("step_id") != cleaned]
+            for step in held:
+                self._ready.append(step)
+        return self.status()
+
+    def update_transcript(self, text: str, *, final: bool = False) -> dict[str, Any]:
+        return self.transcript.update(text, final=final)
+
+    def status(self) -> dict[str, Any]:
+        latest = self.capture.latest()
+        snap = self.transcript.snapshot()
+        with self._lock:
+            held = [dict(step) for step in self._held]
+            ready = [dict(step) for step in self._ready]
+            receipts = list(self._receipts[-8:])
+            watching = list(self._watching)
+            speak = self._speak
+            acting = self._acting
+            planner_busy = self._planner_busy
+        overlay = []
+        for item in watching:
+            if isinstance(item, dict):
+                overlay.append(item)
+        pending_marker = target_marker(held[0] if held else (ready[0] if ready else None))
+        return {
+            "running": self.started and not self._stop.is_set(),
+            "paused": self._paused.is_set(),
+            "mode": self.mode,
+            "consent": self.capture.consented,
+            "capture": {
+                "fps_target": self.capture.target_fps,
+                "fps_emitted": self.capture.stats.fps() if self.capture.stats.started_at else 0.0,
+                "captured": self.capture.stats.captured,
+                "emitted": self.capture.stats.emitted,
+                "duplicates": self.capture.stats.duplicates,
+                "blocked": self.capture.stats.blocked,
+                "last_error": self.capture.last_error,
+                "latest": latest.as_public_dict() if latest else None,
+            },
+            "transcript": snap,
+            "speak": speak,
+            "watching": overlay,
+            "pending_target": pending_marker,
+            "held": held,
+            "ready": ready,
+            "receipts": receipts,
+            "acting": acting,
+            "planner_busy": planner_busy,
+            "observing_while_acting": bool(self.started and not self._paused.is_set()),
+            "input_since_observe": self._input_since_observe,
+            "needs_fresh_observation": self._needs_fresh_observation,
+            "degraded_reason": self.degraded_reason,
+            "last_gate_ok": None if self.last_gate is None else bool(self.last_gate.get("ok")),
+            "execution_authorized": False,
+            "screenshot_retained": False,
+        }
+
+    def tick_once(self) -> dict[str, Any]:
+        """Synchronous helper for tests: capture, plan, gate, maybe act."""
+        if not self.capture.consented:
+            raise LiveCaptureError("Live capture requires explicit session consent.")
+        frame = self.capture.capture_once()
+        self._plan_from_frame(frame or self.capture.latest())
+        self._drain_ready_once()
+        return self.status()
+
+    def _planner_worker(self) -> None:
+        while not self._stop.is_set():
+            if self._paused.is_set():
+                self._stop.wait(0.05)
+                continue
+            frame = self.capture.latest()
+            transcript = self.transcript.planner_text()
+            digest = frame.digest if frame else ""
+            if (
+                frame is not None
+                and (digest != self._last_planned_digest or transcript != self._last_planned_transcript)
+            ):
+                self._plan_from_frame(frame)
+            self._stop.wait(self.planner_interval)
+
+    def _action_worker(self) -> None:
+        while not self._stop.is_set():
+            if self._paused.is_set():
+                self._stop.wait(0.05)
+                continue
+            self._drain_ready_once()
+            self._stop.wait(0.05)
+
+    def _plan_from_frame(self, frame: Frame | None) -> None:
+        if frame is None:
+            return
+        if self._needs_fresh_observation and frame.digest == self._last_planned_digest:
+            return
+        planner = self.planner
+        transcript = self.transcript.planner_text()
+        with self._lock:
+            self._planner_busy = True
+        try:
+            if planner is None:
+                plan = {
+                    "ok": False,
+                    "degraded": True,
+                    "speak": "No planner is configured.",
+                    "watching": [],
+                    "steps": [],
+                }
+            else:
+                plan = planner.plan(
+                    jpeg_bytes=frame.jpeg_bytes,
+                    transcript=transcript,
+                    history=list(self._history[-6:]),
+                )
+        finally:
+            with self._lock:
+                self._planner_busy = False
+        self.last_plan = plan
+        self._last_planned_digest = frame.digest
+        self._last_planned_transcript = transcript
+        if plan.get("degraded"):
+            self.degraded_reason = str(plan.get("reason") or plan.get("speak") or "planner_degraded")
+        else:
+            self.degraded_reason = None
+        watching = plan.get("watching") if isinstance(plan.get("watching"), list) else []
+        speak = str(plan.get("speak") or "")[:400]
+        # Mid-utterance: keep watching; only gate steps when the transcript is usable.
+        steps = plan.get("steps") if isinstance(plan.get("steps"), list) else []
+        if transcript and not self.transcript.ready_for_partial_plan() and not self.transcript.snapshot()["final"]:
+            steps = []
+        gate = gate_live_steps(
+            steps,
+            approved_step_ids=self._approved,
+            input_since_observe=self._input_since_observe,
+        )
+        self.last_gate = gate
+        with self._lock:
+            incoming = [item for item in watching if isinstance(item, dict)][:8]
+            if incoming:
+                self._watching = incoming
+            self._speak = speak or self._speak
+            if not gate.get("ok"):
+                self._history.append("plan_guard_rejected")
+                return
+            held_ids = {step.get("step_id") for step in self._held}
+            ready_ids = {step.get("step_id") for step in self._ready}
+            for step in gate.get("held") or []:
+                if step.get("step_id") not in held_ids:
+                    self._held.append(step)
+            for step in gate.get("ready") or []:
+                if self._needs_fresh_observation and str(step.get("capability") or "") in INPUT_CAPABILITIES:
+                    continue
+                if step.get("step_id") not in ready_ids:
+                    self._ready.append(step)
+        if speak:
+            self._history.append(speak[:180])
+
+    def _drain_ready_once(self) -> None:
+        with self._lock:
+            if self._acting or not self._ready:
+                return
+            step = self._ready.pop(0)
+            self._acting = True
+        try:
+            capability = str(step.get("capability") or "")
+            if capability in OBSERVATION_CAPABILITIES or capability == "screen.observe":
+                frame = self.capture.latest() or self.capture.capture_once()
+                outcome = {
+                    "success": frame is not None,
+                    "verified": frame is not None,
+                    "dry_run": True,
+                    "observation": True,
+                }
+                self._input_since_observe = 0
+                self._needs_fresh_observation = False
+            else:
+                # Capture keeps running on its own thread while this action executes.
+                outcome = self.sink.execute(step)
+                if capability in INPUT_CAPABILITIES:
+                    self._input_since_observe += 1
+                    if step.get("requires_fresh_observation_after"):
+                        self._needs_fresh_observation = True
+            receipt = build_live_receipt(
+                step,
+                outcome if isinstance(outcome, dict) else {"success": False},
+                signing_private_key_pem=self.signing_private_key_pem,
+            )
+            with self._lock:
+                self._receipts.append(receipt)
+        finally:
+            with self._lock:
+                self._acting = False
+
+
+_LOOP: LiveObserveActLoop | None = None
+_LOOP_LOCK = threading.Lock()
+
+
+def get_live_loop() -> LiveObserveActLoop:
+    global _LOOP
+    with _LOOP_LOCK:
+        if _LOOP is None:
+            _LOOP = LiveObserveActLoop()
+        return _LOOP
+
+
+def reset_live_loop(loop: LiveObserveActLoop | None = None) -> LiveObserveActLoop:
+    global _LOOP
+    with _LOOP_LOCK:
+        if _LOOP is not None and _LOOP.started:
+            _LOOP.stop()
+        _LOOP = loop or LiveObserveActLoop()
+        return _LOOP
+
+
+def main(argv: list[str] | None = None) -> int:
+    logging.basicConfig(level=os.getenv("CHERRY_EXECUTOR_LOG_LEVEL", "INFO").upper())
+    parser = argparse.ArgumentParser(description="CHERRY AI live observe-act loop")
+    parser.add_argument("--consent", action="store_true", help="Grant session consent and start.")
+    parser.add_argument("--seconds", type=float, default=3.0)
+    args = parser.parse_args(argv)
+    if not args.consent:
+        parser.error("Pass --consent to start live capture.")
+    from backend.nemotron_client import FallbackPlanner, NemotronClient
+
+    loop = LiveObserveActLoop(planner=FallbackPlanner(NemotronClient()))
+    loop.start(consent=True)
+    try:
+        time.sleep(max(0.2, args.seconds))
+        LOGGER.info("Live loop status: %s", loop.status())
+    finally:
+        loop.stop()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
