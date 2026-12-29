@@ -984,10 +984,37 @@
             return instructions.length ? "[User preferences: " + instructions.join(" ") + "] " + message : message;
         }
         function updateSettingsObservation(active) { const el = document.getElementById("setting-observation-status"); if (el) { el.textContent = active ? "ON" : "OFF"; el.classList.toggle("text-emerald-300", active); } }
+        async function probeBackendStatus() {
+            const response = await fetch(API_BASE + "/", { signal: AbortSignal.timeout(5000) });
+            if (!response.ok) throw new Error("HTTP " + response.status);
+            const data = await response.json();
+            if (!data || data.success !== true) throw new Error("Backend health payload was incomplete.");
+            return data;
+        }
+        function applyBackendStatus(badge, detail, data) {
+            if (!badge || !detail) return;
+            if (data) {
+                badge.textContent = "ONLINE";
+                badge.classList.add("text-emerald-300");
+                detail.textContent = (data.version ? "CHERRY AI backend v" + data.version : "Local backend") + " · " + API_BASE.replace(/^https?:\/\//, "");
+            } else {
+                badge.textContent = "OFFLINE";
+                badge.classList.remove("text-emerald-300");
+                detail.textContent = "Start the FastAPI backend on port 8001.";
+            }
+        }
         async function refreshSettingsBackendStatus() {
             const badge = document.getElementById("setting-backend-status"); const detail = document.getElementById("setting-backend-detail"); if (!badge || !detail) return;
-            try { const response = await fetch(API_BASE + "/", { signal: AbortSignal.timeout(2500) }); if (!response.ok) throw new Error("HTTP " + response.status); const data = await response.json(); badge.textContent = "ONLINE"; badge.classList.add("text-emerald-300"); detail.textContent = (data.version ? "CHERRY AI backend v" + data.version : "Local backend") + " · 127.0.0.1:8001"; }
-            catch (_) { badge.textContent = "OFFLINE"; badge.classList.remove("text-emerald-300"); detail.textContent = "Start the FastAPI backend on port 8001."; }
+            try { applyBackendStatus(badge, detail, await probeBackendStatus()); }
+            catch (_) { applyBackendStatus(badge, detail, null); }
+        }
+        async function refreshVisibleBackendStatus() {
+            await refreshSettingsBackendStatus();
+            const awarenessBadge = document.getElementById("awareness-backend-state");
+            const awarenessDetail = document.getElementById("awareness-backend-detail");
+            if (!awarenessBadge || !awarenessDetail) return;
+            try { applyBackendStatus(awarenessBadge, awarenessDetail, await probeBackendStatus()); }
+            catch (_) { applyBackendStatus(awarenessBadge, awarenessDetail, null); }
         }
         function setupSettings() {
             loadCherryAISettings();
@@ -1000,7 +1027,9 @@
             setupPreferencePresets();
             void setupStartupPreference();
             document.getElementById("setting-reset")?.addEventListener("click", () => { try { localStorage.removeItem(SETTINGS_KEY); } catch (_) {} vosiSettings = { ...DEFAULT_SETTINGS }; loadCherryAISettings(); window.dispatchEvent(new CustomEvent("vosi-settings-reset")); const status = document.getElementById("setting-save-status"); if (status) status.textContent = "Defaults restored."; });
-            void refreshSettingsBackendStatus(); setInterval(() => { const page = document.getElementById("tab-page-settings"); if (page && page.style.display !== "none") void refreshSettingsBackendStatus(); }, 10000);
+            void refreshVisibleBackendStatus();
+            setInterval(() => { void refreshVisibleBackendStatus(); }, 3000);
+            window.addEventListener("focus", () => { void refreshVisibleBackendStatus(); });
         }
         function setupOnboarding() {
             const dialog = document.getElementById("setup-wizard");
@@ -2004,16 +2033,9 @@
                 const detail = document.getElementById("awareness-backend-detail");
                 if (!badge || !detail) return;
                 try {
-                    const response = await fetch(API_BASE + "/", { signal: AbortSignal.timeout(2500) });
-                    if (!response.ok) throw new Error("HTTP " + response.status);
-                    const data = await response.json();
-                    badge.textContent = "ONLINE";
-                    badge.classList.add("text-emerald-300");
-                    detail.textContent = (data.version ? "CHERRY AI backend v" + data.version : "Local backend") + " · 127.0.0.1:8001";
+                    applyBackendStatus(badge, detail, await probeBackendStatus());
                 } catch (_) {
-                    badge.textContent = "OFFLINE";
-                    badge.classList.remove("text-emerald-300");
-                    detail.textContent = "Start the FastAPI backend on port 8001.";
+                    applyBackendStatus(badge, detail, null);
                 }
             }
 
@@ -2264,7 +2286,6 @@
                 form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
             });
             void refreshAwarenessBackendStatus();
-            setInterval(() => { const page = document.getElementById("tab-page-awareness"); if (page && page.style.display !== "none") void refreshAwarenessBackendStatus(); }, 10000);
 
             const micBtn = document.getElementById('mic-btn');
             const voiceSettingStatus = document.getElementById('voice-setting-status');

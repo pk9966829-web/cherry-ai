@@ -72,6 +72,7 @@ def test_research_source_limit_clamped_and_invalid(monkeypatch):
         raise AssertionError("Boolean source limit must not be accepted")
 
 def test_synthesis_fallback_preserves_source_ids(monkeypatch):
+    monkeypatch.setattr(core, "_host_is_public", lambda host: True)
     evidence={"query":"topic","sources":[{"title":"Source","url":"https://example.org","evidence":"Some evidence."}]}
     result=core.synthesize_research(evidence)
     assert result["synthesis_status"] in {"evidence_only","ai_synthesized"}

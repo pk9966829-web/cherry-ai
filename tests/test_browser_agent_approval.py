@@ -28,7 +28,8 @@ def test_ticket_expiry(monkeypatch):
     assert not tickets.consume(ticket, "navigate", "session-a", "https://example.org", None)
 
 
-def test_navigation_preview_requires_contextual_approval():
+def test_navigation_preview_requires_contextual_approval(monkeypatch):
+    monkeypatch.setattr(policy, "validate_public_https_url", lambda url: url)
     assert policy.preview("navigate", "https://example.org")["approval_required"]
 
 

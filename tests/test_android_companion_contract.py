@@ -259,9 +259,10 @@ def test_android_talking_to_cherry_ai_interrupts_current_tts_before_listening():
     activity = source("java/com/vosi/companion/MainActivity.kt")
     start = activity.split("private fun startVoiceConversation()", 1)[1].split("private fun showPhoneBatteryStatus", 1)[0]
     assert "stopCompanionSpeech()" in start
-    assert "speakCompanionSpeech(answer," in activity
-    assert "speakCompanionSpeech(message," in activity
+    assert "speakCompanionSpeech(pending," in activity
+    assert "private fun speakCompanionSpeech(text: String, utteranceId: String)" in activity
     assert "textToSpeech?.speak(answer" not in activity
+    assert "textToSpeech?.speak(message" not in activity
 
 
 def test_android_loopback_http_policy_parses_numeric_ipv4_instead_of_prefix_matching():
