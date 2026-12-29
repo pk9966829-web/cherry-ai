@@ -25,8 +25,8 @@ The roadmap consolidates the earlier foundation/chat work with the current brows
 
 - **Current active focus: Phase 3 — Browser Intelligence.**
 - Phase 3 has a working foundation for bounded research and isolated browser actions, but approval UX, authenticated owner identity/account scoping, unified execution receipts, and complete chat/voice/desktop action dispatch still need to be finished and verified.
-- **Phase 4 — Full Device Execution** is in progress, not complete. The paired Windows executor exists, and live drive mode now sends gated steps to that executor. Real click/type/scroll behavior, native consent, and device receipts still need Windows validation.
-- **Phase 11 — Vision and Real-Time Awareness** is in progress, not complete. The live loop has consent-gated capture, SSE planner streaming, planner timing, goal tracking, overlay highlights, panel narration, and a CI eval harness. See `docs/SKYDIVE_LIVE_LOOP.md`. Phase 11 stays open until real Windows capture, DPI/multi-monitor alignment, hosted audio input, and spoken barge-in are verified on hardware.
+- **Phase 4 — Full Device Execution** is in progress, not complete. The paired Windows executor exists, and live drive mode now sends gated steps to that executor, including window, clipboard, dialog, and find-on-page skills. Real click/type/scroll behavior, native consent, and device receipts still need Windows validation.
+- **Phase 11 — Vision and Real-Time Awareness** is in progress, not complete. The live loop has consent-gated capture, SSE planner streaming, planner timing, goal tracking, overlay highlights, panel narration, recovery checks, a session timeline, settings, and a 10-scenario CI eval harness. See `docs/SKYDIVE_LIVE_LOOP.md`. Phase 11 stays open until real Windows capture, DPI/multi-monitor alignment, hosted audio input, and spoken barge-in are verified on hardware.
 - A phase is not considered complete merely because its code exists or a narrow CI workflow passes. Completion requires the relevant security checks, integration tests, and device/platform validation for that phase.
 
 ## Roadmap maintenance rule

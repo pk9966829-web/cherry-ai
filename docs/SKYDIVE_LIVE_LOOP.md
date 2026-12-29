@@ -180,9 +180,20 @@ Cherry AI can now watch, accept speech, plan, and drive gated actions. A fluid w
 
 Safety checks stay mandatory. Cached gate results are reused only for an identical step, allow-list, approval set, and observation debt.
 
+## Phase 5 additions
+
+The live loop can now propose allow-listed window, clipboard, dialog, and find-on-page skills. Each skill still passes the capability allow-list, `plan_guard`, risk classification, observation rules, and approvals. Clipboard, dialog, and file-dialog steps are HIGH risk and wait for the panel.
+
+After an action, recovery checks for an unchanged frame, an unexpected dialog phrase, or a wrong foreground title. It can replan or ask the user. It does not execute recovery actions by itself. Undo hints are text only.
+
+The panel shows a session timeline of plans, approvals, recovery decisions, and receipts, and can export that timeline. Settings can change the provider chain, model names, ASR, TTS device, and FPS. API keys are never displayed or accepted by that form.
+
+The CI eval harness runs 10 scripted scenarios and reports success rate and latency.
+
 ## What this slice does not finish
 
-- Real Windows capture FPS, DPI alignment, drive clicks, and paired-executor receipts still need the owner's PC
+- Real Windows capture FPS, DPI alignment, drive clicks, window focus, clipboard, dialogs, and paired-executor receipts still need the owner's PC
+- Already paired desktops must refresh capabilities after this change, because the executor allow-list grew
 - Hosted Nano Omni `input_audio` was not live-verified here; transcript streaming remains the default
 - Panel TTS falls back to the browser voice when local Parler weights are not loaded
 - Replacing per-action Windows MessageBox consent with a session grant for drive mode
