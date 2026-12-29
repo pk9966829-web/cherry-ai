@@ -48,6 +48,13 @@ CAPABILITY_RISK: dict[str, RiskLevel] = {
     "screen.verify_change": RiskLevel.NONE,
     "device.ui.click_element": RiskLevel.HIGH,
     "device.ui.click_named_element": RiskLevel.HIGH,
+    "device.window.list": RiskLevel.LOW,
+    "device.window.focus": RiskLevel.MEDIUM,
+    "device.clipboard.read": RiskLevel.HIGH,
+    "device.clipboard.write": RiskLevel.HIGH,
+    "device.dialog.respond": RiskLevel.HIGH,
+    "device.dialog.file": RiskLevel.HIGH,
+    "device.browser.find": RiskLevel.MEDIUM,
 }
 
 # Labels that commonly trigger consequential actions. Latin word boundaries
