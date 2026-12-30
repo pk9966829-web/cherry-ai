@@ -243,6 +243,13 @@ def plan_nl_task(request_body: dict, authorization: str | None = Header(default=
     request = request_body.get("request")
     if not isinstance(request, str) or not request.strip():
         raise HTTPException(status_code=422, detail="Missing or empty 'request' field.")
+    idempotency_key = request_body.get("idempotency_key")
+    if idempotency_key is not None and (
+        not isinstance(idempotency_key, str)
+        or not 1 <= len(idempotency_key) <= 128
+        or any(char not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._:-" for char in idempotency_key)
+    ):
+        raise HTTPException(status_code=422, detail="Invalid idempotency key.")
     paired_devices = devices.list_devices(user_id=device.get("user_id")) if device.get("user_id") else []
     if os.getenv("VOSI_MULTI_TENANT", "").strip().lower() not in {"1", "true", "yes"}:
         paired_devices = [item for item in paired_devices if item.get("platform") != "browser"]
@@ -251,6 +258,7 @@ def plan_nl_task(request_body: dict, authorization: str | None = Header(default=
         request, runtime, paired_devices,
         origin_device_id=device.get("device_id"),
         user_id=device.get("user_id"),
+        idempotency_key=idempotency_key,
     )
     if result.error:
         raise HTTPException(status_code=422, detail=result.error)

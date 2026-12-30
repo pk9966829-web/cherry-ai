@@ -137,7 +137,8 @@ def _validate_phase72_alignment(normalized: Any, raw_decomposition: Any) -> Any:
 
 def plan_from_nl(request: str, runtime: Any, devices: List[dict[str, Any]],
                  origin_device_id: Optional[str] = None,
-                 user_id: Optional[str] = None) -> PlannerResult:
+                 user_id: Optional[str] = None,
+                 idempotency_key: Optional[str] = None) -> PlannerResult:
     """Plan, validate decomposition, then pass ordered actions to the safe runtime gate."""
     if not isinstance(request, str) or not request.strip() or len(request.strip()) > 2000:
         return PlannerResult(error="Request must be non-empty and at most 2000 characters.")
@@ -221,7 +222,8 @@ def plan_from_nl(request: str, runtime: Any, devices: List[dict[str, Any]],
         "scheduled_at": normalized.scheduled_at,
     }
     task = _safe_task_plan(safe_plan, request.strip(), runtime, paired_devices=devices,
-                           origin_device_id=origin_device_id, user_id=user_id)
+                           origin_device_id=origin_device_id, user_id=user_id,
+                           idempotency_key=idempotency_key)
     if not task:
         return PlannerResult(error="Plan rejected by runtime capability, executor, device, or argument validation.",
                              model_response=model_output, intent=normalized.intent)
