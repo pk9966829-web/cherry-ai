@@ -28,7 +28,9 @@ from desktop.live_frames import crop_changed_region
 from desktop.live_goal import GoalTracker
 from desktop.live_grounding import ground_click
 from desktop.live_narration import LiveNarrator
+from desktop.live_memory import planner_memory_lines
 from desktop.live_recovery import assess_recovery
+from desktop.live_suggest import suggest_from_watching
 from desktop.live_safety import build_live_receipt, gate_live_steps
 from desktop.live_timing import LoopTimings
 from desktop.live_voice import StreamingTranscript
@@ -164,6 +166,7 @@ class LiveObserveActLoop:
         self.recovery: dict[str, Any] = {"action": "continue", "reason": ""}
         self._awaiting_user = False
         self._expected_window = ""
+        self.suggestion: dict[str, Any] = {"suggest_only": True, "text": "", "steps": []}
 
     def interrupted(self) -> bool:
         return self._kill.is_set() or self._paused.is_set() or self._stop.is_set()
@@ -347,6 +350,7 @@ class LiveObserveActLoop:
             "narration": {"speaking": self.narrator.speaking, "last": self.narrator.spoken[-1] if self.narrator.spoken else ""},
             "recovery": dict(self.recovery),
             "awaiting_user": self._awaiting_user,
+            "suggestion": dict(getattr(self, "suggestion", {}) or {}),
             "timeline": list(self._timeline[-20:]),
             "last_gate_ok": None if self.last_gate is None else bool(self.last_gate.get("ok")),
             "execution_authorized": False,
@@ -400,7 +404,7 @@ class LiveObserveActLoop:
         transcript = self.transcript.planner_text()
         cropped, crop = crop_changed_region(self._previous_jpeg, frame.jpeg_bytes)
         self._previous_jpeg = frame.jpeg_bytes
-        history = list(self._history[-6:]) + self.goal.model_history()
+        history = list(self._history[-6:]) + self.goal.model_history() + planner_memory_lines()
         self._plan_fingerprints = set()
         audio_enabled = os.getenv("VOSI_NVIDIA_AUDIO", "").strip().lower() in {"1", "true", "yes", "on"}
         plan_started = time.perf_counter()
@@ -444,6 +448,12 @@ class LiveObserveActLoop:
         steps = plan.get("steps") if isinstance(plan.get("steps"), list) else []
         if transcript and not self.transcript.ready_for_partial_plan() and not self.transcript.snapshot()["final"]:
             steps = []
+        suggestion = suggest_from_watching(watching, transcript=transcript)
+        self.suggestion = suggestion
+        if suggestion.get("suggest_only"):
+            steps = []
+            if suggestion.get("text") and not speak:
+                speak = str(suggestion["text"])
         steps = self._unseen_steps(steps)
         safety_started = time.perf_counter()
         gate = gate_live_steps(
@@ -576,7 +586,9 @@ class LiveObserveActLoop:
             return
         steps = partial.get("steps") if isinstance(partial.get("steps"), list) else []
         transcript = self.transcript.planner_text()
-        if transcript and not self.transcript.ready_for_partial_plan() and not self.transcript.snapshot()["final"]:
+        if not transcript:
+            return
+        if not self.transcript.ready_for_partial_plan() and not self.transcript.snapshot()["final"]:
             return
         steps = self._unseen_steps(steps)
         if not steps:

@@ -17,6 +17,7 @@ def _drive_loop(turns, *, delay=0.0):
     capture = LiveCapturePipeline(source, target_fps=10.0, heartbeat_seconds=0.05)
     executor = FakeDesktopExecutor(delay_seconds=delay)
     loop = LiveObserveActLoop(capture=capture, planner=ScriptedPlanner(turns), planner_interval=0.05)
+    loop.update_transcript("do the requested desktop step", final=True)
     loop.bind_drive(executor)
     return loop, executor
 

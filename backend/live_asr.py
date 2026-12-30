@@ -59,15 +59,30 @@ def transcribe_wav_chunk(wav_bytes: bytes, env: Mapping[str, str] | None = None)
         "max_tokens": 200,
         "temperature": 0,
     }
-    try:
-        response = requests.post(
-            config["base_url"].rstrip("/") + "/chat/completions",
-            headers={"Authorization": f"Bearer {config['api_key']}", "Content-Type": "application/json"},
-            json=payload,
-            timeout=12,
-        )
-    except requests.RequestException:
-        return {"ok": False, "text": "", "reason": "asr_unreachable", "provider": config["provider"]}
+    response = None
+    last_reason = "asr_unreachable"
+    for attempt in range(2):
+        try:
+            response = requests.post(
+                config["base_url"].rstrip("/") + "/chat/completions",
+                headers={"Authorization": f"Bearer {config['api_key']}", "Content-Type": "application/json"},
+                json=payload,
+                timeout=12,
+            )
+        except requests.Timeout:
+            last_reason = "asr_timeout"
+            response = None
+        except requests.RequestException:
+            last_reason = "asr_unreachable"
+            response = None
+        if response is not None and response.status_code not in {429, 503}:
+            break
+        if response is not None:
+            last_reason = f"http_{response.status_code}"
+        if attempt == 0:
+            continue
+    if response is None:
+        return {"ok": False, "text": "", "reason": last_reason, "provider": config["provider"]}
     if response.status_code >= 400:
         return {"ok": False, "text": "", "reason": f"http_{response.status_code}", "provider": config["provider"]}
     try:
