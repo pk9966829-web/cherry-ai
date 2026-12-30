@@ -63,8 +63,14 @@ function render(status: any) {
 async function refresh() {
   try {
     const response = await fetch(API + "/live/status");
-    render(await response.json());
+    const status = await response.json();
+    panelRunning = Boolean(status.running);
+    render(status);
+    const spoken = String(status.narration?.last || "");
+    if (status.transcript?.mid_utterance || status.degraded_reason) stopSpeech();
+    else void playNarration(spoken);
   } catch (error) {
+    panelRunning = false;
     if (statusEl) statusEl.textContent = "Backend offline at http://127.0.0.1:8001";
   }
 }
@@ -75,7 +81,7 @@ function clearChecks() {
 
 document.getElementById("driveBtn")?.addEventListener("click", async () => {
   clearChecks();
-  await post("/live/start", { consent: true, fps: 8, mode: "drive", drive_enabled: true });
+  await post("/live/start", { consent: true, mode: "drive", drive_enabled: true });
   const invoke = (window as any).__TAURI__?.core?.invoke;
   if (invoke) {
     await invoke("show_live_overlay");
@@ -84,7 +90,7 @@ document.getElementById("driveBtn")?.addEventListener("click", async () => {
 });
 document.getElementById("startBtn")?.addEventListener("click", async () => {
   clearChecks();
-  await post("/live/start", { consent: true, fps: 8, mode: "preview" });
+  await post("/live/start", { consent: true, mode: "preview" });
   const invoke = (window as any).__TAURI__?.core?.invoke;
   if (invoke) {
     await invoke("show_live_overlay");
@@ -233,19 +239,18 @@ document.getElementById("saveSettingsBtn")?.addEventListener("click", async () =
 
 void loadSettings();
 
-const originalRefresh = refresh;
-async function refreshAndSpeak() {
-  await originalRefresh();
-  try {
-    const response = await fetch(API + "/live/status");
-    const status = await response.json();
-    const spoken = String(status.narration?.last || "");
-    if (status.transcript?.mid_utterance || status.degraded_reason) stopSpeech();
-    else void playNarration(spoken);
-  } catch {
-    // Status errors are already shown by refresh().
-  }
+let panelRunning = false;
+document.getElementById("liteBtn")?.addEventListener("click", async () => {
+  const button = document.getElementById("liteBtn");
+  const turningOff = button?.textContent === "Lite mode on";
+  await post("/live/settings", { VOSI_LITE_MODE: turningOff ? "false" : "true" });
+  if (button) button.textContent = turningOff ? "Lite mode off" : "Lite mode on";
+});
+
+async function pollPanel() {
+  await refresh();
+  const delay = panelRunning ? 700 : 1600;
+  window.setTimeout(() => { void pollPanel(); }, delay);
 }
 
-void refreshAndSpeak();
-window.setInterval(() => { void refreshAndSpeak(); }, 400);
+void pollPanel();
