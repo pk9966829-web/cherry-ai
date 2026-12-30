@@ -190,6 +190,12 @@ The panel shows a session timeline of plans, approvals, recovery decisions, and 
 
 The CI eval harness runs 10 scripted scenarios and reports success rate and latency.
 
+## Phase 6 additions
+
+The planner can read non-sensitive companion memories. If the user has not asked for anything, the loop may suggest what it sees and returns no executable steps. A request that names two apps gets separate subgoals. Partial speech waits for a short pause before acting. A hosted stream that ends before a complete reply is treated as a failure and falls back instead of acting on a truncated plan. Hosted ASR retries once on timeout or 429/503.
+
+The Tauri desktop app always uses `http://127.0.0.1:8001` and replaces a stale saved `cherry_api_base`. Browser builds keep a configurable URL. Network/CORS failures, HTTP errors, and invalid JSON are reported separately.
+
 ## What this slice does not finish
 
 - Real Windows capture FPS, DPI alignment, drive clicks, window focus, clipboard, dialogs, and paired-executor receipts still need the owner's PC
