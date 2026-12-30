@@ -415,8 +415,15 @@ class LiveObserveActLoop:
     def _plan_from_frame(self, frame: Frame | None) -> None:
         if frame is None:
             return
-        if self._needs_fresh_observation and frame.digest == self._last_planned_digest:
-            return
+        if self._needs_fresh_observation:
+            # A fresh frame is an observation even when its pixels are unchanged.
+            # Comparing only digests can deadlock the loop after an action whose
+            # result is visually subtle (or when the next frame is identical).
+            action_started_at = float(getattr(self, "_action_started_at", 0.0) or 0.0)
+            if not frame.captured_at or frame.captured_at + 0.001 < action_started_at:
+                return
+            self._needs_fresh_observation = False
+            self._input_since_observe = 0
         planner = self.planner
         transcript = self.transcript.planner_text()
         cropped, crop = crop_changed_region(self._previous_jpeg, frame.jpeg_bytes)
