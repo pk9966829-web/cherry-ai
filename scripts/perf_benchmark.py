@@ -14,19 +14,32 @@ BACKEND = ROOT / "backend"
 
 
 def _rss_kb(pid: int) -> int:
-    status = Path(f"/proc/{pid}/status").read_text(encoding="utf-8")
-    return int(status.split("VmRSS:")[1].split()[0])
+    try:
+        import psutil
+
+        return int(psutil.Process(pid).memory_info().rss / 1024)
+    except ImportError:
+        status = Path(f"/proc/{pid}/status").read_text(encoding="utf-8")
+        return int(status.split("VmRSS:")[1].split()[0])
 
 
 def _cpu_pct(pid: int, seconds: float = 2.0) -> float:
-    def ticks() -> int:
-        parts = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").split()
-        return int(parts[13]) + int(parts[14])
+    try:
+        import psutil
 
-    clk = os.sysconf("SC_CLK_TCK")
-    start = ticks()
-    time.sleep(seconds)
-    return round((ticks() - start) / clk / seconds * 100.0, 2)
+        process = psutil.Process(pid)
+        process.cpu_percent(interval=None)
+        time.sleep(seconds)
+        return round(float(process.cpu_percent(interval=None)), 2)
+    except ImportError:
+        def ticks() -> int:
+            parts = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").split()
+            return int(parts[13]) + int(parts[14])
+
+        clk = os.sysconf("SC_CLK_TCK")
+        start = ticks()
+        time.sleep(seconds)
+        return round((ticks() - start) / clk / seconds * 100.0, 2)
 
 
 def _wait(url: str, timeout: float = 20.0) -> float:
