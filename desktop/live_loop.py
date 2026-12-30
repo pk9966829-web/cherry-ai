@@ -385,7 +385,10 @@ class LiveObserveActLoop:
             ):
                 self._plan_from_frame(frame)
                 self._last_plan_monotonic = time.monotonic()
-            self._stop.wait(min(0.1, self.planner_interval))
+            wait_for = min(0.1, self.planner_interval)
+            if self.degraded_reason:
+                wait_for = max(wait_for, 1.0)
+            self._stop.wait(wait_for)
 
     def _action_worker(self) -> None:
         while not self._stop.is_set():

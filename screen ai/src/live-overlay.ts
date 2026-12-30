@@ -53,4 +53,4 @@ async function refresh() {
 }
 
 void refresh();
-window.setInterval(() => { void refresh(); }, 200);
+window.setInterval(() => { void refresh(); }, 500);

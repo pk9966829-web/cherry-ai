@@ -5,6 +5,7 @@ for the floating panel and overlay.
 """
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,7 @@ apply_saved_settings()
 from nemotron_client import FallbackPlanner, NemotronClient
 
 router = APIRouter(prefix="/live", tags=["CHERRY live loop"])
+_PROBE_CACHE: dict[str, Any] = {"at": 0.0, "payload": None}
 
 
 def _ensure_loop() -> LiveObserveActLoop:
@@ -37,8 +39,13 @@ def _ensure_loop() -> LiveObserveActLoop:
 def live_status() -> dict[str, Any]:
     loop = get_live_loop()
     payload = loop.status()
-    client = NemotronClient()
-    payload["nemotron"] = client.status()
+    import time
+
+    now = time.monotonic()
+    if _PROBE_CACHE["payload"] is None or now - float(_PROBE_CACHE["at"]) >= 8.0:
+        _PROBE_CACHE["payload"] = NemotronClient().status()
+        _PROBE_CACHE["at"] = now
+    payload["nemotron"] = dict(_PROBE_CACHE["payload"])
     asr = asr_config()
     payload["asr"] = {k: v for k, v in asr.items() if k != "api_key"}
     payload["execution_authorized"] = False
@@ -50,7 +57,8 @@ def live_start(body: dict[str, Any] | None = None) -> dict[str, Any]:
     body = body or {}
     if body.get("consent") is not True:
         raise HTTPException(status_code=403, detail="Live capture requires explicit session consent.")
-    fps = body.get("fps", 8)
+    lite = os.getenv("VOSI_LITE_MODE", "true").strip().lower() not in {"0", "false", "no", "off"}
+    fps = body.get("fps", 4 if lite else 8)
     try:
         fps_value = float(fps)
     except (TypeError, ValueError) as exc:

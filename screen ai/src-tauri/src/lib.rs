@@ -1112,7 +1112,7 @@ pub fn run() {
                 // before VOSI emits the first click-guidance event.
                 let _ = window.set_always_on_top(true);
                 let _ = window.set_ignore_cursor_events(true);
-                let _ = window.show();
+                let _ = window.hide();
             }
             if let Some(window) = app.get_webview_window("live-panel") {
                 let _ = window.set_always_on_top(true);
