@@ -21,11 +21,11 @@ SCENARIOS = [
         "utterance": "open Notepad and write a shopping list",
         "turns": [
             {"speak": "Opening Notepad.", "steps": [_step("launch-1", "device.app.launch", {"app": "notepad"}, "Open Notepad")]},
-            # The first typing proposal is deferred until the post-launch
-            # observation barrier has been satisfied. The planner then retries
-            # the same intent on the next fresh frame.
-            {"speak": "Checking that Notepad is ready.", "steps": [_step("type-1", "device.keyboard.type_text", {"text": "milk, eggs"}, "Type shopping list")]},
-            {"speak": "Writing the list.", "steps": [_step("type-2", "device.keyboard.type_text", {"text": "milk, eggs"}, "Type shopping list")]},
+            # Explicitly observe the newly launched app before sending input.
+            # This mirrors the live-loop safety barrier and avoids treating a
+            # successful launch as proof that the target window is ready.
+            {"speak": "Checking that Notepad is ready.", "steps": [_step("observe-1", "screen.observe", {}, "Verify Notepad is ready")]},
+            {"speak": "Writing the list.", "steps": [_step("type-1", "device.keyboard.type_text", {"text": "milk, eggs"}, "Type shopping list")]},
         ],
         "expect_executed": ["device.app.launch", "device.keyboard.type_text"],
     },
