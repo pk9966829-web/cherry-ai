@@ -1114,10 +1114,6 @@ pub fn run() {
                 let _ = window.set_ignore_cursor_events(true);
                 let _ = window.hide();
             }
-            if let Some(window) = app.get_webview_window("live-panel") {
-                let _ = window.set_always_on_top(true);
-                let _ = window.show();
-            }
             if let Some(window) = app.get_webview_window("live-overlay") {
                 let _ = window.hide();
                 let _ = window.set_ignore_cursor_events(true);
