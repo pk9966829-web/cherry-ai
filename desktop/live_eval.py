@@ -19,6 +19,7 @@ SCENARIOS = [
     {
         "id": "open-notepad-and-type",
         "utterance": "open Notepad and write a shopping list",
+        "unchanged_observation_after_action": True,
         "turns": [
             {"speak": "Opening Notepad.", "steps": [_step("launch-1", "device.app.launch", {"app": "notepad"}, "Open Notepad")]},
             # Explicitly observe the newly launched app before sending input.
@@ -95,7 +96,12 @@ SCENARIOS = [
 
 
 def run_scenario(scenario: dict[str, Any]) -> dict[str, Any]:
-    frames = [Image.new("RGB", (320, 180), (20 + index * 12, 40, 70)) for index in range(16)]
+    if scenario.get("unchanged_observation_after_action"):
+        # A new observation may be byte-identical after an action; its timestamp
+        # still makes it fresh and must unblock the next planner turn.
+        frames = [Image.new("RGB", (320, 180), (32, 48, 72)) for _ in range(16)]
+    else:
+        frames = [Image.new("RGB", (320, 180), (20 + index * 12, 40, 70)) for index in range(16)]
     capture = LiveCapturePipeline(FakeFrameSource(frames=frames), target_fps=10.0, heartbeat_seconds=0.05)
     executor = FakeDesktopExecutor()
     loop = LiveObserveActLoop(
