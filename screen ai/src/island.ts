@@ -489,12 +489,13 @@ function startListening(): void {
   try {
     const active = new Speech();
     recognition = active;
-    active.lang = "en-US";
+    // Match the existing CHERRY AI voice companion's Indian-English STT settings.
+    active.lang = "en-IN";
     active.continuous = false;
-    active.interimResults = true;
+    active.interimResults = false;
     active.maxAlternatives = 1;
     active.onresult = (event) => {
-      const results = Array.from(event.results as ArrayLike<{ 0: { transcript: string } }>);
+      const results = Array.from(event.results);
       const spoken = results.map((result) => result[0]?.transcript || "").join(" ");
       if (taskInput) taskInput.value = applyTranscript(taskInput.value, spoken);
     };
