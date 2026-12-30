@@ -61,8 +61,12 @@ def test_sensitive_foreground_is_blocked():
     assert pipeline.stats.blocked >= 1
 
 
-def test_background_loop_reaches_target_fps_range():
-    pipeline = _pipeline()
+def test_background_loop_reaches_target_fps_range(monkeypatch):
+    monkeypatch.setenv("VOSI_LITE_MODE", "false")
+    source = FakeFrameSource(frames=[
+        Image.new("RGB", (320, 180), (index * 15, 40, 80)) for index in range(20)
+    ])
+    pipeline = LiveCapturePipeline(source, target_fps=8.0, heartbeat_seconds=0.2)
     pipeline.grant_consent()
     pipeline.start()
     time.sleep(0.7)

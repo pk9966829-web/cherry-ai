@@ -348,17 +348,28 @@ class LiveCapturePipeline:
         self._thread = None
 
     def _run(self) -> None:
-        interval = 1.0 / self.target_fps
+        idle_streak = 0
         while not self._stop.is_set():
             started = time.monotonic()
+            frame = None
             try:
                 if self._consent and not self._paused:
-                    self.capture_once()
+                    frame = self.capture_once()
                     self.last_error = None if self.last_error != "sensitive_foreground" else self.last_error
             except LiveCaptureError as exc:
                 self.last_error = str(exc)
             except Exception as exc:  # pragma: no cover - defensive around OS grabbers
                 self.last_error = type(exc).__name__
+            if frame is not None and frame.skipped_duplicate:
+                idle_streak += 1
+            else:
+                idle_streak = 0
+            fps = self.target_fps
+            if os.getenv("VOSI_LITE_MODE", "true").strip().lower() not in {"0", "false", "no", "off"}:
+                fps = min(fps, 4.0)
+            if idle_streak >= 3:
+                fps = min(fps, 2.0)
+            interval = 1.0 / max(1.0, fps)
             remaining = interval - (time.monotonic() - started)
             if remaining > 0:
                 self._stop.wait(remaining)

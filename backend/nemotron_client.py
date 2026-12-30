@@ -387,6 +387,8 @@ class NemotronClient:
         self.last_error: str | None = None
         self.reachable = False
         self._cooldown_until = 0.0
+        self._probe_cache: dict[str, Any] | None = None
+        self._probe_cached_at = 0.0
 
     def public_status(self) -> dict[str, Any]:
         probe = self.probe()
@@ -411,6 +413,15 @@ class NemotronClient:
         return self.public_status()
 
     def probe(self) -> dict[str, Any]:
+        now = time.monotonic()
+        if self._probe_cache is not None and now - self._probe_cached_at < 8.0:
+            return dict(self._probe_cache)
+        result = self._probe_uncached()
+        self._probe_cache = dict(result)
+        self._probe_cached_at = now
+        return result
+
+    def _probe_uncached(self) -> dict[str, Any]:
         if not self.enabled:
             self.reachable = False
             return {"reachable": False, "reason": "disabled"}
