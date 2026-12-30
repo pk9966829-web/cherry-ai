@@ -328,9 +328,16 @@ expandButton?.addEventListener("click", () => {
   render();
 });
 
-window.setInterval(() => {
+const placeTimer = window.setInterval(() => {
+  if (document.hidden) return;
   void invoke("place_dynamic_island", { force: false }).catch(() => undefined);
 }, 8000);
+
+window.addEventListener("beforeunload", () => {
+  streamGeneration += 1;
+  window.clearInterval(placeTimer);
+  window.clearTimeout(collapseTimer);
+});
 
 render();
 streamGeneration += 1;

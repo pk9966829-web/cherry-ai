@@ -41,6 +41,9 @@ from googleapiclient.discovery import build
 
 load_dotenv(Path(__file__).resolve().parent / ".env")
 
+from resource_manager import apply_library_thread_limits, resources
+apply_library_thread_limits()
+
 from companion import router as companion_router
 app.include_router(companion_router)
 from companion_core_api import router as companion_core_router
@@ -94,8 +97,6 @@ app.include_router(live_loop_router)
 app.include_router(action_event_router)
 from tts_api import router as tts_router
 from resource_api import router as resource_router
-from resource_manager import apply_library_thread_limits
-apply_library_thread_limits()
 app.include_router(tts_router)
 app.include_router(resource_router)
 
@@ -109,12 +110,14 @@ _specialist_supervisor = build_configured_supervisor(
 
 @app.on_event("startup")
 def _start_specialist_supervisor():
+    resources.start_sampler(interval_seconds=2.5)
     if _specialist_supervisor is not None:
         _specialist_supervisor.start()
 
 
 @app.on_event("shutdown")
 def _stop_specialist_supervisor():
+    resources.stop_sampler()
     if _specialist_supervisor is not None:
         _specialist_supervisor.stop()
     from tts_api import shutdown_tts

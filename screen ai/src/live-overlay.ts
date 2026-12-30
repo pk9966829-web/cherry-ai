@@ -22,11 +22,23 @@ function box(item: any, pending = false) {
   return node;
 }
 
+let lastSignature = "";
+let overlayTimer: number | undefined;
+let overlayRunning = false;
+
 async function refresh() {
-  if (!layer) return;
+  if (!layer || document.hidden) return;
   try {
     const response = await fetch(API + "/live/overlay");
     const payload = await response.json();
+    overlayRunning = Boolean(payload.running);
+    const sig = JSON.stringify([
+      payload.watching || [],
+      payload.highlight || null,
+      payload.pending_target || null,
+    ]);
+    if (sig === lastSignature) return;
+    lastSignature = sig;
     layer.replaceChildren();
     for (const item of payload.watching || []) {
       layer.appendChild(box(item));
@@ -48,9 +60,33 @@ async function refresh() {
       }
     }
   } catch {
-    layer.replaceChildren();
+    overlayRunning = false;
+    if (lastSignature !== "offline") {
+      lastSignature = "offline";
+      layer.replaceChildren();
+    }
   }
 }
 
-void refresh();
-window.setInterval(() => { void refresh(); }, 500);
+function scheduleOverlay() {
+  window.clearTimeout(overlayTimer);
+  if (document.hidden) return;
+  const delay = overlayRunning ? 500 : 2000;
+  overlayTimer = window.setTimeout(() => { void pollOverlay(); }, delay);
+}
+
+async function pollOverlay() {
+  if (document.hidden) return;
+  await refresh();
+  scheduleOverlay();
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    window.clearTimeout(overlayTimer);
+  } else {
+    void pollOverlay();
+  }
+});
+
+void pollOverlay();

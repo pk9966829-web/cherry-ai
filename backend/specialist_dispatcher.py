@@ -15,6 +15,15 @@ from specialist_work_orders import SpecialistWorkOrderStore
 MAX_SPECIALIST_CONCURRENCY = 3
 
 
+def _resource_aware_concurrency(requested: int) -> int:
+    try:
+        from resource_manager import resources
+
+        return max(1, min(requested, resources.effective_workers(requested)))
+    except Exception:
+        return requested
+
+
 def dispatch_specialist_work_orders(
     *,
     store: SpecialistWorkOrderStore,
@@ -63,6 +72,11 @@ def dispatch_specialist_work_orders(
         order_id = str(item.get("work_order_id") or "")
         worker_id = f"{worker_id_prefix}-{index + 1}"
         try:
+            from resource_manager import resources
+            resources.worker_started()
+        except Exception:
+            resources = None
+        try:
             value = worker_runner(
                 task=task,
                 work_order=store.get_order(order_id),
@@ -76,9 +90,13 @@ def dispatch_specialist_work_orders(
                 "worker_id": worker_id,
                 "error_type": type(exc).__name__,
             }
+        finally:
+            if resources is not None:
+                resources.worker_finished()
 
+    effective_concurrency = _resource_aware_concurrency(max_concurrency)
     if assigned:
-        with ThreadPoolExecutor(max_workers=min(max_concurrency, len(assigned))) as pool:
+        with ThreadPoolExecutor(max_workers=min(effective_concurrency, len(assigned))) as pool:
             futures = [pool.submit(run_one, index, item) for index, item in enumerate(assigned)]
             for future in as_completed(futures):
                 order_id, outcome = future.result()
@@ -95,6 +113,7 @@ def dispatch_specialist_work_orders(
         "account_id": account_id,
         "dispatched_count": sum(1 for item in ordered_outcomes if item.get("status") == "dispatched"),
         "worker_error_count": sum(1 for item in ordered_outcomes if item.get("status") == "dispatcher_error"),
+        "effective_concurrency": effective_concurrency,
         "lease_recovery": recovery,
         "outcomes": ordered_outcomes,
         "review": review,

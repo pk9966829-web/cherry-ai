@@ -60,17 +60,29 @@ class FrameSource(Protocol):
 
 def _encode_jpeg(image: Any, quality: int = 70) -> bytes:
     buffer = io.BytesIO()
-    rgb = image.convert("RGB")
-    rgb.save(buffer, format="JPEG", quality=quality, optimize=True)
+    rgb = image if getattr(image, "mode", None) == "RGB" else image.convert("RGB")
+    rgb.save(buffer, format="JPEG", quality=int(quality))
     return buffer.getvalue()
 
 
 def downscale_image(image: Any, max_width: int = 1280, max_height: int = 720) -> Any:
     if max_width < 16 or max_height < 16:
         raise ValueError("Downscale bounds must be at least 16 pixels.")
+    width, height = image.size
+    if width <= max_width and height <= max_height:
+        return image
     clone = image.copy()
     clone.thumbnail((max_width, max_height))
     return clone
+
+
+def thumbnail_signature(image: Any, size: tuple[int, int] = (32, 18)) -> bytes:
+    """Tiny grayscale thumbnail for fast change detection before full JPEG encoding."""
+    try:
+        thumb = image.resize(size).convert("L")
+        return thumb.tobytes()
+    except Exception:
+        return b""
 
 
 def frame_digest(jpeg_bytes: bytes) -> str:
@@ -134,18 +146,66 @@ class UnavailableFrameSource:
         raise LiveCaptureError(self.reason)
 
 
+_PROCESS_NAME_CACHE: dict[int, str] = {}
+_PROCESS_NAME_CACHE_LOCK = threading.Lock()
+
+
 class WindowsFrameSource:
-    """mss when available, otherwise Pillow ImageGrab, with monitor/DPI metadata."""
+    """Reusable mss grabber when available, otherwise Pillow ImageGrab, with monitor/DPI metadata."""
+
+    def __init__(self) -> None:
+        self._mss: Any = None
+        self._lock = threading.Lock()
+
+    def _grab_with_mss(self) -> Any:
+        import mss
+        from PIL import Image
+
+        with self._lock:
+            if self._mss is None:
+                grabber_cls = getattr(mss, "MSS", None) or mss.mss
+                self._mss = grabber_cls()
+            try:
+                monitor = self._mss.monitors[0]
+                raw = self._mss.grab(monitor)
+                return Image.frombytes("RGB", raw.size, raw.rgb)
+            except Exception:
+                try:
+                    self._mss.close()
+                except Exception:
+                    pass
+                self._mss = None
+                raise
+
+    def close(self) -> None:
+        with self._lock:
+            if self._mss is not None:
+                try:
+                    self._mss.close()
+                except Exception:
+                    pass
+                self._mss = None
 
     def grab(self) -> tuple[Any, dict[str, Any]]:
         if os.name != "nt":
             raise LiveCaptureError("Live Windows capture is available only on Windows.")
-        image = _grab_windows_image()
+        try:
+            image = self._grab_with_mss()
+        except Exception:
+            image = _grab_windows_image_fallback()
         metadata = _windows_foreground_metadata()
         from desktop.live_monitors import current_layout
 
         metadata["layout"] = current_layout()
         return image, metadata
+
+
+def _grab_windows_image_fallback() -> Any:
+    try:
+        from PIL import ImageGrab
+    except ImportError as exc:
+        raise LiveCaptureError("Install Pillow to capture the desktop.") from exc
+    return ImageGrab.grab(all_screens=True)
 
 
 def _grab_windows_image() -> Any:
@@ -159,11 +219,46 @@ def _grab_windows_image() -> Any:
             raw = grabber.grab(monitor)
             return Image.frombytes("RGB", raw.size, raw.rgb)
     except Exception:
+        return _grab_windows_image_fallback()
+
+
+def _lookup_process_name(pid: int) -> str:
+    if pid <= 0:
+        return ""
+    with _PROCESS_NAME_CACHE_LOCK:
+        cached = _PROCESS_NAME_CACHE.get(pid)
+    if cached is not None:
+        return cached
+    name = ""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        handle = ctypes.windll.kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if handle:
+            try:
+                buf = ctypes.create_unicode_buffer(512)
+                size = wintypes.DWORD(512)
+                if ctypes.windll.kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+                    name = os.path.basename(buf.value)
+            finally:
+                ctypes.windll.kernel32.CloseHandle(handle)
+    except Exception:
+        name = ""
+    if not name:
         try:
-            from PIL import ImageGrab
-        except ImportError as exc:
-            raise LiveCaptureError("Install Pillow to capture the desktop.") from exc
-        return ImageGrab.grab(all_screens=True)
+            import psutil
+
+            name = psutil.Process(pid).name()
+        except Exception:
+            name = ""
+    if name:
+        with _PROCESS_NAME_CACHE_LOCK:
+            if len(_PROCESS_NAME_CACHE) >= 128:
+                _PROCESS_NAME_CACHE.clear()
+            _PROCESS_NAME_CACHE[pid] = name
+    return name
 
 
 def _windows_foreground_metadata() -> dict[str, Any]:
@@ -186,12 +281,7 @@ def _windows_foreground_metadata() -> dict[str, Any]:
             bounds = {"left": int(rect.left), "top": int(rect.top), "right": int(rect.right), "bottom": int(rect.bottom)}
         pid = wintypes.DWORD()
         user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-        try:
-            import psutil
-
-            app = psutil.Process(int(pid.value)).name()
-        except Exception:
-            app = ""
+        app = _lookup_process_name(int(pid.value))
     window = {"application_name": app, "title": title, "bounds": bounds}
     return {"application_name": app, "title": title, "windows": [window]}
 
@@ -210,6 +300,7 @@ class CaptureStats:
     blocked: int = 0
     started_at: float = 0.0
     last_emit_at: float = 0.0
+    last_encode_ms: float = 0.0
 
     def fps(self, now: float | None = None) -> float:
         stamp = time.monotonic() if now is None else now
@@ -217,8 +308,17 @@ class CaptureStats:
         return round(self.emitted / elapsed, 2)
 
 
+def _resource_pressure_level() -> str:
+    try:
+        from resource_manager import resources
+
+        return str(resources.pressure())
+    except Exception:
+        return "normal"
+
+
 class LiveCapturePipeline:
-    """Background capture at a target FPS after explicit session consent."""
+    """Background capture at an adaptive target FPS after explicit session consent."""
 
     def __init__(
         self,
@@ -231,13 +331,15 @@ class LiveCapturePipeline:
         private_mode: bool = False,
         target_app: str | None = None,
         on_frame: Callable[[Frame], None] | None = None,
+        jpeg_quality: int = 70,
     ) -> None:
-        if not 1.0 <= float(target_fps) <= 30.0:
-            raise ValueError("target_fps must be between 1 and 30.")
+        if not 0.25 <= float(target_fps) <= 30.0:
+            raise ValueError("target_fps must be between 0.25 and 30.")
         self.source = source or default_frame_source()
         self.target_fps = float(target_fps)
         self.max_width = max_width
         self.max_height = max_height
+        self.jpeg_quality = int(jpeg_quality)
         self.heartbeat_seconds = heartbeat_seconds
         self.private_mode = private_mode
         self.target_app = target_app
@@ -245,10 +347,12 @@ class LiveCapturePipeline:
         self._consent = False
         self._paused = False
         self._stop = threading.Event()
+        self.frame_event = threading.Event()
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
         self._latest: Frame | None = None
         self._last_digest = ""
+        self._last_thumb = b""
         self._last_emit = 0.0
         self.stats = CaptureStats()
         self.last_error: str | None = None
@@ -264,6 +368,8 @@ class LiveCapturePipeline:
         self._consent = False
         with self._lock:
             self._latest = None
+            self._last_thumb = b""
+            self._last_digest = ""
 
     def pause(self) -> None:
         self._paused = True
@@ -299,9 +405,38 @@ class LiveCapturePipeline:
             self.last_error = str(decision.get("reason") or "capture_blocked")
             return None
         source_width, source_height = image.size
+        now = time.monotonic()
+
+        # Fast path: compare a tiny grayscale thumbnail before downscaling/JPEG encoding.
+        thumb = thumbnail_signature(image)
+        prev = self._latest
+        if (
+            thumb
+            and prev is not None
+            and thumb == self._last_thumb
+            and (now - self._last_emit) < self.heartbeat_seconds
+        ):
+            dup_frame = Frame(
+                jpeg_bytes=prev.jpeg_bytes,
+                width=prev.width,
+                height=prev.height,
+                captured_at=time.time(),
+                digest=prev.digest,
+                source_width=source_width,
+                source_height=source_height,
+                skipped_duplicate=True,
+                application_name=app,
+                title=title,
+            )
+            self.stats.captured += 1
+            self.stats.duplicates += 1
+            return dup_frame
+
+        encode_started = time.perf_counter()
         scaled = downscale_image(image, self.max_width, self.max_height)
-        jpeg = _encode_jpeg(scaled)
+        jpeg = _encode_jpeg(scaled, quality=self.jpeg_quality)
         digest = frame_digest(jpeg)
+        self.stats.last_encode_ms = round((time.perf_counter() - encode_started) * 1000.0, 2)
         now = time.monotonic()
         duplicate = digest == self._last_digest and (now - self._last_emit) < self.heartbeat_seconds
         frame = Frame(
@@ -318,14 +453,17 @@ class LiveCapturePipeline:
         )
         self.stats.captured += 1
         if duplicate:
+            self._last_thumb = thumb
             self.stats.duplicates += 1
             return frame
         self._last_digest = digest
+        self._last_thumb = thumb
         self._last_emit = now
         self.stats.emitted += 1
         self.stats.last_emit_at = now
         with self._lock:
             self._latest = frame
+        self.frame_event.set()
         if self.on_frame is not None:
             self.on_frame(frame)
         return frame
@@ -342,10 +480,31 @@ class LiveCapturePipeline:
 
     def stop(self) -> None:
         self._stop.set()
+        self.frame_event.set()
         thread = self._thread
         if thread is not None:
             thread.join(timeout=2.0)
         self._thread = None
+        closer = getattr(self.source, "close", None)
+        if callable(closer):
+            closer()
+
+    def _effective_fps(self, idle_streak: int) -> float:
+        fps = self.target_fps
+        if os.getenv("VOSI_LITE_MODE", "true").strip().lower() not in {"0", "false", "no", "off"}:
+            fps = min(fps, 4.0)
+        if idle_streak >= 6:
+            fps = min(fps, 0.5)
+        elif idle_streak >= 3:
+            fps = min(fps, 1.0)
+        pressure = _resource_pressure_level()
+        if pressure == "critical":
+            fps = min(fps, 0.25)
+        elif pressure == "high":
+            fps = min(fps, 0.5)
+        elif pressure == "moderate":
+            fps = min(fps, 2.0)
+        return max(0.25, fps)
 
     def _run(self) -> None:
         idle_streak = 0
@@ -364,12 +523,7 @@ class LiveCapturePipeline:
                 idle_streak += 1
             else:
                 idle_streak = 0
-            fps = self.target_fps
-            if os.getenv("VOSI_LITE_MODE", "true").strip().lower() not in {"0", "false", "no", "off"}:
-                fps = min(fps, 4.0)
-            if idle_streak >= 3:
-                fps = min(fps, 2.0)
-            interval = 1.0 / max(1.0, fps)
+            interval = 1.0 / self._effective_fps(idle_streak)
             remaining = interval - (time.monotonic() - started)
             if remaining > 0:
                 self._stop.wait(remaining)

@@ -171,8 +171,13 @@ async function playNarration(text: string) {
     });
     if (response.ok) {
       const blob = await response.blob();
-      currentAudio = new Audio(URL.createObjectURL(blob));
-      await currentAudio.play();
+      const objectUrl = URL.createObjectURL(blob);
+      const audio = new Audio(objectUrl);
+      const release = () => { URL.revokeObjectURL(objectUrl); };
+      audio.addEventListener("ended", release, { once: true });
+      audio.addEventListener("error", release, { once: true });
+      currentAudio = audio;
+      await audio.play();
       return;
     }
   } catch {
@@ -240,6 +245,7 @@ document.getElementById("saveSettingsBtn")?.addEventListener("click", async () =
 void loadSettings();
 
 let panelRunning = false;
+let pollTimer: number | undefined;
 document.getElementById("liteBtn")?.addEventListener("click", async () => {
   const button = document.getElementById("liteBtn");
   const turningOff = button?.textContent === "Lite mode on";
@@ -247,10 +253,25 @@ document.getElementById("liteBtn")?.addEventListener("click", async () => {
   if (button) button.textContent = turningOff ? "Lite mode off" : "Lite mode on";
 });
 
-async function pollPanel() {
-  await refresh();
-  const delay = panelRunning ? 700 : 1600;
-  window.setTimeout(() => { void pollPanel(); }, delay);
+function scheduleNextPoll() {
+  window.clearTimeout(pollTimer);
+  if (document.hidden) return;
+  const delay = panelRunning ? 900 : 3000;
+  pollTimer = window.setTimeout(() => { void pollPanel(); }, delay);
 }
+
+async function pollPanel() {
+  if (document.hidden) return;
+  await refresh();
+  scheduleNextPoll();
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    window.clearTimeout(pollTimer);
+  } else {
+    void pollPanel();
+  }
+});
 
 void pollPanel();

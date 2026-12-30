@@ -129,6 +129,7 @@ class LiveObserveActLoop:
         self.planner_interval = float(planner_interval if planner_interval is not None else default_interval)
         self._stop = threading.Event()
         self._paused = threading.Event()
+        self._ready_event = threading.Event()
         self._threads: list[threading.Thread] = []
         self._lock = threading.Lock()
         self._approved: set[str] = set()
@@ -286,6 +287,8 @@ class LiveObserveActLoop:
             self._held = [step for step in self._held if step.get("step_id") != cleaned]
             for step in held:
                 self._ready.append(step)
+            if held:
+                self._ready_event.set()
         return self.status()
 
     def update_transcript(self, text: str, *, final: bool = False) -> dict[str, Any]:
@@ -326,6 +329,7 @@ class LiveObserveActLoop:
                 "emitted": self.capture.stats.emitted,
                 "duplicates": self.capture.stats.duplicates,
                 "blocked": self.capture.stats.blocked,
+                "last_encode_ms": self.capture.stats.last_encode_ms,
                 "last_error": self.capture.last_error,
                 "latest": latest.as_public_dict() if latest else None,
             },
@@ -372,7 +376,7 @@ class LiveObserveActLoop:
     def _planner_worker(self) -> None:
         while not self._stop.is_set():
             if self._paused.is_set():
-                self._stop.wait(0.05)
+                self._stop.wait(0.1)
                 continue
             frame = self.capture.latest()
             transcript = self.transcript.planner_text()
@@ -385,18 +389,28 @@ class LiveObserveActLoop:
             ):
                 self._plan_from_frame(frame)
                 self._last_plan_monotonic = time.monotonic()
-            wait_for = min(0.1, self.planner_interval)
+            wait_for = max(0.1, min(0.5, self.planner_interval))
             if self.degraded_reason:
                 wait_for = max(wait_for, 1.0)
-            self._stop.wait(wait_for)
+            frame_event = getattr(self.capture, "frame_event", None)
+            if frame_event is not None:
+                frame_event.wait(timeout=wait_for)
+                frame_event.clear()
+            else:
+                self._stop.wait(wait_for)
 
     def _action_worker(self) -> None:
         while not self._stop.is_set():
             if self._paused.is_set():
-                self._stop.wait(0.05)
+                self._stop.wait(0.1)
                 continue
             self._drain_ready_once()
-            self._stop.wait(0.05)
+            with self._lock:
+                has_more = bool(self._ready)
+            if has_more:
+                continue
+            self._ready_event.wait(timeout=0.25)
+            self._ready_event.clear()
 
     def _plan_from_frame(self, frame: Frame | None) -> None:
         if frame is None:
@@ -489,8 +503,11 @@ class LiveObserveActLoop:
                     continue
                 if step.get("step_id") not in ready_ids:
                     self._ready.append(step)
+                    self._ready_event.set()
         if speak:
             self._history.append(speak[:180])
+            if len(self._history) > 40:
+                self._history = self._history[-40:]
 
     def _drain_ready_once(self) -> None:
         with self._lock:
@@ -579,6 +596,8 @@ class LiveObserveActLoop:
             )
             with self._lock:
                 self._receipts.append(receipt)
+                if len(self._receipts) > 200:
+                    self._receipts = self._receipts[-200:]
             self._note("receipt", {"step_id": receipt.get("step_id"), "capability": receipt.get("capability"), "success": receipt.get("success"), "signed": receipt.get("signed")})
         finally:
             with self._lock:
@@ -614,6 +633,7 @@ class LiveObserveActLoop:
                     continue
                 if step.get("step_id") not in ready_ids:
                     self._ready.append(step)
+                    self._ready_event.set()
 
     def remember_audio(self, wav_bytes: bytes) -> None:
         self._last_audio_wav = wav_bytes[: 512_000] if wav_bytes else None
@@ -665,6 +685,9 @@ class LiveObserveActLoop:
 
     def _confirm_fresh_observation(self) -> bool:
         deadline = time.monotonic() + 1.2
+        action_started = getattr(self, "_action_started_at", 0.0)
+        pre_digest = getattr(self, "_pre_action_digest", "")
+        frame_event = getattr(self.capture, "frame_event", None)
         while time.monotonic() < deadline and not self.interrupted():
             frame = self.capture.latest()
             if frame is None:
@@ -672,13 +695,18 @@ class LiveObserveActLoop:
                     frame = self.capture.capture_once()
                 except Exception:
                     frame = None
-            newer = frame is not None and frame.captured_at + 0.001 >= getattr(self, "_action_started_at", 0)
-            changed = frame is not None and bool(frame.digest)
+            newer = frame is not None and frame.captured_at + 0.001 >= action_started
+            changed = frame is not None and bool(frame.digest) and (not pre_digest or frame.digest != pre_digest)
             if newer or changed:
                 self._needs_fresh_observation = False
                 self._input_since_observe = 0
                 return True
-            time.sleep(0.05)
+            remaining = max(0.01, min(0.08, deadline - time.monotonic()))
+            if frame_event is not None:
+                frame_event.wait(timeout=remaining)
+                frame_event.clear()
+            else:
+                time.sleep(remaining)
         return False
 
 
