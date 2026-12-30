@@ -59,7 +59,7 @@ def test_recovery_asks_on_dialog_and_replans_when_stuck():
 def test_eval_harness_covers_ten_scenarios():
     report = run_all()
     assert report["count"] >= 10
-    assert report["success_rate"] == 1, f"Live eval failures: {[item for item in report[\"scenarios\"] if not item[\"success\"]]}"
+    assert report["success_rate"] == 1, f"Live eval failures: {[item for item in report['scenarios'] if not item['success']]}"
     assert report["latency_ms"]["avg"] >= 0
     failed = [item["id"] for item in report["scenarios"] if not item["success"]]
     assert failed == []
