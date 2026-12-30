@@ -52,7 +52,10 @@ class StreamingTranscript:
         snap = self.snapshot()
         if snap["final"] and snap["committed"]:
             return True
-        return len(str(snap["partial"])) >= self.min_partial_chars
+        if len(str(snap["partial"])) < self.min_partial_chars:
+            return False
+        # Wait for a short pause so a mid-sentence partial does not start acting.
+        return (time.time() - float(snap["updated_at"] or 0)) >= 0.6
 
     def _snapshot_unlocked(self) -> dict[str, Any]:
         committed = " ".join(self._committed).strip()

@@ -61,6 +61,7 @@ def test_partial_stream_step_is_not_queued_twice():
     capture = LiveCapturePipeline(source, target_fps=10.0, heartbeat_seconds=0.05)
     sink = RecordingActionSink()
     loop = LiveObserveActLoop(capture=capture, planner=StreamingPlanner(), sink=sink, planner_interval=0.05)
+    loop.update_transcript("observe the screen", final=True)
     loop.capture.grant_consent()
     status = loop.tick_once()
     assert len(status["receipts"]) == 1

@@ -54,7 +54,9 @@ PLANNER_SYSTEM = (
     "Schema: {\"speak\": string, \"watching\": [{\"label\": string, \"x\": int, \"y\": int, "
     "\"w\": int, \"h\": int}], \"steps\": [{\"capability\": string, \"arguments\": object, "
     "\"title\": string}]}. Coordinates in watching are 0-1000 relative to the frame. "
-    "Propose at most one input action per turn. After any click, type, or shortcut, "
+    "If the user has not asked for an action, suggest only and return steps: []. "
+    "Use remembered preferences when they are listed. For a request that names two apps, "
+    "finish the first app before switching. Propose at most one input action per turn. After any click, type, or shortcut, "
     "the runtime will observe again. Use only these capabilities when acting: "
     "screen.observe, screen.capture_ocr, device.mouse.click, device.mouse.scroll, "
     "device.keyboard.shortcut, device.keyboard.type_text, device.app.launch, "
@@ -607,19 +609,32 @@ class NemotronClient:
                 self.last_error = None
                 return text
             chunks: list[str] = []
+            saw_done = False
             try:
-                for delta in iter_sse_deltas(response.iter_lines(decode_unicode=True)):
-                    if callable(cancel) and cancel():
-                        self.last_error = "cancelled"
-                        return None
-                    chunks.append(delta)
-                    if callable(on_partial):
-                        on_partial(parse_partial_plan("".join(chunks)))
+                for raw in response.iter_lines(decode_unicode=True):
+                    line = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
+                    if line.strip() == "data: [DONE]":
+                        saw_done = True
+                        break
+                    for delta in iter_sse_deltas([raw]):
+                        if callable(cancel) and cancel():
+                            self.last_error = "cancelled"
+                            return None
+                        chunks.append(delta)
+                        if callable(on_partial):
+                            on_partial(parse_partial_plan("".join(chunks)))
+            except requests.RequestException:
+                self.last_error = "Planner stream was interrupted."
+                return None
             finally:
                 response.close()
+            text = "".join(chunks)
+            if not saw_done and not parse_partial_plan(text).get("complete"):
+                self.last_error = "Planner stream ended before a complete reply."
+                return None
             self.reachable = True
             self.last_error = None
-            return "".join(chunks)
+            return text
         return None
 
     def _post_with_backoff(self, payload: dict[str, Any]) -> requests.Response | None:

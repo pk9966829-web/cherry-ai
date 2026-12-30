@@ -17,3 +17,7 @@ def test_backend_status_requires_success_payload_from_root():
     assert "data.success !== true" in INDEX
     assert 'badge.textContent = "ONLINE"' in INDEX
     assert 'badge.textContent = "OFFLINE"' in INDEX
+    assert 'if (window.__TAURI__)' in INDEX
+    assert 'localStorage.setItem("cherry_api_base", localBackend)' in INDEX
+    assert "invalid JSON" in INDEX
+    assert "VOSI_CORS_ORIGINS" in INDEX

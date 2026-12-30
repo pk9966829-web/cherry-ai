@@ -38,6 +38,8 @@ function render(status: any) {
     status.goal?.goal ? `goal ${status.goal.status}` : "",
   ].filter(Boolean).join(" · ");
   if (speakEl) speakEl.textContent = status.speak || "";
+  const suggestionEl = document.getElementById("suggestion");
+  if (suggestionEl) suggestionEl.textContent = status.suggestion?.text || "";
   const held = Array.isArray(status.held) ? status.held : [];
   if (heldEl) {
     heldEl.textContent = held.length

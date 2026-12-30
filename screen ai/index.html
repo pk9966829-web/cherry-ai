@@ -823,10 +823,17 @@
 
 <script>
         let API_BASE = (() => {
+            const localBackend = "http://127.0.0.1:8001";
             try {
-                const configured = window.CHERRY_API_BASE || localStorage.getItem("cherry_api_base") || "http://127.0.0.1:8001";
+                // The Tauri desktop app and its FastAPI service run on the same PC.
+                // Ignore stale LAN IPs saved by earlier pairing/network setups.
+                if (window.__TAURI__) {
+                    localStorage.setItem("cherry_api_base", localBackend);
+                    return localBackend;
+                }
+                const configured = window.CHERRY_API_BASE || localStorage.getItem("cherry_api_base") || localBackend;
                 return String(configured).trim().replace(/\/+$/, "");
-            } catch (_) { return "http://127.0.0.1:8001"; }
+            } catch (_) { return localBackend; }
         })();
 
         document.addEventListener('DOMContentLoaded', () => {
@@ -985,9 +992,21 @@
         }
         function updateSettingsObservation(active) { const el = document.getElementById("setting-observation-status"); if (el) { el.textContent = active ? "ON" : "OFF"; el.classList.toggle("text-emerald-300", active); } }
         async function probeBackendStatus() {
-            const response = await fetch(API_BASE + "/", { signal: AbortSignal.timeout(5000) });
-            if (!response.ok) throw new Error("HTTP " + response.status);
-            const data = await response.json();
+            let response;
+            try {
+                response = await fetch(API_BASE + "/", { signal: AbortSignal.timeout(5000) });
+            } catch (error) {
+                const detail = error instanceof Error ? error.message : String(error);
+                throw new Error("Could not reach " + API_BASE + ". Check that the backend is running and that this origin is allowed by VOSI_CORS_ORIGINS. Browser detail: " + detail);
+            }
+            if (!response.ok) throw new Error("Backend health request failed (HTTP " + response.status + ").");
+            const responseText = await response.text();
+            let data;
+            try {
+                data = responseText ? JSON.parse(responseText) : {};
+            } catch (_) {
+                throw new Error("Backend returned invalid JSON (HTTP " + response.status + ") from " + API_BASE + "/.");
+            }
             if (!data || data.success !== true) throw new Error("Backend health payload was incomplete.");
             return data;
         }
@@ -1000,21 +1019,21 @@
             } else {
                 badge.textContent = "OFFLINE";
                 badge.classList.remove("text-emerald-300");
-                detail.textContent = "Start the FastAPI backend on port 8001.";
+                detail.textContent = window.__cherryBackendError || "Start the FastAPI backend on port 8001.";
             }
         }
         async function refreshSettingsBackendStatus() {
             const badge = document.getElementById("setting-backend-status"); const detail = document.getElementById("setting-backend-detail"); if (!badge || !detail) return;
-            try { applyBackendStatus(badge, detail, await probeBackendStatus()); }
-            catch (_) { applyBackendStatus(badge, detail, null); }
+            try { applyBackendStatus(badge, detail, await probeBackendStatus()); window.__cherryBackendError = ""; }
+            catch (error) { window.__cherryBackendError = error instanceof Error ? error.message : String(error); applyBackendStatus(badge, detail, null); }
         }
         async function refreshVisibleBackendStatus() {
             await refreshSettingsBackendStatus();
             const awarenessBadge = document.getElementById("awareness-backend-state");
             const awarenessDetail = document.getElementById("awareness-backend-detail");
             if (!awarenessBadge || !awarenessDetail) return;
-            try { applyBackendStatus(awarenessBadge, awarenessDetail, await probeBackendStatus()); }
-            catch (_) { applyBackendStatus(awarenessBadge, awarenessDetail, null); }
+            try { applyBackendStatus(awarenessBadge, awarenessDetail, await probeBackendStatus()); window.__cherryBackendError = ""; }
+            catch (error) { window.__cherryBackendError = error instanceof Error ? error.message : String(error); applyBackendStatus(awarenessBadge, awarenessDetail, null); }
         }
         function setupSettings() {
             loadCherryAISettings();
@@ -1111,12 +1130,34 @@
         }
 
         async function apiPost(path, body) {
-            const res = await fetch(API_BASE + path, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(body)
-            });
-            return res.json();
+            const url = API_BASE + path;
+            let res;
+            try {
+                res = await fetch(url, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(body)
+                });
+            } catch (error) {
+                const detail = error instanceof Error ? error.message : String(error);
+                throw new Error(
+                    "Could not reach " + url + ". Check that the CHERRY AI FastAPI backend is running and that this app origin is allowed by VOSI_CORS_ORIGINS. Browser detail: " + detail
+                );
+            }
+
+            const responseText = await res.text();
+            let data;
+            try {
+                data = responseText ? JSON.parse(responseText) : {};
+            } catch (_) {
+                throw new Error("Backend returned invalid JSON (HTTP " + res.status + ") from " + url + ". Response: " + responseText.slice(0, 500));
+            }
+
+            if (!res.ok) {
+                const detail = data.detail || data.error || data.message || responseText || res.statusText;
+                throw new Error("Backend request failed (HTTP " + res.status + "): " + String(detail).slice(0, 700));
+            }
+            return data;
         }
 
         let companionWindow = null;
@@ -3174,12 +3215,16 @@
                             console.error("CHERRY AI AI error:", data);
                         }
                     } catch (err) {
-                        const offlineMessage = "Backend is offline. Start the FastAPI server on port 8001 to get real answers.";
-                        showResponse(
-                            `You asked: "${query}"`,
-                            offlineMessage
-                        );
-                        speakCherryAI(offlineMessage);
+                        const errorMessage = err instanceof Error ? err.message : String(err);
+                        console.error("CHERRY AI request failed:", {
+                            apiBase: API_BASE,
+                            origin: window.location.origin,
+                            error: errorMessage,
+                            cause: err
+                        });
+                        const diagnosticMessage = "CHERRY AI could not complete the request. " + errorMessage;
+                        showResponse(`You asked: "${query}"`, diagnosticMessage);
+                        speakCherryAI(diagnosticMessage);
                     }
                 });
             }

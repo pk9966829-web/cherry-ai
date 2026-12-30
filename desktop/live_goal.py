@@ -87,7 +87,11 @@ class GoalTracker:
     def _default_subgoals(goal: str) -> list[str]:
         text = goal.lower()
         parts: list[str] = []
-        if "notepad" in text or "open" in text:
+        apps = [name for name in ("notepad", "chrome", "edge", "calculator", "paint", "word", "excel") if name in text]
+        if len(apps) >= 2:
+            parts.append("Open " + apps[0])
+            parts.append("Switch to " + apps[1])
+        elif "notepad" in text or "open" in text:
             parts.append("Open the requested app")
         if "write" in text or "type" in text or "list" in text:
             parts.append("Enter the requested text")

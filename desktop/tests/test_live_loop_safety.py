@@ -19,6 +19,7 @@ def _loop(turns, *, delay=0.0) -> tuple[LiveObserveActLoop, RecordingActionSink,
     sink.delay_seconds = delay
     planner = ScriptedPlanner(turns)
     loop = LiveObserveActLoop(capture=capture, planner=planner, sink=sink, planner_interval=0.05)
+    loop.update_transcript("do the requested desktop step", final=True)
     return loop, sink, planner
 
 
@@ -101,6 +102,8 @@ def test_partial_transcript_can_start_planning_before_final():
     loop, _sink, planner = _loop([{"steps": [], "speak": "heard partial"}])
     loop.transcript = transcript
     loop.update_transcript("open note", final=False)
+    assert transcript.ready_for_partial_plan() is False
+    time.sleep(0.65)
     assert transcript.ready_for_partial_plan() is True
     loop.capture.grant_consent()
     loop.tick_once()
