@@ -130,6 +130,10 @@ def run_scenario(scenario: dict[str, Any]) -> dict[str, Any]:
         "elapsed_ms": elapsed_ms,
         "timings": status.get("timings"),
         "goal": status.get("goal"),
+        "gate": dict(loop.last_gate or {}),
+        "history": list(loop._history[-8:]),
+        "ready": [str(step.get("capability") or "") for step in (status.get("ready") or [])],
+        "held_details": [str(step.get("capability") or "") for step in (status.get("held") or [])],
     }
 
 
