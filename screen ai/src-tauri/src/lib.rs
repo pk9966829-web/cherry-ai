@@ -11,6 +11,17 @@ static ISLAND_MONITOR: Mutex<String> = Mutex::new(String::new());
 static USER_EXIT: AtomicBool = AtomicBool::new(false);
 const ISLAND_PORT: u16 = 47631;
 
+fn island_size_allowed(width: f64, height: f64) -> bool {
+    (180.0..=640.0).contains(&width) && (56.0..=560.0).contains(&height)
+}
+
+/// Offset from the monitor origin to the island's top-center, in physical pixels.
+fn island_top_center(monitor_width: u32, window_width: i32, scale: f64) -> (i32, i32) {
+    let x = (monitor_width as i32 - window_width) / 2;
+    let y = (16.0 * scale) as i32;
+    (x, y)
+}
+
 #[tauri::command]
 fn greet(name: &str) -> String {
     format!("Hello, {}! You've been greeted from Rust!", name)
@@ -975,8 +986,9 @@ fn place_dynamic_island(app: tauri::AppHandle, force: bool) -> Result<(), String
         (72.0 * scale) as u32,
     ));
     let width = if outer.width == 0 { (280.0 * scale) as i32 } else { outer.width as i32 };
-    let x = position.x + (size.width as i32 - width) / 2;
-    let y = position.y + (16.0 * scale) as i32;
+    let (x_offset, y_offset) = island_top_center(size.width, width, scale);
+    let x = position.x + x_offset;
+    let y = position.y + y_offset;
     window
         .set_position(PhysicalPosition::new(x, y))
         .map_err(|error| error.to_string())?;
@@ -988,7 +1000,7 @@ fn place_dynamic_island(app: tauri::AppHandle, force: bool) -> Result<(), String
 
 #[tauri::command]
 fn set_dynamic_island_size(app: tauri::AppHandle, width: f64, height: f64) -> Result<(), String> {
-    if !(180.0..=640.0).contains(&width) || !(56.0..=560.0).contains(&height) {
+    if !island_size_allowed(width, height) {
         return Err("Island size is outside the supported range.".into());
     }
     let window = app
@@ -1012,6 +1024,16 @@ fn hide_dynamic_island(app: tauri::AppHandle) -> Result<(), String> {
         .get_webview_window("island")
         .ok_or("Dynamic Island window not found")?;
     window.hide().map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+/// Let the expanded island accept typed instructions without creating another window.
+#[tauri::command]
+fn focus_dynamic_island(app: tauri::AppHandle) -> Result<(), String> {
+    let window = app
+        .get_webview_window("island")
+        .ok_or("Dynamic Island window not found")?;
+    window.set_focus().map_err(|error| error.to_string())?;
     Ok(())
 }
 
@@ -1085,7 +1107,7 @@ pub fn run() {
     };
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet, open_device_target, open_approved_url, search_device_web, play_youtube_video, launch_device_app, open_known_user_folder, wait_for_foreground_app, control_volume, set_alarm, set_timer, lock_pc, shutdown_pc, restart_pc, show_companion, hide_companion, show_guide, hide_guide, show_live_panel, hide_live_panel, show_live_overlay, hide_live_overlay, show_voice_companion, hide_voice_companion, place_dynamic_island, set_dynamic_island_size, show_dynamic_island, hide_dynamic_island, exit_cherry_ai, send_approved_shortcut, type_text_into_foreground, perform_mouse_action, stop_mouse_automation, resume_mouse_automation, load_agent_device_credential, clear_agent_device_credential])
+        .invoke_handler(tauri::generate_handler![greet, open_device_target, open_approved_url, search_device_web, play_youtube_video, launch_device_app, open_known_user_folder, wait_for_foreground_app, control_volume, set_alarm, set_timer, lock_pc, shutdown_pc, restart_pc, show_companion, hide_companion, show_guide, hide_guide, show_live_panel, hide_live_panel, show_live_overlay, hide_live_overlay, show_voice_companion, hide_voice_companion, place_dynamic_island, set_dynamic_island_size, show_dynamic_island, hide_dynamic_island, focus_dynamic_island, exit_cherry_ai, send_approved_shortcut, type_text_into_foreground, perform_mouse_action, stop_mouse_automation, resume_mouse_automation, load_agent_device_credential, clear_agent_device_credential])
         .setup(move |app| {
             #[cfg(desktop)]
             {
@@ -1115,8 +1137,9 @@ pub fn run() {
                 let _ = window.hide();
             }
             if let Some(window) = app.get_webview_window("live-panel") {
-                let _ = window.set_always_on_top(true);
-                let _ = window.show();
+                // The floating control box is replaced by the Dynamic Island.
+                // Observation overlay commands stay registered for the main app.
+                let _ = window.hide();
             }
             if let Some(window) = app.get_webview_window("live-overlay") {
                 let _ = window.hide();
@@ -1141,4 +1164,30 @@ pub fn run() {
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod island_window_tests {
+    use super::{island_size_allowed, island_top_center};
+
+    #[test]
+    fn compact_and_expanded_sizes_match_the_island_contract() {
+        assert!(island_size_allowed(300.0, 72.0));
+        assert!(island_size_allowed(460.0, 360.0));
+        assert!(island_size_allowed(280.0, 72.0));
+        assert!(!island_size_allowed(100.0, 72.0));
+        assert!(!island_size_allowed(900.0, 72.0));
+        assert!(!island_size_allowed(300.0, 40.0));
+        assert!(!island_size_allowed(300.0, 800.0));
+    }
+
+    #[test]
+    fn island_stays_centered_near_the_top_of_the_primary_monitor() {
+        let (x, y) = island_top_center(1920, 300, 1.0);
+        assert_eq!(x, (1920 - 300) / 2);
+        assert_eq!(y, 16);
+        let (x_scaled, y_scaled) = island_top_center(2560, 460, 1.5);
+        assert_eq!(x_scaled, (2560 - 460) / 2);
+        assert_eq!(y_scaled, 24);
+    }
 }

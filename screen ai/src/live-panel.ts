@@ -242,8 +242,6 @@ document.getElementById("saveSettingsBtn")?.addEventListener("click", async () =
   if (status) status.textContent = "Settings saved. API keys stay in backend/.env and are not shown here.";
 });
 
-void loadSettings();
-
 let panelRunning = false;
 let pollTimer: number | undefined;
 document.getElementById("liteBtn")?.addEventListener("click", async () => {
@@ -269,9 +267,18 @@ async function pollPanel() {
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     window.clearTimeout(pollTimer);
-  } else {
-    void pollPanel();
+    return;
   }
+  armLivePanel();
 });
 
-void pollPanel();
+let panelArmed = false;
+function armLivePanel() {
+  if (panelArmed || document.hidden) return;
+  panelArmed = true;
+  void loadSettings();
+  void pollPanel();
+}
+
+// The panel is hidden at startup. Do not poll or load settings until it is shown.
+if (!document.hidden) armLivePanel();

@@ -1,8 +1,32 @@
 import { motionFor } from "./dynamic-island/animations.ts";
+import {
+  applyTranscript,
+  classifyPlanHttp,
+  collapseAllowed,
+  createAttempt,
+  keyboardAction,
+  normalizeInstruction,
+  planRequestBody,
+  taskControls,
+  visibleMode,
+  type SubmissionAttempt,
+} from "./dynamic-island/composer.ts";
 import { reduceIsland, startupDetail, type IslandEvent, type IslandSnapshot, type LinkState } from "./dynamic-island/state.ts";
 
 type Credential = { device_token: string; device_id: string; signing_key_ready?: boolean };
 type Approval = { task_id: string; step_id: string; confirmation_digest: string; title?: string; goal?: string };
+type RecognitionInstance = {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  maxAlternatives: number;
+  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onerror: ((event: { error?: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+};
+type RecognitionConstructor = new () => RecognitionInstance;
 
 const root = document.querySelector<HTMLElement>("#island");
 const titleNode = document.querySelector<HTMLElement>("#title");
@@ -12,6 +36,12 @@ const historyNode = document.querySelector<HTMLElement>("#history");
 const messageNode = document.querySelector<HTMLElement>("#message");
 const controls = document.querySelector<HTMLElement>("#controls");
 const expandButton = document.querySelector<HTMLButtonElement>("#expand");
+const closeButton = document.querySelector<HTMLButtonElement>("#close");
+const pill = document.querySelector<HTMLElement>("#pill");
+const composer = document.querySelector<HTMLFormElement>("#composer");
+const taskInput = document.querySelector<HTMLTextAreaElement>("#task-input");
+const micButton = document.querySelector<HTMLButtonElement>("#mic");
+const runButton = document.querySelector<HTMLButtonElement>("#run");
 
 const events: IslandEvent[] = [];
 let expanded = false;
@@ -20,6 +50,11 @@ let credential: Credential | null = null;
 let collapseTimer = 0;
 let streamGeneration = 0;
 let linkState: LinkState = "starting";
+let attempt: SubmissionAttempt | null = null;
+let submitting = false;
+let listening = false;
+let recognition: RecognitionInstance | null = null;
+let retrySameKey = false;
 
 function apiBase(): string {
   try {
@@ -40,9 +75,17 @@ function setMessage(text: string): void {
   if (messageNode) messageNode.textContent = text;
 }
 
-async function fitWindow(snapshot: IslandSnapshot): Promise<void> {
-  const width = expanded ? 420 : 280;
-  const height = expanded ? Math.min(520, 168 + snapshot.history.length * 28) : 72;
+function snapshot(): IslandSnapshot {
+  return reduceIsland(events);
+}
+
+function approvalVisible(): boolean {
+  return snapshot().active.some((event) => event.status === "APPROVAL_REQUIRED");
+}
+
+async function fitWindow(current: IslandSnapshot): Promise<void> {
+  const width = expanded ? 460 : 300;
+  const height = expanded ? Math.min(540, 248 + current.history.length * 28) : 72;
   try {
     await invoke("set_dynamic_island_size", { width, height });
   } catch {
@@ -50,22 +93,40 @@ async function fitWindow(snapshot: IslandSnapshot): Promise<void> {
   }
 }
 
+function modeTitle(mode: string, current: IslandSnapshot): string {
+  if (mode === "LISTENING") return "Listening";
+  if (mode === "THINKING") return "Thinking";
+  if (mode === "EXPANDED" || mode === "READY") return "CHERRY AI";
+  if (!current.primary) return "CHERRY AI";
+  return motionFor(current.primary.action_name, current.primary.status).label;
+}
+
 function render(): void {
-  const snapshot = reduceIsland(events);
-  const motion = motionFor(snapshot.primary?.action_name, snapshot.primary?.status || "IDLE");
+  const current = snapshot();
+  const mode = visibleMode({
+    expanded,
+    listening,
+    submitting,
+    linkReady: linkState === "ready",
+    snapshot: current,
+  });
+  const motion = motionFor(current.primary?.action_name, current.primary?.status || "IDLE");
   if (!root || !titleNode || !detailNode || !countNode || !historyNode || !controls) return;
-  root.dataset.state = snapshot.visual === "IDLE"
-    ? (linkState === "ready" ? "idle" : "connecting")
-    : snapshot.visual.toLowerCase();
-  root.dataset.motion = snapshot.primary ? motion.motion : "idle";
+  root.dataset.state = current.visual === "IDLE" ? "idle" : current.visual.toLowerCase();
+  root.dataset.mode = mode;
+  root.dataset.link = linkState;
+  root.dataset.motion = current.primary ? motion.motion : listening ? "listen" : submitting ? "think" : "idle";
   root.classList.toggle("expanded", expanded);
-  titleNode.textContent = snapshot.primary ? motion.label : "CHERRY AI";
-  detailNode.textContent = snapshot.visual === "IDLE" ? startupDetail(linkState) : snapshot.detail;
-  countNode.hidden = snapshot.otherCount < 1;
-  countNode.textContent = snapshot.otherCount > 0 ? `+${snapshot.otherCount}` : "";
+  titleNode.textContent = modeTitle(mode, current);
+  if (listening) detailNode.textContent = "Listening… speak the task, then edit or run it.";
+  else if (submitting) detailNode.textContent = "Sending the instruction…";
+  else if (current.visual === "IDLE") detailNode.textContent = startupDetail(linkState);
+  else detailNode.textContent = current.detail;
+  countNode.hidden = current.otherCount < 1;
+  countNode.textContent = current.otherCount > 0 ? `+${current.otherCount}` : "";
   historyNode.replaceChildren();
   if (expanded) {
-    for (const event of snapshot.history.slice(0, 8)) {
+    for (const event of current.history.slice(0, 8)) {
       const item = document.createElement("li");
       const label = document.createElement("span");
       label.textContent = `${event.status.replaceAll("_", " ")} · ${event.description}`;
@@ -79,11 +140,17 @@ function render(): void {
     }
   }
   controls.hidden = !expanded;
-  paintControls(snapshot);
-  void fitWindow(snapshot);
+  if (taskInput) taskInput.disabled = submitting;
+  if (runButton) runButton.disabled = submitting;
+  if (micButton) {
+    micButton.disabled = submitting;
+    micButton.textContent = listening ? "Stop" : "Mic";
+  }
+  paintControls(current);
+  void fitWindow(current);
 }
 
-function paintControls(snapshot: IslandSnapshot): void {
+function paintControls(current: IslandSnapshot): void {
   if (!controls) return;
   controls.replaceChildren();
   const windowRow = document.createElement("div");
@@ -99,11 +166,11 @@ function paintControls(snapshot: IslandSnapshot): void {
     });
   }));
   controls.append(windowRow);
-  const tasks = snapshot.active.length ? snapshot.active : snapshot.primary ? [snapshot.primary] : [];
+  const tasks = current.active.length ? current.active : current.primary ? [current.primary] : [];
   if (!tasks.length) {
     const idle = document.createElement("p");
     idle.className = "hint";
-    idle.textContent = "Actions appear here when CHERRY AI actually runs them. Hiding the Island does not stop them.";
+    idle.textContent = "Type or speak a task here. It runs through the paired CHERRY AI backend without opening the main window.";
     controls.append(idle);
     return;
   }
@@ -111,23 +178,19 @@ function paintControls(snapshot: IslandSnapshot): void {
     const block = document.createElement("div");
     block.className = "task";
     const heading = document.createElement("p");
-    heading.textContent = task.task_id ? `${motionFor(task.action_name, task.status).label} · ${task.task_id.slice(0, 8)}` : motionFor(task.action_name, task.status).label;
+    heading.textContent = task.task_id
+      ? `${motionFor(task.action_name, task.status).label} · ${task.task_id.slice(0, 8)}`
+      : motionFor(task.action_name, task.status).label;
     block.append(heading);
     const row = document.createElement("div");
     row.className = "row";
-    if (!isDone(task.status) && task.task_id && task.source === "ledger") {
-      row.append(button("Pause", () => act("pause", task)));
-      row.append(button("Cancel", () => act("cancel", task)));
-    }
-    if ((task.status === "PAUSED" || task.status === "PAUSE_REQUESTED" || task.resumable) && task.task_id) {
-      row.append(button("Resume", () => act("resume", task)));
-    }
-    if (task.status === "APPROVAL_REQUIRED" && task.source === "ledger" && task.task_id && task.step_id) {
-      row.append(button("Approve", () => act("approve", task)));
-      row.append(button("Reject", () => act("reject", task)));
-    }
-    if (isDone(task.status)) {
-      row.append(button("Dismiss", () => dismiss(task)));
+    for (const control of taskControls(task)) {
+      if (control === "pause") row.append(button("Pause", () => act("pause", task)));
+      if (control === "cancel") row.append(button("Cancel", () => act("cancel", task)));
+      if (control === "resume") row.append(button("Resume", () => act("resume", task)));
+      if (control === "approve") row.append(button("Approve", () => act("approve", task)));
+      if (control === "reject") row.append(button("Reject", () => act("reject", task)));
+      if (control === "dismiss") row.append(button("Dismiss", () => dismiss(task)));
     }
     block.append(row);
     if (task.status === "PAUSE_REQUESTED" || (task.status === "PAUSED" && !task.resumable)) {
@@ -152,16 +215,12 @@ function paintControls(snapshot: IslandSnapshot): void {
   }
 }
 
-function isDone(status: string): boolean {
-  return status === "COMPLETED" || status === "FAILED" || status === "CANCELLED" || status === "REJECTED";
-}
-
 function button(label: string, onClick: () => void): HTMLButtonElement {
   const element = document.createElement("button");
   element.type = "button";
   element.textContent = label;
-  element.addEventListener("click", (event) => {
-    event.stopPropagation();
+  element.addEventListener("click", (click) => {
+    click.stopPropagation();
     onClick();
   });
   return element;
@@ -246,12 +305,13 @@ function accept(event: IslandEvent): void {
   if (events.some((item) => item.event_id === event.event_id)) return;
   events.push(event);
   if (events.length > 80) events.splice(0, events.length - 80);
+  const needsAttention = event.status === "APPROVAL_REQUIRED" || event.visual_state === "APPROVAL_REQUIRED";
   if (!pinned && event.visual_state !== "IDLE") {
     expanded = true;
     window.clearTimeout(collapseTimer);
-    if (event.visual_state === "SUCCESS" || event.visual_state === "ERROR" || event.visual_state === "CANCELLED") {
+    if (!needsAttention && (event.visual_state === "SUCCESS" || event.visual_state === "ERROR" || event.visual_state === "CANCELLED")) {
       collapseTimer = window.setTimeout(() => {
-        if (!pinned) {
+        if (!pinned && collapseAllowed({ listening, submitting, approvalVisible: approvalVisible() })) {
           expanded = false;
           render();
         }
@@ -302,15 +362,22 @@ async function connect(generation: number): Promise<void> {
         headers: { Authorization: `Bearer ${credential.device_token}`, Accept: "text/event-stream" },
         cache: "no-store",
       });
+      if (response.status === 401) {
+        linkState = "needs-pairing";
+        setMessage("This PC needs to be paired again.");
+        render();
+        await wait(15000);
+        continue;
+      }
       if (!response.ok) throw new Error("Event stream rejected.");
       linkState = "ready";
-      setMessage("");
+      if (!submitting) setMessage("");
       render();
       delay = 1000;
       await consume(response, generation);
     } catch {
-      linkState = "reconnecting";
-      setMessage("Reconnecting to CHERRY AI…");
+      if (linkState !== "needs-pairing") linkState = "reconnecting";
+      if (!submitting) setMessage("Reconnecting to CHERRY AI…");
       render();
     }
     await wait(delay);
@@ -322,9 +389,185 @@ function wait(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
 
-expandButton?.addEventListener("click", () => {
-  expanded = !expanded;
-  pinned = expanded;
+function setExpanded(next: boolean): void {
+  if (!next && !collapseAllowed({ listening, submitting, approvalVisible: approvalVisible() })) {
+    setMessage(listening ? "Stop listening before collapsing." : submitting ? "Wait for the task to be accepted." : "Resolve the approval before collapsing.");
+    return;
+  }
+  if (!next) stopListening();
+  expanded = next;
+  pinned = next;
+  render();
+  if (next) {
+    void invoke("focus_dynamic_island").catch(() => undefined);
+    taskInput?.focus();
+  }
+}
+
+function nonce(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return [...bytes].map((value) => value.toString(16).padStart(2, "0")).join("");
+}
+
+async function submitInstruction(text: string): Promise<void> {
+  const reuse = retrySameKey && attempt && normalizeInstruction(text) === attempt.text;
+  const decision = createAttempt(
+    text,
+    reuse && attempt ? attempt.key.slice("island-".length) : nonce(),
+    submitting ? attempt : null,
+  );
+  if (!decision.ok) {
+    setMessage(decision.reason === "empty" ? "Enter an instruction before running it." : decision.reason === "duplicate" ? "That instruction is already being submitted." : "That instruction cannot be submitted.");
+    return;
+  }
+  attempt = decision.attempt;
+  submitting = true;
+  retrySameKey = false;
+  expanded = true;
+  pinned = true;
+  setMessage("Sending to CHERRY AI…");
+  render();
+  let networkFailed = false;
+  let status = 0;
+  let body: Record<string, unknown> | null = null;
+  try {
+    credential = credential || await readCredential();
+    if (!credential) {
+      status = 401;
+      body = { detail: "Pair this PC before sending tasks from the island." };
+    } else {
+      const response = await fetch(apiBase() + "/agent/tasks/plan", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${credential.device_token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(planRequestBody(attempt)),
+      });
+      status = response.status;
+      body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+    }
+  } catch {
+    networkFailed = true;
+  }
+  const ack = classifyPlanHttp(status, body, networkFailed);
+  submitting = false;
+  if (ack.kind === "queued") {
+    attempt = null;
+    retrySameKey = false;
+    if (taskInput) taskInput.value = "";
+    setMessage(`${ack.detail} Task ${ack.taskId.slice(0, 8)} is ${ack.state}. Live status continues below.`);
+  } else {
+    retrySameKey = ack.retrySameKey;
+    if (!ack.retrySameKey) attempt = null;
+    setMessage(ack.message);
+  }
+  render();
+}
+
+function speechApi(): RecognitionConstructor | null {
+  const browser = window as Window & { SpeechRecognition?: RecognitionConstructor; webkitSpeechRecognition?: RecognitionConstructor };
+  return browser.SpeechRecognition || browser.webkitSpeechRecognition || null;
+}
+
+function stopListening(): void {
+  const active = recognition;
+  recognition = null;
+  listening = false;
+  try { active?.stop(); } catch { /* already stopped */ }
+}
+
+function startListening(): void {
+  if (submitting || recognition) return;
+  const Speech = speechApi();
+  if (!Speech) {
+    setMessage("Speech recognition is unavailable in this window. Type the task instead.");
+    render();
+    return;
+  }
+  try {
+    const active = new Speech();
+    recognition = active;
+    // Match the existing CHERRY AI voice companion's Indian-English STT settings.
+    active.lang = "en-IN";
+    active.continuous = false;
+    active.interimResults = false;
+    active.maxAlternatives = 1;
+    active.onresult = (event) => {
+      const results = Array.from(event.results);
+      const spoken = results.map((result) => result[0]?.transcript || "").join(" ");
+      if (taskInput) taskInput.value = applyTranscript(taskInput.value, spoken);
+    };
+    active.onerror = (event) => {
+      const reason = String(event.error || "unknown");
+      listening = false;
+      recognition = null;
+      setMessage(reason === "not-allowed" || reason === "service-not-allowed"
+        ? "Microphone permission was denied. Allow it for CHERRY AI, or type the task."
+        : `Speech recognition stopped: ${reason}`);
+      render();
+    };
+    active.onend = () => {
+      recognition = null;
+      listening = false;
+      render();
+    };
+    listening = true;
+    setMessage("");
+    render();
+    active.start();
+  } catch {
+    recognition = null;
+    listening = false;
+    setMessage("Could not start the microphone. Type the task instead.");
+    render();
+  }
+}
+
+expandButton?.addEventListener("click", (event) => {
+  event.stopPropagation();
+  setExpanded(!expanded);
+});
+closeButton?.addEventListener("click", (event) => {
+  event.stopPropagation();
+  setExpanded(false);
+});
+pill?.addEventListener("click", (event) => {
+  const target = event.target as HTMLElement | null;
+  if (target?.closest("button")) return;
+  if (!expanded) setExpanded(true);
+});
+composer?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  void submitInstruction(taskInput?.value || "");
+});
+micButton?.addEventListener("click", () => {
+  if (listening) stopListening();
+  else startListening();
+  render();
+});
+taskInput?.addEventListener("keydown", (event) => {
+  const action = keyboardAction(event.key, event.shiftKey, true);
+  if (action === "newline") return;
+  if (action === "submit") {
+    event.preventDefault();
+    void submitInstruction(taskInput.value);
+  }
+  if (action === "collapse") {
+    event.preventDefault();
+    setExpanded(false);
+  }
+});
+window.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && expanded && event.target !== taskInput) setExpanded(false);
+});
+window.addEventListener("blur", () => {
+  if (!expanded) return;
+  if (!collapseAllowed({ listening, submitting, approvalVisible: approvalVisible() })) return;
+  if (snapshot().active.length) return;
+  expanded = false;
+  pinned = false;
   render();
 });
 
@@ -335,6 +578,7 @@ const placeTimer = window.setInterval(() => {
 
 window.addEventListener("beforeunload", () => {
   streamGeneration += 1;
+  stopListening();
   window.clearInterval(placeTimer);
   window.clearTimeout(collapseTimer);
 });
