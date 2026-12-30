@@ -99,27 +99,6 @@
         "closable": true
       },
       {
-        "label": "live-panel",
-        "title": "CHERRY AI live loop",
-        "url": "live-panel.html",
-        "width": 360,
-        "height": 280,
-        "resizable": false,
-        "decorations": false,
-        "transparent": true,
-        "shadow": false,
-        "alwaysOnTop": true,
-        "skipTaskbar": true,
-        "visible": true,
-        "focus": false,
-        "center": false,
-        "x": 24,
-        "y": 96,
-        "maximizable": false,
-        "minimizable": false,
-        "closable": false
-      },
-      {
         "label": "live-overlay",
         "title": "CHERRY AI live overlay",
         "url": "live-overlay.html",
