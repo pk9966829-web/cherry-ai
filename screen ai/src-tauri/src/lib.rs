@@ -758,26 +758,6 @@ async fn show_guide(app: tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Show the floating live-loop control panel.
-#[tauri::command]
-async fn show_live_panel(app: tauri::AppHandle) -> Result<(), String> {
-    let window = app.get_webview_window("live-panel").ok_or("Live panel window not found")?;
-    window.set_always_on_top(true).map_err(|e| e.to_string())?;
-    window.show().map_err(|e| e.to_string())?;
-    Ok(())
-}
-
-/// Hide the floating live-loop control panel.
-#[tauri::command]
-async fn hide_live_panel(app: tauri::AppHandle) -> Result<(), String> {
-    if let Some(window) = app.get_webview_window("live-panel") {
-        window.hide().map_err(|e| e.to_string())?;
-        Ok(())
-    } else {
-        Err("Live panel window not found".into())
-    }
-}
-
 /// Show a click-through overlay for live watching and pending targets.
 #[tauri::command]
 async fn show_live_overlay(app: tauri::AppHandle) -> Result<(), String> {
@@ -1085,7 +1065,7 @@ pub fn run() {
     };
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet, open_device_target, open_approved_url, search_device_web, play_youtube_video, launch_device_app, open_known_user_folder, wait_for_foreground_app, control_volume, set_alarm, set_timer, lock_pc, shutdown_pc, restart_pc, show_companion, hide_companion, show_guide, hide_guide, show_live_panel, hide_live_panel, show_live_overlay, hide_live_overlay, show_voice_companion, hide_voice_companion, place_dynamic_island, set_dynamic_island_size, show_dynamic_island, hide_dynamic_island, exit_cherry_ai, send_approved_shortcut, type_text_into_foreground, perform_mouse_action, stop_mouse_automation, resume_mouse_automation, load_agent_device_credential, clear_agent_device_credential])
+        .invoke_handler(tauri::generate_handler![greet, open_device_target, open_approved_url, search_device_web, play_youtube_video, launch_device_app, open_known_user_folder, wait_for_foreground_app, control_volume, set_alarm, set_timer, lock_pc, shutdown_pc, restart_pc, show_companion, hide_companion, show_guide, hide_guide, show_live_overlay, hide_live_overlay, show_voice_companion, hide_voice_companion, place_dynamic_island, set_dynamic_island_size, show_dynamic_island, hide_dynamic_island, exit_cherry_ai, send_approved_shortcut, type_text_into_foreground, perform_mouse_action, stop_mouse_automation, resume_mouse_automation, load_agent_device_credential, clear_agent_device_credential])
         .setup(move |app| {
             #[cfg(desktop)]
             {
@@ -1113,10 +1093,6 @@ pub fn run() {
                 let _ = window.set_always_on_top(true);
                 let _ = window.set_ignore_cursor_events(true);
                 let _ = window.hide();
-            }
-            if let Some(window) = app.get_webview_window("live-panel") {
-                let _ = window.set_always_on_top(true);
-                let _ = window.show();
             }
             if let Some(window) = app.get_webview_window("live-overlay") {
                 let _ = window.hide();

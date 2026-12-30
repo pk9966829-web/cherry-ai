@@ -34,7 +34,6 @@ export default defineConfig(() => ({
         voiceCompanion: resolve(__dirname, "voice-companion.html"),
         island: resolve(__dirname, "island.html"),
         selftest: resolve(__dirname, "selftest.html"),
-        livePanel: resolve(__dirname, "live-panel.html"),
         liveOverlay: resolve(__dirname, "live-overlay.html"),
       },
     },
