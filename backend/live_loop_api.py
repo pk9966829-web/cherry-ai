@@ -26,12 +26,20 @@ from nemotron_client import FallbackPlanner, NemotronClient
 
 router = APIRouter(prefix="/live", tags=["CHERRY live loop"])
 _PROBE_CACHE: dict[str, Any] = {"at": 0.0, "payload": None}
+_SHARED_CLIENT: NemotronClient | None = None
+
+
+def _get_client() -> NemotronClient:
+    global _SHARED_CLIENT
+    if _SHARED_CLIENT is None:
+        _SHARED_CLIENT = NemotronClient()
+    return _SHARED_CLIENT
 
 
 def _ensure_loop() -> LiveObserveActLoop:
     loop = get_live_loop()
     if loop.planner is None:
-        loop.planner = FallbackPlanner(NemotronClient())
+        loop.planner = FallbackPlanner(_get_client())
     return loop
 
 
@@ -42,8 +50,8 @@ def live_status() -> dict[str, Any]:
     import time
 
     now = time.monotonic()
-    if _PROBE_CACHE["payload"] is None or now - float(_PROBE_CACHE["at"]) >= 8.0:
-        _PROBE_CACHE["payload"] = NemotronClient().status()
+    if _PROBE_CACHE["payload"] is None or now - float(_PROBE_CACHE["at"]) >= 12.0:
+        _PROBE_CACHE["payload"] = _get_client().status()
         _PROBE_CACHE["at"] = now
     payload["nemotron"] = dict(_PROBE_CACHE["payload"])
     asr = asr_config()
@@ -67,7 +75,7 @@ def live_start(body: dict[str, Any] | None = None) -> dict[str, Any]:
     loop = reset_live_loop(
         LiveObserveActLoop(
             capture=LiveCapturePipeline(default_frame_source(), target_fps=fps_value),
-            planner=FallbackPlanner(NemotronClient()),
+            planner=FallbackPlanner(_get_client()),
             sink=RecordingActionSink(),
         )
     )
@@ -82,7 +90,7 @@ def live_start(body: dict[str, Any] | None = None) -> dict[str, Any]:
         status = loop.start(consent=True)
     except (LiveCaptureError, ValueError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    status["nemotron"] = NemotronClient().status()
+    status["nemotron"] = _get_client().status()
     return status
 
 
@@ -253,8 +261,13 @@ def live_settings_get() -> dict[str, Any]:
 
 @router.post("/settings")
 def live_settings_set(body: dict[str, Any] | None = None) -> dict[str, Any]:
+    global _SHARED_CLIENT
     try:
-        return save_settings(body or {})
+        saved = save_settings(body or {})
+        _SHARED_CLIENT = None
+        _PROBE_CACHE["payload"] = None
+        _PROBE_CACHE["at"] = 0.0
+        return saved
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

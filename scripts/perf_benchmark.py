@@ -13,12 +13,88 @@ ROOT = Path(__file__).resolve().parents[1]
 BACKEND = ROOT / "backend"
 
 
+def _win_process_times(pid: int) -> float | None:
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        k32 = ctypes.windll.kernel32
+        k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        k32.OpenProcess.restype = wintypes.HANDLE
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        k32.CloseHandle.restype = wintypes.BOOL
+        k32.GetProcessTimes.argtypes = [
+            wintypes.HANDLE,
+            ctypes.POINTER(wintypes.FILETIME),
+            ctypes.POINTER(wintypes.FILETIME),
+            ctypes.POINTER(wintypes.FILETIME),
+            ctypes.POINTER(wintypes.FILETIME),
+        ]
+        k32.GetProcessTimes.restype = wintypes.BOOL
+        handle = k32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+        if not handle:
+            return None
+        try:
+            creation = wintypes.FILETIME()
+            exit_t = wintypes.FILETIME()
+            kernel = wintypes.FILETIME()
+            user = wintypes.FILETIME()
+            if not k32.GetProcessTimes(
+                handle,
+                ctypes.byref(creation),
+                ctypes.byref(exit_t),
+                ctypes.byref(kernel),
+                ctypes.byref(user),
+            ):
+                return None
+            k_100ns = (kernel.dwHighDateTime << 32) | kernel.dwLowDateTime
+            u_100ns = (user.dwHighDateTime << 32) | user.dwLowDateTime
+            return (k_100ns + u_100ns) / 10_000_000.0
+        finally:
+            k32.CloseHandle(handle)
+    except Exception:
+        return None
+
+
 def _rss_kb(pid: int) -> int:
     try:
         import psutil
 
         return int(psutil.Process(pid).memory_info().rss / 1024)
     except ImportError:
+        if os.name == "nt":
+            import ctypes
+            from ctypes import wintypes
+
+            class PROCESS_MEMORY_COUNTERS(ctypes.Structure):
+                _fields_ = [
+                    ("cb", wintypes.DWORD),
+                    ("PageFaultCount", wintypes.DWORD),
+                    ("PeakWorkingSetSize", ctypes.c_size_t),
+                    ("WorkingSetSize", ctypes.c_size_t),
+                    ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                    ("PagefileUsage", ctypes.c_size_t),
+                    ("PeakPagefileUsage", ctypes.c_size_t),
+                ]
+
+            PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+            handle = ctypes.windll.kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+            if handle:
+                try:
+                    counters = PROCESS_MEMORY_COUNTERS()
+                    counters.cb = ctypes.sizeof(PROCESS_MEMORY_COUNTERS)
+                    fn = getattr(ctypes.windll.kernel32, "K32GetProcessMemoryInfo", None) or ctypes.windll.psapi.GetProcessMemoryInfo
+                    if fn(handle, ctypes.byref(counters), counters.cb):
+                        return int(counters.WorkingSetSize // 1024)
+                finally:
+                    ctypes.windll.kernel32.CloseHandle(handle)
+            return 0
         status = Path(f"/proc/{pid}/status").read_text(encoding="utf-8")
         return int(status.split("VmRSS:")[1].split()[0])
 
@@ -32,6 +108,16 @@ def _cpu_pct(pid: int, seconds: float = 2.0) -> float:
         time.sleep(seconds)
         return round(float(process.cpu_percent(interval=None)), 2)
     except ImportError:
+        if os.name == "nt":
+            start = _win_process_times(pid)
+            wall_start = time.monotonic()
+            time.sleep(seconds)
+            end = _win_process_times(pid)
+            elapsed = max(0.001, time.monotonic() - wall_start)
+            if start is not None and end is not None:
+                return round((max(0.0, end - start) / elapsed) * 100.0, 2)
+            return 0.0
+
         def ticks() -> int:
             parts = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").split()
             return int(parts[13]) + int(parts[14])
