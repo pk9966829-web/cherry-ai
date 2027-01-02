@@ -525,6 +525,272 @@ function startListening(): void {
   }
 }
 
+// ===== CONVERSATIONAL CHAT (separate from task composer) =====
+const chatInput = document.querySelector<HTMLInputElement>("#chat-input");
+const chatSend = document.querySelector<HTMLButtonElement>("#chat-send");
+const chatMic = document.querySelector<HTMLButtonElement>("#chat-mic");
+const conversationNode = document.querySelector<HTMLElement>("#conversation");
+const connectorsBtn = document.querySelector<HTMLButtonElement>("#connectors-btn");
+const connectorsDropdown = document.querySelector<HTMLElement>("#connectors-dropdown");
+const connectorsList = document.querySelector<HTMLElement>("#connectors-list");
+
+let chatSubmitting = false;
+let chatListening = false;
+let chatRecognition: RecognitionInstance | null = null;
+let speechGeneration = 0;
+let speechBusy = false;
+
+function addChatMessage(role: "user" | "assistant", text: string): void {
+  if (!conversationNode) return;
+  const row = document.createElement("div");
+  row.className = `chat-row ${role}`;
+  const bubble = document.createElement("div");
+  bubble.className = "chat-bubble";
+  bubble.textContent = text;
+  row.append(bubble);
+  conversationNode.append(row);
+  conversationNode.scrollTop = conversationNode.scrollHeight;
+}
+
+function showThinking(): void {
+  if (!conversationNode) return;
+  const indicator = document.createElement("div");
+  indicator.className = "chat-row assistant";
+  const bubble = document.createElement("div");
+  bubble.className = "chat-bubble";
+  bubble.innerHTML = `<span style="color:#a5b4fc;font-size:10px;">Thinking</span> <span class="thinking-dots"><i></i><i></i><i></i></span>`;
+  indicator.append(bubble);
+  conversationNode.append(indicator);
+  conversationNode.scrollTop = conversationNode.scrollHeight;
+  (window as any).__thinkingIndicator = indicator;
+}
+
+function hideThinking(): void {
+  const indicator = (window as any).__thinkingIndicator;
+  if (indicator) {
+    indicator.remove();
+    (window as any).__thinkingIndicator = null;
+  }
+}
+
+async function sendChatMessage(): Promise<void> {
+  if (chatSubmitting) return;
+  const text = chatInput?.value?.trim() || "";
+  if (!text) {
+    chatInput?.focus();
+    return;
+  }
+  if (chatInput) chatInput.value = "";
+  chatSubmitting = true;
+  if (chatSend) chatSend.disabled = true;
+  addChatMessage("user", text);
+  showThinking();
+  setMessage("Sending to CHERRY AI…");
+
+  try {
+    credential = credential || await readCredential();
+    if (!credential) throw new Error("Pair this PC first.");
+
+    const accountToken = localStorage.getItem("vosi_account_token");
+    const response = await fetch(apiBase() + "/companion/chat", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${credential.device_token}`,
+        "Content-Type": "application/json",
+        ...(accountToken ? { "X-VOSI-Account-Token": accountToken } : {}),
+      },
+      body: JSON.stringify({ message: text }),
+    });
+
+    hideThinking();
+    const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!response.ok) {
+      const err = String(payload.detail || "The backend rejected this message.");
+      addChatMessage("assistant", err);
+      setMessage(err);
+      return;
+    }
+    const answer = String(payload.response || "I couldn't prepare a response.");
+    addChatMessage("assistant", answer);
+    setMessage("");
+
+    // Offer speech with ask-before-speaking behavior
+    offerSpeech(answer);
+  } catch (error) {
+    hideThinking();
+    const msg = error instanceof Error ? error.message : "Connection failed.";
+    addChatMessage("assistant", msg);
+    setMessage(msg);
+  } finally {
+    chatSubmitting = false;
+    if (chatSend) chatSend.disabled = false;
+    if (chatInput) chatInput.focus();
+  }
+}
+
+function speechMode(): "text" | "manual" | "ask" {
+  try {
+    const saved = JSON.parse(localStorage.getItem("vosi.settings.v1") || "{}");
+    const mode = String(saved.speechMode || "");
+    return mode === "text" || mode === "manual" ? mode : "ask";
+  } catch {
+    return "ask";
+  }
+}
+
+function offerSpeech(text: string): void {
+  const mode = speechMode();
+  if (mode === "text" || !text.trim()) return;
+  pendingSpeech = text;
+  speechGeneration += 1;
+  const row = document.createElement("div");
+  row.className = "chat-row assistant";
+  const bubble = document.createElement("div");
+  bubble.className = "chat-bubble";
+  bubble.textContent = mode === "ask" ? "Would you like me to speak this response?" : "Click to hear this response.";
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.textContent = "Speak";
+  btn.style.cssText = "margin-top:4px;border:0;border-radius:999px;background:#1d4ed8;color:white;font-size:11px;padding:4px 10px;cursor:pointer;";
+  btn.addEventListener("click", () => { void speakPending(pendingSpeech); btn.remove(); });
+  bubble.append(btn);
+  row.append(bubble);
+  if (conversationNode) {
+    conversationNode.append(row);
+    conversationNode.scrollTop = conversationNode.scrollHeight;
+  }
+}
+
+async function speakPending(text: string): Promise<void> {
+  if (!text || speechBusy) return;
+  speechBusy = true;
+  const speakText = text;
+  const gen = speechGeneration;
+  try {
+    let voice = "divya", language = "auto", rate = "moderate", device = "auto";
+    try {
+      const saved = JSON.parse(localStorage.getItem("vosi.settings.v1") || "{}");
+      voice = String(saved.localVoice || voice);
+      language = String(saved.ttsLanguage || language);
+      rate = String(saved.speakingRate || rate);
+      device = String(saved.ttsDevice || device);
+    } catch { /* keep defaults */ }
+
+    const response = await fetch(apiBase() + "/tts/speak", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: speakText.slice(0, 800), voice, language, speaking_rate: rate, device, emotion: "neutral" }),
+    });
+    if (!response.ok) throw new Error("Speech failed");
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const audio = new Audio(url);
+    audio.onended = () => { URL.revokeObjectURL(url); if (gen === speechGeneration) speechGeneration++; };
+    await audio.play();
+  } catch {
+    setMessage("Could not speak. Try again.");
+  } finally {
+    speechBusy = false;
+  }
+}
+
+function startChatListening(): void {
+  if (chatSubmitting || chatRecognition) return;
+  const Speech = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+  if (!Speech) {
+    setMessage("Speech recognition unavailable. Type your message.");
+    return;
+  }
+  try {
+    const active = new Speech();
+    chatRecognition = active;
+    active.lang = "en-IN";
+    active.continuous = false;
+    active.interimResults = true;
+    active.maxAlternatives = 1;
+    let interim = "";
+    active.onresult = (event: any) => {
+      const result = event.results?.[event.results.length - 1];
+      if (result?.isFinal) {
+        const spoken = String(result[0]?.transcript || "").trim();
+        if (spoken) {
+          if (chatInput) chatInput.value = spoken;
+          void sendChatMessage();
+        }
+        chatRecognition = null;
+        chatListening = false;
+        if (chatMic) chatMic.classList.remove("listening");
+      } else {
+        interim = String(result?.[0]?.transcript || "");
+        if (chatInput) chatInput.value = interim;
+      }
+    };
+    active.onerror = (event: any) => {
+      const reason = String(event.error || "unknown");
+      setMessage(reason === "not-allowed" ? "Microphone permission denied. Check Windows privacy settings." : "Speech recognition: " + reason);
+      chatRecognition = null;
+      chatListening = false;
+      if (chatMic) chatMic.classList.remove("listening");
+    };
+    active.onend = () => {
+      chatRecognition = null;
+      chatListening = false;
+      if (chatMic) chatMic.classList.remove("listening");
+    };
+    chatListening = true;
+    if (chatMic) chatMic.classList.add("listening");
+    setMessage("Listening…");
+    active.start();
+  } catch (error) {
+    chatRecognition = null;
+    chatListening = false;
+    if (chatMic) chatMic.classList.remove("listening");
+    setMessage("Could not start speech recognition: " + String(error));
+  }
+}
+
+async function loadConnectors(): Promise<void> {
+  if (!connectorsList) return;
+  connectorsList.replaceChildren();
+  try {
+    credential = credential || await readCredential();
+    if (!credential) {
+      connectorsList.textContent = "Pair this PC first.";
+      return;
+    }
+    const accountToken = localStorage.getItem("vosi_account_token");
+    const headers: Record<string, string> = { Authorization: `Bearer ${credential.device_token}` };
+    if (accountToken) headers["X-VOSI-Account-Token"] = accountToken;
+    const response = await fetch(apiBase() + "/connectors/status", { headers });
+    const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!response.ok) {
+      connectorsList.textContent = "Could not load connectors.";
+      return;
+    }
+    const connections = (payload.connections || []) as { connector_id: string; status?: string }[];
+    if (!connections.length) {
+      connectorsList.textContent = "No connectors available.";
+      return;
+    }
+    for (const conn of connections) {
+      const item = document.createElement("div");
+      item.style.cssText = "display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:6px;font-size:11px;color:#e2e8f0;cursor:pointer;";
+      const statusDot = document.createElement("span");
+      statusDot.style.cssText = `width:6px;height:6px;border-radius:50%;background:${conn.status === "connected" ? "#34d399" : "#64748b"};`;
+      const name = document.createElement("span");
+      name.textContent = conn.connector_id.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+      item.append(statusDot, name);
+      item.addEventListener("click", () => {
+        setMessage(`${conn.connector_id}: ${conn.status || "unknown"}`);
+        if (connectorsDropdown) connectorsDropdown.style.display = "none";
+      });
+      connectorsList.append(item);
+    }
+  } catch {
+    connectorsList.textContent = "Error loading connectors.";
+  }
+}
+
 expandButton?.addEventListener("click", (event) => {
   event.stopPropagation();
   setExpanded(!expanded);
@@ -569,6 +835,44 @@ window.addEventListener("blur", () => {
   expanded = false;
   pinned = false;
   render();
+});
+
+// Chat form submission
+const chatForm = document.querySelector<HTMLFormElement>("#chat-form");
+chatForm?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  void sendChatMessage();
+});
+
+chatInput?.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && !event.shiftKey) {
+    event.preventDefault();
+    void sendChatMessage();
+  }
+});
+
+chatMic?.addEventListener("click", () => {
+  if (chatListening) {
+    chatRecognition?.stop();
+    chatListening = false;
+    if (chatMic) chatMic.classList.remove("listening");
+  } else {
+    startChatListening();
+  }
+});
+
+connectorsBtn?.addEventListener("click", (event) => {
+  event.stopPropagation();
+  void loadConnectors();
+  if (connectorsDropdown) {
+    connectorsDropdown.style.display = connectorsDropdown.style.display === "block" ? "none" : "block";
+  }
+});
+
+document.addEventListener("click", (e) => {
+  if (connectorsDropdown && connectorsDropdown.style.display === "block" && !connectorsDropdown.contains(e.target as Node) && !(e.target as HTMLElement)?.closest("#connectors-btn")) {
+    connectorsDropdown.style.display = "none";
+  }
 });
 
 const placeTimer = window.setInterval(() => {
