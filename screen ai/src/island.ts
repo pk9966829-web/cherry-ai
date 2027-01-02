@@ -533,12 +533,23 @@ const conversationNode = document.querySelector<HTMLElement>("#conversation");
 const connectorsBtn = document.querySelector<HTMLButtonElement>("#connectors-btn");
 const connectorsDropdown = document.querySelector<HTMLElement>("#connectors-dropdown");
 const connectorsList = document.querySelector<HTMLElement>("#connectors-list");
+const langBtn = document.querySelector<HTMLButtonElement>("#lang-btn");
+const langDropdown = document.querySelector<HTMLElement>("#lang-dropdown");
+const langList = document.querySelector<HTMLElement>("#lang-list");
 
 let chatSubmitting = false;
 let chatListening = false;
 let chatRecognition: RecognitionInstance | null = null;
 let speechGeneration = 0;
 let speechBusy = false;
+let currentSpeechLang = "en-IN";
+
+// Speech languages
+const SPEECH_LANGS = [
+  { code: "en-IN", label: "English (India)" },
+  { code: "hi-IN", label: "Hindi (India)" },
+  { code: "kn-IN", label: "Kannada (India)" },
+];
 
 function addChatMessage(role: "user" | "assistant", text: string): void {
   if (!conversationNode) return;
@@ -641,7 +652,6 @@ function speechMode(): "text" | "manual" | "ask" {
 function offerSpeech(text: string): void {
   const mode = speechMode();
   if (mode === "text" || !text.trim()) return;
-  pendingSpeech = text;
   speechGeneration += 1;
   const row = document.createElement("div");
   row.className = "chat-row assistant";
@@ -652,7 +662,8 @@ function offerSpeech(text: string): void {
   btn.type = "button";
   btn.textContent = "Speak";
   btn.style.cssText = "margin-top:4px;border:0;border-radius:999px;background:#1d4ed8;color:white;font-size:11px;padding:4px 10px;cursor:pointer;";
-  btn.addEventListener("click", () => { void speakPending(pendingSpeech); btn.remove(); });
+  const textToSpeak = text;
+  btn.addEventListener("click", () => { void speakPending(textToSpeak); btn.remove(); });
   bubble.append(btn);
   row.append(bubble);
   if (conversationNode) {
@@ -704,7 +715,7 @@ function startChatListening(): void {
   try {
     const active = new Speech();
     chatRecognition = active;
-    active.lang = "en-IN";
+    active.lang = currentSpeechLang;
     active.continuous = false;
     active.interimResults = true;
     active.maxAlternatives = 1;
@@ -869,11 +880,43 @@ connectorsBtn?.addEventListener("click", (event) => {
   }
 });
 
+langBtn?.addEventListener("click", (event) => {
+  event.stopPropagation();
+  loadLanguages();
+  if (langDropdown) {
+    langDropdown.style.display = langDropdown.style.display === "block" ? "none" : "block";
+  }
+});
+
 document.addEventListener("click", (e) => {
   if (connectorsDropdown && connectorsDropdown.style.display === "block" && !connectorsDropdown.contains(e.target as Node) && !(e.target as HTMLElement)?.closest("#connectors-btn")) {
     connectorsDropdown.style.display = "none";
   }
+  if (langDropdown && langDropdown.style.display === "block" && !langDropdown.contains(e.target as Node) && !(e.target as HTMLElement)?.closest("#lang-btn")) {
+    langDropdown.style.display = "none";
+  }
 });
+
+function loadLanguages(): void {
+  if (!langList) return;
+  langList.replaceChildren();
+  for (const lang of SPEECH_LANGS) {
+    const item = document.createElement("div");
+    item.style.cssText = "display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:6px;font-size:11px;color:#e2e8f0;cursor:pointer;";
+    const dot = document.createElement("span");
+    dot.style.cssText = `width:8px;height:8px;border-radius:50%;background:${lang.code === currentSpeechLang ? "#34d399" : "#64748b"};`;
+    const name = document.createElement("span");
+    name.textContent = lang.label;
+    item.append(dot, name);
+    item.addEventListener("click", () => {
+      currentSpeechLang = lang.code;
+      setMessage(`Speech language: ${lang.label}`);
+      if (langDropdown) langDropdown.style.display = "none";
+      loadLanguages();
+    });
+    langList.append(item);
+  }
+}
 
 const placeTimer = window.setInterval(() => {
   if (document.hidden) return;

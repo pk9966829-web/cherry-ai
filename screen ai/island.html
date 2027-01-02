@@ -301,12 +301,17 @@
           <button id="chat-mic" type="button" style="width:32px;height:32px;border:0;border-radius:50%;background:rgba(15,23,42,0.9);border:1px solid rgba(56,189,248,0.55);color:#7dd3fc;cursor:pointer;" title="Voice input">Mic</button>
           <button id="chat-send" type="submit" style="width:32px;height:32px;border:0;border-radius:50%;background:linear-gradient(180deg,#2563eb,#1d4ed8);color:white;cursor:pointer;" title="Send">➤</button>
         </form>
-        <div style="display:flex;gap:6px;margin-top:6px;">
+        <div id="connectors-btn-wrapper" style="display:flex;gap:6px;margin-top:6px;">
           <button id="connectors-btn" type="button" style="border:0;border-radius:999px;background:rgba(15,23,42,0.9);border:1px solid rgba(56,189,248,0.55);color:#7dd3fc;font-size:11px;padding:4px 10px;cursor:pointer;">Connectors</button>
+          <button id="lang-btn" type="button" style="border:0;border-radius:999px;background:rgba(15,23,42,0.9);border:1px solid rgba(56,189,248,0.55);color:#7dd3fc;font-size:11px;padding:4px 10px;cursor:pointer;">🌐</button>
         </div>
         <div id="connectors-dropdown" style="display:none;margin-top:4px;background:rgba(5,8,16,0.98);border:1px solid rgba(255,255,255,0.15);border-radius:10px;padding:6px;min-width:140px;">
-          <div style="font-size:9px;color:#64748b;padding:4px 6px;text-transform:uppercase;letter-spacing:0.05em;">Connectors</div>
+          <div style="font-size: 9px; color: #64748b; padding: 4px 6px; text-transform: uppercase; letter-spacing: 0.05em;">Connectors</div>
           <div id="connectors-list"></div>
+        </div>
+        <div id="lang-dropdown" style="display:none;position:absolute;bottom:100%;right:0;background:rgba(5,8,16,0.98);border:1px solid rgba(255,255,255,0.15);border-radius:10px;padding:6px;min-width:120px;margin-bottom:4px;z-index:100;">
+          <div style="font-size: 9px; color: #64748b; padding: 4px 6px; text-transform: uppercase; letter-spacing: 0.05em;">Speech Language</div>
+          <div id="lang-list"></div>
         </div>
       </div>
     </div>
